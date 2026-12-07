@@ -40,5 +40,10 @@ private:
     QDoubleSpinBox *m_peck = nullptr, *m_dwell = nullptr;
     QDoubleSpinBox *m_res = nullptr;
     QComboBox *m_dir = nullptr;
+    QComboBox *m_slopeMode = nullptr;
+    QDoubleSpinBox *m_slopeLimit = nullptr, *m_zStep = nullptr;
+    QComboBox *m_refTool = nullptr;
+    QDoubleSpinBox *m_refAllow = nullptr;
+    QDoubleSpinBox *m_chamferW = nullptr, *m_chamferTip = nullptr;
     QListWidget *m_geom = nullptr;
 };

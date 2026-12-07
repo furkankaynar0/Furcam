@@ -5,6 +5,7 @@
 #include "Mesh.h"
 #include "Operations.h"
 #include "PostM80.h"
+#include "Simulation.h"
 #include "Stock.h"
 #include "TestParts.h"
 #include "Tool.h"
@@ -370,6 +371,112 @@ static void testMaterial() {
     CHECK(near(ct.feed, std::round(ct.rpm * 1.5 / 10.0) * 10.0, 0.01));
 }
 
+static void testFaz3() {
+    const Mesh m = makeTestPart(TestPart::HemisphereCavity, 1.0);
+    ToolLibrary lib = ToolLibrary::defaults();
+    const MachiningContext ctx = makeCtx(&m, nullptr, &lib, m.bounds(), 0);
+
+    // Kaba (D16 R0.8) + artık (D10) + Z-sabit bitirme (D10 küre, yalnız dik) + paralel (yalnız yatık)
+    Operation rough;
+    rough.type = OpType::ZLevelRough;
+    rough.name = "kaba";
+    rough.p = defaultParams(OpType::ZLevelRough, ctx);
+    rough.p.toolNumber = 1;
+    rough.p.stepDown = 2;
+    rough.p.resolution = 0.5;
+    CHECK(computeOperation(rough, ctx));
+
+    Operation rest;
+    rest.type = OpType::RestRough;
+    rest.name = "artik";
+    rest.p = defaultParams(OpType::RestRough, ctx);
+    rest.p.toolNumber = 2;
+    rest.p.refToolNumber = 1;
+    rest.p.refAllowance = 0.3;
+    rest.p.stepDown = 1;
+    rest.p.resolution = 0.5;
+    CHECK(computeOperation(rest, ctx));
+    // Artık işleme yalnızca önceki takımın ulaşamadığı yerde keser: üst seviyelerde boşluğun ortasına girmez
+    int centerCuts = 0;
+    for (const Move &mv : rest.path.moves)
+        if (mv.type == Move::Feed && mv.p.z() > 30 && std::hypot(mv.p.x() - 60, mv.p.y() - 60) < 15) ++centerCuts;
+    CHECK(centerCuts == 0);
+    {
+        const SimResult a = simulate({&rough}, ctx, 0.5), b2 = simulate({&rough, &rest}, ctx, 0.5);
+        CHECK(b2.removedVolume > a.removedVolume + 1.0);  // artık işleme gerçekten malzeme kaldırıyor
+        CHECK(b2.rapidCollisions == 0);
+    }
+
+    Operation wl;
+    wl.type = OpType::ZConstFinish;
+    wl.name = "zsabit";
+    wl.p = defaultParams(OpType::ZConstFinish, ctx);
+    wl.p.toolNumber = 3;
+    wl.p.resolution = 0.25;
+    wl.p.zStep = 1.0;
+    CHECK(computeOperation(wl, ctx));
+    // Z-sabit yolları sabit Z'de: kesme hareketlerinin çoğu yatay
+    int flat = 0, total = 0;
+    for (size_t k = 1; k < wl.path.moves.size(); ++k)
+        if (wl.path.moves[k].type == Move::Feed) {
+            ++total;
+            if (std::abs(wl.path.moves[k].p.z() - wl.path.moves[k - 1].p.z()) < 1e-4) ++flat;
+        }
+    CHECK(total > 100 && flat > total * 0.9);
+
+    Operation par;
+    par.type = OpType::ParallelFinish;
+    par.name = "paralel";
+    par.p = defaultParams(OpType::ParallelFinish, ctx);
+    par.p.toolNumber = 3;
+    par.p.resolution = 0.25;
+    par.p.stepOverPct = 10;
+    par.p.slopeMode = 1;
+    CHECK(computeOperation(par, ctx));
+
+    // Simülasyon: oyma olmamalı; bitirme sonrası kalan malzeme sınırlı
+    const SimResult sr = simulate({&rough, &rest, &wl, &par}, ctx, 0.5);
+    CHECK(sr.hasModel);
+    if (sr.gougeCells > 0) std::fprintf(stderr, "oyma %d hucre, en fazla %.3f mm\n", sr.gougeCells, sr.maxGouge);
+    CHECK(sr.maxGouge < 0.1);
+    CHECK(sr.rapidCollisions == 0);
+    CHECK(sr.removedVolume > 50);  // yarım küre ~89.8 cm3 + 1 mm üst pay
+    CHECK(sr.mesh.colors.size() == sr.mesh.triangles.size());
+
+    // Bilerek hatalı hızlı hareket: malzemenin içinden G00
+    Operation bad = rough;
+    bad.path.moves.clear();
+    bad.path.moves.push_back({Move::Rapid, QVector3D(-20, 60, 60)});
+    bad.path.moves.push_back({Move::Rapid, QVector3D(140, 60, 20)});
+    const SimResult sb = simulate({&bad}, ctx, 1.0);
+    CHECK(sb.rapidCollisions > 0);
+
+    // Pah: 90° pah takımı, 0.5 mm pah, 0.3 mm uç payı → takım ekseni kenardan 0.3 mm dışarıda, uç 0.8 mm aşağıda
+    Drawing2D dr;
+    Polyline2D sq;
+    sq.closed = true;
+    sq.pts = {{0, 0}, {50, 0}, {50, 30}, {0, 30}};
+    dr.items.push_back(sq);
+    Bounds mb;
+    mb.expand({0, 0, 0});
+    mb.expand({50, 30, 10});
+    const MachiningContext c2 = makeCtx(nullptr, &dr, &lib, mb, 5);
+    Operation ch;
+    ch.type = OpType::Chamfer2D;
+    ch.p = defaultParams(OpType::Chamfer2D, c2);
+    ch.p.toolNumber = 8;
+    ch.p.geometry = {0};
+    CHECK(computeOperation(ch, c2));
+    double minX = 1e9, minZ = 1e9;
+    for (const Move &mv : ch.path.moves)
+        if (mv.type != Move::Rapid) {
+            minX = std::min<double>(minX, mv.p.x());
+            minZ = std::min<double>(minZ, mv.p.z());
+        }
+    CHECK(near(minX, -0.3, 0.02));
+    CHECK(near(minZ, 10 - 0.8, 0.001));
+}
+
 int main() {
     QTemporaryDir tmp;
     if (!tmp.isValid()) return 2;
@@ -384,6 +491,7 @@ int main() {
     testPocketContourDrill();
     testRoughAndFinish();
     testMaterial();
+    testFaz3();
     if (g_fail) {
         std::fprintf(stderr, "%d test başarısız\n", g_fail);
         return 1;

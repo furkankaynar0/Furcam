@@ -10,19 +10,23 @@ namespace {
 const char *kMeshVs = R"(#version 330 core
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec3 aColor;
 uniform mat4 uMvp;
 uniform mat4 uView;
 out vec3 vNormal;
+out vec3 vColor;
 void main() {
     vNormal = mat3(uView) * aNormal;
+    vColor = aColor;
     gl_Position = uMvp * vec4(aPos, 1.0);
 })";
 
 const char *kMeshFs = R"(#version 330 core
 in vec3 vNormal;
+in vec3 vColor;
 out vec4 fragColor;
-uniform vec3 uColor;
 void main() {
+    vec3 uColor = vColor;
     vec3 n = normalize(vNormal);
     if (!gl_FrontFacing) n = -n;
     vec3 l = normalize(vec3(0.3, 0.5, 1.0));
@@ -149,20 +153,26 @@ void Viewer::initializeGL() {
 
 void Viewer::uploadMesh() {
     std::vector<float> data;
-    data.reserve(m_mesh.triangles.size() * 18);
-    for (const auto &t : m_mesh.triangles)
-        for (const auto &v : t.v) {
-            data.insert(data.end(), {v.x(), v.y(), v.z(), t.normal.x(), t.normal.y(), t.normal.z()});
-        }
+    data.reserve(m_mesh.triangles.size() * 27);
+    const bool hasColors = m_mesh.colors.size() == m_mesh.triangles.size();
+    const QVector3D base(0.62f, 0.68f, 0.76f);
+    for (size_t k = 0; k < m_mesh.triangles.size(); ++k) {
+        const auto &t = m_mesh.triangles[k];
+        const QVector3D c = hasColors ? m_mesh.colors[k] : base;
+        for (const auto &v : t.v)
+            data.insert(data.end(), {v.x(), v.y(), v.z(), t.normal.x(), t.normal.y(), t.normal.z(), c.x(), c.y(), c.z()});
+    }
     m_meshVertexCount = static_cast<int>(m_mesh.triangles.size() * 3);
 
     m_meshVao.bind();
     m_meshVbo.bind();
     m_meshVbo.allocate(data.data(), static_cast<int>(data.size() * sizeof(float)));
     glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), nullptr);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 9 * sizeof(float), nullptr);
     glEnableVertexAttribArray(1);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), reinterpret_cast<void *>(3 * sizeof(float)));
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 9 * sizeof(float), reinterpret_cast<void *>(3 * sizeof(float)));
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, 9 * sizeof(float), reinterpret_cast<void *>(6 * sizeof(float)));
     m_meshVao.release();
     m_meshDirty = false;
 }
@@ -247,7 +257,6 @@ void Viewer::paintGL() {
         m_meshProg->bind();
         m_meshProg->setUniformValue("uMvp", mvp);
         m_meshProg->setUniformValue("uView", view);
-        m_meshProg->setUniformValue("uColor", QVector3D(0.62f, 0.68f, 0.76f));
         m_meshVao.bind();
         glEnable(GL_POLYGON_OFFSET_FILL);
         glPolygonOffset(1.0f, 1.0f);

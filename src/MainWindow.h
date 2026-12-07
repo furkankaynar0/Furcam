@@ -42,6 +42,8 @@ private slots:
     void onTreeContextMenu(const QPoint &pos);
     void onTreeSelection();
     void onAbout();
+    void onSimulate(bool uptoSelected);
+    void onShowModel();
 
 private:
     void buildMenus();
@@ -64,6 +66,7 @@ private:
     int m_selectedOp = -1;
     MaterialGroup m_material = MaterialGroup::ToolSteelSoft;
     int m_maxRpm = 8000;
+    bool m_showingSim = false;
 
     QTreeWidget *m_tree = nullptr;
     QDoubleSpinBox *m_offXY = nullptr;

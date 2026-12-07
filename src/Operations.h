@@ -45,7 +45,10 @@ enum class OpType {
     Pocket2D,      // 2D cep
     Drilling,      // Delik delme / gagalama / kılavuz
     ZLevelRough,   // 3D Z-seviye kaba işleme
-    ParallelFinish // 3D paralel bitirme
+    ParallelFinish, // 3D paralel bitirme
+    ZConstFinish,   // 3D Z-sabit (waterline) bitirme
+    RestRough,      // 3D artık malzeme kaba işleme (önceki takımın bıraktığı)
+    Chamfer2D       // 2D pah kırma
 };
 
 QStringList opTypeNames();
@@ -81,6 +84,18 @@ struct OpParams {
     // 3D
     double resolution = 0.25; // Z-map hücre boyu (mm)
     double angleDeg = 0;      // Paralel bitirme yönü: 0 = X boyunca, 90 = Y boyunca
+    // Eğime göre alan ayırma: 0 = tümü, 1 = yalnız yatık alanlar, 2 = yalnız dik alanlar
+    int slopeMode = 0;
+    double slopeLimitDeg = 45; // Dik / yatık sınır açısı (yataydan)
+    double zStep = 0.3;        // Z-sabit bitirmede seviye aralığı (mm)
+
+    // Artık işleme: önceki kaba işlemin takımı ve payı
+    int refToolNumber = 1;
+    double refAllowance = 0.3;
+
+    // Pah
+    double chamferWidth = 0.5; // Pah genişliği (mm, 45°)
+    double chamferTipClear = 0.3; // Takım ucunun pah altına inme payı
 
     // Seçilen 2D geometri (Drawing2D.items indeksleri)
     std::vector<int> geometry;

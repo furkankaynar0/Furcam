@@ -31,8 +31,10 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     setWindowTitle(op.typeName());
     const OpParams &p = op.p;
     const OpType t = op.type;
-    const bool is2D = t == OpType::Facing || t == OpType::Contour2D || t == OpType::Pocket2D || t == OpType::Drilling;
-    const bool needsGeom = t == OpType::Contour2D || t == OpType::Pocket2D || t == OpType::Drilling;
+    const bool is2D = t == OpType::Facing || t == OpType::Contour2D || t == OpType::Pocket2D || t == OpType::Drilling || t == OpType::Chamfer2D;
+    const bool needsGeom = t == OpType::Contour2D || t == OpType::Pocket2D || t == OpType::Drilling || t == OpType::Chamfer2D;
+    const bool is3D = t == OpType::ZLevelRough || t == OpType::ParallelFinish || t == OpType::ZConstFinish || t == OpType::RestRough;
+    const bool isRough3D = t == OpType::ZLevelRough || t == OpType::RestRough;
     const QString mm = QStringLiteral(" mm");
 
     // Genel
@@ -76,32 +78,40 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
         m_topZ = dspin(p.topZ, -1000, 1000, mm);
         m_bottomZ = dspin(p.bottomZ, -1000, 1000, mm);
         sf->addRow(QStringLiteral("Üst Z (model koordinatı)"), m_topZ);
-        sf->addRow(t == OpType::Drilling ? QStringLiteral("Delik dibi Z (takım ucu)") : QStringLiteral("Alt Z (model koordinatı)"), m_bottomZ);
+        if (t != OpType::Chamfer2D)
+            sf->addRow(t == OpType::Drilling ? QStringLiteral("Delik dibi Z (takım ucu)") : QStringLiteral("Alt Z (model koordinatı)"), m_bottomZ);
     }
-    if (t != OpType::Drilling && t != OpType::ParallelFinish) {
+    if (t != OpType::Drilling && t != OpType::ParallelFinish && t != OpType::ZConstFinish && t != OpType::Chamfer2D) {
         m_stepDown = dspin(p.stepDown, 0.01, 100, mm);
         sf->addRow(QStringLiteral("Paso derinliği"), m_stepDown);
     }
-    if (t == OpType::Facing || t == OpType::Pocket2D || t == OpType::ZLevelRough || t == OpType::ParallelFinish) {
+    if (t == OpType::Facing || t == OpType::Pocket2D || isRough3D || t == OpType::ParallelFinish) {
         m_stepOver = dspin(p.stepOverPct, 1, 100, QStringLiteral(" % (takım çapının)"), 1);
         sf->addRow(QStringLiteral("Yan paso"), m_stepOver);
     }
-    if (t == OpType::Contour2D || t == OpType::Pocket2D || t == OpType::ZLevelRough || t == OpType::ParallelFinish) {
+    if (t == OpType::Contour2D || t == OpType::Pocket2D || is3D) {
         m_allow = dspin(p.allowance, -5, 20, mm);
         sf->addRow(QStringLiteral("Bırakılacak pay"), m_allow);
     }
-    if (t == OpType::Contour2D || t == OpType::Pocket2D || t == OpType::ZLevelRough) {
+    if (t == OpType::Contour2D || t == OpType::Pocket2D || isRough3D) {
         m_ramp = dspin(p.rampAngle, 0.5, 45, QStringLiteral("°"), 1);
         sf->addRow(QStringLiteral("Rampa açısı"), m_ramp);
     }
-    if (t == OpType::Contour2D) {
+    if (t == OpType::Contour2D || t == OpType::Chamfer2D) {
         m_side = new QComboBox;
-        m_side->addItems({QStringLiteral("Dış (takım konturun dışında)"), QStringLiteral("İç (takım konturun içinde)"),
-                          QStringLiteral("Çizgi üzerinde")});
+        m_side->addItems({QStringLiteral("Dış (takım konturun dışında)"), QStringLiteral("İç (takım konturun içinde)")});
+        if (t == OpType::Contour2D) m_side->addItem(QStringLiteral("Çizgi üzerinde"));
         m_side->setCurrentIndex(static_cast<int>(p.side));
         sf->addRow(QStringLiteral("Taraf"), m_side);
     }
-    if (t == OpType::Contour2D || t == OpType::Pocket2D) {
+    if (t == OpType::Chamfer2D) {
+        m_chamferW = dspin(p.chamferWidth, 0.05, 20, mm);
+        sf->addRow(QStringLiteral("Pah genişliği"), m_chamferW);
+        m_chamferTip = dspin(p.chamferTipClear, 0, 5, mm);
+        m_chamferTip->setToolTip(QStringLiteral("Takımın sivri ucu kesmesin diye pahın altına inilen ek derinlik."));
+        sf->addRow(QStringLiteral("Uç payı"), m_chamferTip);
+    }
+    if (t == OpType::Contour2D || t == OpType::Pocket2D || t == OpType::Chamfer2D) {
         m_climb = new QCheckBox(QStringLiteral("Tırmanma frezeleme (önerilen)"));
         m_climb->setChecked(p.climb);
         sf->addRow(m_climb);
@@ -116,7 +126,34 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
         m_dwell = dspin(p.dwell, 0, 10, QStringLiteral(" sn"), 2);
         sf->addRow(QStringLiteral("Dipte bekleme"), m_dwell);
     }
-    if (t == OpType::ZLevelRough || t == OpType::ParallelFinish) {
+    if (t == OpType::RestRough) {
+        m_refTool = new QComboBox;
+        int rsel = 0;
+        if (ctx.tools)
+            for (const Tool &tl : ctx.tools->tools) {
+                if (tl.number == p.refToolNumber) rsel = m_refTool->count();
+                m_refTool->addItem(QStringLiteral("T%1  %2").arg(tl.number).arg(tl.name), tl.number);
+            }
+        m_refTool->setCurrentIndex(rsel);
+        sf->addRow(QStringLiteral("Önceki kaba takım"), m_refTool);
+        m_refAllow = dspin(p.refAllowance, 0, 10, mm);
+        sf->addRow(QStringLiteral("Önceki işlemin payı"), m_refAllow);
+    }
+    if (t == OpType::ZConstFinish) {
+        m_zStep = dspin(p.zStep, 0.01, 10, mm);
+        m_zStep->setToolTip(QStringLiteral("Z seviyeleri arası mesafe. Küre uçta 0.2–0.4 mm iyi yüzey verir."));
+        sf->addRow(QStringLiteral("Z adımı"), m_zStep);
+    }
+    if (t == OpType::ParallelFinish || t == OpType::ZConstFinish) {
+        m_slopeMode = new QComboBox;
+        m_slopeMode->addItems({QStringLiteral("Tüm yüzey"), QStringLiteral("Yalnız yatık alanlar"), QStringLiteral("Yalnız dik alanlar")});
+        m_slopeMode->setCurrentIndex(p.slopeMode);
+        sf->addRow(QStringLiteral("Alan seçimi (eğime göre)"), m_slopeMode);
+        m_slopeLimit = dspin(p.slopeLimitDeg, 1, 89, QStringLiteral("°"), 1);
+        m_slopeLimit->setToolTip(QStringLiteral("Yataydan bu açıdan dik yüzeyler 'dik' sayılır. Paralel bitirmeyi yatık, Z-sabiti dik alanlara verin."));
+        sf->addRow(QStringLiteral("Dik / yatık sınırı"), m_slopeLimit);
+    }
+    if (is3D) {
         m_res = dspin(p.resolution, 0.02, 2, mm, 3);
         m_res->setToolTip(QStringLiteral("Küçük değer daha hassas ama daha yavaş hesap. Bitirmede 0.05–0.1 mm önerilir."));
         sf->addRow(QStringLiteral("Hesap hassasiyeti"), m_res);
@@ -144,7 +181,7 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
             for (int i = 0; i < static_cast<int>(ctx.drawing->items.size()); ++i) {
                 const Polyline2D &pl = ctx.drawing->items[static_cast<size_t>(i)];
                 if (t == OpType::Drilling && !pl.isCircle) continue;
-                if (t == OpType::Pocket2D && !pl.closed) continue;
+                if ((t == OpType::Pocket2D || t == OpType::Chamfer2D) && !pl.closed) continue;
                 auto *it = new QListWidgetItem(QStringLiteral("%1. %2").arg(i + 1).arg(pl.describe()), m_geom);
                 it->setData(Qt::UserRole, i);
                 it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
@@ -217,6 +254,13 @@ Operation OperationDialog::result() const {
     if (m_dwell) p.dwell = m_dwell->value();
     if (m_res) p.resolution = m_res->value();
     if (m_dir) p.angleDeg = m_dir->currentIndex() == 1 ? 90 : 0;
+    if (m_slopeMode) p.slopeMode = m_slopeMode->currentIndex();
+    if (m_slopeLimit) p.slopeLimitDeg = m_slopeLimit->value();
+    if (m_zStep) p.zStep = m_zStep->value();
+    if (m_refTool) p.refToolNumber = m_refTool->currentData().toInt();
+    if (m_refAllow) p.refAllowance = m_refAllow->value();
+    if (m_chamferW) p.chamferWidth = m_chamferW->value();
+    if (m_chamferTip) p.chamferTipClear = m_chamferTip->value();
     if (m_geom) {
         p.geometry.clear();
         for (int i = 0; i < m_geom->count(); ++i)

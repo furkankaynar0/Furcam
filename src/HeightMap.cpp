@@ -110,3 +110,28 @@ HeightMap computeClMap(const HeightMap &h, const Tool &tool, double allowance) {
     for (auto &th : pool) th.join();
     return cl;
 }
+
+double clAtPoint(const HeightMap &h, const Tool &tool, double allowance, double x, double y) {
+    const double R = tool.diameter / 2.0 + allowance;
+    double rc = std::min(tool.cornerRadius, tool.diameter / 2.0);
+    if (tool.type == ToolType::BallEndMill) rc = tool.diameter / 2.0;
+    if (rc > 0) rc += allowance;
+    const double flat = R - rc;
+    const int i0 = static_cast<int>(std::floor((x - R - h.x0) / h.res)), i1 = static_cast<int>(std::ceil((x + R - h.x0) / h.res));
+    const int j0 = static_cast<int>(std::floor((y - R - h.y0) / h.res)), j1 = static_cast<int>(std::ceil((y + R - h.y0) / h.res));
+    double best = -1e30;
+    for (int j = j0; j <= j1; ++j)
+        for (int i = i0; i <= i1; ++i) {
+            const double dx = h.xAt(i) - x, dy = h.yAt(j) - y;
+            const double rho = std::sqrt(dx * dx + dy * dy);
+            if (rho > R + 1e-9) continue;
+            double up = 0;
+            if (rho > flat && rc > 0) {
+                const double u = rho - flat;
+                up = rc - std::sqrt(std::max(0.0, rc * rc - u * u));
+            }
+            const double zz = h.inside(i, j) ? h.at(i, j) : h.floorZ;
+            best = std::max(best, zz - (up - allowance));
+        }
+    return best;
+}

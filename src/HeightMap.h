@@ -28,3 +28,8 @@ public:
 // Takım ucunun (alt noktası) her hücrede inebileceği en düşük Z: modeli oymadan.
 // allowance > 0 ise model yüzeyinden bu kadar pay bırakılır (takım büyütülmüş gibi hesaplanır).
 HeightMap computeClMap(const HeightMap &h, const Tool &tool, double allowance);
+
+// Tek bir (x, y) noktası için kesin CL değeri: ızgara ara değeri yerine takım tabanındaki tüm
+// hücreler gerçek uzaklıklarıyla değerlendirilir. Küre ucun kenarı dik olduğundan keskin kenarlarda
+// ara değer oymaya yol açabilir; bitirme yollarında bu fonksiyon kullanılır.
+double clAtPoint(const HeightMap &h, const Tool &tool, double allowance, double x, double y);

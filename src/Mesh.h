@@ -23,6 +23,7 @@ struct Triangle {
 class Mesh {
 public:
     std::vector<Triangle> triangles;
+    std::vector<QVector3D> colors;  // İsteğe bağlı: üçgen başına renk (simülasyon sonucu)
     QString name;
 
     bool empty() const { return triangles.empty(); }

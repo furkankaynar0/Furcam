@@ -2,6 +2,7 @@
 
 #include "OperationDialog.h"
 #include "PostM80.h"
+#include "Simulation.h"
 #include "TestParts.h"
 #include "ToolLibraryDialog.h"
 #include "Viewer.h"
@@ -101,13 +102,28 @@ void MainWindow::buildMenus() {
     QToolBar *otb = addToolBar(QStringLiteral("İşlemler"));
     otb->setObjectName(QStringLiteral("opsToolbar"));
     const QStringList opNames = opTypeNames();
-    for (int i = 0; i < opNames.size(); ++i) {
-        if (i == 4) ops->addSeparator();
+    // Menü sırası: 2D işlemler, sonra 3D işlemler
+    const int order[] = {0, 1, 2, 8, 3, -1, 4, 7, 5, 6};
+    for (int i : order) {
+        if (i < 0) {
+            ops->addSeparator();
+            otb->addSeparator();
+            continue;
+        }
         QAction *a = ops->addAction(opNames[i] + QStringLiteral("…"), this, [this, i] { onAddOperation(static_cast<OpType>(i)); });
         otb->addAction(a);
     }
     ops->addSeparator();
     ops->addAction(QStringLiteral("Tümünü yeniden hesapla"), this, &MainWindow::onRecomputeAll);
+
+    QMenu *sim = menuBar()->addMenu(QStringLiteral("&Simülasyon"));
+    QAction *runSim = sim->addAction(QStringLiteral("Tüm işlemleri &simüle et"), this, [this] { onSimulate(false); });
+    runSim->setShortcut(QKeySequence(QStringLiteral("Ctrl+R")));
+    sim->addAction(QStringLiteral("Seçili işleme kadar simüle et"), this, [this] { onSimulate(true); });
+    sim->addAction(QStringLiteral("&Modeli göster"), this, &MainWindow::onShowModel);
+    QToolBar *stb = addToolBar(QStringLiteral("Simülasyon"));
+    stb->setObjectName(QStringLiteral("simToolbar"));
+    stb->addAction(runSim);
 
     QMenu *tools = menuBar()->addMenu(QStringLiteral("&Takımlar"));
     tools->addAction(QStringLiteral("Takım &kütüphanesi…"), this, &MainWindow::onToolLibrary);
@@ -221,6 +237,7 @@ bool MainWindow::openModel(const QString &path) {
         return false;
     }
     m_mesh = std::move(m);
+    m_showingSim = false;
     m_viewer->setMesh(m_mesh);
     onStockChanged();
     m_viewer->setView(Viewer::View::Iso);
@@ -253,6 +270,7 @@ bool MainWindow::openDxf(const QString &path) {
 
 void MainWindow::loadTestPart(int index) {
     m_mesh = makeTestPart(static_cast<TestPart>(index), 0.5);
+    m_showingSim = false;
     m_viewer->setMesh(m_mesh);
     onStockChanged();
     m_viewer->setView(Viewer::View::Iso);
@@ -344,7 +362,36 @@ void MainWindow::onAddOperation(OpType type) {
     case OpType::Facing: op.p.toolNumber = pick({ToolType::FaceMill, ToolType::BullNose, ToolType::FlatEndMill}); break;
     case OpType::Drilling: op.p.toolNumber = pick({ToolType::Drill}); break;
     case OpType::ZLevelRough: op.p.toolNumber = pick({ToolType::BullNose, ToolType::FlatEndMill}); break;
-    case OpType::ParallelFinish: op.p.toolNumber = pick({ToolType::BallEndMill}); break;
+    case OpType::ParallelFinish:
+    case OpType::ZConstFinish: op.p.toolNumber = pick({ToolType::BallEndMill}); break;
+    case OpType::Chamfer2D: op.p.toolNumber = pick({ToolType::Chamfer}); break;
+    case OpType::RestRough: {
+        // Önceki kaba işlemin takımını referans al, ondan küçük bir takım öner
+        const Tool *prev = nullptr;
+        double prevAllow = 0.3;
+        for (const auto &o : m_ops)
+            if (o.type == OpType::ZLevelRough || o.type == OpType::RestRough)
+                for (const Tool &t : m_tools.tools)
+                    if (t.number == o.p.toolNumber) {
+                        prev = &t;
+                        prevAllow = o.p.allowance;
+                    }
+        if (prev) {
+            op.p.refToolNumber = prev->number;
+            op.p.refAllowance = prevAllow;
+            op.p.allowance = prevAllow;
+            double best = 0;
+            for (const Tool &t : m_tools.tools)
+                if ((t.type == ToolType::FlatEndMill || t.type == ToolType::BullNose || t.type == ToolType::BallEndMill) &&
+                    t.diameter < prev->diameter - 1e-6 && t.diameter > best) {
+                    best = t.diameter;
+                    op.p.toolNumber = t.number;
+                }
+        } else {
+            op.p.toolNumber = pick({ToolType::FlatEndMill});
+        }
+        break;
+    }
     default: op.p.toolNumber = pick({ToolType::FlatEndMill}); break;
     }
     OperationDialog dlg(op, ctx, m_material, m_maxRpm, this);
@@ -563,6 +610,66 @@ void MainWindow::onSaveGcode() {
     QMessageBox::information(this, QStringLiteral("G-code"), msg);
 }
 
+void MainWindow::onSimulate(bool uptoSelected) {
+    if (m_ops.empty()) {
+        QMessageBox::information(this, QStringLiteral("Simülasyon"), QStringLiteral("Önce en az bir işlem ekleyin."));
+        return;
+    }
+    for (auto &op : m_ops)
+        if (op.dirty) computeOp(op);
+    std::vector<const Operation *> list;
+    const int last = uptoSelected && m_selectedOp >= 0 ? m_selectedOp : static_cast<int>(m_ops.size()) - 1;
+    for (int i = 0; i <= last; ++i) list.push_back(&m_ops[static_cast<size_t>(i)]);
+
+    // Hassasiyet: ham parça büyüdükçe ızgara kabalaşır (yaklaşık 1,5 milyon hücre sınırı)
+    const Bounds sb = m_stock.box(modelBounds());
+    const double area = std::max(1.0, double(sb.size().x()) * double(sb.size().y()));
+    const double res = std::clamp(std::sqrt(area / 1.5e6), 0.1, 2.0);
+
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    QElapsedTimer t;
+    t.start();
+    SimResult r = simulate(list, context(), res);
+    QApplication::restoreOverrideCursor();
+
+    m_viewer->setMesh(r.mesh);
+    m_viewer->setStockVisible(false);
+    m_showingSim = true;
+    statusBar()->showMessage(QStringLiteral("Simülasyon tamamlandı (%1 sn, ızgara %2 mm). Simülasyon > Modeli göster ile geri dönün.")
+                                 .arg(t.elapsed() / 1000.0, 0, 'f', 1)
+                                 .arg(res, 0, 'f', 2));
+
+    QString msg = QStringLiteral("<b>Simülasyon sonucu</b> (%1 işlem)<br><br>").arg(list.size());
+    msg += QStringLiteral("Kaldırılan malzeme: %1 cm³<br>").arg(r.removedVolume, 0, 'f', 1);
+    if (r.hasModel) {
+        if (r.gougeCells > 0)
+            msg += QStringLiteral("<span style='color:#d03030'><b>Oyma:</b> en fazla %1 mm (kırmızı alanlar)</span><br>").arg(r.maxGouge, 0, 'f', 2);
+        else
+            msg += QStringLiteral("<span style='color:#2a9a40'>Modelde oyma yok.</span><br>");
+        msg += QStringLiteral("Modelin üstünde kalan en fazla malzeme: %1 mm (mavi alanlar)<br>").arg(r.maxRemaining, 0, 'f', 2);
+    }
+    if (r.rapidCollisions + r.shankCollisions + r.holderCollisions == 0) {
+        msg += QStringLiteral("<span style='color:#2a9a40'>Hızlı hareket, sap ve tutucu çarpışması bulunmadı.</span>");
+    } else {
+        msg += QStringLiteral("<br><span style='color:#d03030'><b>Çarpışma uyarıları:</b></span><br>• ") + r.messages.join(QStringLiteral("<br>• "));
+    }
+    msg += QStringLiteral("<br><br><i>Not: Simülasyon %1 mm ızgarayla yapılır; çok ince detaylar görünmeyebilir. Makinede yine de havada deneyin.</i>")
+               .arg(res, 0, 'f', 2);
+    QMessageBox box(this);
+    box.setWindowTitle(QStringLiteral("Simülasyon"));
+    box.setTextFormat(Qt::RichText);
+    box.setText(msg);
+    box.setIcon(r.gougeCells > 0 || r.rapidCollisions + r.holderCollisions + r.shankCollisions > 0 ? QMessageBox::Warning : QMessageBox::Information);
+    box.exec();
+}
+
+void MainWindow::onShowModel() {
+    if (!m_showingSim) return;
+    m_viewer->setMesh(m_mesh);
+    m_viewer->setStockVisible(m_showStock->isChecked());
+    m_showingSim = false;
+}
+
 void MainWindow::onToolLibrary() {
     ToolLibraryDialog dlg(m_tools, this);
     if (dlg.exec() != QDialog::Accepted) return;
@@ -576,7 +683,7 @@ void MainWindow::onToolLibrary() {
 void MainWindow::onAbout() {
     QMessageBox::about(this, QStringLiteral("FurCAM hakkında"),
                        QStringLiteral("<b>FurCAM %1</b><br>Kalıp işleme odaklı CAM programı.<br><br>"
-                                      "Faz 2: 2D/2.5D işlemler, Z-seviye kaba işleme, paralel bitirme, Mitsubishi M80 G-code.<br><br>"
+                                      "2D/2.5D işlemler, pah, Z-seviye ve artık kaba işleme, paralel ve Z-sabit bitirme, simülasyon, Mitsubishi M80 G-code.<br><br>"
                                       "Üretilen G-code makinede çalıştırılmadan önce mutlaka simülasyonda ve havada denenmelidir.")
                            .arg(QApplication::applicationVersion()));
 }

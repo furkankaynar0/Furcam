@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
+#include <unordered_map>
 
 namespace {
 
@@ -13,6 +15,7 @@ constexpr double kPi = 3.14159265358979323846;
 using namespace Clipper2Lib;
 
 double hyp(QPointF a, QPointF b) { return std::hypot(a.x() - b.x(), a.y() - b.y()); }
+double slopeDeg(const HeightMap &h, int i, int j);
 
 const Tool *findTool(const MachiningContext &ctx, int number) {
     if (!ctx.tools) return nullptr;
@@ -223,7 +226,7 @@ bool computeContour(Operation &op, const MachiningContext &ctx, const Tool &tool
             rotateToNearest(ring, b.hasCur ? QPointF(b.cur.x(), b.cur.y()) : ring.front());
             b.rapidAbove(ring.front().x(), ring.front().y());
             double zPrev = p.topZ;
-            b.rapid(ring.front().x(), ring.front().y(), zPrev + 1.0);
+            b.rapid(ring.front().x(), ring.front().y(), std::max<double>(zPrev, ctx.stock.max.z()) + 1.0);
             for (double z : zs) {
                 if (closed) {
                     if (p.side == ContourSide::Outside) {
@@ -302,8 +305,10 @@ bool computePocket(Operation &op, const MachiningContext &ctx, const Tool &tool)
                     b.feed(ring.front().x(), ring.front().y(), z);  // Komşu halkaya kesişerek geç
                 } else {
                     b.rapidAbove(ring.front().x(), ring.front().y());
-                    b.rapid(ring.front().x(), ring.front().y(), zPrev + 0.5);
-                    rampAlongClosed(b, ring, zPrev + 0.5, z, p.rampAngle);
+                    // İlk pasoda ham parça üstüne kadar hızlı in; sonraki pasolarda bir önceki (temizlenmiş) seviyeye kadar
+                    const double approach = (z == zs.front()) ? std::max<double>(zPrev, ctx.stock.max.z()) + 1.0 : zPrev + 0.5;
+                    b.rapid(ring.front().x(), ring.front().y(), approach);
+                    rampAlongClosed(b, ring, approach, z, p.rampAngle);
                 }
                 closeRing(b, ring, z);
                 first = false;
@@ -327,7 +332,7 @@ bool computeDrilling(Operation &op, const MachiningContext &ctx, const Tool &too
     c.depthZ = p.bottomZ;
     c.peck = p.peck;
     c.dwell = p.dwell;
-    c.rPlane = 2.0;
+    c.rPlane = std::max(2.0, double(ctx.stock.max.z()) + 1.0 - p.topZ);  // R düzlemi ham parçanın üstünde
     for (int gi : p.geometry) {
         if (gi < 0 || gi >= static_cast<int>(ctx.drawing->items.size())) continue;
         const Polyline2D &pl = ctx.drawing->items[static_cast<size_t>(gi)];
@@ -378,7 +383,7 @@ struct Region {
     bool contains(double x, double y) const { return x >= x0 - 1e-9 && x <= x1 + 1e-9 && y >= y0 - 1e-9 && y <= y1 + 1e-9; }
 };
 
-bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &tool) {
+bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &tool, const Tool *ref = nullptr) {
     const OpParams &p = op.p;
     if (!ctx.mesh || ctx.mesh->empty()) {
         op.warnings << QStringLiteral("Z-seviye kaba işleme için 3D model gerekli.");
@@ -390,11 +395,58 @@ bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &
     const double res = std::clamp(p.resolution, 0.05, 2.0);
     const HeightMap hm = HeightMap::fromMesh(*ctx.mesh, res, extra + R + 2 * res + 1, ctx.model.min.z());
     const HeightMap cl = computeClMap(hm, tool, p.allowance);
+    // Artık işleme: önceki takımın ulaşabildiği seviyeler
+    HeightMap clRef;
+    if (ref) {
+        if (ref->diameter <= tool.diameter + 1e-6) op.warnings << QStringLiteral("Artık işlemede takım, önceki takımdan küçük olmalı.");
+        clRef = computeClMap(hm, *ref, p.refAllowance);
+    }
+    std::vector<unsigned char> restMask;  // o seviyede kesilecek hücreler (artık işleme)
+    const int dil = std::max(1, static_cast<int>(std::ceil(0.3 * R / res)));  // önceki yüzeyle hafif bindirme
+    auto buildRestMask = [&](double z) {
+        const int nx = cl.nx, ny = cl.ny;
+        std::vector<unsigned char> a(static_cast<size_t>(nx) * ny, 0), b(a.size(), 0);
+        for (int j = 0; j < ny; ++j)
+            for (int i = 0; i < nx; ++i) a[static_cast<size_t>(j) * nx + i] = clRef.at(i, j) > z + 0.05 ? 1 : 0;
+        // Ayrılabilir kare genişletme: önceki takımın bıraktığı bölgeyi bu takımın yarıçapının bir kısmı kadar büyüt
+        for (int j = 0; j < ny; ++j) {
+            int run = -100000;
+            for (int i = 0; i < nx; ++i) {
+                if (a[static_cast<size_t>(j) * nx + i]) run = i;
+                if (i - run <= dil) b[static_cast<size_t>(j) * nx + i] = 1;
+            }
+            run = 100000;
+            for (int i = nx - 1; i >= 0; --i) {
+                if (a[static_cast<size_t>(j) * nx + i]) run = i;
+                if (run - i <= dil) b[static_cast<size_t>(j) * nx + i] = 1;
+            }
+        }
+        std::fill(a.begin(), a.end(), 0);
+        for (int i = 0; i < nx; ++i) {
+            int run = -100000;
+            for (int j = 0; j < ny; ++j) {
+                if (b[static_cast<size_t>(j) * nx + i]) run = j;
+                if (j - run <= dil) a[static_cast<size_t>(j) * nx + i] = 1;
+            }
+            run = 100000;
+            for (int j = ny - 1; j >= 0; --j) {
+                if (b[static_cast<size_t>(j) * nx + i]) run = j;
+                if (run - j <= dil) a[static_cast<size_t>(j) * nx + i] = 1;
+            }
+        }
+        restMask = std::move(a);
+    };
 
     // Takım merkezi ham parça kenarından 0.9R dışarı taşabilir: kenarlar temiz açılır
     const Region reg{ctx.stock.min.x() - 0.9 * R, ctx.stock.min.y() - 0.9 * R, ctx.stock.max.x() + 0.9 * R, ctx.stock.max.y() + 0.9 * R};
-    auto cuttable = [&](int i, int j, double z) {
+    // Takımın bu seviyeye oymadan inebildiği hücreler (bağlantı hareketleri için)
+    auto reachable = [&](int i, int j, double z) {
         return cl.inside(i, j) && reg.contains(cl.xAt(i), cl.yAt(j)) && cl.at(i, j) <= z + 1e-6;
+    };
+    // Bu seviyede kesilecek hücreler
+    auto cuttable = [&](int i, int j, double z) {
+        if (!reachable(i, j, z)) return false;
+        return !ref || restMask[static_cast<size_t>(j) * cl.nx + i] != 0;
     };
     // İki nokta arasındaki düz çizgi z seviyesinde serbest mi?
     auto lineFree = [&](QPointF a, QPointF c, double z) {
@@ -403,7 +455,7 @@ bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &
         for (int k = 0; k <= n; ++k) {
             const QPointF q = a + (c - a) * (double(k) / n);
             const int i = static_cast<int>(std::lround((q.x() - cl.x0) / res)), j = static_cast<int>(std::lround((q.y() - cl.y0) / res));
-            if (!cuttable(i, j, z)) return false;
+            if (!reachable(i, j, z)) return false;
         }
         return true;
     };
@@ -420,8 +472,58 @@ bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &
 
     PathBuilder b{op.path, top + p.safeZ};
     const int rowStep = std::max(1, static_cast<int>(std::lround(tool.diameter * p.stepOverPct / 100.0 / res)));
-    double zAbove = top;
+
+    // Yerel ham parça üst yüzeyi (hızlı geçiş yüksekliği için). Kaba işlemede ham parça üstünden başlar;
+    // artık işlemede önceki takımın bırakabileceği en yüksek malzeme tahmin edilir (pasolar arası basamak payıyla).
+    std::vector<float> stockTop(static_cast<size_t>(cl.nx) * cl.ny, static_cast<float>(top));
+    if (ref) {
+        const double margin = std::max(3.0, ref->cornerRadius + 2.5);
+        for (int j = 0; j < cl.ny; ++j)
+            for (int i = 0; i < cl.nx; ++i) {
+                const size_t id = static_cast<size_t>(j) * cl.nx + i;
+                stockTop[id] = static_cast<float>(std::min(top, std::max<double>(clRef.at(i, j) + margin, hm.at(i, j))));
+            }
+    }
+    const int rCells = static_cast<int>(std::ceil((R + res) / res));
+    const double bottomRise = tool.type == ToolType::BallEndMill ? R : tool.cornerRadius;  // takım ucunun bıraktığı en yüksek iz
+    // Kesme hareketinden sonra takımın süpürdüğü hücreleri indir
+    auto stamp = [&](QPointF a, QPointF c, double z) {
+        const double zr = z + bottomRise;
+        const int i0 = std::max(0, static_cast<int>(std::floor((std::min(a.x(), c.x()) - R - cl.x0) / res)));
+        const int i1 = std::min(cl.nx - 1, static_cast<int>(std::ceil((std::max(a.x(), c.x()) + R - cl.x0) / res)));
+        const int j0 = std::max(0, static_cast<int>(std::floor((std::min(a.y(), c.y()) - R - cl.y0) / res)));
+        const int j1 = std::min(cl.ny - 1, static_cast<int>(std::ceil((std::max(a.y(), c.y()) + R - cl.y0) / res)));
+        const QPointF d = c - a;
+        const double dd = d.x() * d.x() + d.y() * d.y();
+        for (int j = j0; j <= j1; ++j)
+            for (int i = i0; i <= i1; ++i) {
+                const QPointF q(cl.xAt(i), cl.yAt(j));
+                double t = dd > 1e-12 ? ((q.x() - a.x()) * d.x() + (q.y() - a.y()) * d.y()) / dd : 0.0;
+                t = std::clamp(t, 0.0, 1.0);
+                if (hyp(q, a + d * t) > R - res) continue;  // kenar hücrelerinde emniyetli taraf
+                float &st = stockTop[static_cast<size_t>(j) * cl.nx + i];
+                st = std::min(st, static_cast<float>(std::max<double>(zr, hm.at(i, j))));  // model yüzeyinin altına inmez
+            }
+    };
+    // Bir doğru boyunca takım yarıçapı içindeki en yüksek ham parça noktası
+    auto stockMaxAlong = [&](QPointF a, QPointF c) {
+        const double L = hyp(a, c);
+        const int n = std::max(1, static_cast<int>(std::ceil(L / res)));
+        double mx = -1e30;
+        for (int k = 0; k <= n; ++k) {
+            const QPointF q = a + (c - a) * (double(k) / n);
+            const int ic = static_cast<int>(std::lround((q.x() - cl.x0) / res)), jc = static_cast<int>(std::lround((q.y() - cl.y0) / res));
+            for (int j = std::max(0, jc - rCells); j <= std::min(cl.ny - 1, jc + rCells); ++j)
+                for (int i = std::max(0, ic - rCells); i <= std::min(cl.nx - 1, ic + rCells); ++i) {
+                    if ((i - ic) * (i - ic) + (j - jc) * (j - jc) > rCells * rCells) continue;
+                    mx = std::max<double>(mx, stockTop[static_cast<size_t>(j) * cl.nx + i]);
+                }
+        }
+        return mx;
+    };
+    const double maxLink = 2.0 * tool.diameter;  // daha uzun bağlantılar havada kesme yerine hızlı geçilir
     for (double z : zs) {
+        if (ref) buildRestMask(z);
         struct Seg { QPointF a, c; };
         std::vector<Seg> segs;
         bool dir = true;
@@ -446,27 +548,60 @@ bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &
         bool atLevel = false;
         for (const Seg &sg : segs) {
             const QPointF here(b.cur.x(), b.cur.y());
-            if (atLevel && lineFree(here, sg.a, z)) {
+            if (atLevel && hyp(here, sg.a) <= maxLink && lineFree(here, sg.a, z) &&
+                (hyp(here, sg.a) <= 1.5 * rowStep * res + res || stockMaxAlong(here, sg.a) <= z + bottomRise + 0.05)) {
+                // Kısa yan adım (sıra atlama) veya temizlenmiş bölge: seviyede kesmeye devam
                 b.feed(sg.a.x(), sg.a.y(), z);
+                stamp(here, sg.a, z);
             } else {
-                // Bir üst seviyede serbestse oradan geç, değilse güvenli yüksekliğe çık
-                const double hop = zAbove + 0.5;
-                if (atLevel && zAbove < top + 1e-6 && lineFree(here, sg.a, zAbove)) {
-                    b.rapid(here.x(), here.y(), hop);
-                    b.rapid(sg.a.x(), sg.a.y(), hop);
+                // Yol boyunca ham parçanın üstünden geç; çok yüksekse güvenli yüksekliğe çık
+                const double startTop = stockMaxAlong(sg.a, sg.a);
+                // Takım merkezinin çevresi (0.25R) doluysa rampa gerekir
+                double coreTop = -1e30;
+                {
+                    const int ic = static_cast<int>(std::lround((sg.a.x() - cl.x0) / res)), jc = static_cast<int>(std::lround((sg.a.y() - cl.y0) / res));
+                    const int rc = std::max(1, static_cast<int>(std::ceil(0.25 * R / res)));
+                    for (int j = std::max(0, jc - rc); j <= std::min(cl.ny - 1, jc + rc); ++j)
+                        for (int i = std::max(0, ic - rc); i <= std::min(cl.nx - 1, ic + rc); ++i)
+                        {
+                            double v = stockTop[static_cast<size_t>(j) * cl.nx + i];
+                            // Artık işlemede önceki takımın ulaştığı yer, o takımın seviyesine kadar boş kabul edilir
+                            if (ref) v = std::min(v, std::max<double>(clRef.at(i, j), hm.at(i, j)));
+                            coreTop = std::max(coreTop, v);
+                        }
+                }
+                double hop = std::max(z, startTop) + 0.5;
+                if (b.hasCur && atLevel) {
+                    const double pass = std::max(stockMaxAlong(here, sg.a), z) + 0.5;
+                    if (pass < top + p.safeZ - 1e-6) {
+                        hop = std::max(hop, pass);
+                        b.rapid(here.x(), here.y(), hop);
+                        b.rapid(sg.a.x(), sg.a.y(), hop);
+                    } else {
+                        b.rapidAbove(sg.a.x(), sg.a.y());
+                        b.rapid(sg.a.x(), sg.a.y(), hop);
+                    }
                 } else {
                     b.rapidAbove(sg.a.x(), sg.a.y());
                     b.rapid(sg.a.x(), sg.a.y(), hop);
                 }
-                rampOnSegment(b, sg.a, sg.c, hop, z, p.rampAngle);
+                if (coreTop > z + bottomRise + 0.05) {
+                    // Malzeme var: çekirdeğin hemen üstüne kadar dik in, oradan rampayla gir
+                    const double rampTop = std::min(hop, coreTop + 0.5);
+                    if (rampTop < hop - 1e-6) b.plunge(sg.a.x(), sg.a.y(), rampTop);
+                    rampOnSegment(b, sg.a, sg.c, rampTop, z, p.rampAngle);
+                }
+                else
+                    b.plunge(sg.a.x(), sg.a.y(), z);                    // burası zaten boş: doğrudan in
             }
             b.feed(sg.c.x(), sg.c.y(), z);
+            stamp(sg.a, sg.c, z);
             atLevel = true;
         }
-        zAbove = z;
     }
     b.retract();
-    if (op.path.empty()) op.warnings << QStringLiteral("Kaldırılacak malzeme bulunamadı.");
+    if (op.path.empty())
+        op.warnings << (ref ? QStringLiteral("Önceki takımın bıraktığı artık malzeme bulunamadı.") : QStringLiteral("Kaldırılacak malzeme bulunamadı."));
     return !op.path.empty();
 }
 
@@ -488,7 +623,15 @@ bool computeParallelFinish(Operation &op, const MachiningContext &ctx, const Too
     const double step = std::max(res, tool.diameter * p.stepOverPct / 100.0);
 
     PathBuilder b{op.path, ctx.stock.max.z() + p.safeZ};
-    auto clAt = [&](double x, double y) { return cl.sample(x, y); };
+    auto clAt = [&](double x, double y) { return clAtPoint(hm, tool, p.allowance, x, y); };
+    // Eğim sınırı: yalnız yatık (1) veya yalnız dik (2) alanlar
+    auto allowed = [&](double x, double y) {
+        if (p.slopeMode == 0) return true;
+        const int i = std::clamp(static_cast<int>(std::lround((x - cl.x0) / res)), 0, cl.nx - 1);
+        const int j = std::clamp(static_cast<int>(std::lround((y - cl.y0) / res)), 0, cl.ny - 1);
+        const double sd = slopeDeg(cl, i, j);
+        return p.slopeMode == 1 ? sd < p.slopeLimitDeg : sd >= p.slopeLimitDeg;
+    };
     // Doğrusal parça boyunca yüzeyi takip eden noktalar (eş doğrusal noktalar elenir)
     auto followLine = [&](QPointF a, QPointF c, bool includeFirst) {
         const double L = hyp(a, c);
@@ -520,23 +663,261 @@ bool computeParallelFinish(Operation &op, const MachiningContext &ctx, const Too
         for (double x = reg.x0; x <= reg.x1 + 1e-9; x += step) rows.push_back({QPointF(x, reg.y0), QPointF(x, reg.y1)});
         if (rows.back().first.x() < reg.x1 - 1e-6) rows.push_back({QPointF(reg.x1, reg.y0), QPointF(reg.x1, reg.y1)});
     }
+    // Her satırı izin verilen (eğim filtresine uyan) parçalara böl
+    std::vector<std::pair<QPointF, QPointF>> runs;
     bool dir = true;
-    for (size_t k = 0; k < rows.size(); ++k) {
-        QPointF a = rows[k].first, c = rows[k].second;
+    for (const auto &row : rows) {
+        QPointF a = row.first, c = row.second;
         if (!dir) std::swap(a, c);
-        if (k == 0) {
+        dir = !dir;
+        if (p.slopeMode == 0) {
+            runs.push_back({a, c});
+            continue;
+        }
+        const double L = hyp(a, c);
+        const int n = std::max(1, static_cast<int>(std::ceil(L / res)));
+        int start = -1;
+        for (int k = 0; k <= n + 1; ++k) {
+            const bool ok = k <= n && allowed(a.x() + (c.x() - a.x()) * k / n, a.y() + (c.y() - a.y()) * k / n);
+            if (ok && start < 0) start = k;
+            if (!ok && start >= 0) {
+                const int e = k - 1;
+                if (e > start) {
+                    const QPointF ps = a + (c - a) * (double(start) / n), pe = a + (c - a) * (double(e) / n);
+                    runs.push_back({ps, pe});
+                }
+                start = -1;
+            }
+        }
+    }
+    for (size_t k = 0; k < runs.size(); ++k) {
+        const QPointF a = runs[k].first, c = runs[k].second;
+        const bool link = b.hasCur && b.cur.z() < ctx.stock.max.z() + p.safeZ - 1e-6 && hyp(QPointF(b.cur.x(), b.cur.y()), a) <= 2.0 * step + 1e-6;
+        if (link) {
+            followLine(QPointF(b.cur.x(), b.cur.y()), a, false);  // Komşu parçaya geçiş de yüzeyi takip eder
+        } else {
             b.rapidAbove(a.x(), a.y());
             const double z0 = clAt(a.x(), a.y());
-            b.rapid(a.x(), a.y(), z0 + 2.0);
+            b.rapid(a.x(), a.y(), std::max<double>(z0 + 2.0, ctx.stock.max.z() + 1.0));  // ham parça üstüne kadar hızlı
             b.plunge(a.x(), a.y(), z0);
-        } else {
-            followLine(QPointF(b.cur.x(), b.cur.y()), a, false);  // Satırlar arası geçiş de yüzeyi takip eder
         }
         followLine(a, c, false);
-        dir = !dir;
+    }
+    if (op.path.empty()) op.warnings << QStringLiteral("Bu eğim ayarıyla işlenecek alan bulunamadı.");
+    b.retract();
+    return !op.path.empty();
+}
+
+
+// Yüzey eğimi (yataydan derece): CL yüzeyinin eğimi model yüzeyine yakın bir ölçüdür
+double slopeDeg(const HeightMap &h, int i, int j) {
+    const int i0 = std::max(0, i - 1), i1 = std::min(h.nx - 1, i + 1);
+    const int j0 = std::max(0, j - 1), j1 = std::min(h.ny - 1, j + 1);
+    const double gx = (h.at(i1, j) - h.at(i0, j)) / ((i1 - i0) * h.res);
+    const double gy = (h.at(i, j1) - h.at(i, j0)) / ((j1 - j0) * h.res);
+    return std::atan(std::hypot(gx, gy)) * 180.0 / kPi;
+}
+
+// Z-sabit bitirme: her Z seviyesinde CL yüzeyinin eş yükselti eğrisi (marching squares) takip edilir.
+bool computeZConstFinish(Operation &op, const MachiningContext &ctx, const Tool &tool) {
+    const OpParams &p = op.p;
+    if (!ctx.mesh || ctx.mesh->empty()) {
+        op.warnings << QStringLiteral("Z-sabit bitirme için 3D model gerekli.");
+        return false;
+    }
+    const double R = tool.diameter / 2.0;
+    const double res = std::clamp(p.resolution, 0.02, 1.0);
+    const HeightMap hm = HeightMap::fromMesh(*ctx.mesh, res, R + 2 * res + 1, ctx.model.min.z());
+    const HeightMap cl = computeClMap(hm, tool, p.allowance);
+    const Region reg{ctx.model.min.x(), ctx.model.min.y(), ctx.model.max.x(), ctx.model.max.y()};
+    const double limit = p.slopeLimitDeg;
+    auto keepCell = [&](int i, int j) {
+        if (!reg.contains(cl.xAt(i), cl.yAt(j))) return false;
+        if (p.slopeMode == 0) return true;
+        const double s = slopeDeg(cl, i, j);
+        return p.slopeMode == 2 ? s >= limit : s < limit;
+    };
+
+    double zTop = -1e30, zBot = 1e30;
+    for (int j = 0; j < cl.ny; ++j)
+        for (int i = 0; i < cl.nx; ++i)
+            if (reg.contains(cl.xAt(i), cl.yAt(j))) {
+                zTop = std::max<double>(zTop, cl.at(i, j));
+                zBot = std::min<double>(zBot, cl.at(i, j));
+            }
+    const double dz = std::max(0.01, p.zStep);
+    PathBuilder b{op.path, ctx.stock.max.z() + p.safeZ};
+
+    struct Key {
+        long long a, b;
+        bool operator==(const Key &o) const { return a == o.a && b == o.b; }
+    };
+    for (double z = zTop - dz * 0.5; z > zBot + 1e-4; z -= dz) {
+        // Kenar ortası noktalarıyla parçalar üret
+        std::vector<std::pair<QPointF, QPointF>> segs;
+        auto interp = [&](int i0, int j0, int i1, int j1) {
+            const double a = cl.at(i0, j0), c = cl.at(i1, j1);
+            const double u = std::clamp((z - a) / (c - a), 0.0, 1.0);
+            return QPointF(cl.xAt(i0) + (cl.xAt(i1) - cl.xAt(i0)) * u, cl.yAt(j0) + (cl.yAt(j1) - cl.yAt(j0)) * u);
+        };
+        for (int j = 0; j + 1 < cl.ny; ++j)
+            for (int i = 0; i + 1 < cl.nx; ++i) {
+                if (!keepCell(i, j)) continue;
+                const bool b0 = cl.at(i, j) > z, b1 = cl.at(i + 1, j) > z, b2 = cl.at(i + 1, j + 1) > z, b3 = cl.at(i, j + 1) > z;
+                const int code = (b0 ? 1 : 0) | (b1 ? 2 : 0) | (b2 ? 4 : 0) | (b3 ? 8 : 0);
+                if (code == 0 || code == 15) continue;
+                const QPointF e0 = interp(i, j, i + 1, j), e1 = interp(i + 1, j, i + 1, j + 1), e2 = interp(i, j + 1, i + 1, j + 1),
+                              e3 = interp(i, j, i, j + 1);
+                switch (code) {
+                case 1: case 14: segs.push_back({e3, e0}); break;
+                case 2: case 13: segs.push_back({e0, e1}); break;
+                case 3: case 12: segs.push_back({e3, e1}); break;
+                case 4: case 11: segs.push_back({e1, e2}); break;
+                case 6: case 9: segs.push_back({e0, e2}); break;
+                case 7: case 8: segs.push_back({e3, e2}); break;
+                case 5: segs.push_back({e3, e0}); segs.push_back({e1, e2}); break;
+                case 10: segs.push_back({e0, e1}); segs.push_back({e3, e2}); break;
+                }
+            }
+        if (segs.empty()) continue;
+        // Parçaları zincirle (uç noktaları eşleştirerek)
+        auto key = [&](QPointF q) { return Key{std::llround(q.x() * 1e4), std::llround(q.y() * 1e4)}; };
+        struct KH { size_t operator()(const Key &k) const { return std::hash<long long>()(k.a * 1000003LL ^ k.b); } };
+        std::unordered_multimap<Key, size_t, KH> ends;
+        for (size_t k = 0; k < segs.size(); ++k) {
+            ends.emplace(key(segs[k].first), k);
+            ends.emplace(key(segs[k].second), k);
+        }
+        std::vector<bool> used(segs.size(), false);
+        std::vector<std::vector<QPointF>> chains;
+        for (size_t k = 0; k < segs.size(); ++k) {
+            if (used[k]) continue;
+            used[k] = true;
+            std::deque<QPointF> ch{segs[k].first, segs[k].second};
+            for (int side = 0; side < 2; ++side) {
+                bool grew = true;
+                while (grew) {
+                    grew = false;
+                    const QPointF tip = side == 0 ? ch.back() : ch.front();
+                    auto range = ends.equal_range(key(tip));
+                    for (auto it = range.first; it != range.second; ++it) {
+                        const size_t m = it->second;
+                        if (used[m]) continue;
+                        used[m] = true;
+                        const QPointF other = key(segs[m].first) == key(tip) ? segs[m].second : segs[m].first;
+                        if (side == 0) ch.push_back(other);
+                        else ch.push_front(other);
+                        grew = true;
+                        break;
+                    }
+                }
+            }
+            if (ch.size() >= 3 || hyp(ch.front(), ch.back()) > res) chains.emplace_back(ch.begin(), ch.end());
+        }
+        // Kesin CL ile düzelt: ara değer, küre ucun dik kenarında güvenli olmayabilir.
+        // CL > z olan noktayı eğimin tersi yönünde (aşağı) kaydır; bulunamazsa noktayı at.
+        for (auto &chn : chains) {
+            std::vector<QPointF> fixed;
+            fixed.reserve(chn.size());
+            for (const QPointF &q : chn) {
+                if (clAtPoint(hm, tool, p.allowance, q.x(), q.y()) <= z + 0.002) {
+                    fixed.push_back(q);
+                    continue;
+                }
+                const double e = res * 0.5;
+                const double gx = cl.sample(q.x() + e, q.y()) - cl.sample(q.x() - e, q.y());
+                const double gy = cl.sample(q.x(), q.y() + e) - cl.sample(q.x(), q.y() - e);
+                const double gl = std::hypot(gx, gy);
+                if (gl < 1e-9) continue;
+                const QPointF dir(-gx / gl, -gy / gl);
+                for (int k = 1; k <= 12; ++k) {
+                    const QPointF t = q + dir * (k * res / 6.0);
+                    if (clAtPoint(hm, tool, p.allowance, t.x(), t.y()) <= z + 0.002) {
+                        fixed.push_back(t);
+                        break;
+                    }
+                }
+            }
+            chn = std::move(fixed);
+        }
+        // Kısa zincirleri at, yakın sırayla işle
+        for (auto &chn : chains) {
+            if (chn.size() < 2) continue;
+            double L = 0;
+            for (size_t k = 1; k < chn.size(); ++k) L += hyp(chn[k - 1], chn[k]);
+            if (L < tool.diameter * 0.25) continue;
+            const bool closed = hyp(chn.front(), chn.back()) < res * 1.5;
+            if (closed) rotateToNearest(chn, b.hasCur ? QPointF(b.cur.x(), b.cur.y()) : chn.front());
+            else if (b.hasCur && hyp(QPointF(b.cur.x(), b.cur.y()), chn.back()) < hyp(QPointF(b.cur.x(), b.cur.y()), chn.front()))
+                std::reverse(chn.begin(), chn.end());
+            // Tırmanma yönü: iç boşluklarda saat yönünün tersi kabul edilir (yaklaşık)
+            const QPointF s0 = chn.front();
+            const QPointF here = b.hasCur ? QPointF(b.cur.x(), b.cur.y()) : s0;
+            const bool nearPrev = b.hasCur && b.cur.z() < ctx.stock.max.z() + p.safeZ - 1e-6 && hyp(here, s0) < 2 * R;
+            if (nearPrev) {
+                // Kısa bağlantı: yol üzerindeki en yüksek CL değerinin üstünden geç (oyma olmaz)
+                double hmax = b.cur.z();
+                const int n = std::max(2, static_cast<int>(std::ceil(hyp(here, s0) / (res * 0.5))));
+                for (int k = 0; k <= n; ++k) {
+                    const QPointF q = here + (s0 - here) * (double(k) / n);
+                    hmax = std::max(hmax, clAtPoint(hm, tool, p.allowance, q.x(), q.y()) + 0.05);
+                }
+                if (hmax > b.cur.z()) b.feed(here.x(), here.y(), hmax);
+                b.feed(s0.x(), s0.y(), hmax);
+                b.feed(s0.x(), s0.y(), z);
+            } else {
+                b.rapidAbove(s0.x(), s0.y());
+                b.rapid(s0.x(), s0.y(), std::max<double>(z + 2.0, ctx.stock.max.z() + 1.0));
+                b.plunge(s0.x(), s0.y(), z);
+            }
+            for (const QPointF &q : chn) b.feed(q.x(), q.y(), z);
+            if (closed) b.feed(chn.front().x(), chn.front().y(), z);
+        }
     }
     b.retract();
-    return true;
+    if (op.path.empty()) op.warnings << QStringLiteral("Bu ayarlarla işlenecek dik alan bulunamadı.");
+    return !op.path.empty();
+}
+
+// Pah kırma: 90° (veya başka açılı) pah takımıyla konturun kenarına pah
+bool computeChamfer(Operation &op, const MachiningContext &ctx, const Tool &tool) {
+    const OpParams &p = op.p;
+    if (!ctx.drawing || p.geometry.empty()) {
+        op.warnings << QStringLiteral("Pah için çizimden en az bir kontur seçin.");
+        return false;
+    }
+    if (tool.type != ToolType::Chamfer) op.warnings << QStringLiteral("Pah için pah frezesi tipinde takım seçin.");
+    const double half = std::clamp(tool.pointAngle, 10.0, 170.0) / 2.0 * kPi / 180.0;
+    const double D = p.chamferWidth + p.chamferTipClear;     // takım ucunun üst yüzeyden derinliği
+    const double offset = D * std::tan(half) - p.chamferWidth; // takım ekseninin kenardan uzaklığı
+    if (D * std::tan(half) > tool.diameter / 2.0) op.warnings << QStringLiteral("Pah takımın çapına göre çok geniş.");
+    const double z = p.topZ - D;
+    PathBuilder b{op.path, ctx.stock.max.z() + p.safeZ};
+    for (int gi : p.geometry) {
+        if (gi < 0 || gi >= static_cast<int>(ctx.drawing->items.size())) continue;
+        const Polyline2D &pl = ctx.drawing->items[static_cast<size_t>(gi)];
+        if (!pl.closed) {
+            op.warnings << QStringLiteral("Açık kontur pahta atlandı.");
+            continue;
+        }
+        PathD src = toPath(pl.pts);
+        if (Area(src) < 0) std::reverse(src.begin(), src.end());
+        // Delikler/iç konturlar için takım içeride, dış kontur için dışarıda
+        const bool inside = pl.isCircle || p.side == ContourSide::Inside;
+        PathsD off = InflatePaths(PathsD{src}, (inside ? -1.0 : 1.0) * offset, JoinType::Round, EndType::Polygon, 2.0, 3);
+        for (auto &o : off) {
+            std::vector<QPointF> ring = fromPath(o);
+            const bool wantCcw = inside == p.climb;
+            if ((Area(o) > 0) != wantCcw) std::reverse(ring.begin(), ring.end());
+            rotateToNearest(ring, b.hasCur ? QPointF(b.cur.x(), b.cur.y()) : ring.front());
+            b.rapidAbove(ring.front().x(), ring.front().y());
+            b.rapid(ring.front().x(), ring.front().y(), std::max<double>(p.topZ, ctx.stock.max.z()) + 1.0);
+            b.plunge(ring.front().x(), ring.front().y(), z);
+            closeRing(b, ring, z);
+            b.retract();
+        }
+    }
+    return !op.path.empty();
 }
 
 }  // namespace
@@ -558,7 +939,9 @@ double Toolpath::rapidLength() const {
 QStringList opTypeNames() {
     return {QStringLiteral("Yüzey frezeleme"),      QStringLiteral("2D kontur"),
             QStringLiteral("2D cep"),               QStringLiteral("Delik (G81 / G83 / G84)"),
-            QStringLiteral("3D Z-seviye kaba işleme"), QStringLiteral("3D paralel bitirme")};
+            QStringLiteral("3D Z-seviye kaba işleme"), QStringLiteral("3D paralel bitirme"),
+            QStringLiteral("3D Z-sabit bitirme"),   QStringLiteral("3D artık malzeme kaba işleme"),
+            QStringLiteral("2D pah kırma")};
 }
 
 QString Operation::typeName() const { return opTypeNames().value(static_cast<int>(type)); }
@@ -601,6 +984,24 @@ OpParams defaultParams(OpType type, const MachiningContext &ctx) {
         p.allowance = 0;
         p.resolution = 0.1;
         break;
+    case OpType::ZConstFinish:
+        p.allowance = 0;
+        p.resolution = 0.1;
+        p.zStep = 0.3;
+        p.slopeMode = 2;
+        p.slopeLimitDeg = 45;
+        break;
+    case OpType::RestRough:
+        p.stepDown = 0.5;
+        p.stepOverPct = 40;
+        p.allowance = 0.3;
+        p.resolution = 0.2;
+        break;
+    case OpType::Chamfer2D:
+        p.topZ = modelTop;
+        p.side = ContourSide::Outside;
+        p.chamferWidth = 0.5;
+        break;
     }
     return p;
 }
@@ -625,6 +1026,17 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
     case OpType::Drilling: ok = computeDrilling(op, ctx, *tool); break;
     case OpType::ZLevelRough: ok = computeZLevelRough(op, ctx, *tool); break;
     case OpType::ParallelFinish: ok = computeParallelFinish(op, ctx, *tool); break;
+    case OpType::ZConstFinish: ok = computeZConstFinish(op, ctx, *tool); break;
+    case OpType::RestRough: {
+        const Tool *ref = findTool(ctx, op.p.refToolNumber);
+        if (!ref) {
+            op.warnings << QStringLiteral("Önceki takım T%1 kütüphanede yok.").arg(op.p.refToolNumber);
+            break;
+        }
+        ok = computeZLevelRough(op, ctx, *tool, ref);
+        break;
+    }
+    case OpType::Chamfer2D: ok = computeChamfer(op, ctx, *tool); break;
     }
     // Takım boyu kontrolü: en derin nokta, taşma boyunun yetip yetmediği
     if (ok && !op.path.moves.empty()) {
