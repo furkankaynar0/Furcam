@@ -46,6 +46,4 @@ build\FurCAM.exe --test 0
 
 ## Yeni sürüm yayınlama
 
-`main` dalına her gönderimde GitHub Actions Windows'ta derler ve testleri çalıştırır.
-
-Yeni sürüm için GitHub'da **Releases > Draft a new release** açın, `v0.2.0` gibi yeni bir etiket yazın ve **Publish release** deyin. Birkaç dakika içinde Windows zip dosyası otomatik olarak o sürüme eklenir. (`git tag v0.2.0 && git push origin v0.2.0` ile etiket göndermek de aynı işi yapar.)
+Yeni sürümler otomatik yayınlanır: `CMakeLists.txt` içindeki `project(FurCAM VERSION x.y.z)` numarası artırılıp `main` dalına gönderildiğinde GitHub Actions Windows'ta derler, testleri çalıştırır ve `vX.Y.Z` sürümünü zip dosyasıyla birlikte Releases bölümüne yükler. Sürüm numarası değişmeyen gönderimler sadece derlenip test edilir.

@@ -1,8 +1,9 @@
 name: Windows derleme ve sürüm
 
 # Her push'ta Windows'ta derler ve test eder.
-# GitHub'da "v" ile başlayan bir sürüm (Release) yayınlanınca veya böyle bir etiket gönderilince
-# FurCAM'i paketler ve zip dosyasını o sürümün Yayınlar (Releases) sayfasına yükler.
+# main dalında CMakeLists.txt'deki sürüm numarası (ör. 0.2.0) ilk kez görüldüğünde
+# v0.2.0 sürümünü otomatik oluşturur ve zip dosyasını Yayınlar (Releases) bölümüne yükler.
+# Elle yayınlanan bir sürüm veya gönderilen "v" etiketi de aynı şekilde paketlenir.
 on:
   push:
     branches: [main]
@@ -40,16 +41,40 @@ jobs:
       - name: Testler
         run: ctest --test-dir build --output-on-failure
 
+      - name: Sürümü belirle
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Sürüm numarası CMakeLists.txt içindeki project(FurCAM VERSION x.y.z) satırından okunur
+          $m = Select-String -Path CMakeLists.txt -Pattern 'project\(FurCAM VERSION ([0-9.]+)'
+          $ver = $m.Matches[0].Groups[1].Value
+          $publish = 'false'
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $tag = $env:GITHUB_REF_NAME
+            $publish = 'true'
+          } else {
+            $tag = "v$ver"
+            if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF -eq 'refs/heads/main') {
+              # Bu sürüm numarasıyla daha önce yayın yapılmadıysa otomatik yayınla (büyük/küçük harf fark etmez)
+              $existing = gh release list --repo $env:GITHUB_REPOSITORY --limit 200 --json tagName --jq '.[].tagName'
+              if (-not ($existing | Where-Object { $_ -ieq $tag })) { $publish = 'true' }
+            }
+          }
+          "TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "PUBLISH=$publish" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Write-Host "Sürüm: $tag, yayınla: $publish"
+
       - name: Paketle
         shell: pwsh
         run: |
-          $ver = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "dev-$($env:GITHUB_SHA.Substring(0,7))" }
+          $name = if ($env:PUBLISH -eq 'true') { $env:TAG } else { "$($env:TAG)-dev-$($env:GITHUB_SHA.Substring(0,7))" }
           New-Item -ItemType Directory -Force -Path dist/FurCAM | Out-Null
           Copy-Item build/FurCAM.exe dist/FurCAM/
           windeployqt --release --no-translations --compiler-runtime dist/FurCAM/FurCAM.exe
           Copy-Item README.md dist/FurCAM/BENIOKU.md
-          Compress-Archive -Path dist/FurCAM -DestinationPath "dist/FurCAM-$ver-windows-x64.zip"
-          "ZIP=dist/FurCAM-$ver-windows-x64.zip" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Compress-Archive -Path dist/FurCAM -DestinationPath "dist/FurCAM-$name-windows-x64.zip"
+          "ZIP=dist/FurCAM-$name-windows-x64.zip" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Derleme çıktısını sakla
         uses: actions/upload-artifact@v4
@@ -58,9 +83,11 @@ jobs:
           path: ${{ env.ZIP }}
 
       - name: Yayınlar bölümüne yükle
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: env.PUBLISH == 'true'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ env.TAG }}
+          target_commitish: ${{ github.sha }}
           files: ${{ env.ZIP }}
-          name: FurCAM ${{ github.ref_name }}
+          name: FurCAM ${{ env.TAG }}
           generate_release_notes: true
