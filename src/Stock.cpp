@@ -1,0 +1,41 @@
+#include "Stock.h"
+
+QStringList originModeNames() {
+    return {QStringLiteral("Üst yüzey, merkez"), QStringLiteral("Üst yüzey, sol ön köşe (X- Y-)"),
+            QStringLiteral("Üst yüzey, sol arka köşe (X- Y+)"), QStringLiteral("Alt yüzey, merkez")};
+}
+
+Bounds Stock::box(const Bounds &m) const {
+    Bounds b;
+    if (!m.valid) return b;
+    const float xy = static_cast<float>(offsetXY);
+    b.min = m.min - QVector3D(xy, xy, static_cast<float>(offsetBottom));
+    b.max = m.max + QVector3D(xy, xy, static_cast<float>(offsetTop));
+    b.valid = true;
+    return b;
+}
+
+QVector3D Stock::originPoint(const Bounds &model) const {
+    const Bounds b = box(model);
+    if (!b.valid) return {};
+    const QVector3D c = b.center();
+    switch (origin) {
+    case OriginMode::TopCenter: return {c.x(), c.y(), b.max.z()};
+    case OriginMode::TopFrontLeft: return {b.min.x(), b.min.y(), b.max.z()};
+    case OriginMode::TopBackLeft: return {b.min.x(), b.max.y(), b.max.z()};
+    case OriginMode::BottomCenter: return {c.x(), c.y(), b.min.z()};
+    }
+    return c;
+}
+
+QString Stock::checkFits(const Bounds &model, const MachineLimits &m) const {
+    const Bounds b = box(model);
+    if (!b.valid) return {};
+    const QVector3D s = b.size();
+    QStringList problems;
+    if (s.x() > m.travelX) problems << QStringLiteral("X %1 mm > %2 mm").arg(s.x(), 0, 'f', 1).arg(m.travelX);
+    if (s.y() > m.travelY) problems << QStringLiteral("Y %1 mm > %2 mm").arg(s.y(), 0, 'f', 1).arg(m.travelY);
+    if (s.z() > m.travelZ) problems << QStringLiteral("Z %1 mm > %2 mm").arg(s.z(), 0, 'f', 1).arg(m.travelZ);
+    if (problems.isEmpty()) return {};
+    return QStringLiteral("Ham parça makine stroğunu aşıyor: ") + problems.join(QStringLiteral(", "));
+}

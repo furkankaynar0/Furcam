@@ -1,0 +1,63 @@
+name: Windows derleme ve sürüm
+
+# Her push'ta Windows'ta derler ve test eder.
+# "v" ile başlayan bir etiket (ör. v0.1.0) gönderilince FurCAM'i paketler ve GitHub Yayınlar (Releases) bölümüne yükler.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Qt kur
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          arch: 'win64_msvc2022_64'
+          cache: true
+
+      - name: MSVC ortamı
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Yapılandır
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Derle
+        run: cmake --build build
+
+      - name: Testler
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Paketle
+        shell: pwsh
+        run: |
+          $ver = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "dev-$($env:GITHUB_SHA.Substring(0,7))" }
+          New-Item -ItemType Directory -Force -Path dist/FurCAM | Out-Null
+          Copy-Item build/FurCAM.exe dist/FurCAM/
+          windeployqt --release --no-translations --compiler-runtime dist/FurCAM/FurCAM.exe
+          Copy-Item README.md dist/FurCAM/BENIOKU.md
+          Compress-Archive -Path dist/FurCAM -DestinationPath "dist/FurCAM-$ver-windows-x64.zip"
+          "ZIP=dist/FurCAM-$ver-windows-x64.zip" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Derleme çıktısını sakla
+        uses: actions/upload-artifact@v4
+        with:
+          name: FurCAM-windows-x64
+          path: ${{ env.ZIP }}
+
+      - name: Yayınlar bölümüne yükle
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ env.ZIP }}
+          name: FurCAM ${{ github.ref_name }}
+          generate_release_notes: true

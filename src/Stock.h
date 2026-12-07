@@ -1,0 +1,36 @@
+#pragma once
+#include "Mesh.h"
+#include <QString>
+#include <QStringList>
+
+// İş parçası sıfır noktası (G54) konumu
+enum class OriginMode {
+    TopCenter,       // Ham parçanın üst yüzeyi, XY merkez
+    TopFrontLeft,    // Üst yüzey, X min / Y min köşesi
+    TopBackLeft,     // Üst yüzey, X min / Y max köşesi
+    BottomCenter,    // Alt yüzey, XY merkez
+};
+
+QStringList originModeNames();
+
+// Wellon VMC 1160 eksen strokları (mm). Makine kataloğuna göre doğrulanmalıdır.
+struct MachineLimits {
+    QString name = QStringLiteral("Wellon VMC 1160 (Mitsubishi M80)");
+    double travelX = 1100.0;
+    double travelY = 600.0;
+    double travelZ = 600.0;
+};
+
+// Blok ham parça: modelin sınır kutusu + her yönde pay
+struct Stock {
+    double offsetXY = 2.0;   // X ve Y'de her yana pay
+    double offsetTop = 1.0;  // Üstte pay
+    double offsetBottom = 0.0;
+    OriginMode origin = OriginMode::TopCenter;
+
+    Bounds box(const Bounds &model) const;
+    // G54 sıfır noktasının model koordinatlarındaki yeri
+    QVector3D originPoint(const Bounds &model) const;
+    // Ham parça makine stroğuna sığıyor mu? Sığmıyorsa açıklama döner, sığıyorsa boş string.
+    QString checkFits(const Bounds &model, const MachineLimits &m) const;
+};
