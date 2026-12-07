@@ -1,12 +1,15 @@
 name: Windows derleme ve sürüm
 
 # Her push'ta Windows'ta derler ve test eder.
-# "v" ile başlayan bir etiket (ör. v0.1.0) gönderilince FurCAM'i paketler ve GitHub Yayınlar (Releases) bölümüne yükler.
+# GitHub'da "v" ile başlayan bir sürüm (Release) yayınlanınca veya böyle bir etiket gönderilince
+# FurCAM'i paketler ve zip dosyasını o sürümün Yayınlar (Releases) sayfasına yükler.
 on:
   push:
     branches: [main]
     tags: ['v*']
   pull_request:
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:

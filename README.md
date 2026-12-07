@@ -46,4 +46,6 @@ build\FurCAM.exe --test 0
 
 ## Yeni sürüm yayınlama
 
-`main` dalına her gönderimde GitHub Actions Windows'ta derler ve testleri çalıştırır. `v` ile başlayan bir etiket gönderildiğinde (ör. `git tag v0.2.0 && git push origin v0.2.0`) paket otomatik olarak Releases bölümüne yüklenir.
+`main` dalına her gönderimde GitHub Actions Windows'ta derler ve testleri çalıştırır.
+
+Yeni sürüm için GitHub'da **Releases > Draft a new release** açın, `v0.2.0` gibi yeni bir etiket yazın ve **Publish release** deyin. Birkaç dakika içinde Windows zip dosyası otomatik olarak o sürüme eklenir. (`git tag v0.2.0 && git push origin v0.2.0` ile etiket göndermek de aynı işi yapar.)
