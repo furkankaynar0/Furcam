@@ -25,6 +25,11 @@ int main(int argc, char *argv[]) {
     const QStringList args = app.arguments();
     if (args.size() >= 3 && args[1] == QLatin1String("--test"))
         w.loadTestPart(args[2].toInt());
+    else if (args.size() >= 2 && args[1] == QLatin1String("--demo")) {
+        w.loadTestPart(0);
+        w.addDemoOperations();
+    } else if (args.size() >= 2 && args[1].endsWith(QLatin1String(".dxf"), Qt::CaseInsensitive))
+        w.openDxf(args[1]);
     else if (args.size() >= 2)
         w.openModel(args[1]);
 

@@ -1,0 +1,44 @@
+#pragma once
+#include "Material.h"
+#include "Operations.h"
+
+#include <QDialog>
+
+class QComboBox;
+class QDoubleSpinBox;
+class QSpinBox;
+class QCheckBox;
+class QLineEdit;
+class QListWidget;
+
+// İşlem ekleme / düzenleme penceresi. İşlem tipine göre ilgili alanlar gösterilir.
+class OperationDialog : public QDialog {
+    Q_OBJECT
+public:
+    OperationDialog(const Operation &op, const MachiningContext &ctx, MaterialGroup material, int maxRpm, QWidget *parent = nullptr);
+    Operation result() const;
+
+private slots:
+    void suggest();
+
+private:
+    Operation m_op;
+    const MachiningContext &m_ctx;
+    MaterialGroup m_material;
+    int m_maxRpm;
+
+    QLineEdit *m_name = nullptr;
+    QComboBox *m_tool = nullptr;
+    QSpinBox *m_rpm = nullptr;
+    QDoubleSpinBox *m_feed = nullptr, *m_plunge = nullptr;
+    QCheckBox *m_coolant = nullptr;
+    QDoubleSpinBox *m_safeZ = nullptr, *m_stepDown = nullptr, *m_stepOver = nullptr, *m_allow = nullptr, *m_ramp = nullptr;
+    QDoubleSpinBox *m_topZ = nullptr, *m_bottomZ = nullptr;
+    QComboBox *m_side = nullptr;
+    QCheckBox *m_climb = nullptr;
+    QComboBox *m_cycle = nullptr;
+    QDoubleSpinBox *m_peck = nullptr, *m_dwell = nullptr;
+    QDoubleSpinBox *m_res = nullptr;
+    QComboBox *m_dir = nullptr;
+    QListWidget *m_geom = nullptr;
+};

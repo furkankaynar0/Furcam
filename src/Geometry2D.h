@@ -1,0 +1,35 @@
+#pragma once
+#include <QPointF>
+#include <QString>
+#include <QStringList>
+#include <vector>
+
+// 2D çizgi zinciri (DXF'ten gelen kontur). Yaylar küçük doğru parçalarına bölünmüştür.
+struct Polyline2D {
+    std::vector<QPointF> pts;
+    bool closed = false;
+    // Kaynak bir DAIRE ise merkez ve çap (delik delme için)
+    bool isCircle = false;
+    QPointF center;
+    double diameter = 0;
+
+    double length() const;
+    double signedArea() const;  // Saat yönünün tersi pozitif
+    void bounds(QPointF &mn, QPointF &mx) const;
+    QString describe() const;   // Listede gösterilecek kısa açıklama
+};
+
+struct Drawing2D {
+    std::vector<Polyline2D> items;
+    QString name;
+
+    bool empty() const { return items.empty(); }
+    bool bounds(QPointF &mn, QPointF &mx) const;
+
+    // DXF (R12 ve üstü ASCII) okuma: LINE, ARC, CIRCLE, LWPOLYLINE (bulge dahil), POLYLINE.
+    // Birbirine değen çizgi/yay uçları zincir haline getirilir.
+    bool loadDxf(const QString &path, QString *error = nullptr, double chordTol = 0.01);
+};
+
+// Yayı kiriş toleransına göre noktalara böl (açılar radyan, ccw=true saat yönünün tersi)
+void appendArc(std::vector<QPointF> &out, QPointF c, double r, double a0, double a1, bool ccw, double chordTol);

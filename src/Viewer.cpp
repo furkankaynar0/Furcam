@@ -81,6 +81,12 @@ void Viewer::setOrigin(const QVector3D &origin) {
     update();
 }
 
+void Viewer::setOverlay(std::vector<Segment> segs) {
+    m_overlay = std::move(segs);
+    m_linesDirty = true;
+    update();
+}
+
 void Viewer::setStockVisible(bool v) {
     m_stockVisible = v;
     m_linesDirty = true;
@@ -187,6 +193,8 @@ void Viewer::rebuildLines() {
         const int e[12][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6}, {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
         for (const auto &ed : e) line(p[ed[0]], p[ed[1]], col);
     }
+
+    for (const Segment &sg : m_overlay) line(sg.a, sg.b, sg.color);
 
     // G54 eksenleri: X kırmızı, Y yeşil, Z mavi
     const float axLen = std::max(15.0f, sb.size().length() * 0.15f);

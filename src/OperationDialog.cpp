@@ -1,0 +1,227 @@
+#include "OperationDialog.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
+#include <QFormLayout>
+#include <QGroupBox>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QPushButton>
+#include <QSpinBox>
+#include <QVBoxLayout>
+
+namespace {
+QDoubleSpinBox *dspin(double v, double lo, double hi, const QString &suffix, int dec = 3) {
+    auto *s = new QDoubleSpinBox;
+    s->setRange(lo, hi);
+    s->setDecimals(dec);
+    s->setValue(v);
+    s->setSuffix(suffix);
+    s->setAccelerated(true);
+    return s;
+}
+}  // namespace
+
+OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ctx, MaterialGroup material, int maxRpm, QWidget *parent)
+    : QDialog(parent), m_op(op), m_ctx(ctx), m_material(material), m_maxRpm(maxRpm) {
+    setWindowTitle(op.typeName());
+    const OpParams &p = op.p;
+    const OpType t = op.type;
+    const bool is2D = t == OpType::Facing || t == OpType::Contour2D || t == OpType::Pocket2D || t == OpType::Drilling;
+    const bool needsGeom = t == OpType::Contour2D || t == OpType::Pocket2D || t == OpType::Drilling;
+    const QString mm = QStringLiteral(" mm");
+
+    // Genel
+    auto *gen = new QGroupBox(QStringLiteral("Takım ve kesme değerleri"));
+    auto *gf = new QFormLayout(gen);
+    m_name = new QLineEdit(op.name);
+    gf->addRow(QStringLiteral("İşlem adı"), m_name);
+    m_tool = new QComboBox;
+    int sel = 0;
+    if (ctx.tools)
+        for (const Tool &tl : ctx.tools->tools) {
+            if (tl.number == p.toolNumber) sel = m_tool->count();
+            m_tool->addItem(QStringLiteral("T%1  %2").arg(tl.number).arg(tl.name), tl.number);
+        }
+    m_tool->setCurrentIndex(sel);
+    gf->addRow(QStringLiteral("Takım"), m_tool);
+    m_rpm = new QSpinBox;
+    m_rpm->setRange(50, 30000);
+    m_rpm->setValue(p.rpm);
+    m_rpm->setSuffix(QStringLiteral(" dev/dk"));
+    m_feed = dspin(p.feed, 1, 20000, QStringLiteral(" mm/dk"), 0);
+    m_plunge = dspin(p.plungeFeed, 1, 20000, QStringLiteral(" mm/dk"), 0);
+    auto *sug = new QPushButton(QStringLiteral("Malzemeye göre öner"));
+    connect(sug, &QPushButton::clicked, this, &OperationDialog::suggest);
+    auto *rpmRow = new QHBoxLayout;
+    rpmRow->addWidget(m_rpm, 1);
+    rpmRow->addWidget(sug);
+    gf->addRow(QStringLiteral("Devir (S)"), rpmRow);
+    gf->addRow(QStringLiteral("İlerleme (F)"), m_feed);
+    if (t != OpType::Drilling) gf->addRow(QStringLiteral("Dalma ilerlemesi"), m_plunge);
+    m_coolant = new QCheckBox(QStringLiteral("Soğutma sıvısı (M08)"));
+    m_coolant->setChecked(p.coolant);
+    gf->addRow(m_coolant);
+
+    // Strateji
+    auto *str = new QGroupBox(QStringLiteral("Strateji"));
+    auto *sf = new QFormLayout(str);
+    m_safeZ = dspin(p.safeZ, 1, 200, mm, 2);
+    sf->addRow(QStringLiteral("Güvenli yükseklik (ham parça üstü +)"), m_safeZ);
+    if (is2D) {
+        m_topZ = dspin(p.topZ, -1000, 1000, mm);
+        m_bottomZ = dspin(p.bottomZ, -1000, 1000, mm);
+        sf->addRow(QStringLiteral("Üst Z (model koordinatı)"), m_topZ);
+        sf->addRow(t == OpType::Drilling ? QStringLiteral("Delik dibi Z (takım ucu)") : QStringLiteral("Alt Z (model koordinatı)"), m_bottomZ);
+    }
+    if (t != OpType::Drilling && t != OpType::ParallelFinish) {
+        m_stepDown = dspin(p.stepDown, 0.01, 100, mm);
+        sf->addRow(QStringLiteral("Paso derinliği"), m_stepDown);
+    }
+    if (t == OpType::Facing || t == OpType::Pocket2D || t == OpType::ZLevelRough || t == OpType::ParallelFinish) {
+        m_stepOver = dspin(p.stepOverPct, 1, 100, QStringLiteral(" % (takım çapının)"), 1);
+        sf->addRow(QStringLiteral("Yan paso"), m_stepOver);
+    }
+    if (t == OpType::Contour2D || t == OpType::Pocket2D || t == OpType::ZLevelRough || t == OpType::ParallelFinish) {
+        m_allow = dspin(p.allowance, -5, 20, mm);
+        sf->addRow(QStringLiteral("Bırakılacak pay"), m_allow);
+    }
+    if (t == OpType::Contour2D || t == OpType::Pocket2D || t == OpType::ZLevelRough) {
+        m_ramp = dspin(p.rampAngle, 0.5, 45, QStringLiteral("°"), 1);
+        sf->addRow(QStringLiteral("Rampa açısı"), m_ramp);
+    }
+    if (t == OpType::Contour2D) {
+        m_side = new QComboBox;
+        m_side->addItems({QStringLiteral("Dış (takım konturun dışında)"), QStringLiteral("İç (takım konturun içinde)"),
+                          QStringLiteral("Çizgi üzerinde")});
+        m_side->setCurrentIndex(static_cast<int>(p.side));
+        sf->addRow(QStringLiteral("Taraf"), m_side);
+    }
+    if (t == OpType::Contour2D || t == OpType::Pocket2D) {
+        m_climb = new QCheckBox(QStringLiteral("Tırmanma frezeleme (önerilen)"));
+        m_climb->setChecked(p.climb);
+        sf->addRow(m_climb);
+    }
+    if (t == OpType::Drilling) {
+        m_cycle = new QComboBox;
+        m_cycle->addItems({QStringLiteral("G81 / G82 normal delme"), QStringLiteral("G83 gagalama"), QStringLiteral("G84 kılavuz çekme")});
+        m_cycle->setCurrentIndex(static_cast<int>(p.cycle));
+        sf->addRow(QStringLiteral("Çevrim"), m_cycle);
+        m_peck = dspin(p.peck, 0.1, 50, mm);
+        sf->addRow(QStringLiteral("Gagalama derinliği (Q)"), m_peck);
+        m_dwell = dspin(p.dwell, 0, 10, QStringLiteral(" sn"), 2);
+        sf->addRow(QStringLiteral("Dipte bekleme"), m_dwell);
+    }
+    if (t == OpType::ZLevelRough || t == OpType::ParallelFinish) {
+        m_res = dspin(p.resolution, 0.02, 2, mm, 3);
+        m_res->setToolTip(QStringLiteral("Küçük değer daha hassas ama daha yavaş hesap. Bitirmede 0.05–0.1 mm önerilir."));
+        sf->addRow(QStringLiteral("Hesap hassasiyeti"), m_res);
+    }
+    if (t == OpType::ParallelFinish) {
+        m_dir = new QComboBox;
+        m_dir->addItems({QStringLiteral("X yönünde"), QStringLiteral("Y yönünde")});
+        m_dir->setCurrentIndex(std::abs(p.angleDeg - 90) < 1 ? 1 : 0);
+        sf->addRow(QStringLiteral("Paso yönü"), m_dir);
+    }
+
+    auto *lay = new QVBoxLayout(this);
+    auto *cols = new QHBoxLayout;
+    auto *left = new QVBoxLayout;
+    left->addWidget(gen);
+    left->addWidget(str);
+    left->addStretch();
+    cols->addLayout(left, 1);
+
+    if (needsGeom) {
+        auto *geo = new QGroupBox(t == OpType::Drilling ? QStringLiteral("Delikler (daireler)") : QStringLiteral("Konturlar"));
+        auto *gl = new QVBoxLayout(geo);
+        m_geom = new QListWidget;
+        if (ctx.drawing) {
+            for (int i = 0; i < static_cast<int>(ctx.drawing->items.size()); ++i) {
+                const Polyline2D &pl = ctx.drawing->items[static_cast<size_t>(i)];
+                if (t == OpType::Drilling && !pl.isCircle) continue;
+                if (t == OpType::Pocket2D && !pl.closed) continue;
+                auto *it = new QListWidgetItem(QStringLiteral("%1. %2").arg(i + 1).arg(pl.describe()), m_geom);
+                it->setData(Qt::UserRole, i);
+                it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
+                const bool on = std::find(p.geometry.begin(), p.geometry.end(), i) != p.geometry.end();
+                it->setCheckState(on ? Qt::Checked : Qt::Unchecked);
+            }
+        }
+        if (m_geom->count() == 0)
+            gl->addWidget(new QLabel(QStringLiteral("Uygun çizim yok. Önce Dosya > DXF içe aktar ile çizim açın.")));
+        auto *all = new QPushButton(QStringLiteral("Tümünü seç"));
+        connect(all, &QPushButton::clicked, this, [this] {
+            for (int i = 0; i < m_geom->count(); ++i) m_geom->item(i)->setCheckState(Qt::Checked);
+        });
+        gl->addWidget(m_geom);
+        gl->addWidget(all);
+        cols->addWidget(geo, 1);
+    }
+    lay->addLayout(cols);
+
+    auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    bb->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Hesapla"));
+    bb->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("İptal"));
+    connect(bb, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(bb, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    lay->addWidget(bb);
+
+    // Yeni işlemde devir/ilerleme öner
+    if (op.name.isEmpty()) {
+        m_name->setText(op.typeName());
+        suggest();
+    }
+    connect(m_tool, &QComboBox::currentIndexChanged, this, &OperationDialog::suggest);
+}
+
+void OperationDialog::suggest() {
+    if (!m_ctx.tools) return;
+    const int num = m_tool->currentData().toInt();
+    for (const Tool &t : m_ctx.tools->tools)
+        if (t.number == num) {
+            CuttingData c = suggestCutting(t, m_material, m_maxRpm);
+            // Bitirmede ilerlemeyi biraz artır, kaba işlemede aynı bırak
+            m_rpm->setValue(c.rpm);
+            m_feed->setValue(c.feed);
+            m_plunge->setValue(c.plungeFeed);
+            if (m_op.type == OpType::Drilling && t.type == ToolType::Tap && m_cycle) m_cycle->setCurrentIndex(2);
+            return;
+        }
+}
+
+Operation OperationDialog::result() const {
+    Operation op = m_op;
+    OpParams &p = op.p;
+    op.name = m_name->text().trimmed().isEmpty() ? op.typeName() : m_name->text().trimmed();
+    p.toolNumber = m_tool->currentData().toInt();
+    p.rpm = m_rpm->value();
+    p.feed = m_feed->value();
+    p.plungeFeed = m_plunge->value();
+    p.coolant = m_coolant->isChecked();
+    p.safeZ = m_safeZ->value();
+    if (m_topZ) p.topZ = m_topZ->value();
+    if (m_bottomZ) p.bottomZ = m_bottomZ->value();
+    if (m_stepDown) p.stepDown = m_stepDown->value();
+    if (m_stepOver) p.stepOverPct = m_stepOver->value();
+    if (m_allow) p.allowance = m_allow->value();
+    if (m_ramp) p.rampAngle = m_ramp->value();
+    if (m_side) p.side = static_cast<ContourSide>(m_side->currentIndex());
+    if (m_climb) p.climb = m_climb->isChecked();
+    if (m_cycle) p.cycle = static_cast<DrillCycle::Kind>(m_cycle->currentIndex());
+    if (m_peck) p.peck = m_peck->value();
+    if (m_dwell) p.dwell = m_dwell->value();
+    if (m_res) p.resolution = m_res->value();
+    if (m_dir) p.angleDeg = m_dir->currentIndex() == 1 ? 90 : 0;
+    if (m_geom) {
+        p.geometry.clear();
+        for (int i = 0; i < m_geom->count(); ++i)
+            if (m_geom->item(i)->checkState() == Qt::Checked) p.geometry.push_back(m_geom->item(i)->data(Qt::UserRole).toInt());
+    }
+    op.dirty = true;
+    return op;
+}

@@ -1,11 +1,24 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.1.1 LANGUAGES CXX)
+project(FurCAM VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets)
+
+# Clipper2: 2D poligon ofset ve kesişim (cep, kontur, kaba işleme)
+include(FetchContent)
+set(CLIPPER2_UTILS OFF CACHE BOOL "" FORCE)
+set(CLIPPER2_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(CLIPPER2_TESTS OFF CACHE BOOL "" FORCE)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(Clipper2
+  GIT_REPOSITORY https://github.com/AngusJohnson/Clipper2.git
+  GIT_TAG Clipper2_1.5.4
+  GIT_SHALLOW TRUE
+  SOURCE_SUBDIR CPP)
+FetchContent_MakeAvailable(Clipper2)
 
 if(MSVC)
   add_compile_options(/utf-8 /W3)
@@ -19,13 +32,18 @@ add_library(furcamcore STATIC
   src/Stock.cpp
   src/Tool.cpp
   src/TestParts.cpp
+  src/Geometry2D.cpp
+  src/HeightMap.cpp
+  src/Material.cpp
+  src/Operations.cpp
+  src/PostM80.cpp
   src/Mesh.h
   src/Stock.h
   src/Tool.h
   src/TestParts.h
 )
 target_include_directories(furcamcore PUBLIC src)
-target_link_libraries(furcamcore PUBLIC Qt6::Core Qt6::Gui)
+target_link_libraries(furcamcore PUBLIC Qt6::Core Qt6::Gui Clipper2)
 
 # Uygulama
 add_executable(FurCAM WIN32
@@ -33,6 +51,11 @@ add_executable(FurCAM WIN32
   src/MainWindow.cpp
   src/Viewer.cpp
   src/ToolLibraryDialog.cpp
+  src/OperationDialog.cpp
+  src/MainWindow.h
+  src/Viewer.h
+  src/ToolLibraryDialog.h
+  src/OperationDialog.h
 )
 target_link_libraries(FurCAM PRIVATE furcamcore Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets)
 

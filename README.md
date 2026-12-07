@@ -17,21 +17,29 @@ Windows SmartScreen "tanınmayan uygulama" uyarısı verirse "Ek bilgi > Yine de
 
 Gereksinim: Windows 10/11 64 bit, OpenGL 3.3 destekli ekran kartı sürücüsü.
 
-## Faz 1 (v0.1) özellikleri
+## Özellikler (v0.2)
 
-- STL modeli açma (ASCII ve binary)
-- Elde çizim yokken deneme için hazır kalıp test parçaları: yarım küre boşluk, eğimli cep, derin kaburgalı cep
-- 3D görüntüleme: döndür (sol tuş), kaydır (orta / sağ tuş), yakınlaştır (tekerlek), hazır görünümler (0 izometrik, 1 üst, 2 ön, 3 sağ, F sığdır)
-- Ham parça (blok) tanımlama: X/Y, üst ve alt pay
-- G54 iş parçası sıfırı: üst merkez, üst sol ön köşe, üst sol arka köşe, alt merkez
-- Makine stroğu kontrolü (Wellon VMC 1160 değerleri; makine kataloğuyla doğrulanmalı)
-- Takım kütüphanesi: düz, küre, köşe radyuslu, alın, matkap, kılavuz, pah; ER32 sap çapı sınırı (en fazla 20 mm) kontrolü; JSON olarak kaydet / yükle
+**Kurulum**
+- STL modeli açma (ASCII ve binary), DXF çizim içe aktarma (LINE, ARC, CIRCLE, LWPOLYLINE, POLYLINE)
+- Hazır kalıp test parçaları: yarım küre boşluk, eğimli cep, derin kaburgalı cep
+- 3D görünüm: döndür (sol tuş), kaydır (orta / sağ tuş), yakınlaştır (tekerlek), hazır görünümler (0 izometrik, 1 üst, 2 ön, 3 sağ, F sığdır)
+- Ham parça payları, G54 sıfırı (üst merkez, köşeler, alt merkez), makine stroğu kontrolü
+- Malzeme seçimi (kalıp çeliği, sertleştirilmiş çelik, paslanmaz, dökme demir, alüminyum, bakır, grafit, plastik) ve buna göre devir / ilerleme önerisi; iş mili devir sınırı
+- Takım kütüphanesi (BT40 ER32, sap en fazla 20 mm kontrolü), `%APPDATA%\FurCAM\FurCAM\takimlar.json`
 
-Takım kütüphanesi `%APPDATA%\FurCAM\FurCAM\takimlar.json` dosyasında saklanır.
+**İşlemler (İşlemler menüsü)**
+- Yüzey frezeleme (zikzak, ham parça dışından dalış)
+- 2D kontur: dış / iç / çizgi üzerinde, tırmanma veya geleneksel, iç konturda rampayla dalış
+- 2D cep: adalı cepler, içten dışa ofset, rampayla dalış
+- Delik: G81/G82 delme, G83 gagalama, G84 kılavuz (senkron, `,R1`)
+- 3D Z-seviye kaba işleme: katman katman, pay bırakma, rampayla dalış, modeli oymayan Z-map hesabı
+- 3D paralel bitirme: X veya Y yönünde, küre / köşe radyuslu takımla
+- Takım yolu önizleme (mavi kesme, kırmızı hızlı hareket, sarı dalış), süre tahmini, takım boyu uyarısı
+- **Mitsubishi M80 G-code** (Dosya > G-code kaydet, Ctrl+G): takım değişimi, G43 boy telafisi, M08, delik çevrimleri, G28 dönüş
 
 ## Yol haritası
 
-1. **Faz 1 – Temel:** model, ham parça, G54, takım kütüphanesi (bu sürüm)
+1. **Faz 1 – Temel:** model, ham parça, G54, takım kütüphanesi (tamamlandı)
 2. **Faz 2 – İlk tam akış:** 2D/2.5D işlemler (yüzey, kontur, cep, delik, G83, G84, pah), Z-seviye kaba işleme, paralel bitirme, Mitsubishi M80 post-processor
 3. **Faz 3 – Kalıp kalitesi:** Z-sabit bitirme, eğime göre alan ayırma, artık işleme, malzeme kaldırma simülasyonu
 4. **Faz 4 – Verim ve güvenlik:** trokoidal kaba işleme, tutucu çarpışma kontrolü, süre tahmini

@@ -9,6 +9,7 @@
 #include <QOpenGLWidget>
 #include <QPoint>
 #include <memory>
+#include <vector>
 
 // 3D görüntüleyici: model (gölgeli), ham parça (tel kafes), G54 eksenleri ve zemin ızgarası.
 // Fare: sol tuş döndür, orta/sağ tuş kaydır, tekerlek yakınlaştır.
@@ -17,6 +18,11 @@ class Viewer : public QOpenGLWidget, protected QOpenGLFunctions {
 public:
     enum class View { Iso, Top, Front, Right };
 
+    // Takım yolu ve 2D çizim gibi ek çizgiler (renkli doğru parçaları)
+    struct Segment {
+        QVector3D a, b, color;
+    };
+
     explicit Viewer(QWidget *parent = nullptr);
     ~Viewer() override;
 
@@ -24,6 +30,7 @@ public:
     void setStock(const Bounds &stock);
     void setOrigin(const QVector3D &origin);
     void setStockVisible(bool v);
+    void setOverlay(std::vector<Segment> segs);
 
 public slots:
     void setView(Viewer::View v);
@@ -50,6 +57,7 @@ private:
     Bounds sceneBounds() const;
 
     Mesh m_mesh;
+    std::vector<Segment> m_overlay;
     Bounds m_stock;
     QVector3D m_origin;
     bool m_stockVisible = true;

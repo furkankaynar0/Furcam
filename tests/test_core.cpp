@@ -1,5 +1,10 @@
 // FurCAM çekirdek testleri: STL okuma/yazma, ham parça, G54, takım doğrulama, test parçaları.
+#include "Geometry2D.h"
+#include "HeightMap.h"
+#include "Material.h"
 #include "Mesh.h"
+#include "Operations.h"
+#include "PostM80.h"
 #include "Stock.h"
 #include "TestParts.h"
 #include "Tool.h"
@@ -142,6 +147,229 @@ static void testTools(const QString &dir) {
     CHECK(lib.nextFreeNumber() == 9);
 }
 
+static Tool ballTool(int n, double d) {
+    Tool t;
+    t.number = n;
+    t.type = ToolType::BallEndMill;
+    t.diameter = d;
+    t.cornerRadius = d / 2;
+    t.shankDiameter = d;
+    t.fluteLength = 50;
+    t.stickout = 60;
+    return t;
+}
+
+static void testHeightMapAndCl() {
+    const Mesh m = makeTestPart(TestPart::HemisphereCavity, 0.5);
+    const HeightMap h = HeightMap::fromMesh(m, 0.25, 6, 0);
+    CHECK(near(h.sample(60, 60), 5, 0.05));     // boşluk tabanı
+    CHECK(near(h.sample(10, 10), 40, 0.01));    // üst yüzey
+    // R5 küre uç R35 küresel boşlukta: merkezde uç tabana (Z=5) iner
+    const HeightMap cl = computeClMap(h, ballTool(1, 10), 0.0);
+    CHECK(near(cl.sample(60, 60), 5, 0.1));
+    // Oyma kontrolü: her hücrede takım profili modelin altına inmemeli (küre: |p-c| >= R)
+    int gouges = 0;
+    for (int j = 0; j < cl.ny; j += 7)
+        for (int i = 0; i < cl.nx; i += 7) {
+            const double cx = cl.xAt(i), cy = cl.yAt(j), cz = cl.at(i, j) + 5.0;  // küre merkezi
+            for (int dj = -20; dj <= 20; ++dj)
+                for (int di = -20; di <= 20; ++di) {
+                    const int ii = i + di, jj = j + dj;
+                    if (!h.inside(ii, jj)) continue;
+                    const double dx = h.xAt(ii) - cx, dy = h.yAt(jj) - cy, dz = h.at(ii, jj) - cz;
+                    if (dx * dx + dy * dy < 25.0 && dx * dx + dy * dy + dz * dz < 25.0 - 0.05 && h.at(ii, jj) > cz) ++gouges;
+                }
+        }
+    CHECK(gouges == 0);
+    // Pay: 0.5 mm payla uç 0.5 mm yukarıda kalmalı
+    const HeightMap cl2 = computeClMap(h, ballTool(1, 10), 0.5);
+    CHECK(near(cl2.sample(60, 60), 5.5, 0.1));
+}
+
+static void testDxf(const QString &dir) {
+    const QString p = dir + "/plaka.dxf";
+    QFile f(p);
+    f.open(QIODevice::WriteOnly);
+    // 100x60 kare (4 LINE), Ø10 daire, köşesi bulge ile yuvarlatılmış LWPOLYLINE
+    QByteArray d = "0\nSECTION\n2\nENTITIES\n";
+    auto line = [&](double x1, double y1, double x2, double y2) {
+        d += QStringLiteral("0\nLINE\n8\n0\n10\n%1\n20\n%2\n11\n%3\n21\n%4\n").arg(x1).arg(y1).arg(x2).arg(y2).toUtf8();
+    };
+    line(0, 0, 100, 0);
+    line(100, 0, 100, 60);
+    line(0, 60, 100, 60);  // ters yönde: zincirleme ters çevirmeli
+    line(0, 0, 0, 60);
+    d += "0\nCIRCLE\n8\n0\n10\n50\n20\n30\n40\n5\n";
+    d += "0\nLWPOLYLINE\n8\n0\n90\n2\n70\n1\n10\n200\n20\n0\n42\n1\n10\n220\n20\n0\n42\n1\n";  // Ø20 daire (2 yarım yay)
+    d += "0\nENDSEC\n0\nEOF\n";
+    f.write(d);
+    f.close();
+    Drawing2D dr;
+    QString err;
+    CHECK(dr.loadDxf(p, &err));
+    int closedRects = 0, circles = 0, bulgeCircle = 0;
+    for (const auto &it : dr.items) {
+        if (it.isCircle) {
+            ++circles;
+            CHECK(near(it.diameter, 10));
+            CHECK(near(it.center.x(), 50) && near(it.center.y(), 30));
+        } else if (it.closed) {
+            QPointF mn, mx;
+            it.bounds(mn, mx);
+            if (near(mx.x() - mn.x(), 100) && near(mx.y() - mn.y(), 60)) ++closedRects;
+            if (near(mx.x() - mn.x(), 20, 0.05) && near(mx.y() - mn.y(), 20, 0.05)) ++bulgeCircle;
+        }
+    }
+    CHECK(closedRects == 1);
+    CHECK(circles == 1);
+    CHECK(bulgeCircle == 1);
+}
+
+static MachiningContext makeCtx(const Mesh *mesh, const Drawing2D *dr, const ToolLibrary *lib, Bounds model, double off = 0) {
+    MachiningContext c;
+    c.mesh = mesh;
+    c.drawing = dr;
+    c.tools = lib;
+    c.model = model;
+    Stock s;
+    s.offsetXY = off;
+    s.offsetTop = 1;
+    c.stock = s.box(model);
+    return c;
+}
+
+static void testPocketContourDrill() {
+    Drawing2D dr;
+    Polyline2D sq;
+    sq.closed = true;
+    sq.pts = {{0, 0}, {100, 0}, {100, 60}, {0, 60}};
+    dr.items.push_back(sq);
+    Polyline2D hole;
+    hole.isCircle = true;
+    hole.closed = true;
+    hole.center = {50, 30};
+    hole.diameter = 8.5;
+    appendArc(hole.pts, hole.center, 4.25, 0, 6.283185307, true, 0.01);
+    hole.pts.pop_back();
+    dr.items.push_back(hole);
+    Bounds model;
+    model.expand({-10, -10, 0});
+    model.expand({110, 70, 20});
+    ToolLibrary lib = ToolLibrary::defaults();
+    const MachiningContext ctx = makeCtx(nullptr, &dr, &lib, model, 0);
+
+    // Cep: D10 düz parmak (T2), 5 mm derin. Tüm hareketler cep sınırı içinde (R kadar içeride) kalmalı
+    Operation pocket;
+    pocket.type = OpType::Pocket2D;
+    pocket.p = defaultParams(OpType::Pocket2D, ctx);
+    pocket.p.toolNumber = 2;
+    pocket.p.geometry = {0};
+    CHECK(computeOperation(pocket, ctx));
+    bool inside = true, reachedBottom = false;
+    for (const Move &m : pocket.path.moves) {
+        if (m.type == Move::Rapid) continue;
+        if (m.p.x() < 5 - 0.01 || m.p.x() > 95 + 0.01 || m.p.y() < 5 - 0.01 || m.p.y() > 55 + 0.01) inside = false;
+        if (near(m.p.z(), 15)) reachedBottom = true;
+    }
+    CHECK(inside);
+    CHECK(reachedBottom);
+
+    // Dış kontur: takım merkezi 5 mm dışarıda
+    Operation contour;
+    contour.type = OpType::Contour2D;
+    contour.p = defaultParams(OpType::Contour2D, ctx);
+    contour.p.toolNumber = 2;
+    contour.p.geometry = {0};
+    contour.p.side = ContourSide::Outside;
+    CHECK(computeOperation(contour, ctx));
+    double minX = 1e9;
+    for (const Move &m : contour.path.moves)
+        if (m.type != Move::Rapid) minX = std::min<double>(minX, m.p.x());
+    CHECK(near(minX, -5, 0.02));
+
+    // Delik: G83
+    Operation drill;
+    drill.type = OpType::Drilling;
+    drill.p = defaultParams(OpType::Drilling, ctx);
+    drill.p.toolNumber = 6;
+    drill.p.geometry = {1};
+    CHECK(computeOperation(drill, ctx));
+    CHECK(drill.path.cycles.size() == 1 && drill.path.cycles[0].holes.size() == 1);
+
+    // Post: G54 sıfırı üst merkez
+    PostOptions po;
+    Stock st;
+    st.offsetXY = 0;
+    st.offsetTop = 1;
+    po.workOrigin = st.originPoint(model);
+    QStringList warn;
+    const QString g = postMitsubishiM80({&pocket, &contour, &drill}, lib, po, &warn);
+    CHECK(g.startsWith("%\nO0001"));
+    CHECK(g.contains("T2 M06"));
+    CHECK(g.contains("T6 M06"));
+    CHECK(g.contains("G43 H2"));
+    CHECK(g.contains("G98 G83 X0. Y0."));  // delik G54 merkezinde (50,30)
+    CHECK(g.contains("M30"));
+    // T2 iki işlemde ardışık: yalnızca bir kez takım değişimi
+    CHECK(g.count("T2 M06") == 1);
+    // Cep tabanı: model Z 15, G54 Z = 21 → -6
+    CHECK(g.contains("Z-6."));
+}
+
+static void testRoughAndFinish() {
+    const Mesh m = makeTestPart(TestPart::HemisphereCavity, 1.0);
+    ToolLibrary lib = ToolLibrary::defaults();
+    const MachiningContext ctx = makeCtx(&m, nullptr, &lib, m.bounds(), 2);
+    Operation rough;
+    rough.type = OpType::ZLevelRough;
+    rough.p = defaultParams(OpType::ZLevelRough, ctx);
+    rough.p.toolNumber = 2;  // D10 düz
+    rough.p.resolution = 0.5;
+    rough.p.stepDown = 2;
+    CHECK(computeOperation(rough, ctx));
+    // Kaba işleme yolu modeli (pay dahil) oymamalı: düz takım altında model yüksekliği <= z - pay
+    const HeightMap h = HeightMap::fromMesh(m, 0.5, 20, 0);
+    int bad = 0;
+    for (const Move &mv : rough.path.moves) {
+        if (mv.type == Move::Rapid) continue;
+        for (int a = 0; a < 16; ++a)
+            for (double r : {0.0, 2.5, 4.9}) {
+                const double x = mv.p.x() + r * std::cos(a * 0.3927), y = mv.p.y() + r * std::sin(a * 0.3927);
+                if (x < 0 || y < 0 || x > 120 || y > 120) continue;
+                if (h.sample(x, y) > mv.p.z() - 0.3 + 0.05) ++bad;
+            }
+    }
+    CHECK(bad == 0);
+    // Boşluğun içine indi (merkez çevresi); dışarıdaki 2 mm ham parça payı ise model tabanına kadar alınır
+    double minZ = 1e9;
+    for (const Move &mv : rough.path.moves)
+        if (std::hypot(mv.p.x() - 60, mv.p.y() - 60) < 20) minZ = std::min<double>(minZ, mv.p.z());
+    CHECK(minZ < 15 && minZ > 4);
+
+    Operation fin;
+    fin.type = OpType::ParallelFinish;
+    fin.p = defaultParams(OpType::ParallelFinish, ctx);
+    fin.p.toolNumber = 3;  // D10 R5 küre
+    fin.p.resolution = 0.25;
+    fin.p.stepOverPct = 20;
+    CHECK(computeOperation(fin, ctx));
+    double fz = 1e9;
+    for (const Move &mv : fin.path.moves) fz = std::min<double>(fz, mv.p.z());
+    CHECK(near(fz, 5, 0.15));
+}
+
+static void testMaterial() {
+    Tool t = ToolLibrary::defaults().tools[1];  // D10 düz, 4 ağız
+    const CuttingData c = suggestCutting(t, MaterialGroup::ToolSteelSoft, 8000);
+    CHECK(c.rpm > 3000 && c.rpm < 6000);
+    CHECK(c.feed > 300 && c.feed < 2000);
+    const CuttingData a = suggestCutting(t, MaterialGroup::Aluminium, 8000);
+    CHECK(a.rpm == 8000);  // makine sınırı
+    Tool tap = ToolLibrary::defaults().tools[6];
+    const CuttingData ct = suggestCutting(tap, MaterialGroup::ToolSteelSoft, 8000);
+    CHECK(near(ct.feed, std::round(ct.rpm * 1.5 / 10.0) * 10.0, 0.01));
+}
+
 int main() {
     QTemporaryDir tmp;
     if (!tmp.isValid()) return 2;
@@ -151,6 +379,11 @@ int main() {
     testTestParts();
     testStock();
     testTools(tmp.path());
+    testHeightMapAndCl();
+    testDxf(tmp.path());
+    testPocketContourDrill();
+    testRoughAndFinish();
+    testMaterial();
     if (g_fail) {
         std::fprintf(stderr, "%d test başarısız\n", g_fail);
         return 1;

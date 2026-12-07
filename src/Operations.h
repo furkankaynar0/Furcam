@@ -1,0 +1,112 @@
+#pragma once
+#include "Geometry2D.h"
+#include "Mesh.h"
+#include "Stock.h"
+#include "Tool.h"
+
+#include <QJsonObject>
+#include <QString>
+#include <QStringList>
+#include <QVector3D>
+#include <vector>
+
+// ---- Takım yolu (model koordinatlarında) ----
+
+struct Move {
+    enum Type { Rapid, Feed, Plunge };
+    Type type = Feed;
+    QVector3D p;
+};
+
+struct DrillCycle {
+    enum Kind { Spot, Peck, Tap };  // G81, G83, G84
+    Kind kind = Spot;
+    std::vector<QPointF> holes;
+    double topZ = 0;     // Delik ağzı (model Z)
+    double depthZ = 0;   // Delik dibi (model Z, takım ucu)
+    double rPlane = 2;   // R düzlemi: topZ üzerinde
+    double peck = 2;     // G83 gagalama derinliği (Q)
+    double dwell = 0;    // Dipte bekleme (sn)
+};
+
+struct Toolpath {
+    std::vector<Move> moves;
+    std::vector<DrillCycle> cycles;  // Delik işlemlerinde moves yerine kullanılır
+    bool empty() const { return moves.empty() && cycles.empty(); }
+    double feedLength() const;
+    double rapidLength() const;
+};
+
+// ---- İşlemler ----
+
+enum class OpType {
+    Facing,        // Yüzey frezeleme
+    Contour2D,     // 2D kontur
+    Pocket2D,      // 2D cep
+    Drilling,      // Delik delme / gagalama / kılavuz
+    ZLevelRough,   // 3D Z-seviye kaba işleme
+    ParallelFinish // 3D paralel bitirme
+};
+
+QStringList opTypeNames();
+
+enum class ContourSide { Outside, Inside, On };
+
+struct OpParams {
+    int toolNumber = 1;
+    int rpm = 3000;
+    double feed = 800;        // mm/dk
+    double plungeFeed = 250;  // mm/dk
+    bool coolant = true;
+
+    double safeZ = 10;        // Güvenli yükseklik (G54 sıfırına göre değil, ham parça üstüne göre +)
+    double stepDown = 1.0;    // Paso derinliği
+    double stepOverPct = 45;  // Yan paso, takım çapının %'si
+    double allowance = 0.0;   // Yan / taban pay (3D işlemlerde yüzeye pay)
+    double rampAngle = 3.0;   // Rampa ile dalma açısı (derece)
+
+    // 2.5D işlemler: Z seviyeleri model koordinatlarında
+    double topZ = 0;
+    double bottomZ = -5;
+
+    // Kontur
+    ContourSide side = ContourSide::Outside;
+    bool climb = true;        // Tırmanma frezeleme (saat yönünün tersi dış kontur)
+
+    // Delik
+    DrillCycle::Kind cycle = DrillCycle::Spot;
+    double peck = 2.0;
+    double dwell = 0.0;
+
+    // 3D
+    double resolution = 0.25; // Z-map hücre boyu (mm)
+    double angleDeg = 0;      // Paralel bitirme yönü: 0 = X boyunca, 90 = Y boyunca
+
+    // Seçilen 2D geometri (Drawing2D.items indeksleri)
+    std::vector<int> geometry;
+};
+
+struct Operation {
+    OpType type = OpType::Facing;
+    QString name;
+    OpParams p;
+    Toolpath path;
+    QStringList warnings;   // Hesaplama uyarıları
+    bool dirty = true;
+
+    QString typeName() const;
+};
+
+struct MachiningContext {
+    const Mesh *mesh = nullptr;
+    const Drawing2D *drawing = nullptr;
+    Bounds model;   // Model sınırları (mesh yoksa çizim + kalınlık)
+    Bounds stock;   // Ham parça kutusu
+    const ToolLibrary *tools = nullptr;
+};
+
+// İşlemi hesaplar; op.path ve op.warnings doldurulur. Başarısızsa false ve warnings içinde neden.
+bool computeOperation(Operation &op, const MachiningContext &ctx);
+
+// İşlem için mantıklı varsayılan değerler (Z seviyeleri ham parçaya göre)
+OpParams defaultParams(OpType type, const MachiningContext &ctx);

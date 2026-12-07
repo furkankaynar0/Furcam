@@ -1,0 +1,112 @@
+#include "HeightMap.h"
+
+#include <algorithm>
+#include <cmath>
+#include <thread>
+
+double HeightMap::sample(double x, double y) const {
+    const double fx = (x - x0) / res, fy = (y - y0) / res;
+    int i = static_cast<int>(std::floor(fx)), j = static_cast<int>(std::floor(fy));
+    i = std::clamp(i, 0, nx - 2);
+    j = std::clamp(j, 0, ny - 2);
+    const double tx = std::clamp(fx - i, 0.0, 1.0), ty = std::clamp(fy - j, 0.0, 1.0);
+    const double a = at(i, j) * (1 - tx) + at(i + 1, j) * tx;
+    const double b = at(i, j + 1) * (1 - tx) + at(i + 1, j + 1) * tx;
+    return a * (1 - ty) + b * ty;
+}
+
+HeightMap HeightMap::fromMesh(const Mesh &mesh, double res, double margin, double floorZ) {
+    HeightMap h;
+    const Bounds b = mesh.bounds();
+    h.res = res;
+    h.floorZ = floorZ;
+    h.x0 = b.min.x() - margin;
+    h.y0 = b.min.y() - margin;
+    h.nx = static_cast<int>(std::ceil((b.size().x() + 2 * margin) / res)) + 1;
+    h.ny = static_cast<int>(std::ceil((b.size().y() + 2 * margin) / res)) + 1;
+    h.z.assign(static_cast<size_t>(h.nx) * h.ny, static_cast<float>(floorZ));
+
+    // Her üçgeni ızgaraya yansıt; hücre merkezinin üçgen içinde kaldığı yerlerde en yüksek Z'yi tut.
+    for (const Triangle &t : mesh.triangles) {
+        const QVector3D &a = t.v[0], &bb = t.v[1], &c = t.v[2];
+        const double minx = std::min({a.x(), bb.x(), c.x()}), maxx = std::max({a.x(), bb.x(), c.x()});
+        const double miny = std::min({a.y(), bb.y(), c.y()}), maxy = std::max({a.y(), bb.y(), c.y()});
+        const int i0 = std::max(0, static_cast<int>(std::ceil((minx - h.x0) / res - 1e-9)));
+        const int i1 = std::min(h.nx - 1, static_cast<int>(std::floor((maxx - h.x0) / res + 1e-9)));
+        const int j0 = std::max(0, static_cast<int>(std::ceil((miny - h.y0) / res - 1e-9)));
+        const int j1 = std::min(h.ny - 1, static_cast<int>(std::floor((maxy - h.y0) / res + 1e-9)));
+        const double det = (bb.y() - c.y()) * (a.x() - c.x()) + (c.x() - bb.x()) * (a.y() - c.y());
+        if (std::abs(det) < 1e-12) {
+            // Dik (yan) yüz: üçgen kenarları boyunca en yüksek Z'yi işaretle, böylece dik duvarlar kaybolmaz
+            for (int k = 0; k < 3; ++k) {
+                const QVector3D &p = t.v[k], &q = t.v[(k + 1) % 3];
+                const double len = std::hypot(q.x() - p.x(), q.y() - p.y());
+                const int steps = std::max(1, static_cast<int>(std::ceil(len / (res * 0.5))));
+                for (int s = 0; s <= steps; ++s) {
+                    const double u = double(s) / steps;
+                    const double x = p.x() + (q.x() - p.x()) * u, y = p.y() + (q.y() - p.y()) * u;
+                    const double zz = std::max(p.z(), q.z());
+                    const int i = static_cast<int>(std::lround((x - h.x0) / res)), j = static_cast<int>(std::lround((y - h.y0) / res));
+                    if (h.inside(i, j)) h.at(i, j) = std::max(h.at(i, j), static_cast<float>(zz));
+                }
+            }
+            continue;
+        }
+        for (int j = j0; j <= j1; ++j)
+            for (int i = i0; i <= i1; ++i) {
+                const double x = h.xAt(i), y = h.yAt(j);
+                const double l1 = ((bb.y() - c.y()) * (x - c.x()) + (c.x() - bb.x()) * (y - c.y())) / det;
+                const double l2 = ((c.y() - a.y()) * (x - c.x()) + (a.x() - c.x()) * (y - c.y())) / det;
+                const double l3 = 1.0 - l1 - l2;
+                if (l1 < -1e-9 || l2 < -1e-9 || l3 < -1e-9) continue;
+                const float zz = static_cast<float>(l1 * a.z() + l2 * bb.z() + l3 * c.z());
+                if (zz > h.at(i, j)) h.at(i, j) = zz;
+            }
+    }
+    return h;
+}
+
+HeightMap computeClMap(const HeightMap &h, const Tool &tool, double allowance) {
+    // Takım profili: merkezden rho uzaklıkta, takım ucunun bu noktadan ne kadar yukarıda olduğu.
+    const double R = tool.diameter / 2.0 + allowance;
+    double rc = std::min(tool.cornerRadius, tool.diameter / 2.0);
+    if (tool.type == ToolType::BallEndMill) rc = tool.diameter / 2.0;
+    if (rc > 0) rc += allowance;
+    const double flat = R - rc;  // düz alt bölgenin yarıçapı
+
+    struct Off { int di, dj; float dz; };
+    std::vector<Off> offs;
+    const int rr = static_cast<int>(std::ceil(R / h.res));
+    for (int dj = -rr; dj <= rr; ++dj)
+        for (int di = -rr; di <= rr; ++di) {
+            const double rho = std::hypot(di * h.res, dj * h.res);
+            if (rho > R + 1e-9) continue;
+            double up = 0;
+            if (rho > flat && rc > 0) {
+                const double u = rho - flat;
+                up = rc - std::sqrt(std::max(0.0, rc * rc - u * u));
+            }
+            // Pay: takım alttan da allowance kadar büyütülür
+            offs.push_back({di, dj, static_cast<float>(up - allowance)});
+        }
+
+    HeightMap cl = h;
+    const int threads = std::max(1u, std::thread::hardware_concurrency());
+    std::vector<std::thread> pool;
+    for (int t = 0; t < threads; ++t) {
+        pool.emplace_back([&, t] {
+            for (int j = t; j < h.ny; j += threads)
+                for (int i = 0; i < h.nx; ++i) {
+                    float best = -1e30f;
+                    for (const Off &o : offs) {
+                        const int ii = i + o.di, jj = j + o.dj;
+                        const float zz = h.inside(ii, jj) ? h.at(ii, jj) : static_cast<float>(h.floorZ);
+                        best = std::max(best, zz - o.dz);
+                    }
+                    cl.at(i, j) = best;
+                }
+        });
+    }
+    for (auto &th : pool) th.join();
+    return cl;
+}
