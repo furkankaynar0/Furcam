@@ -76,11 +76,23 @@ jobs:
           Compress-Archive -Path dist/FurCAM -DestinationPath "dist/FurCAM-$name-windows-x64.zip"
           "ZIP=dist/FurCAM-$name-windows-x64.zip" | Out-File -FilePath $env:GITHUB_ENV -Append
 
+      - name: Kurulum sihirbazını derle
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          $num = $env:TAG.TrimStart('v','V')
+          & $iscc /Qp "/DAppVersion=$num" "/DSourceDir=$PWD\dist\FurCAM" "/DOutputDir=$PWD\dist" installer\FurCAM.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "SETUP=dist/FurCAM-Setup-v$num.exe" | Out-File -FilePath $env:GITHUB_ENV -Append
+
       - name: Derleme çıktısını sakla
         uses: actions/upload-artifact@v4
         with:
           name: FurCAM-windows-x64
-          path: ${{ env.ZIP }}
+          path: |
+            ${{ env.ZIP }}
+            ${{ env.SETUP }}
 
       - name: Yayınlar bölümüne yükle
         if: env.PUBLISH == 'true'
@@ -88,6 +100,8 @@ jobs:
         with:
           tag_name: ${{ env.TAG }}
           target_commitish: ${{ github.sha }}
-          files: ${{ env.ZIP }}
+          files: |
+            ${{ env.SETUP }}
+            ${{ env.ZIP }}
           name: FurCAM ${{ env.TAG }}
           generate_release_notes: true

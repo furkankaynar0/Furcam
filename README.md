@@ -8,7 +8,12 @@ Hedef makine: **Wellon VMC 1160, Mitsubishi M80 kontrol**, takım tutucu **BT40 
 
 ## İndirme
 
-En son sürüm GitHub'daki **Releases (Yayınlar)** bölümündedir. `FurCAM-vX.Y.Z-windows-x64.zip` dosyasını indirin, bir klasöre çıkarın ve `FurCAM.exe`yi çalıştırın. Kurulum gerekmez.
+En son sürüm GitHub'daki **Releases (Yayınlar)** bölümündedir.
+
+- **Kurulum sihirbazı (önerilen):** `FurCAM-Setup-vX.Y.Z.exe` dosyasını indirip çalıştırın. Başlat menüsü ve isteğe bağlı masaüstü kısayolu oluşturur, Denetim Masası'ndan kaldırılabilir.
+- **Taşınabilir sürüm:** `FurCAM-vX.Y.Z-windows-x64.zip` dosyasını bir klasöre çıkarıp `FurCAM.exe`yi çalıştırın.
+
+Windows SmartScreen "tanınmayan uygulama" uyarısı verirse "Ek bilgi > Yine de çalıştır" deyin (program dijital olarak imzalı değil).
 
 Gereksinim: Windows 10/11 64 bit, OpenGL 3.3 destekli ekran kartı sürücüsü.
 
