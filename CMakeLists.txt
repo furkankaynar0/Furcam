@@ -1,9 +1,10 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.5.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.5.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets)
 
@@ -60,7 +61,12 @@ add_executable(FurCAM WIN32
   src/Viewer.h
   src/ToolLibraryDialog.h
   src/OperationDialog.h
+  resources/furcam.qrc
 )
+# Windows: exe dosyasının ikonu (Gezgin, masaüstü kısayolu, görev çubuğu)
+if(WIN32)
+  target_sources(FurCAM PRIVATE resources/furcam.rc)
+endif()
 target_link_libraries(FurCAM PRIVATE furcamcore Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets)
 
 # Testler

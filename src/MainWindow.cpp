@@ -27,6 +27,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPixmap>
 #include <QProgressDialog>
 #include <QSpinBox>
 #include <QStandardPaths>
@@ -1084,9 +1085,13 @@ void MainWindow::onToolLibrary() {
 }
 
 void MainWindow::onAbout() {
-    QMessageBox::about(this, QStringLiteral("FurCAM hakkında"),
-                       QStringLiteral("<b>FurCAM %1</b><br>Kalıp işleme odaklı CAM programı.<br><br>"
+    QMessageBox box(this);
+    box.setWindowTitle(QStringLiteral("FurCAM hakkında"));
+    box.setIconPixmap(QPixmap(QStringLiteral(":/furcam-logo.png"))
+                          .scaled(160, 160, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    box.setText(QStringLiteral("<b>FurCAM %1</b><br>Kalıp işleme odaklı CAM programı.<br><br>"
                                       "2D/2.5D işlemler, pah, Z-seviye ve artık kaba işleme, paralel ve Z-sabit bitirme, simülasyon, Mitsubishi M80 G-code.<br><br>"
                                       "Üretilen G-code makinede çalıştırılmadan önce mutlaka simülasyonda ve havada denenmelidir.")
-                           .arg(QApplication::applicationVersion()));
+                    .arg(QApplication::applicationVersion()));
+    box.exec();
 }

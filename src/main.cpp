@@ -1,6 +1,7 @@
 #include "MainWindow.h"
 
 #include <QApplication>
+#include <QIcon>
 #include <QSurfaceFormat>
 
 int main(int argc, char *argv[]) {
@@ -17,6 +18,7 @@ int main(int argc, char *argv[]) {
     QApplication::setOrganizationName(QStringLiteral("FurCAM"));
     QApplication::setApplicationVersion(QStringLiteral(FURCAM_VERSION));
     app.setStyle(QStringLiteral("Fusion"));
+    app.setWindowIcon(QIcon(QStringLiteral(":/furcam-icon.png")));
 
     MainWindow w;
     w.show();
