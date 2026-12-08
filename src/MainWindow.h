@@ -67,6 +67,7 @@ private:
     MaterialGroup m_material = MaterialGroup::ToolSteelSoft;
     int m_maxRpm = 8000;
     bool m_showingSim = false;
+    bool m_simRunning = false;  // Simülasyon arka planda hesaplanıyor
 
     QTreeWidget *m_tree = nullptr;
     QDoubleSpinBox *m_offXY = nullptr;

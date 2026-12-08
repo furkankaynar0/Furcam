@@ -15,6 +15,7 @@
 #include <QDockWidget>
 #include <QDoubleSpinBox>
 #include <QElapsedTimer>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -24,13 +25,17 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QProgressDialog>
 #include <QSpinBox>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QThread>
+#include <QTimer>
 #include <QToolBar>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 
 namespace {
@@ -611,6 +616,7 @@ void MainWindow::onSaveGcode() {
 }
 
 void MainWindow::onSimulate(bool uptoSelected) {
+    if (m_simRunning) return;
     if (m_ops.empty()) {
         QMessageBox::information(this, QStringLiteral("Simülasyon"), QStringLiteral("Önce en az bir işlem ekleyin."));
         return;
@@ -621,16 +627,55 @@ void MainWindow::onSimulate(bool uptoSelected) {
     const int last = uptoSelected && m_selectedOp >= 0 ? m_selectedOp : static_cast<int>(m_ops.size()) - 1;
     for (int i = 0; i <= last; ++i) list.push_back(&m_ops[static_cast<size_t>(i)]);
 
-    // Hassasiyet: ham parça büyüdükçe ızgara kabalaşır (yaklaşık 1,5 milyon hücre sınırı)
+    // Hassasiyet: ham parça büyüdükçe ızgara kabalaşır (yaklaşık 1 milyon hücre sınırı, en ince 0,2 mm)
     const Bounds sb = m_stock.box(modelBounds());
     const double area = std::max(1.0, double(sb.size().x()) * double(sb.size().y()));
-    const double res = std::clamp(std::sqrt(area / 1.5e6), 0.1, 2.0);
+    const double res = std::clamp(std::sqrt(area / 1.0e6), 0.2, 2.0);
 
-    QApplication::setOverrideCursor(Qt::WaitCursor);
+    // Hesap arka plan iş parçacığında yapılır; arayüz donmaz, ilerleme gösterilir ve iptal edilebilir.
+    // İlerleme penceresi kipli olduğundan hesap sürerken işlemler/takımlar değiştirilemez.
+    const MachiningContext ctx = context();
+    m_simRunning = true;
+    std::atomic<int> progress{0};
+    std::atomic<bool> cancel{false};
+    SimResult r;
     QElapsedTimer t;
     t.start();
-    SimResult r = simulate(list, context(), res);
-    QApplication::restoreOverrideCursor();
+    QThread *worker = QThread::create([&] {
+        r = simulate(list, ctx, res, 0.35, [&](double f) {
+            progress.store(static_cast<int>(f * 1000));
+            return !cancel.load();
+        });
+    });
+    QProgressDialog dlg(QStringLiteral("Simülasyon hesaplanıyor... (ızgara %1 mm)").arg(res, 0, 'f', 2), QStringLiteral("İptal"), 0, 1000, this);
+    dlg.setWindowTitle(QStringLiteral("Simülasyon"));
+    dlg.setWindowModality(Qt::WindowModal);
+    dlg.setAutoReset(false);
+    dlg.setAutoClose(false);
+    dlg.setMinimumDuration(0);
+    dlg.setValue(0);
+    connect(&dlg, &QProgressDialog::canceled, &dlg, [&] {
+        cancel.store(true);
+        dlg.setLabelText(QStringLiteral("İptal ediliyor..."));
+    });
+    QTimer timer;
+    connect(&timer, &QTimer::timeout, &dlg, [&] { dlg.setValue(std::min(999, progress.load())); });
+    QEventLoop loop;
+    connect(worker, &QThread::finished, &loop, &QEventLoop::quit);
+    worker->start();
+    timer.start(100);
+    dlg.show();
+    if (!worker->isFinished()) loop.exec();
+    worker->wait();
+    delete worker;
+    timer.stop();
+    dlg.close();
+    m_simRunning = false;
+
+    if (r.cancelled) {
+        statusBar()->showMessage(QStringLiteral("Simülasyon iptal edildi."), 5000);
+        return;
+    }
 
     m_viewer->setMesh(r.mesh);
     m_viewer->setStockVisible(false);

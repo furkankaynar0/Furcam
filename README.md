@@ -38,7 +38,7 @@ Gereksinim: Windows 10/11 64 bit, OpenGL 3.3 destekli ekran kartı sürücüsü.
 - 3D artık malzeme kaba işleme: önceki büyük takımın ulaşamadığı yerleri küçük takımla temizler
 - 2D pah kırma: pah takımıyla kenar pahı (genişlik ve uç payı ayarlanabilir)
 - Takım yolu önizleme (mavi kesme, kırmızı hızlı hareket, sarı dalış), süre tahmini, takım boyu uyarısı
-- **Simülasyon** (Simülasyon menüsü, Ctrl+R): malzeme kaldırma, renkli sonuç (yeşil tamam, kırmızı oyma, mavi kalan malzeme), G00 ile malzemeye çarpma, sap ve tutucu çarpma kontrolü
+- **Simülasyon** (Simülasyon menüsü, Ctrl+R): malzeme kaldırma, renkli sonuç (yeşil tamam, kırmızı oyma, mavi kalan malzeme), G00 ile malzemeye çarpma, sap ve tutucu çarpma kontrolü. Hesap arka planda yapılır: ilerleme çubuğu gösterilir, İptal ile durdurulabilir.
 - **Mitsubishi M80 G-code** (Dosya > G-code kaydet, Ctrl+G): takım değişimi, G43 boy telafisi, M08, delik çevrimleri, G28 dönüş
 
 ## Yol haritası

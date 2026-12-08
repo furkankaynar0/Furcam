@@ -451,6 +451,40 @@ static void testFaz3() {
     const SimResult sb = simulate({&bad}, ctx, 1.0);
     CHECK(sb.rapidCollisions > 0);
 
+    // İlerleme bildirilir ve iptal çalışır (arayüz arka planda hesaplatıp iptal edebilir)
+    {
+        double lastF = -1;
+        int calls = 0;
+        const SimResult sp = simulate({&rough, &rest, &wl, &par}, ctx, 0.5, 0.35, [&](double f) {
+            CHECK(f >= lastF - 1e-9 && f <= 1.0);
+            lastF = f;
+            ++calls;
+            return true;
+        });
+        CHECK(!sp.cancelled && calls > 2);
+        CHECK(std::abs(sp.removedVolume - sr.removedVolume) < 1e-6);
+        const SimResult sc = simulate({&rough, &rest, &wl, &par}, ctx, 0.5, 0.35, [](double) { return false; });
+        CHECK(sc.cancelled);
+    }
+
+    // Yatay kanal: D10 düz takım, 2 mm derin, X boyunca. Kanal genişliği 10 mm, kenarlar dokunulmamış
+    {
+        Operation slot = rough;
+        slot.p.toolNumber = 2;  // D10 düz
+        slot.path.moves.clear();
+        const float top = ctx.stock.max.z();
+        slot.path.moves.push_back({Move::Rapid, QVector3D(-10, 60, top + 5)});
+        slot.path.moves.push_back({Move::Feed, QVector3D(-10, 60, top - 2)});
+        slot.path.moves.push_back({Move::Feed, QVector3D(130, 60, top - 2)});
+        const SimResult ss = simulate({&slot}, ctx, 0.25);
+        CHECK(near(ss.stock.sample(30, 60), top - 2, 1e-3));
+        CHECK(near(ss.stock.sample(30, 64.5), top - 2, 1e-3));
+        CHECK(near(ss.stock.sample(30, 55.5), top - 2, 1e-3));
+        CHECK(near(ss.stock.sample(30, 65.5), top, 1e-3));
+        CHECK(near(ss.stock.sample(30, 54.5), top, 1e-3));
+        CHECK(near(ss.removedVolume, 120.0 * 10.0 * 2.0 / 1000.0, 0.1));
+    }
+
     // Pah: 90° pah takımı, 0.5 mm pah, 0.3 mm uç payı → takım ekseni kenardan 0.3 mm dışarıda, uç 0.8 mm aşağıda
     Drawing2D dr;
     Polyline2D sq;

@@ -4,6 +4,7 @@
 #include "Operations.h"
 
 #include <QStringList>
+#include <functional>
 #include <vector>
 
 // Z-map (dexel) tabanlı malzeme kaldırma simülasyonu.
@@ -19,8 +20,14 @@ struct SimResult {
     int rapidCollisions = 0;    // Hızlı harekette malzemeye çarpma
     int shankCollisions = 0;    // Sap malzemeye sürtüyor (kesme boyu yetersiz)
     int holderCollisions = 0;   // Tutucu malzemeye çarpıyor
+    bool cancelled = false;     // Kullanıcı iptal etti (sonuç eksik)
     QStringList messages;       // Kullanıcıya gösterilecek ayrıntılar (ilk birkaç olay)
 };
 
+// İlerleme bildirimi: 0..1 arası oran alır; false dönerse simülasyon iptal edilir. Arka plan iş parçacığından çağrılır.
+using SimProgress = std::function<bool(double)>;
+
 // ops sırasıyla simüle edilir. remainingTol: kalan malzemeyi "mavi" saymak için eşik (mm).
-SimResult simulate(const std::vector<const Operation *> &ops, const MachiningContext &ctx, double res = 0.5, double remainingTol = 0.35);
+// Arayüzden bağımsızdır; arka plan iş parçacığında çalıştırılabilir (ops ve ctx bu sırada değiştirilmemeli).
+SimResult simulate(const std::vector<const Operation *> &ops, const MachiningContext &ctx, double res = 0.5, double remainingTol = 0.35,
+                   const SimProgress &progress = {});
