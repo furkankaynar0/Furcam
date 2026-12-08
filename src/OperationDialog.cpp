@@ -14,6 +14,9 @@
 #include <QSpinBox>
 #include <QVBoxLayout>
 
+#include <algorithm>
+#include <cmath>
+
 namespace {
 QDoubleSpinBox *dspin(double v, double lo, double hi, const QString &suffix, int dec = 3) {
     auto *s = new QDoubleSpinBox;
@@ -31,10 +34,11 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     setWindowTitle(op.typeName());
     const OpParams &p = op.p;
     const OpType t = op.type;
-    const bool is2D = t == OpType::Facing || t == OpType::Contour2D || t == OpType::Pocket2D || t == OpType::Drilling || t == OpType::Chamfer2D;
-    const bool needsGeom = t == OpType::Contour2D || t == OpType::Pocket2D || t == OpType::Drilling || t == OpType::Chamfer2D;
-    const bool is3D = t == OpType::ZLevelRough || t == OpType::ParallelFinish || t == OpType::ZConstFinish || t == OpType::RestRough;
-    const bool isRough3D = t == OpType::ZLevelRough || t == OpType::RestRough;
+    const bool troch = t == OpType::TrochoidalSlot, adaptive = t == OpType::AdaptiveRough;
+    const bool is2D = t == OpType::Facing || t == OpType::Contour2D || t == OpType::Pocket2D || t == OpType::Drilling || t == OpType::Chamfer2D || troch;
+    const bool needsGeom = t == OpType::Contour2D || t == OpType::Pocket2D || t == OpType::Drilling || t == OpType::Chamfer2D || troch;
+    const bool is3D = t == OpType::ZLevelRough || t == OpType::ParallelFinish || t == OpType::ZConstFinish || t == OpType::RestRough || adaptive;
+    const bool isRough3D = t == OpType::ZLevelRough || t == OpType::RestRough || adaptive;
     const QString mm = QStringLiteral(" mm");
 
     // Genel
@@ -89,13 +93,25 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
         m_stepOver = dspin(p.stepOverPct, 1, 100, QStringLiteral(" % (takım çapının)"), 1);
         sf->addRow(QStringLiteral("Yan paso"), m_stepOver);
     }
-    if (t == OpType::Contour2D || t == OpType::Pocket2D || is3D) {
+    if (adaptive || troch) {
+        m_stepOver = dspin(p.stepOverPct, 2, 50, QStringLiteral(" % (takım çapının)"), 1);
+        m_stepOver->setToolTip(QStringLiteral("Takımın yandan en fazla ne kadar malzemeye gireceği. Adaptif işlemede %8–15 önerilir; "
+                                              "küçük kavramayla paso derinliği takım boyuna kadar artırılabilir ve ilerleme yükseltilir."));
+        sf->addRow(QStringLiteral("Radyal kavrama (ae)"), m_stepOver);
+        connect(m_stepOver, &QDoubleSpinBox::valueChanged, this, &OperationDialog::suggest);
+    }
+    if (troch) {
+        m_slotWidth = dspin(p.slotWidth, 1, 200, mm, 2);
+        m_slotWidth->setToolTip(QStringLiteral("Kanal genişliği takım çapından büyük olmalı (öneri: çapın 1,3–1,8 katı)."));
+        sf->addRow(QStringLiteral("Kanal genişliği"), m_slotWidth);
+    }
+    if (t == OpType::Contour2D || t == OpType::Pocket2D || is3D || troch) {
         m_allow = dspin(p.allowance, -5, 20, mm);
         sf->addRow(QStringLiteral("Bırakılacak pay"), m_allow);
     }
-    if (t == OpType::Contour2D || t == OpType::Pocket2D || isRough3D) {
+    if (t == OpType::Contour2D || t == OpType::Pocket2D || isRough3D || troch) {
         m_ramp = dspin(p.rampAngle, 0.5, 45, QStringLiteral("°"), 1);
-        sf->addRow(QStringLiteral("Rampa açısı"), m_ramp);
+        sf->addRow(adaptive || troch ? QStringLiteral("Helis açısı") : QStringLiteral("Rampa açısı"), m_ramp);
     }
     if (t == OpType::Contour2D || t == OpType::Chamfer2D) {
         m_side = new QComboBox;
@@ -111,7 +127,7 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
         m_chamferTip->setToolTip(QStringLiteral("Takımın sivri ucu kesmesin diye pahın altına inilen ek derinlik."));
         sf->addRow(QStringLiteral("Uç payı"), m_chamferTip);
     }
-    if (t == OpType::Contour2D || t == OpType::Pocket2D || t == OpType::Chamfer2D) {
+    if (t == OpType::Contour2D || t == OpType::Pocket2D || t == OpType::Chamfer2D || adaptive || troch) {
         m_climb = new QCheckBox(QStringLiteral("Tırmanma frezeleme (önerilen)"));
         m_climb->setChecked(p.climb);
         sf->addRow(m_climb);
@@ -174,7 +190,7 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     cols->addLayout(left, 1);
 
     if (needsGeom) {
-        auto *geo = new QGroupBox(t == OpType::Drilling ? QStringLiteral("Delikler (daireler)") : QStringLiteral("Konturlar"));
+        auto *geo = new QGroupBox(t == OpType::Drilling ? QStringLiteral("Delikler (daireler)") : troch ? QStringLiteral("Kanal orta çizgisi") : QStringLiteral("Konturlar"));
         auto *gl = new QVBoxLayout(geo);
         m_geom = new QListWidget;
         if (ctx.drawing) {
@@ -224,7 +240,14 @@ void OperationDialog::suggest() {
             CuttingData c = suggestCutting(t, m_material, m_maxRpm);
             // Bitirmede ilerlemeyi biraz artır, kaba işlemede aynı bırak
             m_rpm->setValue(c.rpm);
-            m_feed->setValue(c.feed);
+            double feed = c.feed;
+            // Küçük radyal kavramada talaş incelir: aynı talaş kalınlığı için ilerleme artırılır (en fazla 2 kat)
+            if ((m_op.type == OpType::AdaptiveRough || m_op.type == OpType::TrochoidalSlot) && m_stepOver) {
+                const double ae = std::clamp(m_stepOver->value() / 100.0, 0.02, 0.5);
+                const double k = 1.0 - 2.0 * ae;
+                feed *= std::min(2.0, 1.0 / std::sqrt(std::max(1e-6, 1.0 - k * k)));
+            }
+            m_feed->setValue(std::round(feed));
             m_plunge->setValue(c.plungeFeed);
             if (m_op.type == OpType::Drilling && t.type == ToolType::Tap && m_cycle) m_cycle->setCurrentIndex(2);
             return;
@@ -261,6 +284,7 @@ Operation OperationDialog::result() const {
     if (m_refAllow) p.refAllowance = m_refAllow->value();
     if (m_chamferW) p.chamferWidth = m_chamferW->value();
     if (m_chamferTip) p.chamferTipClear = m_chamferTip->value();
+    if (m_slotWidth) p.slotWidth = m_slotWidth->value();
     if (m_geom) {
         p.geometry.clear();
         for (int i = 0; i < m_geom->count(); ++i)

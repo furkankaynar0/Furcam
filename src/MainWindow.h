@@ -68,6 +68,7 @@ private:
     int m_maxRpm = 8000;
     bool m_showingSim = false;
     bool m_simRunning = false;  // Simülasyon arka planda hesaplanıyor
+    bool m_lastCancelled = false;  // Son işlem hesabı kullanıcı tarafından iptal edildi
 
     QTreeWidget *m_tree = nullptr;
     QDoubleSpinBox *m_offXY = nullptr;
