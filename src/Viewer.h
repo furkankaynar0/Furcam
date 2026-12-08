@@ -32,6 +32,12 @@ public:
     void setStockVisible(bool v);
     void setOverlay(std::vector<Segment> segs);
 
+signals:
+    // Sol tuşla tıklama (sürüklemeden): modelin tıklanan noktası. additive: Ctrl basılı (seçime ekle)
+    void pointPicked(QVector3D point, bool additive);
+    // Boş alana tıklandı
+    void emptyPicked(bool additive);
+
 public slots:
     void setView(Viewer::View v);
     void fitAll();
@@ -42,6 +48,7 @@ protected:
     void paintGL() override;
     void mousePressEvent(QMouseEvent *e) override;
     void mouseMoveEvent(QMouseEvent *e) override;
+    void mouseReleaseEvent(QMouseEvent *e) override;
     void wheelEvent(QWheelEvent *e) override;
 
 private:
@@ -55,6 +62,7 @@ private:
     QMatrix4x4 viewMatrix() const;
     QMatrix4x4 projMatrix() const;
     Bounds sceneBounds() const;
+    bool pick(const QPoint &screen, QVector3D &hit) const;
 
     Mesh m_mesh;
     std::vector<Segment> m_overlay;
@@ -70,6 +78,8 @@ private:
     float m_scale = 150.0f;  // Görünen yarı yükseklik (mm)
     QVector3D m_target{0, 0, 0};
     QPoint m_lastPos;
+    QPoint m_pressPos;
+    bool m_dragged = false;
 
     std::unique_ptr<QOpenGLShaderProgram> m_meshProg;
     std::unique_ptr<QOpenGLShaderProgram> m_lineProg;

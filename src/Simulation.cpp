@@ -238,6 +238,16 @@ SimResult simulate(const std::vector<const Operation *> &ops, const MachiningCon
                     mzLo = mz;
                     const double e = res * 0.45;
                     for (int c = 0; c < 4; ++c) mzLo = std::min<double>(mzLo, hm.sample(x + ((c & 1) ? e : -e), y + ((c & 2) ? e : -e)));
+                    // Dik duvar hücreleri: hücre alanındaki model noktalarının en alçağı (duvar çizgisi ara değeri yanlış oyma göstermesin)
+                    const int hi = static_cast<int>(std::lround((x - hm.x0) / hm.res)), hj = static_cast<int>(std::lround((y - hm.y0) / hm.res));
+                    double fMin = 1e30, fMax = -1e30;
+                    for (int dj = -2; dj <= 2; ++dj)
+                        for (int di = -2; di <= 2; ++di)
+                            if (hm.inside(hi + di, hj + dj)) {
+                                fMin = std::min<double>(fMin, hm.at(hi + di, hj + dj));
+                                fMax = std::max<double>(fMax, hm.at(hi + di, hj + dj));
+                            }
+                    if (fMax - fMin > 1.0) mzLo = std::min(mzLo, fMin);
                 }
                 const double d = st.at(i, j) - mz;
                 const double dLo = st.at(i, j) - mzLo;

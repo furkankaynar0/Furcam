@@ -1,4 +1,5 @@
 #pragma once
+#include "Features.h"
 #include "Geometry2D.h"
 #include "Mesh.h"
 #include "Stock.h"
@@ -105,6 +106,10 @@ struct OpParams {
 
     // Seçilen 2D geometri (Drawing2D.items indeksleri)
     std::vector<int> geometry;
+
+    // Seçilen unsurlar (MachiningContext::features indeksleri). Boş değilse işlem yalnızca bu unsurlarda yapılır.
+    std::vector<int> features;
+    bool zFromFeatures = true;  // 2D işlemlerde üst / alt Z unsurdan alınır
 };
 
 struct Operation {
@@ -124,6 +129,9 @@ struct MachiningContext {
     Bounds model;   // Model sınırları (mesh yoksa çizim + kalınlık)
     Bounds stock;   // Ham parça kutusu
     const ToolLibrary *tools = nullptr;
+    const std::vector<Feature> *features = nullptr;  // Modelde bulunan unsurlar
+    // İşleme sınırı (XY, çift-tek kuralı). Doluysa 3D işlemler takım merkezini bu bölgede tutar. computeOperation doldurur.
+    const std::vector<std::vector<QPointF>> *region = nullptr;
     // İsteğe bağlı ilerleme bildirimi (0..1); false dönerse hesap iptal edilir. Arka plan iş parçacığından çağrılır.
     std::function<bool(double)> progress;
 };

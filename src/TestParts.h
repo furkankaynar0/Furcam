@@ -8,6 +8,7 @@ enum class TestPart {
     HemisphereCavity,  // 120x120x40 blokta R35 yarım küre boşluk
     SlopedPocket,      // 150x100x40 blokta 10° eğimli duvarlı, R5 köşeli cep
     DeepRibs,          // 160x100x50 blokta 30 mm derin cep ve içinde 3 mm kalınlıkta kaburgalar
+    MoldPlate,         // 200x150x40 kalıp plakası: boydan boya ve kör delikler, R6 köşeli cep, dairesel cep
 };
 
 QStringList testPartNames();

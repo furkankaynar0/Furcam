@@ -17,15 +17,22 @@ Windows SmartScreen "tanınmayan uygulama" uyarısı verirse "Ek bilgi > Yine de
 
 Gereksinim: Windows 10/11 64 bit, OpenGL 3.3 destekli ekran kartı sürücüsü.
 
-## Özellikler (v0.4)
+## Özellikler (v0.5)
 
 **Kurulum**
 - STL modeli açma (ASCII ve binary), DXF çizim içe aktarma (LINE, ARC, CIRCLE, LWPOLYLINE, POLYLINE)
-- Hazır kalıp test parçaları: yarım küre boşluk, eğimli cep, derin kaburgalı cep
+- Hazır kalıp test parçaları: yarım küre boşluk, eğimli cep, derin kaburgalı cep, delikli kalıp plakası
 - 3D görünüm: döndür (sol tuş), kaydır (orta / sağ tuş), yakınlaştır (tekerlek), hazır görünümler (0 izometrik, 1 üst, 2 ön, 3 sağ, F sığdır)
 - Ham parça payları, G54 sıfırı (üst merkez, köşeler, alt merkez), makine stroğu kontrolü
 - Malzeme seçimi (kalıp çeliği, sertleştirilmiş çelik, paslanmaz, dökme demir, alüminyum, bakır, grafit, plastik) ve buna göre devir / ilerleme önerisi; iş mili devir sınırı
 - Takım kütüphanesi (BT40 ER32, sap en fazla 20 mm kontrolü), `%APPDATA%\FurCAM\FurCAM\takimlar.json`
+
+**Unsur bulma ve seçili unsura programlama (v0.5)**
+- Model açılınca unsurlar otomatik bulunur ve ağaçta "Unsurlar" altında listelenir: delik (çap, boydan boya / kör, derinlik), dairesel cep (Ø25 üstü), cep (dik duvarlı, düz tabanlı), serbest form boşluk, düz yüzey
+- Unsur seçimi: ağaçtan veya 3D ekranda unsura tıklayarak; Ctrl ile çoklu seçim, boş alana tıklayınca seçim temizlenir. Seçili unsurlar sarı çizilir
+- Unsur seçiliyken eklenen her işlem yalnız o unsurlarda çalışır: adaptif / Z-seviye kaba takım merkezini unsur sınırında tutar, bitirme yolları unsura kırpılır, 2D cep / kontur / pah / delik unsurun sınırını ve Z değerlerini modelden alır. İşlem penceresinde unsur listesi düzenlenebilir
+- **Delikleri programla (otomatik):** bulunan (veya seçili) delikleri çapa göre gruplar, kütüphanedeki aynı çaplı matkabı seçer, derinliği 3×D'den fazla olanlara G83, diğerlerine G81 uygular; boydan boya deliklerde uç alttan çıkar. Kütüphanede bulunmayan çaplar raporlanır
+- Sağ tık menüsü (Unsurlar): seçili unsurlara işlem ekle, tüm delikleri seç, seçimi temizle
 
 **İşlemler (İşlemler menüsü)**
 - Yüzey frezeleme (zikzak, ham parça dışından dalış)
@@ -53,7 +60,8 @@ Gereksinim: Windows 10/11 64 bit, OpenGL 3.3 destekli ekran kartı sürücüsü.
 2. **Faz 2 – İlk tam akış:** 2D/2.5D işlemler (yüzey, kontur, cep, delik, G83, G84), Z-seviye kaba işleme, paralel bitirme, Mitsubishi M80 post-processor (v0.2, tamamlandı)
 3. **Faz 3 – Kalıp kalitesi:** Z-sabit bitirme, eğime göre alan ayırma, artık işleme, pah, malzeme kaldırma simülasyonu (v0.3, tamamlandı)
 4. **Faz 4 – Verim ve güvenlik:** adaptif (trokoidal) kaba işleme, trokoidal kanal, tutucu çarpışma kontrolü ve taşma boyu önerisi, ivmeli süre tahmini, makine stroğu kontrolü, arka planda hesap (v0.4, tamamlandı)
-5. **Faz 5 – Çok eksen:** 3+2, ardından 5 eksen
+5. **Unsur tanıma:** delik / cep / düz yüzey / boşluk bulma, seçili unsura programlama, otomatik delik programı (v0.5, tamamlandı)
+6. **Çok eksen:** 3+2, ardından 5 eksen
 
 ## Kaynaktan derleme (Windows)
 

@@ -276,12 +276,52 @@ void Viewer::paintGL() {
     }
 }
 
-void Viewer::mousePressEvent(QMouseEvent *e) { m_lastPos = e->position().toPoint(); }
+void Viewer::mousePressEvent(QMouseEvent *e) {
+    m_lastPos = m_pressPos = e->position().toPoint();
+    m_dragged = false;
+}
+
+void Viewer::mouseReleaseEvent(QMouseEvent *e) {
+    if (e->button() != Qt::LeftButton || m_dragged) return;
+    const bool add = e->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier);
+    QVector3D hit;
+    if (pick(e->position().toPoint(), hit)) emit pointPicked(hit, add);
+    else emit emptyPicked(add);
+}
+
+// Ekran noktasından ışın gönderip modelle en yakın kesişimi bulur (Möller–Trumbore)
+bool Viewer::pick(const QPoint &sp, QVector3D &hit) const {
+    if (m_mesh.empty() || width() <= 0 || height() <= 0) return false;
+    const QMatrix4x4 inv = (projMatrix() * viewMatrix()).inverted();
+    const float nx = 2.0f * (sp.x() + 0.5f) / width() - 1.0f, ny = 1.0f - 2.0f * (sp.y() + 0.5f) / height();
+    const QVector3D o = inv.map(QVector3D(nx, ny, -1.0f)), far = inv.map(QVector3D(nx, ny, 1.0f));
+    const QVector3D d = far - o;
+    float best = 2.0f;
+    for (const Triangle &t : m_mesh.triangles) {
+        const QVector3D e1 = t.v[1] - t.v[0], e2 = t.v[2] - t.v[0];
+        const QVector3D pv = QVector3D::crossProduct(d, e2);
+        const float det = QVector3D::dotProduct(e1, pv);
+        if (std::abs(det) < 1e-12f) continue;
+        const float id = 1.0f / det;
+        const QVector3D tv = o - t.v[0];
+        const float u = QVector3D::dotProduct(tv, pv) * id;
+        if (u < 0 || u > 1) continue;
+        const QVector3D qv = QVector3D::crossProduct(tv, e1);
+        const float v = QVector3D::dotProduct(d, qv) * id;
+        if (v < 0 || u + v > 1) continue;
+        const float tt = QVector3D::dotProduct(e2, qv) * id;
+        if (tt > 0 && tt < best) best = tt;
+    }
+    if (best > 1.0f) return false;
+    hit = o + d * best;
+    return true;
+}
 
 void Viewer::mouseMoveEvent(QMouseEvent *e) {
     const QPoint p = e->position().toPoint();
     const QPoint d = p - m_lastPos;
     m_lastPos = p;
+    if ((p - m_pressPos).manhattanLength() > 3) m_dragged = true;
     if (e->buttons() & Qt::LeftButton) {
         m_yaw += d.x() * 0.4f;
         m_pitch = std::clamp(m_pitch + d.y() * 0.4f, -90.0f, 90.0f);

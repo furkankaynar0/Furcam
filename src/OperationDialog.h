@@ -47,4 +47,6 @@ private:
     QDoubleSpinBox *m_chamferW = nullptr, *m_chamferTip = nullptr;
     QDoubleSpinBox *m_slotWidth = nullptr;
     QListWidget *m_geom = nullptr;
+    QListWidget *m_feat = nullptr;     // Modelden bulunan unsurlar (seçili olanlarla sınırlanır)
+    QCheckBox *m_zFromFeat = nullptr;
 };
