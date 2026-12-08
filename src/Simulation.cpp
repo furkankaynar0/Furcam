@@ -1,6 +1,7 @@
 #include "Simulation.h"
 
 #include <algorithm>
+#include <limits>
 #include <cmath>
 
 namespace {
@@ -30,7 +31,8 @@ ToolShape shapeOf(const Tool &t) {
 
 }  // namespace
 
-SimResult simulate(const std::vector<const Operation *> &ops, const MachiningContext &ctx, double res, double remainingTol) {
+SimResult simulate(const std::vector<const Operation *> &ops, const MachiningContext &ctx, double res, double remainingTol,
+                   const SimProgress &progress) {
     SimResult r;
     if (!ctx.stock.valid) return r;
     HeightMap &st = r.stock;
@@ -40,7 +42,8 @@ SimResult simulate(const std::vector<const Operation *> &ops, const MachiningCon
     st.nx = static_cast<int>(std::ceil(ctx.stock.size().x() / res)) + 1;
     st.ny = static_cast<int>(std::ceil(ctx.stock.size().y() / res)) + 1;
     st.floorZ = ctx.stock.min.z();
-    st.z.assign(static_cast<size_t>(st.nx) * st.ny, ctx.stock.max.z());
+    const float topZ = ctx.stock.max.z();
+    st.z.assign(static_cast<size_t>(st.nx) * st.ny, topZ);
     const std::vector<float> initial = st.z;
 
     auto cellOf = [&](double x, double y, int &i, int &j) {
@@ -51,65 +54,154 @@ SimResult simulate(const std::vector<const Operation *> &ops, const MachiningCon
         if (r.messages.size() < 12) r.messages << m;
     };
 
+    // İlerleme: hareket sayısına göre (iptal edilirse false döner)
+    size_t totalMoves = 0, doneMoves = 0;
+    for (const Operation *op : ops)
+        if (op) totalMoves += op->path.moves.size();
+    auto report = [&]() {
+        if (!progress) return true;
+        const double f = totalMoves ? 0.85 * double(doneMoves) / double(totalMoves) : 0.0;
+        if (!progress(f)) {
+            r.cancelled = true;
+            return false;
+        }
+        return true;
+    };
+
+    struct Off {
+        int di, dj;
+        float dz;  // takım ucunun bu hücrede yukarıda olduğu miktar
+    };
+
     for (const Operation *op : ops) {
+        if (r.cancelled) break;
         if (!op || op->path.moves.empty()) continue;
         const Tool *tool = nullptr;
         if (ctx.tools)
             for (const Tool &t : ctx.tools->tools)
                 if (t.number == op->p.toolNumber) tool = &t;
-        if (!tool) continue;
+        if (!tool) {
+            doneMoves += op->path.moves.size();
+            continue;
+        }
         const ToolShape ts = shapeOf(*tool);
         const int rr = static_cast<int>(std::ceil(ts.R / res));
+        // Sap ve tutucu kontrolü için seyrek örnekleme aralığı (yaklaşık 1 mm)
+        const int hstep = std::max(1, static_cast<int>(std::lround(1.0 / res)));
         const int hr = static_cast<int>(std::ceil(std::max(ts.holderR, ts.shankR) / res));
+        const double R2 = ts.R * ts.R;
         int opRapid = 0, opShank = 0, opHolder = 0;
 
         const auto &mv = op->path.moves;
         for (size_t k = 1; k < mv.size(); ++k) {
+            if ((k & 255) == 0) {
+                doneMoves += 256;
+                if (!report()) break;
+            }
             const QVector3D a = mv[k - 1].p, b = mv[k].p;
+            // Ham parçanın tamamen üstündeki hareketler (yaklaşma, geri çekilme, emniyet seviyesi) hiçbir şeye dokunmaz
+            if (std::min(a.z(), b.z()) >= topZ) continue;
             const bool rapid = mv[k].type == Move::Rapid;
-            const double L = (b - a).length();
-            const int n = std::max(1, static_cast<int>(std::ceil(L / (res * 0.5))));
             bool rapidHit = false, shankHit = false, holderHit = false;
-            for (int s = 0; s <= n; ++s) {
-                if (s == 0 && k > 1) continue;  // önceki hareketin sonu zaten işlendi
-                const QVector3D p = a + (b - a) * (float(s) / n);
-                int ci, cj;
-                cellOf(p.x(), p.y(), ci, cj);
-                for (int dj = -rr; dj <= rr; ++dj)
-                    for (int di = -rr; di <= rr; ++di) {
-                        const int i = ci + di, j = cj + dj;
-                        if (!st.inside(i, j)) continue;
-                        const double rho = std::hypot(st.xAt(i) - p.x(), st.yAt(j) - p.y());
-                        if (rho > ts.R) continue;
-                        const float zc = static_cast<float>(p.z() + ts.up(rho));
-                        float &h = st.at(i, j);
+
+            if (std::abs(b.z() - a.z()) < 1e-4f) {
+                // Yatay hareket: süpürülen alan tam olarak hesaplanır, her hücre bir kez ziyaret edilir
+                const double ax = a.x(), ay = a.y(), dx = b.x() - ax, dy = b.y() - ay;
+                const double len2 = dx * dx + dy * dy;
+                const float z0 = a.z();
+                int i0, j0, i1, j1;
+                cellOf(std::min(a.x(), b.x()) - ts.R, std::min(a.y(), b.y()) - ts.R, i0, j0);
+                cellOf(std::max(a.x(), b.x()) + ts.R, std::max(a.y(), b.y()) + ts.R, i1, j1);
+                i0 = std::max(i0 - 1, 0);
+                j0 = std::max(j0 - 1, 0);
+                i1 = std::min(i1 + 1, st.nx - 1);
+                j1 = std::min(j1 + 1, st.ny - 1);
+                for (int j = j0; j <= j1; ++j) {
+                    const double py = st.yAt(j) - ay;
+                    float *row = &st.z[static_cast<size_t>(j) * st.nx];
+                    for (int i = i0; i <= i1; ++i) {
+                        if (row[i] <= z0 + 1e-4f) continue;  // bu hücre zaten takım ucunun altında
+                        const double px = st.xAt(i) - ax;
+                        double t = len2 > 1e-12 ? (px * dx + py * dy) / len2 : 0.0;
+                        t = std::clamp(t, 0.0, 1.0);
+                        const double ex = px - t * dx, ey = py - t * dy;
+                        const double d2 = ex * ex + ey * ey;
+                        if (d2 > R2) continue;
+                        const float zc = static_cast<float>(z0 + ts.up(std::sqrt(d2)));
+                        float &h = row[i];
                         if (h > zc + 1e-4f) {
                             if (rapid && h > zc + 0.02f) rapidHit = true;
-                            h = zc;  // Malzeme kaldırılır (hızlı harekette de; çarpma ayrıca raporlanır)
+                            h = zc;
                         }
                     }
-                // Sap ve tutucu kontrolü (her 4 örnekte bir, hız için)
-                if (!rapid && (s % 4 == 0)) {
-                    const double shankBottom = p.z() + ts.flute, holderBottom = p.z() + ts.stickout;
-                    for (int dj = -hr; dj <= hr; dj += 2)
-                        for (int di = -hr; di <= hr; di += 2) {
-                            const int i = ci + di, j = cj + dj;
-                            if (!st.inside(i, j)) continue;
-                            const double rho = std::hypot(st.xAt(i) - p.x(), st.yAt(j) - p.y());
-                            const double h = st.at(i, j);
-                            if (rho <= ts.shankR && h > shankBottom + 0.05 && !shankHit) {
-                                shankHit = true;
-                                if (opShank++ == 0)
-                                    note(QStringLiteral("%1: T%2 sapı malzemeye sürtüyor (X%3 Y%4 Z%5). Daha uzun kesme boylu takım kullanın.")
-                                             .arg(op->name).arg(tool->number).arg(p.x(), 0, 'f', 1).arg(p.y(), 0, 'f', 1).arg(p.z(), 0, 'f', 1));
-                            }
-                            if (rho <= ts.holderR && h > holderBottom + 0.05 && !holderHit) {
-                                holderHit = true;
-                                if (opHolder++ == 0)
-                                    note(QStringLiteral("%1: T%2 tutucusu (%3) malzemeye çarpıyor (X%4 Y%5 Z%6). Takımı daha uzun bağlayın.")
-                                             .arg(op->name).arg(tool->number).arg(tool->holder.name).arg(p.x(), 0, 'f', 1).arg(p.y(), 0, 'f', 1).arg(p.z(), 0, 'f', 1));
+                }
+            } else {
+                // Eğimli/dik hareket: takım tabanı res aralıklarla damgalanır
+                const double L = (b - a).length();
+                const int n = std::max(1, static_cast<int>(std::ceil(L / res)));
+                for (int s = 0; s <= n; ++s) {
+                    const QVector3D p = a + (b - a) * (float(s) / n);
+                    if (p.z() >= topZ) continue;
+                    int ci, cj;
+                    cellOf(p.x(), p.y(), ci, cj);
+                    const float pz = p.z();
+                    const double px = p.x(), py = p.y();
+                    const int i0 = std::max(ci - rr, 0), i1 = std::min(ci + rr, st.nx - 1);
+                    const int j0 = std::max(cj - rr, 0), j1 = std::min(cj + rr, st.ny - 1);
+                    for (int j = j0; j <= j1; ++j) {
+                        const double ey = st.yAt(j) - py;
+                        float *row = &st.z[static_cast<size_t>(j) * st.nx];
+                        for (int i = i0; i <= i1; ++i) {
+                            float &h = row[i];
+                            if (h <= pz + 1e-4f) continue;  // zaten takım ucunun altında
+                            const double ex = st.xAt(i) - px;
+                            const double d2 = ex * ex + ey * ey;
+                            if (d2 > R2) continue;
+                            const float zc = static_cast<float>(pz + ts.up(std::sqrt(d2)));
+                            if (h > zc + 1e-4f) {
+                                if (rapid && h > zc + 0.02f) rapidHit = true;
+                                h = zc;  // Malzeme kaldırılır (hızlı harekette de; çarpma ayrıca raporlanır)
                             }
                         }
+                    }
+                }
+            }
+
+            // Sap ve tutucu kontrolü: hareket boyunca yaklaşık 1 mm aralıkla
+            if (!rapid && (std::min(a.z(), b.z()) + ts.flute < topZ)) {
+                const double L = (b - a).length();
+                const int n = std::max(1, static_cast<int>(std::ceil(L / 1.0)));
+                for (int s = 0; s <= n && !(shankHit && holderHit); ++s) {
+                    const QVector3D p = a + (b - a) * (float(s) / n);
+                    const double shankBottom = p.z() + ts.flute, holderBottom = p.z() + ts.stickout;
+                    int ci, cj;
+                    cellOf(p.x(), p.y(), ci, cj);
+                    const bool checkShank = !shankHit && shankBottom + 0.05 < topZ;
+                    const bool checkHolder = !holderHit && holderBottom + 0.05 < topZ;
+                    if (!checkShank && !checkHolder) continue;
+                    bool sh = false, ho = false;
+                    for (int dj = -hr; dj <= hr; dj += hstep)
+                        for (int di = -hr; di <= hr; di += hstep) {
+                            const int i = ci + di, j = cj + dj;
+                            if (!st.inside(i, j)) continue;
+                            const double h = st.at(i, j);
+                            if (h <= shankBottom + 0.05 && h <= holderBottom + 0.05) continue;
+                            const double rho = std::hypot(st.xAt(i) - p.x(), st.yAt(j) - p.y());
+                            if (checkShank && rho <= ts.shankR && h > shankBottom + 0.05) sh = true;
+                            if (checkHolder && rho <= ts.holderR && h > holderBottom + 0.05) ho = true;
+                        }
+                    if (sh) {
+                        shankHit = true;
+                        if (opShank++ == 0)
+                            note(QStringLiteral("%1: T%2 sapı malzemeye sürtüyor (X%3 Y%4 Z%5). Daha uzun kesme boylu takım kullanın.")
+                                     .arg(op->name).arg(tool->number).arg(p.x(), 0, 'f', 1).arg(p.y(), 0, 'f', 1).arg(p.z(), 0, 'f', 1));
+                    }
+                    if (ho) {
+                        holderHit = true;
+                        if (opHolder++ == 0)
+                            note(QStringLiteral("%1: T%2 tutucusu (%3) malzemeye çarpıyor (X%4 Y%5 Z%6). Takımı daha uzun bağlayın.")
+                                     .arg(op->name).arg(tool->number).arg(tool->holder.name).arg(p.x(), 0, 'f', 1).arg(p.y(), 0, 'f', 1).arg(p.z(), 0, 'f', 1));
+                    }
                 }
             }
             if (rapidHit) {
@@ -118,10 +210,12 @@ SimResult simulate(const std::vector<const Operation *> &ops, const MachiningCon
                              .arg(op->name).arg(b.x(), 0, 'f', 1).arg(b.y(), 0, 'f', 1).arg(b.z(), 0, 'f', 1));
             }
         }
+        doneMoves = std::min(totalMoves, doneMoves + (mv.size() & 255));
         r.rapidCollisions += opRapid;
         r.shankCollisions += opShank;
         r.holderCollisions += opHolder;
     }
+    if (r.cancelled || !report()) return r;
 
     // Kaldırılan hacim
     double vol = 0;
@@ -155,13 +249,27 @@ SimResult simulate(const std::vector<const Operation *> &ops, const MachiningCon
                 r.maxRemaining = std::max(r.maxRemaining, d);
             }
     }
+    if (progress && !progress(0.95)) {
+        r.cancelled = true;
+        return r;
+    }
 
-    // Renkli sonuç ağı (üst yüzey + yan duvarlar + taban)
+    // Renkli sonuç ağı (üst yüzey + yan duvarlar + taban).
+    // Çok ince ızgarada ekran ağı seyreltilir (en fazla ~600 bin hücre); bloktaki en kötü sapma rengi kullanılır.
+    const int step = std::max(1, static_cast<int>(std::ceil(std::sqrt(double(st.nx) * st.ny / 6.0e5))));
+    std::vector<int> gi, gj;  // ekran ağı düğümleri (ızgara indisleri)
+    for (int i = 0; i < st.nx - 1; i += step) gi.push_back(i);
+    gi.push_back(st.nx - 1);
+    for (int j = 0; j < st.ny - 1; j += step) gj.push_back(j);
+    gj.push_back(st.ny - 1);
+
     Mesh &m = r.mesh;
     m.name = QStringLiteral("simulasyon");
-    auto col = [&](size_t idx) {
+    const size_t cells = (gi.size() - 1) * (gj.size() - 1);
+    m.triangles.reserve(cells * 2 + 4 * (gi.size() + gj.size()));
+    m.colors.reserve(m.triangles.capacity());
+    auto colOf = [&](float d) {
         if (!r.hasModel) return QVector3D(0.72f, 0.74f, 0.78f);
-        const float d = dev[idx];
         if (d < -0.03f) return QVector3D(0.92f, 0.22f, 0.22f);  // oyma
         if (d > remainingTol) {
             const float t = std::min(1.0f, (d - float(remainingTol)) / 3.0f);
@@ -169,13 +277,24 @@ SimResult simulate(const std::vector<const Operation *> &ops, const MachiningCon
         }
         return QVector3D(0.35f, 0.8f, 0.4f);  // tamam
     };
+    auto blockDev = [&](int i0, int i1, int j0, int j1) {
+        float lo = std::numeric_limits<float>::max(), hi = -std::numeric_limits<float>::max();
+        for (int j = j0; j < std::max(j1, j0 + 1); ++j)
+            for (int i = i0; i < std::max(i1, i0 + 1); ++i) {
+                const float d = dev[static_cast<size_t>(j) * st.nx + i];
+                lo = std::min(lo, d);
+                hi = std::max(hi, d);
+            }
+        return lo < -0.03f ? lo : hi;
+    };
     auto P = [&](int i, int j) { return QVector3D(float(st.xAt(i)), float(st.yAt(j)), st.at(i, j)); };
-    for (int j = 0; j + 1 < st.ny; ++j)
-        for (int i = 0; i + 1 < st.nx; ++i) {
-            const QVector3D c = col(static_cast<size_t>(j) * st.nx + i);
-            m.triangles.push_back({{P(i, j), P(i + 1, j), P(i + 1, j + 1)}, {}});
+    for (size_t b = 0; b + 1 < gj.size(); ++b)
+        for (size_t a = 0; a + 1 < gi.size(); ++a) {
+            const int i = gi[a], i2 = gi[a + 1], j = gj[b], j2 = gj[b + 1];
+            const QVector3D c = colOf(r.hasModel ? blockDev(i, i2, j, j2) : 0.0f);
+            m.triangles.push_back({{P(i, j), P(i2, j), P(i2, j2)}, {}});
             m.colors.push_back(c);
-            m.triangles.push_back({{P(i, j), P(i + 1, j + 1), P(i, j + 1)}, {}});
+            m.triangles.push_back({{P(i, j), P(i2, j2), P(i, j2)}, {}});
             m.colors.push_back(c);
         }
     const float zb = static_cast<float>(st.floorZ);
@@ -187,13 +306,16 @@ SimResult simulate(const std::vector<const Operation *> &ops, const MachiningCon
         m.colors.push_back(side);
     };
     auto B = [&](const QVector3D &p) { return QVector3D(p.x(), p.y(), zb); };
-    for (int i = 0; i + 1 < st.nx; ++i) {
-        quad(B(P(i, 0)), B(P(i + 1, 0)), P(i + 1, 0), P(i, 0));
-        quad(B(P(i + 1, st.ny - 1)), B(P(i, st.ny - 1)), P(i, st.ny - 1), P(i + 1, st.ny - 1));
+    const int jl = st.ny - 1, il = st.nx - 1;
+    for (size_t a = 0; a + 1 < gi.size(); ++a) {
+        const int i = gi[a], i2 = gi[a + 1];
+        quad(B(P(i, 0)), B(P(i2, 0)), P(i2, 0), P(i, 0));
+        quad(B(P(i2, jl)), B(P(i, jl)), P(i, jl), P(i2, jl));
     }
-    for (int j = 0; j + 1 < st.ny; ++j) {
-        quad(B(P(0, j + 1)), B(P(0, j)), P(0, j), P(0, j + 1));
-        quad(B(P(st.nx - 1, j)), B(P(st.nx - 1, j + 1)), P(st.nx - 1, j + 1), P(st.nx - 1, j));
+    for (size_t b = 0; b + 1 < gj.size(); ++b) {
+        const int j = gj[b], j2 = gj[b + 1];
+        quad(B(P(0, j2)), B(P(0, j)), P(0, j), P(0, j2));
+        quad(B(P(il, j)), B(P(il, j2)), P(il, j2), P(il, j));
     }
     m.recomputeNormals();
     return r;
