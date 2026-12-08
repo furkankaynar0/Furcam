@@ -28,6 +28,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
 UninstallDisplayIcon={app}\FurCAM.exe
+SetupIconFile=..\resources\furcam.ico
 PrivilegesRequiredOverridesAllowed=dialog
 
 [Languages]

@@ -1,3 +1,5 @@
+<p align="center"><img src="resources/furcam-logo.png" width="220" alt="FurCAM logosu"></p>
+
 # FurCAM
 
 Kalıp işleme odaklı, Windows için C++ ile yazılmış CAM programı.
