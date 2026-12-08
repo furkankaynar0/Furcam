@@ -1,4 +1,6 @@
 // FurCAM çekirdek testleri: STL okuma/yazma, ham parça, G54, takım doğrulama, test parçaları.
+#include "Adaptive.h"
+#include "Checks.h"
 #include "Geometry2D.h"
 #include "HeightMap.h"
 #include "Material.h"
@@ -511,6 +513,154 @@ static void testFaz3() {
     CHECK(near(minZ, 10 - 0.8, 0.001));
 }
 
+static void testFaz4() {
+    // Uzaklık dönüşümü
+    {
+        std::vector<unsigned char> m(25, 0);
+        m[12] = 1;  // 5x5 ortası
+        const auto d = distanceTransformSq(m, 5, 5);
+        CHECK(near(d[12], 0) && near(d[13], 1) && near(d[0], 8) && near(d[2], 4));
+    }
+
+    const Mesh m = makeTestPart(TestPart::HemisphereCavity, 1.0);
+    ToolLibrary lib = ToolLibrary::defaults();
+    const MachiningContext ctx = makeCtx(&m, nullptr, &lib, m.bounds(), 2);
+    Operation ad;
+    ad.type = OpType::AdaptiveRough;
+    ad.name = "adaptif";
+    ad.p = defaultParams(OpType::AdaptiveRough, ctx);
+    ad.p.toolNumber = 2;  // D10 düz
+    ad.p.stepDown = 5;
+    ad.p.stepOverPct = 10;
+    CHECK(computeOperation(ad, ctx));
+    CHECK(ad.path.moves.size() > 100);
+    // Pay korunuyor: düz takımın altında ve 0.2 mm dışında model, pay kadar aşağıda
+    {
+        const HeightMap h = HeightMap::fromMesh(m, 0.25, 20, 0);
+        int bad = 0;
+        for (size_t k = 1; k < ad.path.moves.size(); ++k) {
+            if (ad.path.moves[k].type == Move::Rapid) continue;
+            const QVector3D a = ad.path.moves[k - 1].p, b = ad.path.moves[k].p;
+            const int n = std::max(1, static_cast<int>(std::ceil((b - a).length() / 0.5)));
+            for (int s2 = 0; s2 <= n; ++s2) {
+                const QVector3D p = a + (b - a) * (float(s2) / n);
+                for (int an = 0; an < 16; ++an)
+                    for (double r : {0.0, 2.5, 4.9, 5.2}) {
+                        const double x = p.x() + r * std::cos(an * 0.3927), y = p.y() + r * std::sin(an * 0.3927);
+                        const double lim = r > 5 ? p.z() : p.z() - 0.3;
+                        if (h.sample(x, y) > lim + 0.06) ++bad;
+                    }
+            }
+        }
+        if (bad) std::fprintf(stderr, "adaptif pay ihlali: %d\n", bad);
+        CHECK(bad == 0);
+    }
+    // Kavrama sınırlı: dalışlar az, helisle giriş var
+    int plunges = 0, helixFeeds = 0;
+    for (size_t k = 1; k < ad.path.moves.size(); ++k) {
+        if (ad.path.moves[k].type == Move::Plunge) ++plunges;
+        if (ad.path.moves[k].type == Move::Feed && ad.path.moves[k].p.z() < ad.path.moves[k - 1].p.z() - 1e-4) ++helixFeeds;
+    }
+    CHECK(plunges < 80);
+    CHECK(helixFeeds > 20);
+
+    // Aynı paso derinliğinde Z-seviye kabaya göre: daha çok malzeme, daha kısa süre, oyma ve G00 çarpması yok
+    Operation zl;
+    zl.type = OpType::ZLevelRough;
+    zl.name = "zseviye";
+    zl.p = defaultParams(OpType::ZLevelRough, ctx);
+    zl.p.toolNumber = 2;
+    zl.p.stepDown = 5;
+    zl.p.resolution = 0.25;
+    CHECK(computeOperation(zl, ctx));
+    const SimResult sa = simulate({&ad}, ctx, 0.5), sz = simulate({&zl}, ctx, 0.5);
+    CHECK(sa.gougeCells == 0);
+    CHECK(sa.rapidCollisions == 0);
+    CHECK(sa.removedVolume > sz.removedVolume * 0.97);
+    MachineLimits ml;
+    const double ta = estimateSeconds(ad.path, ad.p, ml), tz = estimateSeconds(zl.path, zl.p, ml);
+    if (!(ta < tz * 0.8)) std::fprintf(stderr, "adaptif %.0f sn, z-seviye %.0f sn\n", ta, tz);
+    CHECK(ta < tz * 0.8);
+
+    // Süre tahmini: 1000 mm düz kesme F1000 -> ~60 sn (ivme payı ile biraz fazla)
+    {
+        Toolpath tp;
+        tp.moves.push_back({Move::Feed, QVector3D(0, 0, 0)});
+        tp.moves.push_back({Move::Feed, QVector3D(1000, 0, 0)});
+        OpParams p;
+        p.feed = 1000;
+        const double t = estimateSeconds(tp, p, ml);
+        CHECK(t > 60 && t < 61);
+        // Zikzak: her köşede durup kalkma süreyi uzatır
+        Toolpath zz;
+        for (int k = 0; k <= 100; ++k) zz.moves.push_back({Move::Feed, QVector3D(k % 2 ? 10.0f : 0.0f, float(k) * 0.0f + float(k / 2), 0)});
+        CHECK(estimateSeconds(zz, p, ml) > zz.feedLength() / 1000.0 * 60.0);
+        CHECK(formatDuration(3725) == "1 sa 2 dk");
+        CHECK(formatDuration(95) == "1 dk 35 sn");
+        std::vector<const Operation *> two{&ad, &zl};
+        CHECK(near(estimateProgramSeconds(two, ml), ta + tz + ml.toolChangeSec, 0.01));  // aynı takım: tek değişim
+    }
+
+    // Tutucu kontrolü: 40 mm derin boşlukta 20 mm taşma boyu yetmez
+    {
+        Tool t = lib.tools[1];
+        t.stickout = 20;
+        double need = 0;
+        const QStringList w = checkHolderClearance(ad.path, m, t, &need);
+        CHECK(!w.isEmpty());
+        CHECK(need > 20);
+        t.stickout = need + 1;
+        CHECK(checkHolderClearance(ad.path, m, t).isEmpty());
+    }
+
+    // Makine stroğu: X'te 1200 mm yayılan yol uyarı verir
+    {
+        Operation big = zl;
+        big.path.moves = {{Move::Feed, QVector3D(0, 0, 0)}, {Move::Feed, QVector3D(1200, 0, 0)}};
+        CHECK(!checkMachineTravel({&big}, lib, ml).isEmpty());
+        CHECK(checkMachineTravel({&zl}, lib, ml).isEmpty());
+    }
+
+    // Trokoidal kanal: 100 mm düz kanal, genişlik 15, D10 -> takım zarfı kanal içinde, ileri ae ile ilerler
+    {
+        Drawing2D dr;
+        Polyline2D ln;
+        ln.pts = {{0, 0}, {100, 0}};
+        dr.items.push_back(ln);
+        Bounds b;
+        b.expand({-20, -20, 0});
+        b.expand({120, 20, 20});
+        const MachiningContext c2 = makeCtx(nullptr, &dr, &lib, b, 0);
+        Operation tr;
+        tr.type = OpType::TrochoidalSlot;
+        tr.p = defaultParams(OpType::TrochoidalSlot, c2);
+        tr.p.toolNumber = 2;
+        tr.p.geometry = {0};
+        tr.p.slotWidth = 15;
+        tr.p.topZ = 20;
+        tr.p.bottomZ = 10;
+        tr.p.stepDown = 10;
+        tr.p.stepOverPct = 10;
+        CHECK(computeOperation(tr, c2));
+        double maxY = 0, minX = 1e9, maxX = -1e9;
+        int atDepth = 0;
+        for (const Move &mv : tr.path.moves) {
+            if (mv.type == Move::Rapid) continue;
+            maxY = std::max<double>(maxY, std::abs(mv.p.y()));
+            minX = std::min<double>(minX, mv.p.x());
+            maxX = std::max<double>(maxX, mv.p.x());
+            if (near(mv.p.z(), 10)) ++atDepth;
+        }
+        CHECK(maxY <= 2.5 + 1e-3);           // (15 - 10) / 2
+        CHECK(near(maxY, 2.5, 0.05));
+        CHECK(minX >= -2.5 - 1e-3 && maxX <= 102.5 + 1e-3);
+        CHECK(atDepth > 100 * 24 / 1 / 2);   // 100 tur x 24 parça
+        // Kanal takımdan dar: hata
+        tr.p.slotWidth = 10;
+        CHECK(!computeOperation(tr, c2));
+    }
+}
+
 int main() {
     QTemporaryDir tmp;
     if (!tmp.isValid()) return 2;
@@ -526,6 +676,7 @@ int main() {
     testRoughAndFinish();
     testMaterial();
     testFaz3();
+    testFaz4();
     if (g_fail) {
         std::fprintf(stderr, "%d test başarısız\n", g_fail);
         return 1;

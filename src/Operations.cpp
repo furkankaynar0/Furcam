@@ -1,5 +1,7 @@
 #include "Operations.h"
 
+#include "Adaptive.h"
+#include "Checks.h"
 #include "HeightMap.h"
 
 #include <clipper2/clipper.h>
@@ -522,7 +524,13 @@ bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &
         return mx;
     };
     const double maxLink = 2.0 * tool.diameter;  // daha uzun bağlantılar havada kesme yerine hızlı geçilir
-    for (double z : zs) {
+    for (size_t li = 0; li < zs.size(); ++li) {
+        const double z = zs[li];
+        if (ctx.progress && !ctx.progress(double(li) / zs.size())) {
+            op.path = Toolpath{};
+            op.warnings << QStringLiteral("Hesap iptal edildi.");
+            return false;
+        }
         if (ref) buildRestMask(z);
         struct Seg { QPointF a, c; };
         std::vector<Seg> segs;
@@ -941,7 +949,8 @@ QStringList opTypeNames() {
             QStringLiteral("2D cep"),               QStringLiteral("Delik (G81 / G83 / G84)"),
             QStringLiteral("3D Z-seviye kaba işleme"), QStringLiteral("3D paralel bitirme"),
             QStringLiteral("3D Z-sabit bitirme"),   QStringLiteral("3D artık malzeme kaba işleme"),
-            QStringLiteral("2D pah kırma")};
+            QStringLiteral("2D pah kırma"),        QStringLiteral("3D adaptif kaba işleme (trokoidal)"),
+            QStringLiteral("2D trokoidal kanal")};
 }
 
 QString Operation::typeName() const { return opTypeNames().value(static_cast<int>(type)); }
@@ -1002,6 +1011,22 @@ OpParams defaultParams(OpType type, const MachiningContext &ctx) {
         p.side = ContourSide::Outside;
         p.chamferWidth = 0.5;
         break;
+    case OpType::AdaptiveRough:
+        // Düşük yan paso (%10) ile derin paso: takım boyunca eşit aşınma, sabit yük
+        p.stepDown = 8.0;
+        p.stepOverPct = 10;
+        p.allowance = 0.3;
+        p.resolution = 0.25;
+        p.rampAngle = 2.0;
+        break;
+    case OpType::TrochoidalSlot:
+        p.topZ = modelTop;
+        p.bottomZ = modelTop - 10;
+        p.stepDown = 10;
+        p.stepOverPct = 10;
+        p.slotWidth = 14;
+        p.rampAngle = 2.0;
+        break;
     }
     return p;
 }
@@ -1037,6 +1062,8 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
         break;
     }
     case OpType::Chamfer2D: ok = computeChamfer(op, ctx, *tool); break;
+    case OpType::AdaptiveRough: ok = computeAdaptiveRough(op, ctx, *tool); break;
+    case OpType::TrochoidalSlot: ok = computeTrochoidalSlot(op, ctx, *tool); break;
     }
     // Takım boyu kontrolü: en derin nokta, taşma boyunun yetip yetmediği
     if (ok && !op.path.moves.empty()) {
@@ -1048,6 +1075,8 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
                                .arg(depth, 0, 'f', 1)
                                .arg(tool->number)
                                .arg(tool->fluteLength, 0, 'f', 1);
+        // Tutucu çarpışma kontrolü (3D modele göre): gerekirse en az taşma boyunu öner
+        if (ctx.mesh && !ctx.mesh->empty()) op.warnings << checkHolderClearance(op.path, *ctx.mesh, *tool);
     }
     op.dirty = !ok;
     return ok;

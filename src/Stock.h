@@ -19,6 +19,11 @@ struct MachineLimits {
     double travelX = 1100.0;
     double travelY = 600.0;
     double travelZ = 600.0;
+    // Süre tahmini için hareket değerleri (katalogla doğrulanmalı)
+    double rapidXY = 24000.0;     // Hızlı hareket X/Y (mm/dk)
+    double rapidZ = 20000.0;      // Hızlı hareket Z (mm/dk)
+    double accel = 1500.0;        // Kesme hareketlerinde etkin ivme (mm/sn²)
+    double toolChangeSec = 6.0;   // Takım değişimi (sn)
 };
 
 // Blok ham parça: modelin sınır kutusu + her yönde pay

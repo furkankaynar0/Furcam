@@ -8,6 +8,7 @@
 #include <QString>
 #include <QStringList>
 #include <QVector3D>
+#include <functional>
 #include <vector>
 
 // ---- Takım yolu (model koordinatlarında) ----
@@ -48,7 +49,9 @@ enum class OpType {
     ParallelFinish, // 3D paralel bitirme
     ZConstFinish,   // 3D Z-sabit (waterline) bitirme
     RestRough,      // 3D artık malzeme kaba işleme (önceki takımın bıraktığı)
-    Chamfer2D       // 2D pah kırma
+    Chamfer2D,      // 2D pah kırma
+    AdaptiveRough,  // 3D adaptif (sabit kavramalı, trokoidal) kaba işleme
+    TrochoidalSlot  // 2D trokoidal kanal
 };
 
 QStringList opTypeNames();
@@ -97,6 +100,9 @@ struct OpParams {
     double chamferWidth = 0.5; // Pah genişliği (mm, 45°)
     double chamferTipClear = 0.3; // Takım ucunun pah altına inme payı
 
+    // Trokoidal kanal
+    double slotWidth = 14.0;   // Kanal genişliği (mm)
+
     // Seçilen 2D geometri (Drawing2D.items indeksleri)
     std::vector<int> geometry;
 };
@@ -118,6 +124,8 @@ struct MachiningContext {
     Bounds model;   // Model sınırları (mesh yoksa çizim + kalınlık)
     Bounds stock;   // Ham parça kutusu
     const ToolLibrary *tools = nullptr;
+    // İsteğe bağlı ilerleme bildirimi (0..1); false dönerse hesap iptal edilir. Arka plan iş parçacığından çağrılır.
+    std::function<bool(double)> progress;
 };
 
 // İşlemi hesaplar; op.path ve op.warnings doldurulur. Başarısızsa false ve warnings içinde neden.

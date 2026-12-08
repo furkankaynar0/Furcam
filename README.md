@@ -17,7 +17,7 @@ Windows SmartScreen "tanınmayan uygulama" uyarısı verirse "Ek bilgi > Yine de
 
 Gereksinim: Windows 10/11 64 bit, OpenGL 3.3 destekli ekran kartı sürücüsü.
 
-## Özellikler (v0.3)
+## Özellikler (v0.4)
 
 **Kurulum**
 - STL modeli açma (ASCII ve binary), DXF çizim içe aktarma (LINE, ARC, CIRCLE, LWPOLYLINE, POLYLINE)
@@ -35,8 +35,14 @@ Gereksinim: Windows 10/11 64 bit, OpenGL 3.3 destekli ekran kartı sürücüsü.
 - 3D Z-seviye kaba işleme: katman katman, pay bırakma, rampayla dalış, modeli oymayan Z-map hesabı
 - 3D paralel bitirme: X veya Y yönünde, küre / köşe radyuslu takımla; isteğe bağlı yalnızca sığ alanlar
 - 3D Z-sabit bitirme: dik duvarlarda sabit Z'de kontur, isteğe bağlı yalnızca dik alanlar (eğim sınırı ayarlanabilir)
+- **3D adaptif kaba işleme (trokoidal):** takım her adımda önündeki malzemeyi ölçer ve radyal kavramayı (ae, varsayılan %10) sabit tutar; köşelerde yük artmaz. Kapalı bölgelere helisle, açık kenarlara ham parça dışından girer, temizlenmiş bölgede seviyede bağlantı yapar. Küçük kavrama sayesinde paso derinliği kesme boyuna kadar artırılabilir; ilerleme talaş incelmesine göre otomatik yükseltilir. Test parçalarında aynı paso derinliğindeki Z-seviye kabaya göre %50–70 daha kısa süre.
 - 3D artık malzeme kaba işleme: önceki büyük takımın ulaşamadığı yerleri küçük takımla temizler
 - 2D pah kırma: pah takımıyla kenar pahı (genişlik ve uç payı ayarlanabilir)
+- **2D trokoidal kanal:** seçilen orta çizgi boyunca, takım çapından geniş kanalı küçük dairesel ilmeklerle ve sabit düşük kavramayla açar; girişte helis
+- **Tutucu çarpışma kontrolü:** hesaplanan her yol, BT40 ER32 tutucu ve kalın sap ölçüleriyle modele karşı kontrol edilir; gerekirse "taşma boyu en az X mm olmalı" uyarısı verilir
+- **Süre tahmini:** ivmelenme ve köşelerde yavaşlama, hızlı hareket ve takım değişimi dahil; bilgi panelinde işlem ve toplam program süresi
+- **Makine stroğu kontrolü:** ham parçanın yanında, G-code kaydederken takım yollarının X/Y/Z yayılımı ve en uzun takım da kontrol edilir
+- Hesaplar arka planda yapılır: uzun hesaplarda ilerleme penceresi açılır, İptal ile durdurulabilir
 - Takım yolu önizleme (mavi kesme, kırmızı hızlı hareket, sarı dalış), süre tahmini, takım boyu uyarısı
 - **Simülasyon** (Simülasyon menüsü, Ctrl+R): malzeme kaldırma, renkli sonuç (yeşil tamam, kırmızı oyma, mavi kalan malzeme), G00 ile malzemeye çarpma, sap ve tutucu çarpma kontrolü. Hesap arka planda yapılır: ilerleme çubuğu gösterilir, İptal ile durdurulabilir.
 - **Mitsubishi M80 G-code** (Dosya > G-code kaydet, Ctrl+G): takım değişimi, G43 boy telafisi, M08, delik çevrimleri, G28 dönüş
@@ -46,7 +52,7 @@ Gereksinim: Windows 10/11 64 bit, OpenGL 3.3 destekli ekran kartı sürücüsü.
 1. **Faz 1 – Temel:** model, ham parça, G54, takım kütüphanesi (v0.1, tamamlandı)
 2. **Faz 2 – İlk tam akış:** 2D/2.5D işlemler (yüzey, kontur, cep, delik, G83, G84), Z-seviye kaba işleme, paralel bitirme, Mitsubishi M80 post-processor (v0.2, tamamlandı)
 3. **Faz 3 – Kalıp kalitesi:** Z-sabit bitirme, eğime göre alan ayırma, artık işleme, pah, malzeme kaldırma simülasyonu (v0.3, tamamlandı)
-4. **Faz 4 – Verim ve güvenlik:** trokoidal kaba işleme, tutucu boyu önerisi, daha hassas süre tahmini
+4. **Faz 4 – Verim ve güvenlik:** adaptif (trokoidal) kaba işleme, trokoidal kanal, tutucu çarpışma kontrolü ve taşma boyu önerisi, ivmeli süre tahmini, makine stroğu kontrolü, arka planda hesap (v0.4, tamamlandı)
 5. **Faz 5 – Çok eksen:** 3+2, ardından 5 eksen
 
 ## Kaynaktan derleme (Windows)

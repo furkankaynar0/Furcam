@@ -45,5 +45,6 @@ private:
     QComboBox *m_refTool = nullptr;
     QDoubleSpinBox *m_refAllow = nullptr;
     QDoubleSpinBox *m_chamferW = nullptr, *m_chamferTip = nullptr;
+    QDoubleSpinBox *m_slotWidth = nullptr;
     QListWidget *m_geom = nullptr;
 };

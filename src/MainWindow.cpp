@@ -1,5 +1,7 @@
 #include "MainWindow.h"
 
+#include "Checks.h"
+
 #include "OperationDialog.h"
 #include "PostM80.h"
 #include "Simulation.h"
@@ -108,7 +110,7 @@ void MainWindow::buildMenus() {
     otb->setObjectName(QStringLiteral("opsToolbar"));
     const QStringList opNames = opTypeNames();
     // Menü sırası: 2D işlemler, sonra 3D işlemler
-    const int order[] = {0, 1, 2, 8, 3, -1, 4, 7, 5, 6};
+    const int order[] = {0, 1, 2, 10, 8, 3, -1, 9, 4, 7, 5, 6};
     for (int i : order) {
         if (i < 0) {
             ops->addSeparator();
@@ -285,11 +287,11 @@ void MainWindow::loadTestPart(int index) {
 void MainWindow::addDemoOperations() {
     const MachiningContext ctx = context();
     Operation r;
-    r.type = OpType::ZLevelRough;
-    r.name = QStringLiteral("Kaba işleme D16");
+    r.type = OpType::AdaptiveRough;
+    r.name = QStringLiteral("Adaptif kaba D16");
     r.p = defaultParams(r.type, ctx);
     r.p.toolNumber = 1;
-    r.p.stepDown = 2;
+    r.p.stepDown = 10;
     Operation f;
     f.type = OpType::ParallelFinish;
     f.name = QStringLiteral("Bitirme D10 küre");
@@ -303,6 +305,7 @@ void MainWindow::addDemoOperations() {
                 op->p.rpm = c.rpm;
                 op->p.feed = c.feed;
                 op->p.plungeFeed = c.plungeFeed;
+                if (op->type == OpType::AdaptiveRough) op->p.feed = std::round(c.feed * 1.6);  // %10 kavramada talaş incelmesi
             }
         computeOp(*op);
         m_ops.push_back(*op);
@@ -338,11 +341,58 @@ void MainWindow::onStockChanged() {
 }
 
 bool MainWindow::computeOp(Operation &op) {
-    QApplication::setOverrideCursor(Qt::WaitCursor);
+    // Hesap arka plan iş parçacığında yapılır: arayüz donmaz, uzun hesaplarda ilerleme penceresi açılır ve iptal edilebilir.
+    m_lastCancelled = false;
+    MachiningContext ctx = context();
+    std::atomic<int> progress{-1};
+    std::atomic<bool> cancel{false};
+    ctx.progress = [&](double f) {
+        progress.store(static_cast<int>(std::clamp(f, 0.0, 1.0) * 1000));
+        return !cancel.load();
+    };
+    Operation work = op;
+    bool ok = false;
     QElapsedTimer t;
     t.start();
-    const bool ok = computeOperation(op, context());
+    QThread *worker = QThread::create([&] { ok = computeOperation(work, ctx); });
+    QProgressDialog dlg(QStringLiteral("%1 hesaplanıyor...").arg(op.name), QStringLiteral("İptal"), 0, 0, this);
+    dlg.setWindowTitle(QStringLiteral("Takım yolu"));
+    dlg.setWindowModality(Qt::WindowModal);
+    dlg.setAutoReset(false);
+    dlg.setAutoClose(false);
+    dlg.setMinimumDuration(400);
+    connect(&dlg, &QProgressDialog::canceled, &dlg, [&] {
+        cancel.store(true);
+        dlg.setLabelText(QStringLiteral("İptal ediliyor..."));
+    });
+    QTimer timer;
+    connect(&timer, &QTimer::timeout, &dlg, [&] {
+        const int v = progress.load();
+        if (v >= 0) {
+            if (dlg.maximum() == 0) dlg.setRange(0, 1000);
+            dlg.setValue(std::min(999, v));
+        }
+    });
+    QEventLoop loop;
+    connect(worker, &QThread::finished, &loop, &QEventLoop::quit);
+    QApplication::setOverrideCursor(Qt::BusyCursor);
+    worker->start();
+    timer.start(100);
+    if (!worker->isFinished()) loop.exec();
+    worker->wait();
+    delete worker;
+    timer.stop();
+    const bool wasCancelled = cancel.load();  // close() de canceled sinyali verir: önce oku
+    dlg.disconnect();
+    dlg.close();
     QApplication::restoreOverrideCursor();
+    if (wasCancelled) {
+        m_lastCancelled = true;
+        op.dirty = true;
+        statusBar()->showMessage(QStringLiteral("%1 hesabı iptal edildi.").arg(op.name), 5000);
+        return false;
+    }
+    op = std::move(work);
     statusBar()->showMessage(QStringLiteral("%1 hesaplandı (%2 sn)").arg(op.name).arg(t.elapsed() / 1000.0, 0, 'f', 1));
     return ok;
 }
@@ -367,6 +417,20 @@ void MainWindow::onAddOperation(OpType type) {
     case OpType::Facing: op.p.toolNumber = pick({ToolType::FaceMill, ToolType::BullNose, ToolType::FlatEndMill}); break;
     case OpType::Drilling: op.p.toolNumber = pick({ToolType::Drill}); break;
     case OpType::ZLevelRough: op.p.toolNumber = pick({ToolType::BullNose, ToolType::FlatEndMill}); break;
+    case OpType::AdaptiveRough:
+        op.p.toolNumber = pick({ToolType::BullNose, ToolType::FlatEndMill});
+        // Adaptif işlemede paso derinliği kesme boyunun büyük kısmı kadar olabilir (en fazla 2×D)
+        for (const Tool &t : m_tools.tools)
+            if (t.number == op.p.toolNumber) op.p.stepDown = std::max(1.0, std::floor(std::min(2.0 * t.diameter, 0.8 * t.fluteLength)));
+        break;
+    case OpType::TrochoidalSlot:
+        op.p.toolNumber = pick({ToolType::FlatEndMill});
+        for (const Tool &t : m_tools.tools)
+            if (t.number == op.p.toolNumber) {
+                op.p.slotWidth = std::round(t.diameter * 1.5 * 10) / 10.0;
+                op.p.stepDown = std::max(1.0, std::floor(std::min(op.p.topZ - op.p.bottomZ, 0.8 * t.fluteLength)));
+            }
+        break;
     case OpType::ParallelFinish:
     case OpType::ZConstFinish: op.p.toolNumber = pick({ToolType::BallEndMill}); break;
     case OpType::Chamfer2D: op.p.toolNumber = pick({ToolType::Chamfer}); break;
@@ -424,7 +488,10 @@ void MainWindow::onEditOperation(int index) {
 }
 
 void MainWindow::onRecomputeAll() {
-    for (auto &op : m_ops) computeOp(op);
+    for (auto &op : m_ops) {
+        computeOp(op);
+        if (m_lastCancelled) break;
+    }
     refreshTree();
     refreshOverlay();
     updateInfo();
@@ -536,20 +603,30 @@ void MainWindow::updateInfo() {
                        .arg(deepest, 0, 'f', 2);
     const QString fit = m_stock.checkFits(mb, m_machine);
     if (!fit.isEmpty()) text += QStringLiteral("<br><span style='color:#e05050'><b>Uyarı:</b> %1</span>").arg(fit);
+    if (!m_ops.empty()) {
+        std::vector<const Operation *> list;
+        bool allDone = true;
+        for (const auto &o : m_ops) {
+            list.push_back(&o);
+            allDone = allDone && !o.dirty;
+        }
+        text += QStringLiteral("<br><b>Program süresi:</b> %1%2 (%3 işlem, takım değişimleri dahil)")
+                    .arg(formatDuration(estimateProgramSeconds(list, m_machine)), allDone ? QString() : QStringLiteral("+"))
+                    .arg(m_ops.size());
+    }
 
     if (m_selectedOp >= 0 && m_selectedOp < static_cast<int>(m_ops.size())) {
         const Operation &op = m_ops[static_cast<size_t>(m_selectedOp)];
         const double feedLen = op.path.feedLength(), rapidLen = op.path.rapidLength();
-        // Süre tahmini: kesme ilerlemesiyle + hızlı hareket 10 m/dk varsayımı
-        const double minutes = (op.p.feed > 0 ? feedLen / op.p.feed : 0) + rapidLen / 10000.0;
-        text += QStringLiteral("<hr><b>%1</b> (%2)<br>T%3, S%4, F%5<br>Kesme yolu: %6 m, hızlı: %7 m<br>Tahmini süre: %8 dk")
+        // Süre tahmini: ivmelenme ve köşelerde yavaşlama dahil
+        text += QStringLiteral("<hr><b>%1</b> (%2)<br>T%3, S%4, F%5<br>Kesme yolu: %6 m, hızlı: %7 m<br>Tahmini süre: %8")
                     .arg(op.name.toHtmlEscaped(), op.typeName())
                     .arg(op.p.toolNumber)
                     .arg(op.p.rpm)
                     .arg(op.p.feed, 0, 'f', 0)
                     .arg(feedLen / 1000.0, 0, 'f', 2)
                     .arg(rapidLen / 1000.0, 0, 'f', 2)
-                    .arg(minutes, 0, 'f', 1);
+                    .arg(formatDuration(estimateSeconds(op.path, op.p, m_machine)));
         if (!op.path.cycles.empty()) text += QStringLiteral("<br>Delik sayısı: %1").arg(op.path.cycles.front().holes.size());
         for (const QString &w : op.warnings) text += QStringLiteral("<br><span style='color:#e0a030'>• %1</span>").arg(w.toHtmlEscaped());
     }
@@ -587,7 +664,10 @@ void MainWindow::onSaveGcode() {
     }
     // Hesaplanmamış işlemleri önce hesapla
     for (auto &op : m_ops)
-        if (op.dirty) computeOp(op);
+        if (op.dirty) {
+            computeOp(op);
+            if (m_lastCancelled) return;
+        }
     std::vector<const Operation *> list;
     for (const auto &op : m_ops) list.push_back(&op);
 
@@ -601,6 +681,7 @@ void MainWindow::onSaveGcode() {
     po.maxRpm = m_maxRpm;
     QStringList warnings;
     const QString code = postMitsubishiM80(list, m_tools, po, &warnings);
+    warnings << checkMachineTravel(list, m_tools, m_machine);
     QFile f(path);
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
         QMessageBox::warning(this, QStringLiteral("Hata"), QStringLiteral("Dosya yazılamadı: %1").arg(path));
@@ -622,7 +703,10 @@ void MainWindow::onSimulate(bool uptoSelected) {
         return;
     }
     for (auto &op : m_ops)
-        if (op.dirty) computeOp(op);
+        if (op.dirty) {
+            computeOp(op);
+            if (m_lastCancelled) return;
+        }
     std::vector<const Operation *> list;
     const int last = uptoSelected && m_selectedOp >= 0 ? m_selectedOp : static_cast<int>(m_ops.size()) - 1;
     for (int i = 0; i <= last; ++i) list.push_back(&m_ops[static_cast<size_t>(i)]);
