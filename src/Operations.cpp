@@ -192,7 +192,7 @@ bool computeFacing(Operation &op, const MachiningContext &ctx, const Tool &tool)
 bool computeContour(Operation &op, const MachiningContext &ctx, const Tool &tool) {
     const OpParams &p = op.p;
     if (!ctx.drawing || p.geometry.empty()) {
-        op.warnings << QStringLiteral("Kontur için çizimden en az bir eleman seçin.");
+        op.warnings << QStringLiteral("Kontur için çizimden eleman veya modelden unsur seçin.");
         return false;
     }
     PathBuilder b{op.path, ctx.stock.max.z() + p.safeZ};
@@ -254,7 +254,7 @@ bool computeContour(Operation &op, const MachiningContext &ctx, const Tool &tool
 bool computePocket(Operation &op, const MachiningContext &ctx, const Tool &tool) {
     const OpParams &p = op.p;
     if (!ctx.drawing || p.geometry.empty()) {
-        op.warnings << QStringLiteral("Cep için çizimden en az bir kapalı kontur seçin.");
+        op.warnings << QStringLiteral("Cep için çizimden kapalı kontur veya modelden unsur (cep/delik) seçin.");
         return false;
     }
     PathsD src;
@@ -325,7 +325,7 @@ bool computePocket(Operation &op, const MachiningContext &ctx, const Tool &tool)
 bool computeDrilling(Operation &op, const MachiningContext &ctx, const Tool &tool) {
     const OpParams &p = op.p;
     if (!ctx.drawing || p.geometry.empty()) {
-        op.warnings << QStringLiteral("Delik için çizimden en az bir daire seçin.");
+        op.warnings << QStringLiteral("Delik için çizimden daire veya modelden delik unsuru seçin.");
         return false;
     }
     DrillCycle c;
@@ -446,8 +446,12 @@ bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &
         return cl.inside(i, j) && reg.contains(cl.xAt(i), cl.yAt(j)) && cl.at(i, j) <= z + 1e-6;
     };
     // Bu seviyede kesilecek hücreler
+    // Seçili unsurlar: takım merkezi yalnız bu bölgede keser
+    std::vector<unsigned char> regionMask;
+    if (ctx.region) regionMask = rasterizeRegion(*ctx.region, cl.x0, cl.y0, res, cl.nx, cl.ny);
     auto cuttable = [&](int i, int j, double z) {
         if (!reachable(i, j, z)) return false;
+        if (!regionMask.empty() && !regionMask[static_cast<size_t>(j) * cl.nx + i]) return false;
         return !ref || restMask[static_cast<size_t>(j) * cl.nx + i] != 0;
     };
     // İki nokta arasındaki düz çizgi z seviyesinde serbest mi?
@@ -891,7 +895,7 @@ bool computeZConstFinish(Operation &op, const MachiningContext &ctx, const Tool 
 bool computeChamfer(Operation &op, const MachiningContext &ctx, const Tool &tool) {
     const OpParams &p = op.p;
     if (!ctx.drawing || p.geometry.empty()) {
-        op.warnings << QStringLiteral("Pah için çizimden en az bir kontur seçin.");
+        op.warnings << QStringLiteral("Pah için çizimden kontur veya modelden unsur seçin.");
         return false;
     }
     if (tool.type != ToolType::Chamfer) op.warnings << QStringLiteral("Pah için pah frezesi tipinde takım seçin.");
@@ -926,6 +930,31 @@ bool computeChamfer(Operation &op, const MachiningContext &ctx, const Tool &tool
         }
     }
     return !op.path.empty();
+}
+
+
+// Bitirme yollarını işleme sınırına kırp: kesme hareketlerinden yalnız iki ucu da bölgede olanlar kalır.
+// Aradaki geçişler güvenli yükseklikten yapılır; takım CL noktasının üstünden dik iner (3 eksende güvenli).
+void clipToRegion(Toolpath &tp, const std::vector<std::vector<QPointF>> &region, double safeZ) {
+    Toolpath out;
+    PathBuilder b{out, safeZ};
+    const auto &mv = tp.moves;
+    for (size_t k = 1; k < mv.size(); ++k) {
+        if (mv[k].type == Move::Rapid) continue;
+        const QVector3D a = mv[k - 1].p, c = mv[k].p;
+        if (!regionContains(region, QPointF(a.x(), a.y())) || !regionContains(region, QPointF(c.x(), c.y()))) continue;
+        // Dalış hareketi: yeni bağlantı aşağıda üretilir (takım CL noktasına dik iner)
+        if (mv[k].type == Move::Plunge && std::abs(a.x() - c.x()) < 1e-4 && std::abs(a.y() - c.y()) < 1e-4) continue;
+        if (!b.hasCur || (b.cur - a).lengthSquared() > 1e-8) {
+            b.rapidAbove(a.x(), a.y());
+            const double appr = std::min(safeZ, double(a.z()) + 2.0);
+            b.rapid(a.x(), a.y(), appr);
+            b.plunge(a.x(), a.y(), a.z());
+        }
+        b.add(mv[k].type, c);
+    }
+    b.retract();
+    tp.moves = std::move(out.moves);
 }
 
 }  // namespace
@@ -1043,27 +1072,141 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
         op.warnings << QStringLiteral("Önce model veya çizim yükleyin (ham parça tanımlı değil).");
         return false;
     }
+    // Seçili unsurlar: işleme sınırı ve 2D işlemler için geçici çizim
+    std::vector<std::vector<QPointF>> region;
+    MachiningContext c2 = ctx;
+    Drawing2D featDrawing;
+    Operation work = op;  // 2D işlemlerde geometri indeksleri geçici çizime göre değiştirilir
+    const bool is2D = op.type == OpType::Contour2D || op.type == OpType::Pocket2D || op.type == OpType::Drilling ||
+                      op.type == OpType::Chamfer2D || op.type == OpType::TrochoidalSlot;
+    std::vector<const Feature *> feats;
+    std::vector<int> drawIdx;  // feats[k] -> featDrawing indeksi
+    if (!op.p.features.empty()) {
+        if (!ctx.features) {
+            op.warnings << QStringLiteral("Unsur listesi yok: modeli yeniden açın.");
+            return false;
+        }
+        for (int fi : op.p.features)
+            if (fi >= 0 && fi < static_cast<int>(ctx.features->size())) feats.push_back(&(*ctx.features)[static_cast<size_t>(fi)]);
+        if (feats.empty()) {
+            op.warnings << QStringLiteral("Seçili unsurlar artık yok (model değişmiş olabilir); işlemi düzenleyip unsur seçin.");
+            return false;
+        }
+        region = featureRegion(*ctx.features, op.p.features);
+        c2.region = &region;
+        if (is2D) {
+            work.p.geometry.clear();
+            drawIdx.clear();
+            double top = -1e30, bottom = 1e30;
+            for (const Feature *f : feats) {
+                Polyline2D pl;
+                pl.pts = f->boundary;
+                pl.closed = true;
+                if (f->type == Feature::Hole) {
+                    pl.isCircle = true;
+                    pl.center = f->center;
+                    pl.diameter = f->diameter;
+                }
+                drawIdx.push_back(static_cast<int>(featDrawing.items.size()));
+                work.p.geometry.push_back(static_cast<int>(featDrawing.items.size()));
+                featDrawing.items.push_back(pl);
+                if (f->type == Feature::Flat)
+                    for (const auto &isl : f->islands) {
+                        Polyline2D ip;
+                        ip.pts = isl;
+                        ip.closed = true;
+                        work.p.geometry.push_back(static_cast<int>(featDrawing.items.size()));
+                        featDrawing.items.push_back(ip);
+                    }
+                top = std::max(top, f->topZ);
+                bottom = std::min(bottom, f->bottomZ);
+            }
+            c2.drawing = &featDrawing;
+            if (op.p.zFromFeatures) {
+                work.p.topZ = op.p.topZ = top;
+                if (op.type == OpType::Contour2D || op.type == OpType::Pocket2D || op.type == OpType::TrochoidalSlot)
+                    work.p.bottomZ = op.p.bottomZ = bottom;
+            }
+        }
+    }
+
     bool ok = false;
+    if (is2D && !feats.empty() && op.type == OpType::Drilling) {
+        // Delikler derinliklerine göre gruplanır; boydan boya deliklerde matkap ucu 1 mm + uç boyu kadar aşağı iner
+        const double tip = tool->type == ToolType::Drill ? tool->diameter / 2.0 / std::tan(tool->pointAngle / 2.0 * kPi / 180.0) : 0.0;
+        std::vector<std::pair<std::pair<double, double>, std::vector<int>>> groups;
+        for (size_t k = 0; k < feats.size(); ++k) {
+            const Feature *f = feats[k];
+            if (f->type != Feature::Hole) {
+                op.warnings << QStringLiteral("Delik olmayan unsur atlandı: %1").arg(f->describe());
+                continue;
+            }
+            const double bottom = f->through ? f->bottomZ - 1.0 - tip : f->bottomZ;
+            const double top = f->topZ;
+            auto it = std::find_if(groups.begin(), groups.end(), [&](const auto &g) {
+                return std::abs(g.first.first - top) < 1e-3 && std::abs(g.first.second - bottom) < 1e-3;
+            });
+            if (it == groups.end()) groups.push_back({{top, bottom}, {drawIdx[k]}});
+            else it->second.push_back(drawIdx[k]);
+        }
+        for (const auto &g : groups) {
+            Operation part = work;
+            part.path = Toolpath{};
+            part.p.geometry = g.second;
+            part.p.topZ = g.first.first;
+            part.p.bottomZ = op.p.zFromFeatures ? g.first.second : op.p.bottomZ;
+            if (computeDrilling(part, c2, *tool)) {
+                ok = true;
+                op.path.moves.insert(op.path.moves.end(), part.path.moves.begin(), part.path.moves.end());
+                op.path.cycles.insert(op.path.cycles.end(), part.path.cycles.begin(), part.path.cycles.end());
+            }
+            op.warnings << part.warnings;
+        }
+        if (!groups.empty() && op.p.zFromFeatures) {
+            op.p.topZ = groups.front().first.first;
+            op.p.bottomZ = groups.front().first.second;
+        }
+    } else if (is2D && !feats.empty()) {
+        work.path = Toolpath{};
+        switch (op.type) {
+        case OpType::Contour2D: ok = computeContour(work, c2, *tool); break;
+        case OpType::Pocket2D: ok = computePocket(work, c2, *tool); break;
+        case OpType::Chamfer2D: ok = computeChamfer(work, c2, *tool); break;
+        case OpType::TrochoidalSlot: ok = computeTrochoidalSlot(work, c2, *tool); break;
+        default: break;
+        }
+        op.path = std::move(work.path);
+        op.warnings << work.warnings;
+    } else
     switch (op.type) {
-    case OpType::Facing: ok = computeFacing(op, ctx, *tool); break;
-    case OpType::Contour2D: ok = computeContour(op, ctx, *tool); break;
-    case OpType::Pocket2D: ok = computePocket(op, ctx, *tool); break;
-    case OpType::Drilling: ok = computeDrilling(op, ctx, *tool); break;
-    case OpType::ZLevelRough: ok = computeZLevelRough(op, ctx, *tool); break;
-    case OpType::ParallelFinish: ok = computeParallelFinish(op, ctx, *tool); break;
-    case OpType::ZConstFinish: ok = computeZConstFinish(op, ctx, *tool); break;
+    case OpType::Facing: ok = computeFacing(op, c2, *tool); break;
+    case OpType::Contour2D: ok = computeContour(op, c2, *tool); break;
+    case OpType::Pocket2D: ok = computePocket(op, c2, *tool); break;
+    case OpType::Drilling: ok = computeDrilling(op, c2, *tool); break;
+    case OpType::ZLevelRough: ok = computeZLevelRough(op, c2, *tool); break;
+    case OpType::ParallelFinish:
+    case OpType::ZConstFinish:
+        ok = op.type == OpType::ParallelFinish ? computeParallelFinish(op, c2, *tool) : computeZConstFinish(op, c2, *tool);
+        if (ok && c2.region) {
+            clipToRegion(op.path, *c2.region, ctx.stock.max.z() + op.p.safeZ);
+            if (op.path.moves.empty()) {
+                op.warnings << QStringLiteral("Seçili unsurlarda bitirme yolu kalmadı.");
+                ok = false;
+            }
+        }
+        break;
     case OpType::RestRough: {
-        const Tool *ref = findTool(ctx, op.p.refToolNumber);
+        const Tool *ref = findTool(c2, op.p.refToolNumber);
         if (!ref) {
             op.warnings << QStringLiteral("Önceki takım T%1 kütüphanede yok.").arg(op.p.refToolNumber);
             break;
         }
-        ok = computeZLevelRough(op, ctx, *tool, ref);
+        ok = computeZLevelRough(op, c2, *tool, ref);
         break;
     }
-    case OpType::Chamfer2D: ok = computeChamfer(op, ctx, *tool); break;
-    case OpType::AdaptiveRough: ok = computeAdaptiveRough(op, ctx, *tool); break;
-    case OpType::TrochoidalSlot: ok = computeTrochoidalSlot(op, ctx, *tool); break;
+    case OpType::Chamfer2D: ok = computeChamfer(op, c2, *tool); break;
+    case OpType::AdaptiveRough: ok = computeAdaptiveRough(op, c2, *tool); break;
+    case OpType::TrochoidalSlot: ok = computeTrochoidalSlot(op, c2, *tool); break;
     }
     // Takım boyu kontrolü: en derin nokta, taşma boyunun yetip yetmediği
     if (ok && !op.path.moves.empty()) {

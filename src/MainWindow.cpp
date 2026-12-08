@@ -35,13 +35,15 @@
 #include <QTimer>
 #include <QToolBar>
 #include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 
 namespace {
-constexpr int kRoleOp = Qt::UserRole + 1;  // İşlem indeksi
+constexpr int kRoleOp = Qt::UserRole + 1;    // İşlem indeksi
+constexpr int kRoleFeat = Qt::UserRole + 2;  // Unsur indeksi
 }
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
@@ -50,6 +52,13 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
 
     m_viewer = new Viewer(this);
     setCentralWidget(m_viewer);
+    connect(m_viewer, &Viewer::pointPicked, this, &MainWindow::onPointPicked);
+    connect(m_viewer, &Viewer::emptyPicked, this, [this](bool add) {
+        if (add || m_features.empty()) return;
+        std::fill(m_featSel.begin(), m_featSel.end(), 0);
+        updateFeatureSelectionInTree();
+        refreshOverlay();
+    });
 
     // Takım kütüphanesini kullanıcı klasöründen yükle, yoksa varsayılanları kullan
     if (!m_tools.load(toolLibraryPath())) m_tools = ToolLibrary::defaults();
@@ -121,6 +130,13 @@ void MainWindow::buildMenus() {
         otb->addAction(a);
     }
     ops->addSeparator();
+    ops->addAction(QStringLiteral("Bulunan delikleri programla (otomatik)"), this, &MainWindow::onAutoDrillHoles);
+    ops->addAction(QStringLiteral("Unsurları yeniden bul"), this, [this] {
+        recomputeFeatures();
+        refreshTree();
+        refreshOverlay();
+    });
+    ops->addSeparator();
     ops->addAction(QStringLiteral("Tümünü yeniden hesapla"), this, &MainWindow::onRecomputeAll);
 
     QMenu *sim = menuBar()->addMenu(QStringLiteral("&Simülasyon"));
@@ -147,6 +163,7 @@ void MainWindow::buildSetupPanel() {
     m_tree->setHeaderLabel(QStringLiteral("İş"));
     m_tree->setMinimumHeight(220);
     m_tree->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_tree->setSelectionMode(QAbstractItemView::ExtendedSelection);
     connect(m_tree, &QTreeWidget::customContextMenuRequested, this, &MainWindow::onTreeContextMenu);
     connect(m_tree, &QTreeWidget::itemSelectionChanged, this, &MainWindow::onTreeSelection);
     connect(m_tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *it) {
@@ -233,6 +250,7 @@ MachiningContext MainWindow::context() const {
     c.model = modelBounds();
     c.stock = m_stock.box(c.model);
     c.tools = &m_tools;
+    c.features = m_features.empty() ? nullptr : &m_features;
     return c;
 }
 
@@ -246,6 +264,7 @@ bool MainWindow::openModel(const QString &path) {
     m_mesh = std::move(m);
     m_showingSim = false;
     m_viewer->setMesh(m_mesh);
+    recomputeFeatures();
     onStockChanged();
     m_viewer->setView(Viewer::View::Iso);
     statusBar()->showMessage(QStringLiteral("%1 açıldı (%2 üçgen)").arg(QFileInfo(path).fileName()).arg(m_mesh.triangles.size()));
@@ -279,9 +298,10 @@ void MainWindow::loadTestPart(int index) {
     m_mesh = makeTestPart(static_cast<TestPart>(index), 0.5);
     m_showingSim = false;
     m_viewer->setMesh(m_mesh);
+    recomputeFeatures();
     onStockChanged();
     m_viewer->setView(Viewer::View::Iso);
-    statusBar()->showMessage(QStringLiteral("Test parçası oluşturuldu: %1").arg(testPartNames().value(index)));
+    statusBar()->showMessage(QStringLiteral("Test parçası oluşturuldu: %1 (%2 unsur bulundu)").arg(testPartNames().value(index)).arg(m_features.size()));
 }
 
 void MainWindow::addDemoOperations() {
@@ -463,6 +483,20 @@ void MainWindow::onAddOperation(OpType type) {
     }
     default: op.p.toolNumber = pick({ToolType::FlatEndMill}); break;
     }
+    // Seçili unsurlar varsa işlem yalnız onlarda çalışır
+    op.p.features = selectedFeatures();
+    if (type == OpType::Drilling && !op.p.features.empty()) {
+        // Seçili deliklerin çapına en yakın matkabı öner
+        double want = 0;
+        for (int fi : op.p.features)
+            if (m_features[static_cast<size_t>(fi)].type == Feature::Hole) want = std::max(want, m_features[static_cast<size_t>(fi)].diameter);
+        double bestErr = 1e30;
+        for (const Tool &t : m_tools.tools)
+            if (t.type == ToolType::Drill && t.diameter <= want + 0.05 && want - t.diameter < bestErr) {
+                bestErr = want - t.diameter;
+                op.p.toolNumber = t.number;
+            }
+    }
     OperationDialog dlg(op, ctx, m_material, m_maxRpm, this);
     if (dlg.exec() != QDialog::Accepted) return;
     Operation res = dlg.result();
@@ -499,6 +533,29 @@ void MainWindow::onRecomputeAll() {
 
 void MainWindow::onTreeContextMenu(const QPoint &pos) {
     QTreeWidgetItem *it = m_tree->itemAt(pos);
+    if (it && (it->data(0, kRoleFeat).isValid() || it->text(0).startsWith(QStringLiteral("Unsurlar")))) {
+        QMenu menu(this);
+        const std::vector<int> sel = selectedFeatures();
+        QMenu *sub = menu.addMenu(sel.empty() ? QStringLiteral("İşlem ekle (unsur seçilmedi: tüm parça)")
+                                              : QStringLiteral("Seçili %1 unsura işlem ekle").arg(sel.size()));
+        const QStringList opNames = opTypeNames();
+        for (int i : {9, 4, 1, 0, 2, 10, 8, 3, 5, 6, 7})
+            sub->addAction(opNames[i] + QStringLiteral("…"), this, [this, i] { onAddOperation(static_cast<OpType>(i)); });
+        menu.addAction(QStringLiteral("Delikleri programla (otomatik)"), this, &MainWindow::onAutoDrillHoles);
+        menu.addSeparator();
+        menu.addAction(QStringLiteral("Tüm delikleri seç"), this, [this] {
+            for (size_t k = 0; k < m_features.size(); ++k) m_featSel[k] = m_features[k].type == Feature::Hole;
+            updateFeatureSelectionInTree();
+            refreshOverlay();
+        });
+        menu.addAction(QStringLiteral("Seçimi temizle"), this, [this] {
+            std::fill(m_featSel.begin(), m_featSel.end(), 0);
+            updateFeatureSelectionInTree();
+            refreshOverlay();
+        });
+        menu.exec(m_tree->viewport()->mapToGlobal(pos));
+        return;
+    }
     if (!it || !it->data(0, kRoleOp).isValid()) return;
     const int idx = it->data(0, kRoleOp).toInt();
     QMenu menu(this);
@@ -545,11 +602,191 @@ void MainWindow::onTreeContextMenu(const QPoint &pos) {
 void MainWindow::onTreeSelection() {
     const auto sel = m_tree->selectedItems();
     int idx = -1;
-    if (!sel.isEmpty() && sel.front()->data(0, kRoleOp).isValid()) idx = sel.front()->data(0, kRoleOp).toInt();
-    if (idx == m_selectedOp) return;
+    std::vector<char> fs(m_features.size(), 0);
+    for (QTreeWidgetItem *it : sel) {
+        if (idx < 0 && it->data(0, kRoleOp).isValid()) idx = it->data(0, kRoleOp).toInt();
+        if (it->data(0, kRoleFeat).isValid()) {
+            const int f = it->data(0, kRoleFeat).toInt();
+            if (f >= 0 && f < static_cast<int>(fs.size())) fs[static_cast<size_t>(f)] = 1;
+        }
+    }
+    if (idx == m_selectedOp && fs == m_featSel) return;
     m_selectedOp = idx;
+    m_featSel = fs;
     refreshOverlay();
     updateInfo();
+}
+
+void MainWindow::recomputeFeatures() {
+    m_features = m_mesh.empty() ? std::vector<Feature>{} : recognizeFeatures(m_mesh);
+    m_featSel.assign(m_features.size(), 0);
+}
+
+std::vector<int> MainWindow::selectedFeatures() const {
+    std::vector<int> r;
+    for (size_t k = 0; k < m_featSel.size() && k < m_features.size(); ++k)
+        if (m_featSel[k]) r.push_back(static_cast<int>(k));
+    return r;
+}
+
+void MainWindow::updateFeatureSelectionInTree() {
+    const QSignalBlocker block(m_tree);
+    for (QTreeWidgetItemIterator it(m_tree); *it; ++it) {
+        const QVariant v = (*it)->data(0, kRoleFeat);
+        if (v.isValid()) {
+            const int f = v.toInt();
+            (*it)->setSelected(f >= 0 && f < static_cast<int>(m_featSel.size()) && m_featSel[static_cast<size_t>(f)]);
+        } else if ((*it)->data(0, kRoleOp).isValid()) {
+            (*it)->setSelected(false);
+        }
+    }
+    m_selectedOp = -1;
+    updateInfo();
+}
+
+void MainWindow::onPointPicked(QVector3D p, bool additive) {
+    if (m_features.empty() || m_showingSim) return;
+    // Tıklanan noktayı içeren en küçük unsur (Z aralığı da tutmalı)
+    int best = -1;
+    double bestArea = 1e30;
+    const QPointF xy(p.x(), p.y());
+    for (size_t k = 0; k < m_features.size(); ++k) {
+        const Feature &f = m_features[k];
+        const double tol = 0.3;
+        if (p.z() > f.topZ + tol || p.z() < f.bottomZ - tol) continue;
+        if (f.type == Feature::Flat && std::abs(p.z() - f.topZ) > tol) continue;
+        // Delik/cep duvarına tıklanınca da seçilsin: sınırın biraz dışına tolerans
+        if (!f.contains(xy) && !(f.type != Feature::Flat && regionContains({f.boundary}, xy))) continue;
+        if (f.area < bestArea) {
+            bestArea = f.area;
+            best = static_cast<int>(k);
+        }
+    }
+    if (best < 0) {
+        // Duvar üzerindeki noktalar sınırın hemen dışında kalabilir: 0.5 mm içeri doğru tekrar dene
+        for (size_t k = 0; k < m_features.size(); ++k) {
+            const Feature &f = m_features[k];
+            if (f.type == Feature::Flat || p.z() > f.topZ + 0.3 || p.z() < f.bottomZ - 0.3) continue;
+            double dmin = 1e30;
+            const auto &b = f.boundary;
+            for (size_t i = 0, j = b.size() - 1; i < b.size(); j = i++) {
+                const QPointF a = b[j], c = b[i], d = c - a;
+                const double L2 = d.x() * d.x() + d.y() * d.y();
+                const double t = L2 > 0 ? std::clamp(((xy.x() - a.x()) * d.x() + (xy.y() - a.y()) * d.y()) / L2, 0.0, 1.0) : 0.0;
+                dmin = std::min(dmin, std::hypot(xy.x() - a.x() - t * d.x(), xy.y() - a.y() - t * d.y()));
+            }
+            if (dmin < 0.8 && f.area < bestArea) {
+                bestArea = f.area;
+                best = static_cast<int>(k);
+            }
+        }
+    }
+    if (!additive) std::fill(m_featSel.begin(), m_featSel.end(), 0);
+    if (best >= 0) {
+        m_featSel[static_cast<size_t>(best)] = additive ? !m_featSel[static_cast<size_t>(best)] : 1;
+        statusBar()->showMessage(QStringLiteral("Seçildi: %1  (Ctrl ile çoklu seçim, sağ tık > işlem ekle)").arg(m_features[static_cast<size_t>(best)].describe()));
+    }
+    updateFeatureSelectionInTree();
+    refreshOverlay();
+}
+
+void MainWindow::onAutoDrillHoles() {
+    if (m_features.empty()) {
+        QMessageBox::information(this, QStringLiteral("Delik programı"), QStringLiteral("Önce bir STL modeli veya test parçası açın."));
+        return;
+    }
+    // Seçili delikler, seçim yoksa tüm delikler; çapa göre gruplanır
+    std::vector<int> sel = selectedFeatures();
+    std::vector<int> holes;
+    for (size_t k = 0; k < m_features.size(); ++k)
+        if (m_features[k].type == Feature::Hole && m_features[k].diameter <= 25.0 &&
+            (sel.empty() || std::find(sel.begin(), sel.end(), int(k)) != sel.end()))
+            holes.push_back(static_cast<int>(k));
+    if (holes.empty()) {
+        QMessageBox::information(this, QStringLiteral("Delik programı"), QStringLiteral("Delinecek delik bulunamadı (Ø25 üstü dairesel cepler frezeyle işlenir)."));
+        return;
+    }
+    std::vector<std::pair<double, std::vector<int>>> groups;
+    for (int h : holes) {
+        const double d = m_features[static_cast<size_t>(h)].diameter;
+        auto it = std::find_if(groups.begin(), groups.end(), [&](const auto &g) { return std::abs(g.first - d) < 0.1; });
+        if (it == groups.end()) groups.push_back({d, {h}});
+        else it->second.push_back(h);
+    }
+    std::sort(groups.begin(), groups.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+    const MachiningContext ctx = context();
+    QStringList missing, made;
+    for (const auto &g : groups) {
+        const Tool *drill = nullptr;
+        for (const Tool &t : m_tools.tools)
+            if (t.type == ToolType::Drill && std::abs(t.diameter - g.first) <= 0.05) drill = &t;
+        if (!drill) {
+            missing << QStringLiteral("Ø%1 (%2 delik)").arg(g.first, 0, 'f', 2).arg(g.second.size());
+            continue;
+        }
+        double maxDepth = 0;
+        for (int h : g.second) maxDepth = std::max(maxDepth, m_features[static_cast<size_t>(h)].topZ - m_features[static_cast<size_t>(h)].bottomZ);
+        Operation op;
+        op.type = OpType::Drilling;
+        op.p = defaultParams(op.type, ctx);
+        op.p.toolNumber = drill->number;
+        op.p.features = g.second;
+        op.p.zFromFeatures = true;
+        // Derin deliklerde gagalı delme (G83), kısa deliklerde G81
+        op.p.cycle = maxDepth > 3.0 * drill->diameter ? DrillCycle::Peck : DrillCycle::Spot;
+        op.p.peck = std::max(1.0, std::round(drill->diameter * 10) / 10.0);
+        const CuttingData c = suggestCutting(*drill, m_material, m_maxRpm);
+        op.p.rpm = c.rpm;
+        op.p.feed = c.feed;
+        op.p.plungeFeed = c.plungeFeed;
+        op.name = QStringLiteral("Delik Ø%1 × %2").arg(g.first, 0, 'f', 2).arg(g.second.size());
+        computeOp(op);
+        if (m_lastCancelled) break;
+        m_ops.push_back(op);
+        made << op.name;
+    }
+    m_selectedOp = made.isEmpty() ? m_selectedOp : static_cast<int>(m_ops.size()) - 1;
+    refreshTree();
+    refreshOverlay();
+    updateInfo();
+    QString msg = made.isEmpty() ? QStringLiteral("Hiç delik işlemi eklenmedi.") : QStringLiteral("Eklenen işlemler:\n• ") + made.join(QStringLiteral("\n• "));
+    if (!missing.isEmpty())
+        msg += QStringLiteral("\n\nKütüphanede uygun matkap yok: %1\nTakımlar > Takım kütüphanesi'nden bu çaplarda matkap ekleyip tekrar çalıştırın.").arg(missing.join(QStringLiteral(", ")));
+    if (m_quiet) statusBar()->showMessage(msg.replace('\n', ' '));
+    else QMessageBox::information(this, QStringLiteral("Delik programı"), msg);
+}
+
+void MainWindow::addFeatureDemo() {
+    m_quiet = true;
+    const MachiningContext ctx = context();
+    int pocket = -1;
+    for (size_t k = 0; k < m_features.size(); ++k)
+        if (m_features[k].type == Feature::Pocket) pocket = static_cast<int>(k);
+    if (pocket >= 0) {
+        Operation r;
+        r.type = OpType::AdaptiveRough;
+        r.name = QStringLiteral("Cep adaptif kaba D10");
+        r.p = defaultParams(r.type, ctx);
+        r.p.toolNumber = 2;
+        r.p.stepDown = 8;
+        r.p.features = {pocket};
+        for (const Tool &t : m_tools.tools)
+            if (t.number == r.p.toolNumber) {
+                const CuttingData c = suggestCutting(t, m_material, m_maxRpm);
+                r.p.rpm = c.rpm;
+                r.p.feed = std::round(c.feed * 1.6);
+                r.p.plungeFeed = c.plungeFeed;
+            }
+        computeOp(r);
+        m_ops.push_back(r);
+    }
+    onAutoDrillHoles();
+    if (pocket >= 0) m_featSel[static_cast<size_t>(pocket)] = 1;
+    m_selectedOp = -1;
+    refreshTree();
+    refreshOverlay();
+    updateInfo();
+    m_quiet = false;
 }
 
 void MainWindow::refreshOverlay() {
@@ -566,6 +803,24 @@ void MainWindow::refreshOverlay() {
                 const QPointF a = pl.pts[i], b = pl.pts[(i + 1) % n];
                 segs.push_back({QVector3D(float(a.x()), float(a.y()), z), QVector3D(float(b.x()), float(b.y()), z), col});
             }
+        }
+    }
+    // Unsurlar: seçili olanlar sarı (üst ve alt kenar), diğerleri silik turuncu
+    for (size_t k = 0; k < m_features.size() && !m_showingSim; ++k) {
+        const Feature &f = m_features[k];
+        const bool on = k < m_featSel.size() && m_featSel[k];
+        if (!on && f.type == Feature::Flat) continue;
+        const QVector3D col = on ? QVector3D(1.0f, 0.92f, 0.1f) : QVector3D(0.55f, 0.4f, 0.2f);
+        auto loop = [&](const std::vector<QPointF> &pl, double z) {
+            for (size_t i = 0; i < pl.size(); ++i) {
+                const QPointF a = pl[i], b = pl[(i + 1) % pl.size()];
+                segs.push_back({QVector3D(float(a.x()), float(a.y()), float(z) + 0.05f), QVector3D(float(b.x()), float(b.y()), float(z) + 0.05f), col});
+            }
+        };
+        loop(f.boundary, f.topZ);
+        if (on) {
+            if (f.type != Feature::Flat) loop(f.boundary, f.bottomZ);
+            for (const auto &isl : f.islands) loop(isl, f.topZ);
         }
     }
     // Takım yolları: seçili işlem parlak, diğerleri soluk
@@ -615,8 +870,17 @@ void MainWindow::updateInfo() {
                     .arg(m_ops.size());
     }
 
+    const std::vector<int> fsel = selectedFeatures();
+    if (!fsel.empty()) {
+        text += QStringLiteral("<hr><b>Seçili unsurlar (%1):</b>").arg(fsel.size());
+        for (size_t k = 0; k < fsel.size() && k < 8; ++k)
+            text += QStringLiteral("<br>• %1").arg(m_features[static_cast<size_t>(fsel[k])].describe().toHtmlEscaped());
+        if (fsel.size() > 8) text += QStringLiteral("<br>…");
+        text += QStringLiteral("<br><i>Eklenen işlem yalnız bu unsurlarda çalışır.</i>");
+    }
     if (m_selectedOp >= 0 && m_selectedOp < static_cast<int>(m_ops.size())) {
         const Operation &op = m_ops[static_cast<size_t>(m_selectedOp)];
+        if (!op.p.features.empty()) text += QStringLiteral("<hr>Unsur sınırlı: %1 unsur").arg(op.p.features.size());
         const double feedLen = op.path.feedLength(), rapidLen = op.path.rapidLength();
         // Süre tahmini: ivmelenme ve köşelerde yavaşlama dahil
         text += QStringLiteral("<hr><b>%1</b> (%2)<br>T%3, S%4, F%5<br>Kesme yolu: %6 m, hızlı: %7 m<br>Tahmini süre: %8")
@@ -642,6 +906,16 @@ void MainWindow::refreshTree() {
     new QTreeWidgetItem(m_tree, {QStringLiteral("G54: %1").arg(originModeNames().value(static_cast<int>(m_stock.origin)))});
     auto *tools = new QTreeWidgetItem(m_tree, {QStringLiteral("Takımlar (%1)").arg(m_tools.tools.size())});
     for (const Tool &t : m_tools.tools) new QTreeWidgetItem(tools, {QStringLiteral("T%1  %2").arg(t.number).arg(t.name)});
+    if (!m_features.empty()) {
+        auto *fg = new QTreeWidgetItem(m_tree, {QStringLiteral("Unsurlar (%1)").arg(m_features.size())});
+        fg->setToolTip(0, QStringLiteral("Unsura tıklayın veya 3D ekranda üstüne tıklayın (Ctrl ile çoklu seçim). Sağ tık: seçili unsurlara işlem ekle."));
+        for (size_t k = 0; k < m_features.size(); ++k) {
+            auto *it = new QTreeWidgetItem(fg, {QStringLiteral("%1. %2").arg(k + 1).arg(m_features[k].describe())});
+            it->setData(0, kRoleFeat, static_cast<int>(k));
+            if (k < m_featSel.size() && m_featSel[k]) it->setSelected(true);
+        }
+        fg->setExpanded(true);
+    }
     auto *ops = new QTreeWidgetItem(m_tree, {QStringLiteral("İşlemler (%1)").arg(m_ops.size())});
     for (int i = 0; i < static_cast<int>(m_ops.size()); ++i) {
         const Operation &op = m_ops[static_cast<size_t>(i)];

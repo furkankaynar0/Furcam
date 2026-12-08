@@ -1,6 +1,7 @@
 // FurCAM çekirdek testleri: STL okuma/yazma, ham parça, G54, takım doğrulama, test parçaları.
 #include "Adaptive.h"
 #include "Checks.h"
+#include "Features.h"
 #include "Geometry2D.h"
 #include "HeightMap.h"
 #include "Material.h"
@@ -147,7 +148,7 @@ static void testTools(const QString &dir) {
     CHECK(r.tools.size() == lib.tools.size());
     CHECK(r.tools[2].type == lib.tools[2].type && near(r.tools[2].cornerRadius, lib.tools[2].cornerRadius));
     CHECK(r.tools[0].holder.name == QStringLiteral("BT40 ER32"));
-    CHECK(lib.nextFreeNumber() == 9);
+    CHECK(lib.nextFreeNumber() == 12);
 }
 
 static Tool ballTool(int n, double d) {
@@ -661,6 +662,117 @@ static void testFaz4() {
     }
 }
 
+static void testFaz5() {
+    // Unsur tanıma: kalıp plakası (4 boydan boya Ø10.5, 2 kör Ø8.5x20, cep 80x50x15 + tabanında Ø6.6x10, dairesel cep Ø40x8)
+    const Mesh m = makeTestPart(TestPart::MoldPlate, 1.0);
+    const std::vector<Feature> F = recognizeFeatures(m);
+    int through = 0, blind = 0, floorHole = 0, pocket = -1, circ = -1, flats = 0;
+    for (size_t i = 0; i < F.size(); ++i) {
+        const Feature &f = F[i];
+        if (f.type == Feature::Hole && std::abs(f.diameter - 10.5) < 0.2 && f.through) ++through;
+        if (f.type == Feature::Hole && std::abs(f.diameter - 8.5) < 0.2 && !f.through && std::abs(f.bottomZ - 20) < 0.6) ++blind;
+        if (f.type == Feature::Hole && std::abs(f.diameter - 6.6) < 0.2 && std::abs(f.topZ - 25) < 0.1 && std::abs(f.bottomZ - 15) < 0.6) ++floorHole;
+        if (f.type == Feature::Hole && std::abs(f.diameter - 40) < 0.5) circ = int(i);
+        if (f.type == Feature::Pocket) pocket = int(i);
+        if (f.type == Feature::Flat) ++flats;
+    }
+    CHECK(through == 4);
+    CHECK(blind == 2);
+    CHECK(floorHole == 1);
+    CHECK(circ >= 0 && std::abs(F[size_t(circ)].bottomZ - 32) < 0.6);
+    CHECK(pocket >= 0 && std::abs(F[size_t(pocket)].bottomZ - 25) < 0.1 && std::abs(F[size_t(pocket)].topZ - 40) < 0.1);
+    CHECK(flats >= 2);
+    if (pocket < 0 || circ < 0) return;
+
+    ToolLibrary lib = ToolLibrary::defaults();
+    MachiningContext c;
+    c.mesh = &m;
+    c.tools = &lib;
+    c.model = m.bounds();
+    c.features = &F;
+    Stock s;
+    s.offsetXY = 0;
+    s.offsetTop = 0;
+    c.stock = s.box(c.model);
+
+    // Seçili cebe adaptif kaba: takım merkezi cep içinde kalır, tabana iner, oyma yok
+    Operation a;
+    a.type = OpType::AdaptiveRough;
+    a.p = defaultParams(a.type, c);
+    a.p.toolNumber = 2;  // D10
+    a.p.stepDown = 8;
+    a.p.features = {pocket};
+    CHECK(computeOperation(a, c));
+    double x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, zmin = 1e9;
+    for (const auto &mv : a.path.moves)
+        if (mv.type != Move::Rapid) {
+            x0 = std::min<double>(x0, mv.p.x());
+            x1 = std::max<double>(x1, mv.p.x());
+            y0 = std::min<double>(y0, mv.p.y());
+            y1 = std::max<double>(y1, mv.p.y());
+            zmin = std::min<double>(zmin, mv.p.z());
+        }
+    CHECK(x0 > 40 + 5 - 0.1 && x1 < 120 - 5 + 0.1 && y0 > 35 + 5 - 0.1 && y1 < 85 - 5 + 0.1);  // cep 40..120 x 35..85, R5
+    CHECK(x0 < 47 && x1 > 113 && y0 < 42 && y1 > 78);  // cebin tamamı işlenir
+    CHECK(zmin < 25.5 && zmin > 25.0);
+    const SimResult ra = simulate({&a}, c, 0.5);
+    CHECK(ra.maxGouge < 0.05);
+    CHECK(ra.rapidCollisions == 0);
+
+    // Dairesel cebe 2D cep: Z unsurdan alınır
+    Operation p2;
+    p2.type = OpType::Pocket2D;
+    p2.p = defaultParams(p2.type, c);
+    p2.p.toolNumber = 2;
+    p2.p.features = {circ};
+    CHECK(computeOperation(p2, c));
+    CHECK(std::abs(p2.p.topZ - 40) < 0.1 && std::abs(p2.p.bottomZ - F[size_t(circ)].bottomZ) < 0.01);
+    const SimResult rp = simulate({&p2}, c, 0.5);
+    CHECK(rp.maxGouge < 0.05);
+
+    // Delik unsurları: derinliğe göre gruplanır, boydan boya delikte uç alttan çıkar
+    std::vector<int> holes;
+    for (size_t i = 0; i < F.size(); ++i)
+        if (F[i].type == Feature::Hole && F[i].diameter < 12) holes.push_back(int(i));
+    Operation d;
+    d.type = OpType::Drilling;
+    d.p = defaultParams(d.type, c);
+    d.p.toolNumber = 6;
+    d.p.features = holes;
+    CHECK(computeOperation(d, c));
+    CHECK(d.path.cycles.size() == 3);
+    size_t nh = 0;
+    bool throughOk = false, floorOk = false;
+    for (const auto &cy : d.path.cycles) {
+        nh += cy.holes.size();
+        if (cy.holes.size() == 4 && cy.depthZ < -1.0) throughOk = true;
+        if (cy.holes.size() == 1 && std::abs(cy.topZ - 25) < 0.1 && std::abs(cy.depthZ - 15) < 0.6) floorOk = true;
+    }
+    CHECK(nh == 7);
+    CHECK(throughOk);
+    CHECK(floorOk);
+
+    // Bitirme yolu seçili cebe kırpılır
+    Operation f;
+    f.type = OpType::ParallelFinish;
+    f.p = defaultParams(f.type, c);
+    f.p.toolNumber = 4;
+    f.p.resolution = 0.25;
+    f.p.stepOverPct = 25;
+    f.p.features = {pocket};
+    CHECK(computeOperation(f, c));
+    bool inside = true;
+    for (const auto &mv : f.path.moves)
+        if (mv.type == Move::Feed && (mv.p.x() < 39.5 || mv.p.x() > 120.5 || mv.p.y() < 34.5 || mv.p.y() > 85.5)) inside = false;
+    CHECK(inside);
+    CHECK(f.path.feedLength() > 1000);
+
+    // Bölge testleri
+    const auto reg = featureRegion(F, {pocket});
+    CHECK(regionContains(reg, QPointF(80, 60)));
+    CHECK(!regionContains(reg, QPointF(10, 10)));
+}
+
 int main() {
     QTemporaryDir tmp;
     if (!tmp.isValid()) return 2;
@@ -677,6 +789,7 @@ int main() {
     testMaterial();
     testFaz3();
     testFaz4();
+    testFaz5();
     if (g_fail) {
         std::fprintf(stderr, "%d test başarısız\n", g_fail);
         return 1;

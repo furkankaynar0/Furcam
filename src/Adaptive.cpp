@@ -687,6 +687,10 @@ bool computeAdaptiveRough(Operation &op, const MachiningContext &ctx, const Tool
             }
     };
 
+    // Seçili unsurlar: takım merkezi yalnızca bu bölgede dolaşır
+    std::vector<unsigned char> regionMask;
+    if (ctx.region) regionMask = rasterizeRegion(*ctx.region, g.x0, g.y0, resC, g.nx, g.ny);
+
     AdaptiveStats stats;
     QPointF cur(ctx.stock.min.x() - R, ctx.stock.min.y() - R);
     bool atLevel = false;
@@ -709,6 +713,8 @@ bool computeAdaptiveRough(Operation &op, const MachiningContext &ctx, const Tool
                     for (int di = -1; di <= 1 && ok; ++di) ok = base[g.idx(I + di, J + dj)] != 0;
                 g.allowed[g.idx(I, J)] = ok ? 1 : 0;
             }
+        if (!regionMask.empty())
+            for (size_t q = 0; q < N; ++q) g.allowed[q] = g.allowed[q] && regionMask[q];
         // Bu seviyede kaldırılacak malzeme: takım diskinin ulaşabildiği ve ham parçanın hâlâ bulunduğu hücreler
         const std::vector<float> dA = distanceTransformSq(g.allowed, g.nx, g.ny);
         g.material.assign(N, 0);

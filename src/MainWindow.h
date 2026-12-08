@@ -1,4 +1,5 @@
 #pragma once
+#include "Features.h"
 #include "Geometry2D.h"
 #include "Material.h"
 #include "Mesh.h"
@@ -7,6 +8,7 @@
 #include "Tool.h"
 
 #include <QMainWindow>
+#include <QVector3D>
 #include <vector>
 
 class Viewer;
@@ -29,6 +31,8 @@ public:
     void loadTestPart(int index);
     // Tanıtım: test parçasına kaba + bitirme işlemlerini ekleyip hesaplar (komut satırı --demo)
     void addDemoOperations();
+    // Unsur tanıtımı (komut satırı --demo-features): cep seçilir, adaptif kaba + otomatik delik programı eklenir
+    void addFeatureDemo();
 
 private slots:
     void onOpen();
@@ -44,6 +48,8 @@ private slots:
     void onAbout();
     void onSimulate(bool uptoSelected);
     void onShowModel();
+    void onPointPicked(QVector3D p, bool additive);
+    void onAutoDrillHoles();
 
 private:
     void buildMenus();
@@ -51,6 +57,10 @@ private:
     void updateInfo();
     void refreshTree();
     void refreshOverlay();
+    void recomputeFeatures();
+    void updateFeatureSelectionInTree();
+    // Seçili unsurlar (yoksa boş): işlem sadece bunlarda çalışır
+    std::vector<int> selectedFeatures() const;
     bool computeOp(Operation &op);
     MachiningContext context() const;
     Bounds modelBounds() const;
@@ -63,12 +73,15 @@ private:
     MachineLimits m_machine;
     ToolLibrary m_tools;
     std::vector<Operation> m_ops;
+    std::vector<Feature> m_features;   // Modelden bulunan unsurlar
+    std::vector<char> m_featSel;       // m_features ile aynı boyda seçim bayrakları
     int m_selectedOp = -1;
     MaterialGroup m_material = MaterialGroup::ToolSteelSoft;
     int m_maxRpm = 8000;
     bool m_showingSim = false;
     bool m_simRunning = false;  // Simülasyon arka planda hesaplanıyor
-    bool m_lastCancelled = false;  // Son işlem hesabı kullanıcı tarafından iptal edildi
+    bool m_lastCancelled = false;
+    bool m_quiet = false;  // Tanıtım modunda bilgi pencereleri gösterilmez  // Son işlem hesabı kullanıcı tarafından iptal edildi
 
     QTreeWidget *m_tree = nullptr;
     QDoubleSpinBox *m_offXY = nullptr;

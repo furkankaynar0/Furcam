@@ -3,10 +3,11 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <set>
 
 QStringList testPartNames() {
     return {QStringLiteral("Yarım küre boşluk (120x120x40)"), QStringLiteral("Eğimli cep (150x100x40)"),
-            QStringLiteral("Derin kaburgalı cep (160x100x50)")};
+            QStringLiteral("Derin kaburgalı cep (160x100x50)"), QStringLiteral("Delikli kalıp plakası (200x150x40)")};
 }
 
 namespace {
@@ -61,6 +62,123 @@ double roundedRectDist(double x, double y, double cx, double cy, double hw, doub
     return std::sqrt(ox * ox + oy * oy) + std::min(std::max(qx, qy), 0.0) - r;
 }
 
+
+using Loop = std::vector<QPointF>;
+
+// Bölgeyi (çift-tek kuralıyla iç içe döngüler) z yüksekliğinde yatay yamuklara bölüp üçgenler.
+// up=true: normal yukarı.
+void addRegion(Mesh &m, const std::vector<Loop> &loops, double z, bool up) {
+    std::set<double> ys;
+    for (const Loop &l : loops)
+        for (const QPointF &p : l) ys.insert(p.y());
+    std::vector<double> yv(ys.begin(), ys.end());
+    struct E { QPointF a, b; };
+    std::vector<E> edges;
+    for (const Loop &l : loops)
+        for (size_t k = 0; k < l.size(); ++k) {
+            QPointF a = l[k], b = l[(k + 1) % l.size()];
+            if (std::abs(a.y() - b.y()) < 1e-12) continue;
+            if (a.y() > b.y()) std::swap(a, b);
+            edges.push_back({a, b});
+        }
+    const float zf = static_cast<float>(z);
+    const QVector3D n(0, 0, up ? 1.0f : -1.0f);
+    for (size_t s = 0; s + 1 < yv.size(); ++s) {
+        const double y0 = yv[s], y1 = yv[s + 1], ym = 0.5 * (y0 + y1);
+        if (y1 - y0 < 1e-9) continue;
+        struct X { double xm, x0, x1; };
+        std::vector<X> xs;
+        for (const E &e : edges) {
+            if (!(e.a.y() < ym && e.b.y() > ym)) continue;  // kesin geçiş: eşik çakışmasında tek sayıda kenar oluşmasın
+            auto xat = [&](double y) { return e.a.x() + (y - e.a.y()) * (e.b.x() - e.a.x()) / (e.b.y() - e.a.y()); };
+            xs.push_back({xat(ym), xat(y0), xat(y1)});
+        }
+        std::sort(xs.begin(), xs.end(), [](const X &a, const X &b) { return a.xm < b.xm; });
+        for (size_t k = 0; k + 1 < xs.size(); k += 2) {
+            const QVector3D p0(float(xs[k].x0), float(y0), zf), p1(float(xs[k + 1].x0), float(y0), zf);
+            const QVector3D p2(float(xs[k + 1].x1), float(y1), zf), p3(float(xs[k].x1), float(y1), zf);
+            if (up) {
+                m.triangles.push_back({{p0, p1, p2}, n});
+                m.triangles.push_back({{p0, p2, p3}, n});
+            } else {
+                m.triangles.push_back({{p0, p2, p1}, n});
+                m.triangles.push_back({{p0, p3, p2}, n});
+            }
+        }
+    }
+}
+
+// Döngü boyunca z0..z1 dik duvar. inward=true: malzeme döngünün dışında (delik/cep duvarı)
+void addWalls(Mesh &m, const Loop &l, double z0, double z1, bool inward) {
+    for (size_t k = 0; k < l.size(); ++k) {
+        QPointF a = l[k], b = l[(k + 1) % l.size()];
+        if (inward) std::swap(a, b);  // l saat yönünün tersi: dış duvar için a->b dışarı bakar
+        const QVector3D A0(float(a.x()), float(a.y()), float(z0)), B0(float(b.x()), float(b.y()), float(z0));
+        const QVector3D A1(float(a.x()), float(a.y()), float(z1)), B1(float(b.x()), float(b.y()), float(z1));
+        const QVector3D n = QVector3D(float(b.y() - a.y()), float(a.x() - b.x()), 0).normalized();
+        m.triangles.push_back({{A0, B0, B1}, n});
+        m.triangles.push_back({{A0, B1, A1}, n});
+    }
+}
+
+Loop circleLoop(double cx, double cy, double r, int n = 64) {
+    Loop l;
+    for (int k = 0; k < n; ++k) {
+        const double a = 2 * 3.14159265358979323846 * k / n;
+        l.emplace_back(cx + r * std::cos(a), cy + r * std::sin(a));
+    }
+    return l;
+}
+
+Loop roundedRectLoop(double cx, double cy, double hw, double hh, double r, int segPerCorner = 12) {
+    Loop l;
+    const double c[4][2] = {{cx + hw - r, cy - hh + r}, {cx + hw - r, cy + hh - r}, {cx - hw + r, cy + hh - r}, {cx - hw + r, cy - hh + r}};
+    for (int q = 0; q < 4; ++q)
+        for (int k = 0; k <= segPerCorner; ++k) {
+            const double a = (-0.5 + q * 0.5 + 0.5 * k / segPerCorner) * 3.14159265358979323846;
+            l.emplace_back(c[q][0] + r * std::cos(a), c[q][1] + r * std::sin(a));
+        }
+    return l;
+}
+
+// 200x150x40 kalıp plakası
+Mesh moldPlate() {
+    Mesh m;
+    const double W = 200, D = 150, H = 40;
+    const Loop outer{{0, 0}, {W, 0}, {W, D}, {0, D}};
+    std::vector<Loop> through{circleLoop(12, 12, 5.25, 48), circleLoop(W - 12, 12, 5.25, 48), circleLoop(W - 12, D - 12, 5.25, 48),
+                              circleLoop(12, D - 12, 5.25, 48)};
+    const std::vector<Loop> blind{circleLoop(40, 120, 4.25, 48), circleLoop(160, 120, 4.25, 48)};  // Ø8.5 x 20 derin
+    const Loop pocket = roundedRectLoop(80, 60, 40, 25, 6);  // 80x50 R6, 15 derin
+    const Loop pocketHole = circleLoop(80, 60, 3.3, 48);     // cep tabanında Ø6.6 x 10
+    const Loop circPocket = circleLoop(160, 55, 20, 96);     // Ø40 x 8 dairesel cep
+
+    // Üst yüzey
+    std::vector<Loop> top{outer};
+    for (const auto &l : through) top.push_back(l);
+    for (const auto &l : blind) top.push_back(l);
+    top.push_back(pocket);
+    top.push_back(circPocket);
+    addRegion(m, top, H, true);
+    // Alt yüzey
+    std::vector<Loop> bottom{outer};
+    for (const auto &l : through) bottom.push_back(l);
+    addRegion(m, bottom, 0, false);
+    addWalls(m, outer, 0, H, false);
+    for (const auto &l : through) addWalls(m, l, 0, H, true);
+    for (const auto &l : blind) {
+        addWalls(m, l, H - 20, H, true);
+        addRegion(m, {l}, H - 20, true);
+    }
+    addWalls(m, pocket, H - 15, H, true);
+    addRegion(m, {pocket, pocketHole}, H - 15, true);
+    addWalls(m, pocketHole, H - 25, H - 15, true);
+    addRegion(m, {pocketHole}, H - 25, true);
+    addWalls(m, circPocket, H - 8, H, true);
+    addRegion(m, {circPocket}, H - 8, true);
+    return m;
+}
+
 }  // namespace
 
 Mesh makeTestPart(TestPart part, double res) {
@@ -97,6 +215,10 @@ Mesh makeTestPart(TestPart part, double res) {
         m.name = QStringLiteral("test_derin_kaburga");
         break;
     }
+    case TestPart::MoldPlate:
+        m = moldPlate();
+        m.name = QStringLiteral("test_kalip_plakasi");
+        break;
     }
     return m;
 }

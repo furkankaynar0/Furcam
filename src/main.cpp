@@ -28,6 +28,10 @@ int main(int argc, char *argv[]) {
     else if (args.size() >= 2 && args[1] == QLatin1String("--demo")) {
         w.loadTestPart(0);
         w.addDemoOperations();
+    } else if (args.size() >= 2 && args[1] == QLatin1String("--demo-features")) {
+        // Unsur tanıtımı: kalıp plakası, cebe adaptif kaba + deliklere otomatik delik programı
+        w.loadTestPart(3);
+        w.addFeatureDemo();
     } else if (args.size() >= 2 && args[1].endsWith(QLatin1String(".dxf"), Qt::CaseInsensitive))
         w.openDxf(args[1]);
     else if (args.size() >= 2)

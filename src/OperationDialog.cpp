@@ -189,7 +189,9 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     left->addStretch();
     cols->addLayout(left, 1);
 
-    if (needsGeom) {
+    const bool hasFeatures = ctx.features && !ctx.features->empty() && t != OpType::Facing;
+    const bool hasDrawing = ctx.drawing && !ctx.drawing->items.empty();
+    if (needsGeom && (hasDrawing || !hasFeatures)) {
         auto *geo = new QGroupBox(t == OpType::Drilling ? QStringLiteral("Delikler (daireler)") : troch ? QStringLiteral("Kanal orta çizgisi") : QStringLiteral("Konturlar"));
         auto *gl = new QVBoxLayout(geo);
         m_geom = new QListWidget;
@@ -214,6 +216,41 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
         gl->addWidget(m_geom);
         gl->addWidget(all);
         cols->addWidget(geo, 1);
+    }
+    if (hasFeatures) {
+        auto *fg = new QGroupBox(QStringLiteral("Unsurlar (hiçbiri seçilmezse tüm parça)"));
+        auto *fl = new QVBoxLayout(fg);
+        m_feat = new QListWidget;
+        for (int i = 0; i < static_cast<int>(ctx.features->size()); ++i) {
+            const Feature &f = (*ctx.features)[static_cast<size_t>(i)];
+            if (t == OpType::Drilling && f.type != Feature::Hole) continue;
+            if ((t == OpType::Pocket2D || troch) && f.type == Feature::Flat) continue;
+            auto *it = new QListWidgetItem(QStringLiteral("%1. %2").arg(i + 1).arg(f.describe()), m_feat);
+            it->setData(Qt::UserRole, i);
+            it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
+            const bool on = std::find(p.features.begin(), p.features.end(), i) != p.features.end();
+            it->setCheckState(on ? Qt::Checked : Qt::Unchecked);
+        }
+        fl->addWidget(m_feat);
+        auto *row = new QHBoxLayout;
+        auto *all = new QPushButton(QStringLiteral("Tümü"));
+        auto *none = new QPushButton(QStringLiteral("Hiçbiri"));
+        connect(all, &QPushButton::clicked, this, [this] {
+            for (int i = 0; i < m_feat->count(); ++i) m_feat->item(i)->setCheckState(Qt::Checked);
+        });
+        connect(none, &QPushButton::clicked, this, [this] {
+            for (int i = 0; i < m_feat->count(); ++i) m_feat->item(i)->setCheckState(Qt::Unchecked);
+        });
+        row->addWidget(all);
+        row->addWidget(none);
+        fl->addLayout(row);
+        if (is2D) {
+            m_zFromFeat = new QCheckBox(QStringLiteral("Üst/alt Z'yi unsurdan al"));
+            m_zFromFeat->setChecked(p.zFromFeatures);
+            m_zFromFeat->setToolTip(QStringLiteral("İşaretliyse delik/cep ağzı ve tabanı modelden alınır; yukarıdaki Z değerleri kullanılmaz."));
+            fl->addWidget(m_zFromFeat);
+        }
+        cols->addWidget(fg, 1);
     }
     lay->addLayout(cols);
 
@@ -290,6 +327,12 @@ Operation OperationDialog::result() const {
         for (int i = 0; i < m_geom->count(); ++i)
             if (m_geom->item(i)->checkState() == Qt::Checked) p.geometry.push_back(m_geom->item(i)->data(Qt::UserRole).toInt());
     }
+    if (m_feat) {
+        p.features.clear();
+        for (int i = 0; i < m_feat->count(); ++i)
+            if (m_feat->item(i)->checkState() == Qt::Checked) p.features.push_back(m_feat->item(i)->data(Qt::UserRole).toInt());
+    }
+    if (m_zFromFeat) p.zFromFeatures = m_zFromFeat->isChecked();
     op.dirty = true;
     return op;
 }

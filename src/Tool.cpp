@@ -98,6 +98,9 @@ ToolLibrary ToolLibrary::defaults() {
         make(6, QStringLiteral("D8.5 matkap"), ToolType::Drill, 8.5, 0, 45, 70, 2),
         make(7, QStringLiteral("M10 kılavuz"), ToolType::Tap, 10, 0, 20, 70, 3),
         make(8, QStringLiteral("D10 90° pah"), ToolType::Chamfer, 10, 0, 5, 40, 4),
+        make(9, QStringLiteral("D6.6 matkap (M6 boşluk)"), ToolType::Drill, 6.6, 0, 35, 60, 2),
+        make(10, QStringLiteral("D10.5 matkap (M10 boşluk)"), ToolType::Drill, 10.5, 0, 55, 90, 2),
+        make(11, QStringLiteral("D6.8 matkap (M8 kılavuz)"), ToolType::Drill, 6.8, 0, 35, 60, 2),
     };
     lib.tools[0].shankDiameter = 16;
     lib.tools[5].pointAngle = 118;
