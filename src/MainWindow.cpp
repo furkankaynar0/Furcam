@@ -363,6 +363,25 @@ void MainWindow::onStockChanged() {
     updateInfo();
 }
 
+QProgressDialog &MainWindow::progressDialog() {
+    if (!m_progressDlg) {
+        m_progressDlg = new QProgressDialog(QString(), QStringLiteral("İptal"), 0, 0, this);
+        m_progressDlg->setWindowTitle(QStringLiteral("FurCAM hesaplıyor"));
+        m_progressDlg->setWindowModality(Qt::WindowModal);
+        m_progressDlg->setAutoReset(false);
+        m_progressDlg->setAutoClose(false);
+        connect(m_progressDlg, &QProgressDialog::canceled, this, [this] {
+            if (m_cancelFlag) {
+                m_cancelFlag->store(true);
+                m_progressDlg->setLabelText(QStringLiteral("İptal ediliyor..."));
+            }
+        });
+    }
+    m_progressDlg->hide();
+    m_progressDlg->setCancelButtonText(QStringLiteral("İptal"));
+    return *m_progressDlg;
+}
+
 bool MainWindow::computeOp(Operation &op) {
     // Hesap arka plan iş parçacığında yapılır: arayüz donmaz, uzun hesaplarda ilerleme penceresi açılır ve iptal edilebilir.
     m_lastCancelled = false;
@@ -391,16 +410,13 @@ bool MainWindow::computeOp(Operation &op) {
         }
     });
     worker->setStackSize(256u * 1024u * 1024u);  // Windows'ta varsayılan 1 MB derin hesaplara yetmeyebilir
-    QProgressDialog dlg(QStringLiteral("%1 hesaplanıyor...").arg(op.name), QStringLiteral("İptal"), 0, 0, this);
-    dlg.setWindowTitle(QStringLiteral("Takım yolu"));
-    dlg.setWindowModality(Qt::WindowModal);
-    dlg.setAutoReset(false);
-    dlg.setAutoClose(false);
+    // Tek bir ilerleme penceresi yeniden kullanılır: her seferinde yığında oluşturup yok etmek, Windows'ta erişilebilirlik
+    // (UI Automation) kayıtlarını bozup ikinci hesapta çökmeye yol açıyordu.
+    QProgressDialog &dlg = progressDialog();
+    dlg.setLabelText(QStringLiteral("%1 hesaplanıyor...").arg(op.name));
+    dlg.setRange(0, 0);
     dlg.setMinimumDuration(400);
-    connect(&dlg, &QProgressDialog::canceled, &dlg, [&] {
-        cancel.store(true);
-        dlg.setLabelText(QStringLiteral("İptal ediliyor..."));
-    });
+    m_cancelFlag = &cancel;
     QTimer timer;
     connect(&timer, &QTimer::timeout, &dlg, [&] {
         const int v = progress.load();
@@ -418,9 +434,9 @@ bool MainWindow::computeOp(Operation &op) {
     worker->wait();
     delete worker;
     timer.stop();
-    const bool wasCancelled = cancel.load();  // close() de canceled sinyali verir: önce oku
-    dlg.disconnect();
-    dlg.close();
+    const bool wasCancelled = cancel.load();
+    m_cancelFlag = nullptr;
+    dlg.hide();
     QApplication::restoreOverrideCursor();
     if (wasCancelled) {
         m_lastCancelled = true;
@@ -1087,17 +1103,12 @@ void MainWindow::onSimulate(bool uptoSelected) {
         }
     });
     worker->setStackSize(256u * 1024u * 1024u);
-    QProgressDialog dlg(QStringLiteral("Simülasyon hesaplanıyor... (ızgara %1 mm)").arg(res, 0, 'f', 2), QStringLiteral("İptal"), 0, 1000, this);
-    dlg.setWindowTitle(QStringLiteral("Simülasyon"));
-    dlg.setWindowModality(Qt::WindowModal);
-    dlg.setAutoReset(false);
-    dlg.setAutoClose(false);
+    QProgressDialog &dlg = progressDialog();
+    dlg.setLabelText(QStringLiteral("Simülasyon hesaplanıyor... (ızgara %1 mm)").arg(res, 0, 'f', 2));
+    dlg.setRange(0, 1000);
     dlg.setMinimumDuration(0);
     dlg.setValue(0);
-    connect(&dlg, &QProgressDialog::canceled, &dlg, [&] {
-        cancel.store(true);
-        dlg.setLabelText(QStringLiteral("İptal ediliyor..."));
-    });
+    m_cancelFlag = &cancel;
     QTimer timer;
     connect(&timer, &QTimer::timeout, &dlg, [&] { dlg.setValue(std::min(999, progress.load())); });
     QEventLoop loop;
@@ -1109,7 +1120,8 @@ void MainWindow::onSimulate(bool uptoSelected) {
     worker->wait();
     delete worker;
     timer.stop();
-    dlg.close();
+    m_cancelFlag = nullptr;
+    dlg.hide();
     m_simRunning = false;
 
     if (!simFailure.isEmpty()) {

@@ -8,6 +8,7 @@
 #include "Tool.h"
 
 #include <QMainWindow>
+#include <atomic>
 #include <QVector3D>
 #include <vector>
 
@@ -17,6 +18,7 @@ class QSpinBox;
 class QComboBox;
 class QLabel;
 class QCheckBox;
+class QProgressDialog;
 class QTreeWidget;
 class QTreeWidgetItem;
 
@@ -81,6 +83,9 @@ private:
     MaterialGroup m_material = MaterialGroup::ToolSteelSoft;
     int m_maxRpm = 8000;
     bool m_showingSim = false;
+    QProgressDialog *m_progressDlg = nullptr;  // yeniden kullanılan ilerleme penceresi
+    std::atomic<bool> *m_cancelFlag = nullptr;
+    QProgressDialog &progressDialog();
     bool m_simRunning = false;  // Simülasyon arka planda hesaplanıyor
     bool m_lastCancelled = false;
     bool m_quiet = false;  // Tanıtım modunda bilgi pencereleri gösterilmez  // Son işlem hesabı kullanıcı tarafından iptal edildi
