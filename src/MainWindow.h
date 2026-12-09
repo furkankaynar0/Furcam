@@ -8,6 +8,7 @@
 #include "Tool.h"
 
 #include <QMainWindow>
+#include <atomic>
 #include <QVector3D>
 #include <vector>
 
@@ -17,6 +18,7 @@ class QSpinBox;
 class QComboBox;
 class QLabel;
 class QCheckBox;
+class QProgressDialog;
 class QTreeWidget;
 class QTreeWidgetItem;
 
@@ -33,6 +35,8 @@ public:
     void addDemoOperations();
     // Unsur tanıtımı (komut satırı --demo-features): cep seçilir, adaptif kaba + otomatik delik programı eklenir
     void addFeatureDemo();
+    // Kendi kendine sınama (komut satırı --selftest): kullanıcı akışını (kaba işlem ekle, düzenle, otomatik delik) arayüzsüz çalıştırır; 0 = başarılı
+    int selfTest();
 
 private slots:
     void onOpen();
@@ -79,6 +83,9 @@ private:
     MaterialGroup m_material = MaterialGroup::ToolSteelSoft;
     int m_maxRpm = 8000;
     bool m_showingSim = false;
+    QProgressDialog *m_progressDlg = nullptr;  // yeniden kullanılan ilerleme penceresi
+    std::atomic<bool> *m_cancelFlag = nullptr;
+    QProgressDialog &progressDialog();
     bool m_simRunning = false;  // Simülasyon arka planda hesaplanıyor
     bool m_lastCancelled = false;
     bool m_quiet = false;  // Tanıtım modunda bilgi pencereleri gösterilmez  // Son işlem hesabı kullanıcı tarafından iptal edildi

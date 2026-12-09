@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.5.1 LANGUAGES CXX)
+project(FurCAM VERSION 0.5.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -53,6 +53,8 @@ target_link_libraries(furcamcore PUBLIC Qt6::Core Qt6::Gui Clipper2)
 # Uygulama
 add_executable(FurCAM WIN32
   src/main.cpp
+  src/CrashGuard.cpp
+  src/CrashGuard.h
   src/MainWindow.cpp
   src/Viewer.cpp
   src/ToolLibraryDialog.cpp
@@ -66,6 +68,13 @@ add_executable(FurCAM WIN32
 # Windows: exe dosyasının ikonu (Gezgin, masaüstü kısayolu, görev çubuğu)
 if(WIN32)
   target_sources(FurCAM PRIVATE resources/furcam.rc)
+endif()
+if(MSVC)
+  # Çökme raporunda fonksiyon adı için sembol bilgisi (PDB): programı yavaşlatmaz
+  target_compile_options(FurCAM PRIVATE /Zi)
+  target_link_options(FurCAM PRIVATE /DEBUG /OPT:REF /OPT:ICF)
+  target_compile_options(furcamcore PRIVATE /Zi)
+  target_link_libraries(FurCAM PRIVATE dbghelp)
 endif()
 target_link_libraries(FurCAM PRIVATE furcamcore Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets)
 

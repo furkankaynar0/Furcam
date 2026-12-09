@@ -1,5 +1,8 @@
 #include "HeightMap.h"
 
+#include <stdexcept>
+#include <string>
+
 #include <algorithm>
 #include <cmath>
 #include <thread>
@@ -24,6 +27,10 @@ HeightMap HeightMap::fromMesh(const Mesh &mesh, double res, double margin, doubl
     h.y0 = b.min.y() - margin;
     h.nx = static_cast<int>(std::ceil((b.size().x() + 2 * margin) / res)) + 1;
     h.ny = static_cast<int>(std::ceil((b.size().y() + 2 * margin) / res)) + 1;
+    // Çok büyük ızgara belleği tüketip programı kapatır: önce sınırla
+    if (h.nx <= 0 || h.ny <= 0 || static_cast<double>(h.nx) * h.ny > 60.0e6)
+        throw std::runtime_error("Hesap ızgarası çok büyük (" + std::to_string(h.nx) + " x " + std::to_string(h.ny) +
+                                 " hücre). Çözünürlüğü (mm) büyütün.");
     h.z.assign(static_cast<size_t>(h.nx) * h.ny, static_cast<float>(floorZ));
 
     // Her üçgeni ızgaraya yansıt; hücre merkezinin üçgen içinde kaldığı yerlerde en yüksek Z'yi tut.

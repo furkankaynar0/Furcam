@@ -76,6 +76,22 @@ jobs:
           Compress-Archive -Path dist/FurCAM -DestinationPath "dist/FurCAM-$name-windows-x64.zip"
           "ZIP=dist/FurCAM-$name-windows-x64.zip" | Out-File -FilePath $env:GITHUB_ENV -Append
 
+      - name: Arayüz akışı sınaması (kaba işlem, düzenleme, otomatik delik)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          # Kullanıcı akışını paketlenmiş exe ile çalıştırır (yazılım OpenGL). Çökerse crash.log yazdırılır.
+          $env:QT_OPENGL = 'software'
+          Copy-Item build/FurCAM.pdb dist/FurCAM/ -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath dist/FurCAM/FurCAM.exe -ArgumentList '--selftest' -PassThru
+          if (-not $p.WaitForExit(600000)) { $p.Kill(); Write-Host 'ZAMAN AŞIMI' }
+          Write-Host "Çıkış kodu: $($p.ExitCode)"
+          $dir = Join-Path $env:LOCALAPPDATA 'FurCAM\FurCAM'
+          if (Test-Path "$dir\last-session.log") { Write-Host '--- last-session.log'; Get-Content -Encoding UTF8 "$dir\last-session.log" }
+          if (Test-Path "$dir\crash.log") { Write-Host '--- crash.log'; Get-Content -Encoding UTF8 "$dir\crash.log" }
+          Remove-Item dist/FurCAM/FurCAM.pdb -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { exit 1 }
+
       - name: Kurulum sihirbazını derle
         shell: pwsh
         run: |

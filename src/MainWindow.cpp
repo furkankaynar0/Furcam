@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "CrashGuard.h"
 
 #include "Checks.h"
 
@@ -256,6 +257,7 @@ MachiningContext MainWindow::context() const {
 }
 
 bool MainWindow::openModel(const QString &path) {
+    CrashGuard::breadcrumb(QStringLiteral("Model açılıyor: %1").arg(path));
     Mesh m;
     QString err;
     if (!m.loadStl(path, &err)) {
@@ -361,6 +363,25 @@ void MainWindow::onStockChanged() {
     updateInfo();
 }
 
+QProgressDialog &MainWindow::progressDialog() {
+    if (!m_progressDlg) {
+        m_progressDlg = new QProgressDialog(QString(), QStringLiteral("İptal"), 0, 0, this);
+        m_progressDlg->setWindowTitle(QStringLiteral("FurCAM hesaplıyor"));
+        m_progressDlg->setWindowModality(Qt::WindowModal);
+        m_progressDlg->setAutoReset(false);
+        m_progressDlg->setAutoClose(false);
+        connect(m_progressDlg, &QProgressDialog::canceled, this, [this] {
+            if (m_cancelFlag) {
+                m_cancelFlag->store(true);
+                m_progressDlg->setLabelText(QStringLiteral("İptal ediliyor..."));
+            }
+        });
+    }
+    m_progressDlg->hide();
+    m_progressDlg->setCancelButtonText(QStringLiteral("İptal"));
+    return *m_progressDlg;
+}
+
 bool MainWindow::computeOp(Operation &op) {
     // Hesap arka plan iş parçacığında yapılır: arayüz donmaz, uzun hesaplarda ilerleme penceresi açılır ve iptal edilebilir.
     m_lastCancelled = false;
@@ -375,17 +396,27 @@ bool MainWindow::computeOp(Operation &op) {
     bool ok = false;
     QElapsedTimer t;
     t.start();
-    QThread *worker = QThread::create([&] { ok = computeOperation(work, ctx); });
-    QProgressDialog dlg(QStringLiteral("%1 hesaplanıyor...").arg(op.name), QStringLiteral("İptal"), 0, 0, this);
-    dlg.setWindowTitle(QStringLiteral("Takım yolu"));
-    dlg.setWindowModality(Qt::WindowModal);
-    dlg.setAutoReset(false);
-    dlg.setAutoClose(false);
-    dlg.setMinimumDuration(400);
-    connect(&dlg, &QProgressDialog::canceled, &dlg, [&] {
-        cancel.store(true);
-        dlg.setLabelText(QStringLiteral("İptal ediliyor..."));
+    QString failure;
+    CrashGuard::breadcrumb(QStringLiteral("Hesap başladı: %1 (tür %2, takım T%3)").arg(op.name).arg(static_cast<int>(op.type)).arg(op.p.toolNumber));
+    QThread *worker = QThread::create([&] {
+        try {
+            ok = computeOperation(work, ctx);
+        } catch (const std::exception &e) {
+            failure = QString::fromLocal8Bit(e.what());
+            ok = false;
+        } catch (...) {
+            failure = QStringLiteral("bilinmeyen hata");
+            ok = false;
+        }
     });
+    worker->setStackSize(256u * 1024u * 1024u);  // Windows'ta varsayılan 1 MB derin hesaplara yetmeyebilir
+    // Tek bir ilerleme penceresi yeniden kullanılır: her seferinde yığında oluşturup yok etmek, Windows'ta erişilebilirlik
+    // (UI Automation) kayıtlarını bozup ikinci hesapta çökmeye yol açıyordu.
+    QProgressDialog &dlg = progressDialog();
+    dlg.setLabelText(QStringLiteral("%1 hesaplanıyor...").arg(op.name));
+    dlg.setRange(0, 0);
+    dlg.setMinimumDuration(400);
+    m_cancelFlag = &cancel;
     QTimer timer;
     connect(&timer, &QTimer::timeout, &dlg, [&] {
         const int v = progress.load();
@@ -403,14 +434,23 @@ bool MainWindow::computeOp(Operation &op) {
     worker->wait();
     delete worker;
     timer.stop();
-    const bool wasCancelled = cancel.load();  // close() de canceled sinyali verir: önce oku
-    dlg.disconnect();
-    dlg.close();
+    const bool wasCancelled = cancel.load();
+    m_cancelFlag = nullptr;
+    dlg.hide();
     QApplication::restoreOverrideCursor();
     if (wasCancelled) {
         m_lastCancelled = true;
         op.dirty = true;
         statusBar()->showMessage(QStringLiteral("%1 hesabı iptal edildi.").arg(op.name), 5000);
+        return false;
+    }
+    CrashGuard::breadcrumb(QStringLiteral("Hesap bitti: %1, %2 hareket, %3 sn%4").arg(op.name).arg(work.path.moves.size()).arg(t.elapsed() / 1000.0, 0, 'f', 1)
+                               .arg(failure.isEmpty() ? QString() : QStringLiteral(", HATA: ") + failure));
+    if (!failure.isEmpty()) {
+        op.dirty = true;
+        QMessageBox::warning(this, QStringLiteral("Takım yolu hesaplanamadı"),
+                             QStringLiteral("%1 hesaplanırken hata oluştu: %2\n\nBellek yetersiz olabilir: ham parçayı küçültmeyi veya çözünürlüğü (mm) büyütmeyi deneyin.")
+                                 .arg(op.name, failure));
         return false;
     }
     op = std::move(work);
@@ -419,6 +459,7 @@ bool MainWindow::computeOp(Operation &op) {
 }
 
 void MainWindow::onAddOperation(OpType type) {
+    CrashGuard::breadcrumb(QStringLiteral("İşlem ekle penceresi: tür %1").arg(static_cast<int>(type)));
     const MachiningContext ctx = context();
     if (!ctx.model.valid) {
         QMessageBox::information(this, QStringLiteral("İşlem ekle"), QStringLiteral("Önce bir STL modeli, DXF çizimi veya test parçası açın."));
@@ -693,7 +734,7 @@ void MainWindow::onPointPicked(QVector3D p, bool additive) {
 
 void MainWindow::onAutoDrillHoles() {
     if (m_features.empty()) {
-        QMessageBox::information(this, QStringLiteral("Delik programı"), QStringLiteral("Önce bir STL modeli veya test parçası açın."));
+        if (!m_quiet) QMessageBox::information(this, QStringLiteral("Delik programı"), QStringLiteral("Önce bir STL modeli veya test parçası açın."));
         return;
     }
     // Seçili delikler, seçim yoksa tüm delikler; çapa göre gruplanır
@@ -704,7 +745,7 @@ void MainWindow::onAutoDrillHoles() {
             (sel.empty() || std::find(sel.begin(), sel.end(), int(k)) != sel.end()))
             holes.push_back(static_cast<int>(k));
     if (holes.empty()) {
-        QMessageBox::information(this, QStringLiteral("Delik programı"), QStringLiteral("Delinecek delik bulunamadı (Ø25 üstü dairesel cepler frezeyle işlenir)."));
+        if (!m_quiet) QMessageBox::information(this, QStringLiteral("Delik programı"), QStringLiteral("Delinecek delik bulunamadı (Ø25 üstü dairesel cepler frezeyle işlenir)."));
         return;
     }
     std::vector<std::pair<double, std::vector<int>>> groups;
@@ -755,6 +796,51 @@ void MainWindow::onAutoDrillHoles() {
         msg += QStringLiteral("\n\nKütüphanede uygun matkap yok: %1\nTakımlar > Takım kütüphanesi'nden bu çaplarda matkap ekleyip tekrar çalıştırın.").arg(missing.join(QStringLiteral(", ")));
     if (m_quiet) statusBar()->showMessage(msg.replace('\n', ' '));
     else QMessageBox::information(this, QStringLiteral("Delik programı"), msg);
+}
+
+int MainWindow::selfTest() {
+    m_quiet = true;
+    int failures = 0;
+    auto step = [&](const QString &what) { CrashGuard::breadcrumb(QStringLiteral("SELFTEST ") + what); };
+    for (int part : {0, 3, 1}) {
+        step(QStringLiteral("parça %1 yükleniyor").arg(part));
+        loadTestPart(part);
+        m_ops.clear();
+        const MachiningContext ctx = context();
+        Operation r;
+        r.type = OpType::ZLevelRough;
+        r.name = QStringLiteral("Kaba");
+        r.p = defaultParams(r.type, ctx);
+        r.p.toolNumber = 1;
+        step(QStringLiteral("kaba hesapla (varsayılan)"));
+        if (!computeOp(r)) ++failures;
+        m_ops.push_back(r);
+        m_selectedOp = 0;
+        refreshTree();
+        refreshOverlay();
+        updateInfo();
+        QCoreApplication::processEvents();
+        for (double sd : {5.0, 0.5}) {
+            step(QStringLiteral("düzenle: paso %1").arg(sd));
+            Operation e = m_ops[0];
+            e.p.stepDown = sd;
+            e.dirty = true;
+            if (!computeOp(e)) ++failures;
+            m_ops[0] = std::move(e);
+            m_selectedOp = 0;
+            refreshTree();
+            refreshOverlay();
+            updateInfo();
+            QCoreApplication::processEvents();
+        }
+        step(QStringLiteral("otomatik delik"));
+        onAutoDrillHoles();
+        QCoreApplication::processEvents();
+        step(QStringLiteral("bitti: %1 işlem").arg(m_ops.size()));
+    }
+    step(QStringLiteral("TAMAM, hata %1").arg(failures));
+    m_quiet = false;
+    return failures;
 }
 
 void MainWindow::addFeatureDemo() {
@@ -1000,23 +1086,29 @@ void MainWindow::onSimulate(bool uptoSelected) {
     SimResult r;
     QElapsedTimer t;
     t.start();
+    QString simFailure;
+    CrashGuard::breadcrumb(QStringLiteral("Simülasyon başladı: %1 işlem, ızgara %2 mm").arg(list.size()).arg(res));
     QThread *worker = QThread::create([&] {
-        r = simulate(list, ctx, res, 0.35, [&](double f) {
-            progress.store(static_cast<int>(f * 1000));
-            return !cancel.load();
-        });
+        try {
+            r = simulate(list, ctx, res, 0.35, [&](double f) {
+                progress.store(static_cast<int>(f * 1000));
+                return !cancel.load();
+            });
+        } catch (const std::exception &e) {
+            simFailure = QString::fromLocal8Bit(e.what());
+            r.cancelled = true;
+        } catch (...) {
+            simFailure = QStringLiteral("bilinmeyen hata");
+            r.cancelled = true;
+        }
     });
-    QProgressDialog dlg(QStringLiteral("Simülasyon hesaplanıyor... (ızgara %1 mm)").arg(res, 0, 'f', 2), QStringLiteral("İptal"), 0, 1000, this);
-    dlg.setWindowTitle(QStringLiteral("Simülasyon"));
-    dlg.setWindowModality(Qt::WindowModal);
-    dlg.setAutoReset(false);
-    dlg.setAutoClose(false);
+    worker->setStackSize(256u * 1024u * 1024u);
+    QProgressDialog &dlg = progressDialog();
+    dlg.setLabelText(QStringLiteral("Simülasyon hesaplanıyor... (ızgara %1 mm)").arg(res, 0, 'f', 2));
+    dlg.setRange(0, 1000);
     dlg.setMinimumDuration(0);
     dlg.setValue(0);
-    connect(&dlg, &QProgressDialog::canceled, &dlg, [&] {
-        cancel.store(true);
-        dlg.setLabelText(QStringLiteral("İptal ediliyor..."));
-    });
+    m_cancelFlag = &cancel;
     QTimer timer;
     connect(&timer, &QTimer::timeout, &dlg, [&] { dlg.setValue(std::min(999, progress.load())); });
     QEventLoop loop;
@@ -1028,9 +1120,14 @@ void MainWindow::onSimulate(bool uptoSelected) {
     worker->wait();
     delete worker;
     timer.stop();
-    dlg.close();
+    m_cancelFlag = nullptr;
+    dlg.hide();
     m_simRunning = false;
 
+    if (!simFailure.isEmpty()) {
+        QMessageBox::warning(this, QStringLiteral("Simülasyon"), QStringLiteral("Simülasyon hesaplanamadı: %1").arg(simFailure));
+        return;
+    }
     if (r.cancelled) {
         statusBar()->showMessage(QStringLiteral("Simülasyon iptal edildi."), 5000);
         return;
