@@ -15,6 +15,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <dbghelp.h>
 #endif
 
 namespace {
@@ -35,7 +36,7 @@ volatile int g_written = 0;
 void writeCrash(const char *what) {
     if (g_written) return;  // ilk (en bilgilendirici) kayıt korunur
     g_written = 1;
-    std::string buf = std::string("\n=== ÇÖKME: ") + what + " ===\n";
+    std::string buf = std::string("\n=== CRASH: ") + what + " ===\n";
     // Son yapılan işlemler zaten last-session.log içinde; crash.log'a kopyala
     if (FILE *src = std::fopen(g_logPath, "rb")) {
         if (FILE *dst = std::fopen(g_crashPath, "wb")) {
@@ -53,18 +54,18 @@ void writeCrash(const char *what) {
 
 void onSignal(int sig) {
     char what[64];
-    std::snprintf(what, sizeof what, "sinyal %d", sig);
+    std::snprintf(what, sizeof what, "signal %d", sig);
     writeCrash(what);
     std::signal(sig, SIG_DFL);
     std::raise(sig);
 }
 
 void onTerminate() {
-    std::string what = "yakalanmamış özel durum";
+    std::string what = "uncaught exception (unknown)";
     try {
         if (auto ep = std::current_exception()) std::rethrow_exception(ep);
     } catch (const std::exception &e) {
-        what = std::string("yakalanmamış özel durum: ") + e.what();
+        what = std::string("uncaught exception: ") + e.what();
     } catch (...) {
     }
     writeCrash(what.c_str());
@@ -83,12 +84,14 @@ LONG WINAPI onWinException(EXCEPTION_POINTERS *ep) {
             GetModuleFileNameA(mod, modName, sizeof modName);
             off = static_cast<unsigned long long>(addr - reinterpret_cast<const char *>(mod));
         }
-        std::snprintf(what, sizeof what, "Windows istisnası 0x%08lX, modül %s + 0x%llX", ep->ExceptionRecord->ExceptionCode, modName, off);
+        std::snprintf(what, sizeof what, "Windows exception 0x%08lX, module %s + 0x%llX", ep->ExceptionRecord->ExceptionCode, modName, off);
     } else {
-        std::snprintf(what, sizeof what, "Windows istisnası");
+        std::snprintf(what, sizeof what, "Windows exception");
     }
     // Çağrı yığını: modül + ofset (PDB ile çözülür)
     std::string frames;
+    SymSetOptions(SYMOPT_LOAD_LINES | SYMOPT_UNDNAME);
+    const bool symOk = SymInitialize(GetCurrentProcess(), nullptr, TRUE) != FALSE;
     void *stack[24];
     const USHORT n = CaptureStackBackTrace(0, 24, stack, nullptr);
     for (USHORT i = 0; i < n; ++i) {
@@ -104,6 +107,20 @@ LONG WINAPI onWinException(EXCEPTION_POINTERS *ep) {
         char line[400];
         std::snprintf(line, sizeof line, "\n  #%u %s+0x%llX", static_cast<unsigned>(i), base ? base + 1 : fn, fo);
         frames += line;
+        // Sembol (FurCAM.pdb exe'nin yanındaysa) : fonksiyon ve satir
+        alignas(SYMBOL_INFO) char sbuf[sizeof(SYMBOL_INFO) + 256];
+        auto *sym = reinterpret_cast<SYMBOL_INFO *>(sbuf);
+        sym->SizeOfStruct = sizeof(SYMBOL_INFO);
+        sym->MaxNameLen = 255;
+        DWORD64 disp = 0;
+        if (symOk && SymFromAddr(GetCurrentProcess(), reinterpret_cast<DWORD64>(stack[i]), &disp, sym)) {
+            frames += std::string("  ") + sym->Name;
+            IMAGEHLP_LINE64 il;
+            il.SizeOfStruct = sizeof il;
+            DWORD ldisp = 0;
+            if (SymGetLineFromAddr64(GetCurrentProcess(), reinterpret_cast<DWORD64>(stack[i]), &ldisp, &il))
+                frames += std::string(" (") + il.FileName + ":" + std::to_string(il.LineNumber) + ")";
+        }
     }
     std::string full = std::string(what) + frames;
     writeCrash(full.c_str());

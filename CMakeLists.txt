@@ -69,6 +69,13 @@ add_executable(FurCAM WIN32
 if(WIN32)
   target_sources(FurCAM PRIVATE resources/furcam.rc)
 endif()
+if(MSVC)
+  # Çökme raporunda fonksiyon adı için sembol bilgisi (PDB): programı yavaşlatmaz
+  target_compile_options(FurCAM PRIVATE /Zi)
+  target_link_options(FurCAM PRIVATE /DEBUG /OPT:REF /OPT:ICF)
+  target_compile_options(furcamcore PRIVATE /Zi)
+  target_link_libraries(FurCAM PRIVATE dbghelp)
+endif()
 target_link_libraries(FurCAM PRIVATE furcamcore Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets)
 
 # Testler
