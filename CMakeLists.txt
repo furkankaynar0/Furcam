@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.5.1 LANGUAGES CXX)
+project(FurCAM VERSION 0.5.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -53,6 +53,8 @@ target_link_libraries(furcamcore PUBLIC Qt6::Core Qt6::Gui Clipper2)
 # Uygulama
 add_executable(FurCAM WIN32
   src/main.cpp
+  src/CrashGuard.cpp
+  src/CrashGuard.h
   src/MainWindow.cpp
   src/Viewer.cpp
   src/ToolLibraryDialog.cpp

@@ -1,4 +1,7 @@
+#include "CrashGuard.h"
 #include "MainWindow.h"
+
+#include <QMessageBox>
 
 #include <QApplication>
 #include <QIcon>
@@ -20,8 +23,21 @@ int main(int argc, char *argv[]) {
     app.setStyle(QStringLiteral("Fusion"));
     app.setWindowIcon(QIcon(QStringLiteral(":/furcam-icon.png")));
 
+    CrashGuard::install();
+
     MainWindow w;
     w.show();
+
+    // Önceki oturum çökmüşse nedenini göster
+    const QString crash = CrashGuard::pendingReport();
+    if (!crash.isEmpty()) {
+        QMessageBox box(QMessageBox::Warning, QStringLiteral("FurCAM önceki oturumda beklenmedik şekilde kapandı"),
+                        QStringLiteral("Çökme kaydı aşağıda. 'Ayrıntılar'ı açıp kopyalayarak geliştiriciye iletirseniz sorunu bulabilirim.\n\n"
+                                       "Kayıt dosyası: %LOCALAPPDATA%\\FurCAM\\FurCAM\\crash.log.eski"),
+                        QMessageBox::Ok, &w);
+        box.setDetailedText(crash);
+        box.exec();
+    }
 
     // Komut satırı: FurCAM.exe model.stl  veya  FurCAM.exe --test 0
     const QStringList args = app.arguments();

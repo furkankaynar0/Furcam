@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "CrashGuard.h"
 
 #include "Checks.h"
 
@@ -256,6 +257,7 @@ MachiningContext MainWindow::context() const {
 }
 
 bool MainWindow::openModel(const QString &path) {
+    CrashGuard::breadcrumb(QStringLiteral("Model açılıyor: %1").arg(path));
     Mesh m;
     QString err;
     if (!m.loadStl(path, &err)) {
@@ -375,7 +377,20 @@ bool MainWindow::computeOp(Operation &op) {
     bool ok = false;
     QElapsedTimer t;
     t.start();
-    QThread *worker = QThread::create([&] { ok = computeOperation(work, ctx); });
+    QString failure;
+    CrashGuard::breadcrumb(QStringLiteral("Hesap başladı: %1 (tür %2, takım T%3)").arg(op.name).arg(static_cast<int>(op.type)).arg(op.p.toolNumber));
+    QThread *worker = QThread::create([&] {
+        try {
+            ok = computeOperation(work, ctx);
+        } catch (const std::exception &e) {
+            failure = QString::fromLocal8Bit(e.what());
+            ok = false;
+        } catch (...) {
+            failure = QStringLiteral("bilinmeyen hata");
+            ok = false;
+        }
+    });
+    worker->setStackSize(256u * 1024u * 1024u);  // Windows'ta varsayılan 1 MB derin hesaplara yetmeyebilir
     QProgressDialog dlg(QStringLiteral("%1 hesaplanıyor...").arg(op.name), QStringLiteral("İptal"), 0, 0, this);
     dlg.setWindowTitle(QStringLiteral("Takım yolu"));
     dlg.setWindowModality(Qt::WindowModal);
@@ -413,12 +428,22 @@ bool MainWindow::computeOp(Operation &op) {
         statusBar()->showMessage(QStringLiteral("%1 hesabı iptal edildi.").arg(op.name), 5000);
         return false;
     }
+    CrashGuard::breadcrumb(QStringLiteral("Hesap bitti: %1, %2 hareket, %3 sn%4").arg(op.name).arg(work.path.moves.size()).arg(t.elapsed() / 1000.0, 0, 'f', 1)
+                               .arg(failure.isEmpty() ? QString() : QStringLiteral(", HATA: ") + failure));
+    if (!failure.isEmpty()) {
+        op.dirty = true;
+        QMessageBox::warning(this, QStringLiteral("Takım yolu hesaplanamadı"),
+                             QStringLiteral("%1 hesaplanırken hata oluştu: %2\n\nBellek yetersiz olabilir: ham parçayı küçültmeyi veya çözünürlüğü (mm) büyütmeyi deneyin.")
+                                 .arg(op.name, failure));
+        return false;
+    }
     op = std::move(work);
     statusBar()->showMessage(QStringLiteral("%1 hesaplandı (%2 sn)").arg(op.name).arg(t.elapsed() / 1000.0, 0, 'f', 1));
     return ok;
 }
 
 void MainWindow::onAddOperation(OpType type) {
+    CrashGuard::breadcrumb(QStringLiteral("İşlem ekle penceresi: tür %1").arg(static_cast<int>(type)));
     const MachiningContext ctx = context();
     if (!ctx.model.valid) {
         QMessageBox::information(this, QStringLiteral("İşlem ekle"), QStringLiteral("Önce bir STL modeli, DXF çizimi veya test parçası açın."));
@@ -1000,12 +1025,23 @@ void MainWindow::onSimulate(bool uptoSelected) {
     SimResult r;
     QElapsedTimer t;
     t.start();
+    QString simFailure;
+    CrashGuard::breadcrumb(QStringLiteral("Simülasyon başladı: %1 işlem, ızgara %2 mm").arg(list.size()).arg(res));
     QThread *worker = QThread::create([&] {
-        r = simulate(list, ctx, res, 0.35, [&](double f) {
-            progress.store(static_cast<int>(f * 1000));
-            return !cancel.load();
-        });
+        try {
+            r = simulate(list, ctx, res, 0.35, [&](double f) {
+                progress.store(static_cast<int>(f * 1000));
+                return !cancel.load();
+            });
+        } catch (const std::exception &e) {
+            simFailure = QString::fromLocal8Bit(e.what());
+            r.cancelled = true;
+        } catch (...) {
+            simFailure = QStringLiteral("bilinmeyen hata");
+            r.cancelled = true;
+        }
     });
+    worker->setStackSize(256u * 1024u * 1024u);
     QProgressDialog dlg(QStringLiteral("Simülasyon hesaplanıyor... (ızgara %1 mm)").arg(res, 0, 'f', 2), QStringLiteral("İptal"), 0, 1000, this);
     dlg.setWindowTitle(QStringLiteral("Simülasyon"));
     dlg.setWindowModality(Qt::WindowModal);
@@ -1031,6 +1067,10 @@ void MainWindow::onSimulate(bool uptoSelected) {
     dlg.close();
     m_simRunning = false;
 
+    if (!simFailure.isEmpty()) {
+        QMessageBox::warning(this, QStringLiteral("Simülasyon"), QStringLiteral("Simülasyon hesaplanamadı: %1").arg(simFailure));
+        return;
+    }
     if (r.cancelled) {
         statusBar()->showMessage(QStringLiteral("Simülasyon iptal edildi."), 5000);
         return;
