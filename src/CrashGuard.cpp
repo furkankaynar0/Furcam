@@ -141,7 +141,9 @@ void install() {
     QFile::remove(QString::fromLocal8Bit(g_logPath));  // her oturum temiz başlar
     breadcrumb(QStringLiteral("Oturum başladı, sürüm %1").arg(QStringLiteral(FURCAM_VERSION)));
     std::set_terminate(onTerminate);
-    std::signal(SIGSEGV, onSignal);
+#ifndef _WIN32
+    std::signal(SIGSEGV, onSignal);  // Windows'ta SEH filtresi (yigin izli) kullanilir
+#endif
     std::signal(SIGABRT, onSignal);
     std::signal(SIGFPE, onSignal);
 #ifdef _WIN32
