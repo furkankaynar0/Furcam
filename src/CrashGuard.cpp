@@ -11,6 +11,7 @@
 #include <cstring>
 #include <exception>
 #include <mutex>
+#include <string>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -34,20 +35,19 @@ volatile int g_written = 0;
 void writeCrash(const char *what) {
     if (g_written) return;  // ilk (en bilgilendirici) kayıt korunur
     g_written = 1;
-    char buf[512];
-    std::snprintf(buf, sizeof buf, "\n=== ÇÖKME: %s ===\n", what);
+    std::string buf = std::string("\n=== ÇÖKME: ") + what + " ===\n";
     // Son yapılan işlemler zaten last-session.log içinde; crash.log'a kopyala
     if (FILE *src = std::fopen(g_logPath, "rb")) {
         if (FILE *dst = std::fopen(g_crashPath, "wb")) {
             char tmp[4096];
             size_t n;
             while ((n = std::fread(tmp, 1, sizeof tmp, src)) > 0) std::fwrite(tmp, 1, n, dst);
-            std::fputs(buf, dst);
+            std::fputs(buf.c_str(), dst);
             std::fclose(dst);
         }
         std::fclose(src);
     } else {
-        appendRaw(g_crashPath, buf);
+        appendRaw(g_crashPath, buf.c_str());
     }
 }
 
@@ -87,7 +87,26 @@ LONG WINAPI onWinException(EXCEPTION_POINTERS *ep) {
     } else {
         std::snprintf(what, sizeof what, "Windows istisnası");
     }
-    writeCrash(what);
+    // Çağrı yığını: modül + ofset (PDB ile çözülür)
+    std::string frames;
+    void *stack[24];
+    const USHORT n = CaptureStackBackTrace(0, 24, stack, nullptr);
+    for (USHORT i = 0; i < n; ++i) {
+        HMODULE fm = nullptr;
+        char fn[MAX_PATH] = "?";
+        unsigned long long fo = 0;
+        const auto fa = reinterpret_cast<const char *>(stack[i]);
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, fa, &fm) && fm) {
+            GetModuleFileNameA(fm, fn, sizeof fn);
+            fo = static_cast<unsigned long long>(fa - reinterpret_cast<const char *>(fm));
+        }
+        const char *base = std::strrchr(fn, '\\');
+        char line[400];
+        std::snprintf(line, sizeof line, "\n  #%u %s+0x%llX", static_cast<unsigned>(i), base ? base + 1 : fn, fo);
+        frames += line;
+    }
+    std::string full = std::string(what) + frames;
+    writeCrash(full.c_str());
     return EXCEPTION_CONTINUE_SEARCH;
 }
 #endif

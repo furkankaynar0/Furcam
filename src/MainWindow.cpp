@@ -718,7 +718,7 @@ void MainWindow::onPointPicked(QVector3D p, bool additive) {
 
 void MainWindow::onAutoDrillHoles() {
     if (m_features.empty()) {
-        QMessageBox::information(this, QStringLiteral("Delik programı"), QStringLiteral("Önce bir STL modeli veya test parçası açın."));
+        if (!m_quiet) QMessageBox::information(this, QStringLiteral("Delik programı"), QStringLiteral("Önce bir STL modeli veya test parçası açın."));
         return;
     }
     // Seçili delikler, seçim yoksa tüm delikler; çapa göre gruplanır
@@ -729,7 +729,7 @@ void MainWindow::onAutoDrillHoles() {
             (sel.empty() || std::find(sel.begin(), sel.end(), int(k)) != sel.end()))
             holes.push_back(static_cast<int>(k));
     if (holes.empty()) {
-        QMessageBox::information(this, QStringLiteral("Delik programı"), QStringLiteral("Delinecek delik bulunamadı (Ø25 üstü dairesel cepler frezeyle işlenir)."));
+        if (!m_quiet) QMessageBox::information(this, QStringLiteral("Delik programı"), QStringLiteral("Delinecek delik bulunamadı (Ø25 üstü dairesel cepler frezeyle işlenir)."));
         return;
     }
     std::vector<std::pair<double, std::vector<int>>> groups;
@@ -780,6 +780,51 @@ void MainWindow::onAutoDrillHoles() {
         msg += QStringLiteral("\n\nKütüphanede uygun matkap yok: %1\nTakımlar > Takım kütüphanesi'nden bu çaplarda matkap ekleyip tekrar çalıştırın.").arg(missing.join(QStringLiteral(", ")));
     if (m_quiet) statusBar()->showMessage(msg.replace('\n', ' '));
     else QMessageBox::information(this, QStringLiteral("Delik programı"), msg);
+}
+
+int MainWindow::selfTest() {
+    m_quiet = true;
+    int failures = 0;
+    auto step = [&](const QString &what) { CrashGuard::breadcrumb(QStringLiteral("SELFTEST ") + what); };
+    for (int part : {0, 3, 1}) {
+        step(QStringLiteral("parça %1 yükleniyor").arg(part));
+        loadTestPart(part);
+        m_ops.clear();
+        const MachiningContext ctx = context();
+        Operation r;
+        r.type = OpType::ZLevelRough;
+        r.name = QStringLiteral("Kaba");
+        r.p = defaultParams(r.type, ctx);
+        r.p.toolNumber = 1;
+        step(QStringLiteral("kaba hesapla (varsayılan)"));
+        if (!computeOp(r)) ++failures;
+        m_ops.push_back(r);
+        m_selectedOp = 0;
+        refreshTree();
+        refreshOverlay();
+        updateInfo();
+        QCoreApplication::processEvents();
+        for (double sd : {5.0, 0.5}) {
+            step(QStringLiteral("düzenle: paso %1").arg(sd));
+            Operation e = m_ops[0];
+            e.p.stepDown = sd;
+            e.dirty = true;
+            if (!computeOp(e)) ++failures;
+            m_ops[0] = std::move(e);
+            m_selectedOp = 0;
+            refreshTree();
+            refreshOverlay();
+            updateInfo();
+            QCoreApplication::processEvents();
+        }
+        step(QStringLiteral("otomatik delik"));
+        onAutoDrillHoles();
+        QCoreApplication::processEvents();
+        step(QStringLiteral("bitti: %1 işlem").arg(m_ops.size()));
+    }
+    step(QStringLiteral("TAMAM, hata %1").arg(failures));
+    m_quiet = false;
+    return failures;
 }
 
 void MainWindow::addFeatureDemo() {

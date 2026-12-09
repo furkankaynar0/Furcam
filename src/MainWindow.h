@@ -33,6 +33,8 @@ public:
     void addDemoOperations();
     // Unsur tanıtımı (komut satırı --demo-features): cep seçilir, adaptif kaba + otomatik delik programı eklenir
     void addFeatureDemo();
+    // Kendi kendine sınama (komut satırı --selftest): kullanıcı akışını (kaba işlem ekle, düzenle, otomatik delik) arayüzsüz çalıştırır; 0 = başarılı
+    int selfTest();
 
 private slots:
     void onOpen();

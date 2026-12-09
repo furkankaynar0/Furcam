@@ -28,9 +28,10 @@ int main(int argc, char *argv[]) {
     MainWindow w;
     w.show();
 
+    const bool selftest = QApplication::arguments().contains(QStringLiteral("--selftest"));
     // Önceki oturum çökmüşse nedenini göster
     const QString crash = CrashGuard::pendingReport();
-    if (!crash.isEmpty()) {
+    if (!crash.isEmpty() && !selftest) {
         QMessageBox box(QMessageBox::Warning, QStringLiteral("FurCAM önceki oturumda beklenmedik şekilde kapandı"),
                         QStringLiteral("Çökme kaydı aşağıda. 'Ayrıntılar'ı açıp kopyalayarak geliştiriciye iletirseniz sorunu bulabilirim.\n\n"
                                        "Kayıt dosyası: %LOCALAPPDATA%\\FurCAM\\FurCAM\\crash.log.eski"),
@@ -41,6 +42,8 @@ int main(int argc, char *argv[]) {
 
     // Komut satırı: FurCAM.exe model.stl  veya  FurCAM.exe --test 0
     const QStringList args = app.arguments();
+    if (args.size() >= 2 && args[1] == QLatin1String("--selftest"))
+        return w.selfTest();
     if (args.size() >= 3 && args[1] == QLatin1String("--test"))
         w.loadTestPart(args[2].toInt());
     else if (args.size() >= 2 && args[1] == QLatin1String("--demo")) {
