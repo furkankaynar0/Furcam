@@ -16,7 +16,11 @@ struct PostOptions {
     bool synchronousTap = true;      // Kılavuzda senkron çevrim (,R1)
     int decimals = 3;
     double tolerance = 0.01;         // mm; sık noktaları birleştirme toleransı (0 = kapalı, her nokta yazılır)
-    bool arcs = true;                // Yaya oturan noktaları G2/G3 olarak yaz
+    bool arcs = true;
+    QString shopName;                // Program başında yorum olarak yazılan firma / atölye adı (boşsa yazılmaz)
+    double cycleMinutes = -1;        // Tahmini çevrim süresi (dk), <0 ise yazılmaz
+    bool toolPrestage = true;        // M06'dan sonra sıradaki takımı T ile hazırla
+    bool highSpeed = false;          // Yüksek hızlı işleme modu (G5 P10000 ... G5 P0), makinede opsiyon olmalı                // Yaya oturan noktaları G2/G3 olarak yaz
 };
 
 // Tüm işlemleri sırayla tek bir programa çevirir. Hata/uyarılar warnings'e eklenir.

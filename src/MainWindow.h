@@ -97,6 +97,8 @@ private:
     int m_maxRpm = 8000;
     double m_postTolerance = 0.01;  // G-code nokta birleştirme toleransı (mm)
     bool m_postArcs = true;         // G2/G3 yay çıkışı
+    QString m_shopName;             // G-code başlığında firma adı
+    bool m_postHighSpeed = false;   // G5 P10000 yüksek hız modu
     bool m_showingSim = false;
     QProgressDialog *m_progressDlg = nullptr;  // yeniden kullanılan ilerleme penceresi
     std::atomic<bool> *m_cancelFlag = nullptr;

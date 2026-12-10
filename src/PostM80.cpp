@@ -44,7 +44,7 @@ public:
 
     void move(int g, const QVector3D &p, double f) {
         QStringList words;
-        if (g != gMotion) words << QStringLiteral("G%1").arg(g, 2, 10, QLatin1Char('0'));
+        if (g != gMotion) words << QStringLiteral("G%1").arg(g);
         bool any = false;
         auto axis = [&](char a, double v, double prev) {
             if (!hasPos || std::abs(v - prev) > 0.5 * std::pow(10.0, -opt.decimals)) {
@@ -69,7 +69,7 @@ public:
     void arc(bool ccw, const QVector3D &p, const QVector3D &center, double f) {
         const int g = ccw ? 3 : 2;
         QStringList words;
-        if (g != gMotion) words << QStringLiteral("G%1").arg(g, 2, 10, QLatin1Char('0'));
+        if (g != gMotion) words << QStringLiteral("G%1").arg(g);
         const double eps = 0.5 * std::pow(10.0, -opt.decimals);
         if (std::abs(p.x() - pos.x()) > eps) words << QLatin1Char('X') + num(p.x());
         if (std::abs(p.y() - pos.y()) > eps) words << QLatin1Char('Y') + num(p.y());
@@ -97,35 +97,51 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
     const QVector3D o = opt.workOrigin;
     auto toWork = [&](const QVector3D &p) { return p - o; };
 
+    // Program başı: EdgeCAM "Mitsubishi 3 Eksen" postuyla aynı düzen
     w.line(QStringLiteral("%"));
-    w.line(QStringLiteral("O%1 (%2)").arg(opt.programNumber, 4, 10, QLatin1Char('0')).arg(asciiComment(opt.programName)));
-    w.line(QStringLiteral("(FURCAM - MITSUBISHI M80 - WELLON VMC 1160)"));
-    w.line(QStringLiteral("(TARIH %1)").arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm"))));
-    w.line(QStringLiteral("(UYARI: PROGRAMI MAKINEDE CALISTIRMADAN ONCE SIMULASYONDA VE HAVADA DENEYIN)"));
-    // Kullanılan takım listesi
-    for (const Operation *op : ops) {
-        for (const Tool &t : tools.tools)
-            if (t.number == op->p.toolNumber) {
-                w.line(QStringLiteral("(T%1 D%2 R%3 - %4)").arg(t.number).arg(w.num(t.diameter), w.num(t.cornerRadius), asciiComment(t.name)));
-                break;
-            }
+    w.line(QStringLiteral("O%1").arg(opt.programNumber, 4, 10, QLatin1Char('0')));
+    w.line(QStringLiteral("(%1)").arg(asciiComment(opt.programName)));
+    if (!opt.shopName.trimmed().isEmpty()) w.line(QStringLiteral("( %1 )").arg(asciiComment(opt.shopName)));
+    const QDateTime now = QDateTime::currentDateTime();
+    w.line(QStringLiteral("( TARIH: %1 - SAAT: %2 )").arg(now.toString(QStringLiteral("dd.MM.yyyy")), now.toString(QStringLiteral("HH:mm"))));
+    if (opt.cycleMinutes >= 0) w.line(QStringLiteral("(CEVRIM SURESI:%1 DAKIKA)").arg(static_cast<int>(std::ceil(opt.cycleMinutes))));
+    // Kullanılan takım listesi (her takım bir kez)
+    {
+        std::vector<int> listed;
+        for (const Operation *op : ops) {
+            if (std::find(listed.begin(), listed.end(), op->p.toolNumber) != listed.end()) continue;
+            for (const Tool &t : tools.tools)
+                if (t.number == op->p.toolNumber) {
+                    w.line(QStringLiteral("(T%1 D%2 R%3 - %4)").arg(t.number).arg(w.num(t.diameter), w.num(t.cornerRadius), asciiComment(t.name)));
+                    listed.push_back(t.number);
+                    break;
+                }
+        }
     }
-    w.line(QStringLiteral("G21 G17 G40 G49 G80 G90"));
+    w.line(QStringLiteral("G21 G49 G80 G90 G40"));
 
-    int currentTool = -1;
-    for (size_t idx = 0; idx < ops.size(); ++idx) {
-        const Operation &op = *ops[idx];
-        if (op.path.empty()) {
-            if (warnings) *warnings << QStringLiteral("%1 hesaplanmamış, programa eklenmedi.").arg(op.name);
+    // Yazılabilir (hesaplanmış, takımı bulunan) işlemler; bir sonraki takımı önceden hazırlamak için gerekli
+    std::vector<std::pair<const Operation *, const Tool *>> jobs;
+    for (const Operation *opp : ops) {
+        if (opp->path.empty()) {
+            if (warnings) *warnings << QStringLiteral("%1 hesaplanmamış, programa eklenmedi.").arg(opp->name);
             continue;
         }
         const Tool *tool = nullptr;
         for (const Tool &t : tools.tools)
-            if (t.number == op.p.toolNumber) tool = &t;
+            if (t.number == opp->p.toolNumber) tool = &t;
         if (!tool) {
-            if (warnings) *warnings << QStringLiteral("%1: T%2 bulunamadı.").arg(op.name).arg(op.p.toolNumber);
+            if (warnings) *warnings << QStringLiteral("%1: T%2 bulunamadı.").arg(opp->name).arg(opp->p.toolNumber);
             continue;
         }
+        jobs.emplace_back(opp, tool);
+    }
+
+    int currentTool = -1;
+    bool coolantOn = false, highSpeedOn = false;
+    for (size_t idx = 0; idx < jobs.size(); ++idx) {
+        const Operation &op = *jobs[idx].first;
+        const Tool *tool = jobs[idx].second;
         int rpm = op.p.rpm;
         if (rpm > opt.maxRpm) {
             if (warnings) *warnings << QStringLiteral("%1: devir %2 makine sınırına (%3) düşürüldü.").arg(op.name).arg(rpm).arg(opt.maxRpm);
@@ -134,10 +150,39 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
 
         w.line(QString());
         w.line(QStringLiteral("(%1 - %2)").arg(asciiComment(op.name), asciiComment(op.typeName())));
-        if (tool->number != currentTool) {
-            w.line(QStringLiteral("G91 G28 Z0."));
-            w.line(QStringLiteral("G90"));
-            w.line(QStringLiteral("T%1 M06").arg(tool->number));
+        const bool toolChange = tool->number != currentTool;
+        if (toolChange) {
+            if (currentTool < 0) {
+                // İlk takım değişimi
+                w.line(QStringLiteral("G28 G91 Z0 H0"));
+                w.line(QStringLiteral("G28 X0 Y0"));
+            } else {
+                // Takım değişimine dönüş
+                if (highSpeedOn) {
+                    w.line(QStringLiteral("G5 P0"));
+                    highSpeedOn = false;
+                }
+                w.line(QStringLiteral("M9"));
+                w.line(QStringLiteral("G28 G91 Z0"));
+                w.line(QStringLiteral("M5"));
+                coolantOn = false;
+            }
+            w.line(QStringLiteral("G90 G94"));
+            w.line(QStringLiteral("T%1 M06 (%2)").arg(tool->number).arg(asciiComment(tool->name)));
+            w.line(QStringLiteral("G54"));
+            if (opt.toolPrestage) {
+                // Sıradaki farklı takımı magazinde hazırla
+                for (size_t k = idx + 1; k < jobs.size(); ++k)
+                    if (jobs[k].second->number != tool->number) {
+                        w.line(QStringLiteral("T%1").arg(jobs[k].second->number));
+                        break;
+                    }
+            }
+            if (opt.highSpeed) {
+                w.line(QStringLiteral("G5 P10000"));
+                highSpeedOn = true;
+            }
+            w.line(QStringLiteral("G49"));
             currentTool = tool->number;
         }
         w.resetModal();
@@ -147,15 +192,27 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
             first = &m;
             break;
         }
-        const QVector3D start = first ? toWork(first->p) : QVector3D();
-        w.line(QStringLiteral("G54 G90 G00 X%1 Y%2").arg(w.num(start.x()), w.num(start.y())));
+        QVector3D start;
+        if (first) start = toWork(first->p);
+        else if (!op.path.cycles.empty() && !op.path.cycles.front().holes.empty()) {
+            const DrillCycle &c = op.path.cycles.front();
+            start = QVector3D(c.holes.front().x() - o.x(), c.holes.front().y() - o.y(), c.topZ + std::max(c.rPlane, 5.0) - o.z());
+        }
+        w.line(QStringLiteral("S%1 M3").arg(rpm));
+        w.line(QStringLiteral("G17"));
+        w.line(QStringLiteral("G0 X%1 Y%2").arg(w.num(start.x()), w.num(start.y())));
+        if (toolChange) {
+            w.line(QStringLiteral("G43 Z%1 H%2%3").arg(w.num(start.z())).arg(tool->number).arg(op.p.coolant ? QStringLiteral(" M8") : QString()));
+            coolantOn = op.p.coolant;
+        } else {
+            w.line(QStringLiteral("Z%1").arg(w.num(start.z())));
+            if (op.p.coolant && !coolantOn) w.line(QStringLiteral("M8"));
+            if (!op.p.coolant && coolantOn) w.line(QStringLiteral("M9"));
+            coolantOn = op.p.coolant;
+        }
         w.gMotion = 0;
-        w.pos = QVector3D(start.x(), start.y(), 0);
-        w.line(QStringLiteral("S%1 M03").arg(rpm));
-        w.line(QStringLiteral("G43 H%1 Z%2").arg(tool->number).arg(w.num(start.z())));
         w.pos = start;
         w.hasPos = true;
-        if (op.p.coolant) w.line(QStringLiteral("M08"));
 
         if (!op.path.cycles.empty()) {
             // Delik çevrimleri
@@ -170,12 +227,12 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
                         switch (c.kind) {
                         case DrillCycle::Spot:
                             s = QStringLiteral("G98 G81 X%1 Y%2 Z%3 R%4").arg(w.num(x), w.num(y), w.num(zBottom), w.num(rPlane));
-                            if (c.dwell > 0) s = QStringLiteral("G98 G82 X%1 Y%2 Z%3 R%4 P%5").arg(w.num(x), w.num(y), w.num(zBottom), w.num(rPlane)).arg(static_cast<int>(c.dwell * 1000));
+                            if (c.dwell > 0) s = QStringLiteral("G98 G82 X%1 Y%2 Z%3 P%4 R%5").arg(w.num(x), w.num(y), w.num(zBottom)).arg(static_cast<int>(c.dwell * 1000)).arg(w.num(rPlane));
                             s += QStringLiteral(" F%1").arg(static_cast<int>(std::lround(op.p.feed)));
                             break;
                         case DrillCycle::Peck:
-                            s = QStringLiteral("G98 G83 X%1 Y%2 Z%3 R%4 Q%5 F%6")
-                                    .arg(w.num(x), w.num(y), w.num(zBottom), w.num(rPlane), w.num(c.peck))
+                            s = QStringLiteral("G98 G83 X%1 Y%2 Z%3 Q%4 R%5 F%6")
+                                    .arg(w.num(x), w.num(y), w.num(zBottom), w.num(c.peck), w.num(rPlane))
                                     .arg(static_cast<int>(std::lround(op.p.feed)));
                             break;
                         case DrillCycle::Tap: {
@@ -242,14 +299,14 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
             }
             flush();
         }
-        if (op.p.coolant) w.line(QStringLiteral("M09"));
-        w.line(QStringLiteral("M05"));
     }
 
     w.line(QString());
-    w.line(QStringLiteral("G91 G28 Z0."));
-    w.line(QStringLiteral("G91 G28 Y0."));
-    w.line(QStringLiteral("G90"));
+    if (highSpeedOn) w.line(QStringLiteral("G5 P0"));
+    w.line(QStringLiteral("M9"));
+    w.line(QStringLiteral("M5"));
+    w.line(QStringLiteral("G28 G91 Z0"));
+    w.line(QStringLiteral("G28 G91 Y0"));
     w.line(QStringLiteral("M30"));
     w.line(QStringLiteral("%"));
     return w.text;

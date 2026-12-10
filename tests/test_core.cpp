@@ -313,7 +313,14 @@ static void testPocketContourDrill() {
     CHECK(g.startsWith("%\nO0001"));
     CHECK(g.contains("T2 M06"));
     CHECK(g.contains("T6 M06"));
-    CHECK(g.contains("G43 H2"));
+    CHECK(g.contains("G43 Z") && g.contains(" H2"));
+    // EdgeCAM Mitsubishi 3 eksen postu düzeni
+    CHECK(g.contains("G28 G91 Z0 H0\nG28 X0 Y0\nG90 G94\nT2 M06"));
+    CHECK(g.contains("G54\nT6\n"));  // sıradaki takım hazırlığı
+    CHECK(g.contains("G49\nS"));
+    CHECK(g.contains("M9\nM5\nG28 G91 Z0\nG28 G91 Y0\nM30\n%"));
+    CHECK(!g.contains("G5 P10000"));
+    if (qEnvironmentVariableIsSet("FURCAM_DUMP")) std::printf("%s", qPrintable(g));
     CHECK(g.contains("G98 G83 X0. Y0."));  // delik G54 merkezinde (50,30)
     CHECK(g.contains("M30"));
     // T2 iki işlemde ardışık: yalnızca bir kez takım değişimi
@@ -985,9 +992,9 @@ static void testPathFit() {
         PostOptions po;
         const QString g = postMitsubishiM80({&op}, lib, po);
         // Çeyrek daire tek G03 (teğet doğrunun ilk birkaç noktası tolerans içinde yaya katılabilir)
-        CHECK(g.count("G03 ") == 1 && g.contains(" I-20.0") && !g.contains("G02"));
-        CHECK(g.count("G01") == 2);  // dalma + yay sonrası düz hat
-        CHECK(g.contains("G01 X-20."));
+        CHECK(g.count("G3 ") == 1 && g.contains(" I-20.0") && !g.contains("G2 "));
+        CHECK(g.count("G1 ") == 2);  // dalma + yay sonrası düz hat
+        CHECK(g.contains("G1 X-20."));
         CHECK(!g.contains("X-0.1\n"));
         po.tolerance = 0;  // eski davranış: her nokta
         const QString g0 = postMitsubishiM80({&op}, lib, po);

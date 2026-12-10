@@ -1056,6 +1056,9 @@ void MainWindow::onSaveGcode() {
     po.maxRpm = m_maxRpm;
     po.tolerance = m_postTolerance;
     po.arcs = m_postArcs;
+    po.shopName = m_shopName;
+    po.highSpeed = m_postHighSpeed;
+    po.cycleMinutes = estimateProgramSeconds(list, m_machine) / 60.0;
     QStringList warnings;
     const QString code = postMitsubishiM80(list, m_tools, po, &warnings);
     warnings << checkMachineTravel(list, m_tools, m_machine);
