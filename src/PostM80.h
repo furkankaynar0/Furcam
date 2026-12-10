@@ -15,6 +15,8 @@ struct PostOptions {
     int maxRpm = 8000;               // Makine iş mili devir sınırı
     bool synchronousTap = true;      // Kılavuzda senkron çevrim (,R1)
     int decimals = 3;
+    double tolerance = 0.01;         // mm; sık noktaları birleştirme toleransı (0 = kapalı, her nokta yazılır)
+    bool arcs = true;                // Yaya oturan noktaları G2/G3 olarak yaz
 };
 
 // Tüm işlemleri sırayla tek bir programa çevirir. Hata/uyarılar warnings'e eklenir.

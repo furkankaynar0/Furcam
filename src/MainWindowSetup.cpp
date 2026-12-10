@@ -39,6 +39,21 @@ QWidget *MainWindow::buildAyarWidget() {
     m_maxRpmSpin->setToolTip(QStringLiteral("Wellon VMC 1160 iş mili en yüksek devri. Makinenizin etiketine göre düzeltin."));
     connect(m_maxRpmSpin, &QSpinBox::valueChanged, this, [this](int v) { m_maxRpm = v; });
     top->addRow(QStringLiteral("İş mili sınırı"), m_maxRpmSpin);
+    auto *tolSpin = new QDoubleSpinBox;
+    tolSpin->setDecimals(3);
+    tolSpin->setRange(0, 0.1);
+    tolSpin->setSingleStep(0.005);
+    tolSpin->setValue(m_postTolerance);
+    tolSpin->setSuffix(QStringLiteral(" mm"));
+    tolSpin->setSpecialValueText(QStringLiteral("Kapalı (her nokta)"));
+    tolSpin->setToolTip(QStringLiteral("G-code çıkışında aynı doğrudaki noktalar tek G1'de birleşir, yaya oturanlar G2/G3 olur.\n"
+                                       "Yol, hesaplanan noktalardan en fazla bu kadar sapar. Bitirmede 0.005-0.01, kabada 0.02 uygundur."));
+    connect(tolSpin, &QDoubleSpinBox::valueChanged, this, [this](double v) { m_postTolerance = v; });
+    top->addRow(QStringLiteral("G-code toleransı"), tolSpin);
+    auto *arcChk = new QCheckBox(QStringLiteral("Yayları G2/G3 olarak yaz"));
+    arcChk->setChecked(m_postArcs);
+    connect(arcChk, &QCheckBox::toggled, this, [this](bool on) { m_postArcs = on; });
+    top->addRow(QString(), arcChk);
     lay->addLayout(top);
 
     // ---- Sıfırlama ----

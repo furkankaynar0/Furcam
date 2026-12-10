@@ -1,4 +1,5 @@
 #include "PostM80.h"
+#include "PathFit.h"
 
 #include <QDateTime>
 #include <QTextStream>
@@ -62,6 +63,24 @@ public:
         gMotion = g;
         pos = p;
         hasPos = true;
+        line(words.join(QLatin1Char(' ')));
+    }
+    // G2/G3 yay (XY düzlemi, G17). I/J merkezin başlangıca göre artımsal konumu.
+    void arc(bool ccw, const QVector3D &p, const QVector3D &center, double f) {
+        const int g = ccw ? 3 : 2;
+        QStringList words;
+        if (g != gMotion) words << QStringLiteral("G%1").arg(g, 2, 10, QLatin1Char('0'));
+        const double eps = 0.5 * std::pow(10.0, -opt.decimals);
+        if (std::abs(p.x() - pos.x()) > eps) words << QLatin1Char('X') + num(p.x());
+        if (std::abs(p.y() - pos.y()) > eps) words << QLatin1Char('Y') + num(p.y());
+        if (std::abs(p.z() - pos.z()) > eps) words << QLatin1Char('Z') + num(p.z());
+        words << QLatin1Char('I') + num(center.x() - pos.x()) << QLatin1Char('J') + num(center.y() - pos.y());
+        if (std::abs(f - lastF) > 1e-6) {
+            words << QStringLiteral("F%1").arg(static_cast<int>(std::lround(f)));
+            lastF = f;
+        }
+        gMotion = g;
+        pos = p;
         line(words.join(QLatin1Char(' ')));
     }
     void resetModal() {
@@ -178,19 +197,50 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
                 w.line(QStringLiteral("G80"));
             }
         } else {
+            // Ardışık G1 noktaları aynı ilerlemeyle gruplanır ve sadeleştirilir:
+            // doğrusal noktalar tek G1, yaya oturanlar G2/G3 olur.
+            FitOptions fo;
+            fo.tolerance = opt.tolerance;
+            fo.arcs = opt.arcs;
+            std::vector<QVector3D> run;
+            double runFeed = -1;
+            QVector3D last = w.pos;  // ham (sadeleştirilmemiş) son nokta
+            auto flush = [&]() {
+                if (run.empty()) return;
+                if (opt.tolerance <= 0) {
+                    for (const QVector3D &q : run) w.move(1, q, runFeed);
+                } else {
+                    for (const FitSegment &s : fitPath(w.pos, run, fo)) {
+                        if (s.kind == FitSegment::Line) w.move(1, s.end, runFeed);
+                        else w.arc(s.kind == FitSegment::ArcCCW, s.end, s.center, runFeed);
+                    }
+                }
+                run.clear();
+            };
             for (const Move &m : op.path.moves) {
                 const QVector3D p = toWork(m.p);
-                switch (m.type) {
-                case Move::Rapid: w.move(0, p, 0); break;
-                case Move::Plunge: w.move(1, p, op.p.plungeFeed); break;
-                case Move::Feed: {
-                    // Aşağı yönlü hareketler dalma ilerlemesiyle
-                    const bool down = w.hasPos && (p.z() < w.pos.z() - 1e-4) && std::hypot(p.x() - w.pos.x(), p.y() - w.pos.y()) < 1e-4;
-                    w.move(1, p, down ? op.p.plungeFeed : op.p.feed);
-                    break;
+                if (m.type == Move::Rapid) {
+                    flush();
+                    w.move(0, p, 0);
+                    last = p;
+                    continue;
                 }
+                double f = op.p.feed;
+                if (m.type == Move::Plunge) {
+                    f = op.p.plungeFeed;
+                } else {
+                    // Aşağı yönlü dik hareketler dalma ilerlemesiyle
+                    const bool down = (p.z() < last.z() - 1e-4) && std::hypot(p.x() - last.x(), p.y() - last.y()) < 1e-4;
+                    if (down) f = op.p.plungeFeed;
                 }
+                if (f != runFeed) {
+                    flush();
+                    runFeed = f;
+                }
+                run.push_back(p);
+                last = p;
             }
+            flush();
         }
         if (op.p.coolant) w.line(QStringLiteral("M09"));
         w.line(QStringLiteral("M05"));

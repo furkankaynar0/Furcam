@@ -95,6 +95,8 @@ private:
     int m_selectedOp = -1;
     MaterialGroup m_material = MaterialGroup::ToolSteelSoft;
     int m_maxRpm = 8000;
+    double m_postTolerance = 0.01;  // G-code nokta birleştirme toleransı (mm)
+    bool m_postArcs = true;         // G2/G3 yay çıkışı
     bool m_showingSim = false;
     QProgressDialog *m_progressDlg = nullptr;  // yeniden kullanılan ilerleme penceresi
     std::atomic<bool> *m_cancelFlag = nullptr;
