@@ -548,7 +548,7 @@ bool computeAdaptiveRough(Operation &op, const MachiningContext &ctx, const Tool
         op.warnings << QStringLiteral("Adaptif kaba işleme için 3D model gerekli.");
         return false;
     }
-    if (tool.type == ToolType::Drill || tool.type == ToolType::Tap || tool.type == ToolType::Chamfer) {
+    if (!isCuttingMill(tool.type) && tool.type != ToolType::Lollipop) {
         op.warnings << QStringLiteral("Adaptif kaba işleme için parmak, köşe radyuslu veya küre uçlu freze seçin.");
         return false;
     }

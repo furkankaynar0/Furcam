@@ -198,11 +198,11 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
             const DrillCycle &c = op.path.cycles.front();
             start = QVector3D(c.holes.front().x() - o.x(), c.holes.front().y() - o.y(), c.topZ + std::max(c.rPlane, 5.0) - o.z());
         }
-        w.line(QStringLiteral("S%1 M3").arg(rpm));
+        w.line(QStringLiteral("S%1 %2").arg(rpm).arg(tool->spindleCCW && tool->type != ToolType::Tap ? QStringLiteral("M4") : QStringLiteral("M3")));
         w.line(QStringLiteral("G17"));
         w.line(QStringLiteral("G0 X%1 Y%2").arg(w.num(start.x()), w.num(start.y())));
         if (toolChange) {
-            w.line(QStringLiteral("G43 Z%1 H%2%3").arg(w.num(start.z())).arg(tool->number).arg(op.p.coolant ? QStringLiteral(" M8") : QString()));
+            w.line(QStringLiteral("G43 Z%1 H%2%3").arg(w.num(start.z())).arg(tool->hOffset()).arg(op.p.coolant ? QStringLiteral(" M8") : QString()));
             coolantOn = op.p.coolant;
         } else {
             w.line(QStringLiteral("Z%1").arg(w.num(start.z())));

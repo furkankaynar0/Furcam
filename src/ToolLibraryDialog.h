@@ -1,28 +1,82 @@
 #pragma once
+#include "Material.h"
 #include "Tool.h"
 
 #include <QDialog>
+#include <QString>
+#include <vector>
 
+class QButtonGroup;
+class QGroupBox;
+class QHBoxLayout;
+class QPushButton;
+class QTabBar;
 class QTableWidget;
+class QToolButton;
 
-// Takım kütüphanesi düzenleyici: takım ekle, düzenle, sil, JSON dosyasına kaydet / dosyadan yükle.
+// Takım kütüphanesi penceresi (EdgeCAM "Takım Deposu" düzeni):
+// Freze / Delik / Prob / Eklemeli sekmeleri, sıralanabilir tablo, altta takım tipi filtre düğmeleri,
+// sağda Araçlar (Görünüm / Oluştur / Düzenle / Sil / Kopyala) ve Filtre, İnç / Milimetre, Seç / İptal / Yardım.
 class ToolLibraryDialog : public QDialog {
     Q_OBJECT
 public:
-    ToolLibraryDialog(const ToolLibrary &lib, QWidget *parent = nullptr);
+    enum class Mode { Manage, Select };
+    ToolLibraryDialog(const ToolLibrary &lib, QWidget *parent = nullptr, Mode mode = Mode::Manage, ToolCategory category = ToolCategory::Milling,
+                      int preselect = 0);
     ToolLibrary library() const { return m_lib; }
+    bool modified() const { return m_modified; }
+    int selectedNumber() const { return m_selected; }
+    void setReadOnly(bool ro);
+    void setMachine(MaterialGroup material, int maxRpm, int atcSize);
+    void setStoragePath(const QString &p);
+    void selectNumber(int number);
 
-private slots:
-    void addTool();
-    void editTool();
-    void removeTool();
-    void loadFile();
-    void saveFile();
+    // Sütunlar
+    enum Col { CName, CMaxCut, CDia, CAngle, CFlute, CSmall, CCornerR, CThreadAngle, CPitch, CFlutes, CNumber, CPocket, CMount, CDesc, CCount };
 
 private:
     void refresh();
-    bool editDialog(Tool &t, const QString &title);
+    void markModified();  // değişikliği hemen dosyaya yazar (yol verilmişse)
+    void rebuildFilterButtons();
+    std::vector<Col> columnsFor(ToolCategory c) const;
+    bool passesFilter(const Tool &t) const;
+    int currentIndex() const;  // m_lib.tools içindeki indeks, yoksa -1
+    void updateButtons();
+    void createTool();
+    void editTool();
+    void removeTool();
+    void copyTool();
+    void chooseColumns();
+    void filterDialog();
+    void loadFile();
+    void saveFile();
+    void addDefaults();
+    void printList();
+    void help();
+    void choose();
+    bool runEditor(Tool &t, bool isNew);
+    ToolCategory category() const;
 
     ToolLibrary m_lib;
+    Mode m_mode;
+    bool m_readOnly = false;
+    bool m_modified = false;
+    bool m_inch = false;
+    int m_selected = 0;
+    MaterialGroup m_material = MaterialGroup::ToolSteelSoft;
+    int m_maxRpm = 12000, m_atcSize = 24;
+    QString m_path;
+    // Filtre ("Takımlar…")
+    QString m_fText;
+    double m_fMin = 0, m_fMax = 0;
+    std::vector<bool> m_hidden;  // gizli sütunlar (Col)
+
+    QTabBar *m_tabs = nullptr;
     QTableWidget *m_table = nullptr;
+    QHBoxLayout *m_filterRow = nullptr;
+    QButtonGroup *m_typeButtons = nullptr;
+    QPushButton *m_view = nullptr, *m_create = nullptr, *m_edit = nullptr, *m_delete = nullptr, *m_copy = nullptr;
+    QPushButton *m_filterSet = nullptr, *m_filterUse = nullptr;
+    QPushButton *m_inchBtn = nullptr, *m_mmBtn = nullptr;
+    QPushButton *m_select = nullptr, *m_cancel = nullptr;
 };
