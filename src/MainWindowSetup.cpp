@@ -33,13 +33,17 @@ QWidget *MainWindow::buildAyarWidget() {
     m_materialCombo->addItems(materialNames());
     connect(m_materialCombo, &QComboBox::currentIndexChanged, this, [this](int i) { m_material = static_cast<MaterialGroup>(i); });
     top->addRow(QStringLiteral("Malzeme"), m_materialCombo);
+    m_maxRpm = QSettings().value(QStringLiteral("machine/maxRpm"), m_maxRpm).toInt();
     m_maxRpmSpin = new QSpinBox;
     m_maxRpmSpin->setRange(1000, 30000);
     m_maxRpmSpin->setSingleStep(500);
     m_maxRpmSpin->setValue(m_maxRpm);
     m_maxRpmSpin->setSuffix(QStringLiteral(" dev/dk"));
     m_maxRpmSpin->setToolTip(QStringLiteral("Wellon VMC 1160 iş mili en yüksek devri. Makinenizin etiketine göre düzeltin."));
-    connect(m_maxRpmSpin, &QSpinBox::valueChanged, this, [this](int v) { m_maxRpm = v; });
+    connect(m_maxRpmSpin, &QSpinBox::valueChanged, this, [this](int v) {
+        m_maxRpm = v;
+        QSettings().setValue(QStringLiteral("machine/maxRpm"), v);
+    });
     top->addRow(QStringLiteral("İş mili sınırı"), m_maxRpmSpin);
     // G-code (post) ayarları kalıcıdır
     {

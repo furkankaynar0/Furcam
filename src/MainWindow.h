@@ -94,7 +94,7 @@ private:
     std::vector<char> m_featSel;       // m_features ile aynı boyda seçim bayrakları
     int m_selectedOp = -1;
     MaterialGroup m_material = MaterialGroup::ToolSteelSoft;
-    int m_maxRpm = 8000;
+    int m_maxRpm = 12000;
     double m_postTolerance = 0.01;  // G-code nokta birleştirme toleransı (mm)
     bool m_postArcs = true;         // G2/G3 yay çıkışı
     QString m_shopName;             // G-code başlığında firma adı
