@@ -1,0 +1,320 @@
+#include "OpPictures.h"
+
+#include <QLinearGradient>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPolygonF>
+#include <QRadialGradient>
+
+#include <cmath>
+
+namespace oppic {
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+const QColor kGold(236, 190, 20), kGoldDark(160, 120, 0), kPath(30, 60, 220), kSteel(170, 176, 186), kSteelDark(110, 116, 128);
+
+QPixmap canvas(int w, int h, QColor bg = Qt::white) {
+    QPixmap pm(w, h);
+    pm.fill(bg);
+    return pm;
+}
+
+void begin(QPainter &p) { p.setRenderHint(QPainter::Antialiasing, true); }
+
+void arrow(QPainter &p, QPointF a, QPointF b, QColor c, double w = 2.2) {
+    p.setPen(QPen(c, w, Qt::SolidLine, Qt::RoundCap));
+    p.drawLine(a, b);
+    const double ang = std::atan2(b.y() - a.y(), b.x() - a.x());
+    const double L = 8;
+    QPolygonF head;
+    head << b << b - QPointF(L * std::cos(ang - 0.4), L * std::sin(ang - 0.4)) << b - QPointF(L * std::cos(ang + 0.4), L * std::sin(ang + 0.4));
+    p.setBrush(c);
+    p.setPen(Qt::NoPen);
+    p.drawPolygon(head);
+}
+
+// Altın renkli freze (dikey), ucu (x, y) noktasında
+void drawCutter(QPainter &p, double x, double yTip, double d, double len) {
+    const double r = d / 2;
+    QLinearGradient g(x - r, 0, x + r, 0);
+    g.setColorAt(0, kGoldDark);
+    g.setColorAt(0.45, kGold.lighter(130));
+    g.setColorAt(1, kGoldDark);
+    p.setPen(QPen(kGoldDark.darker(130), 1));
+    p.setBrush(g);
+    p.drawRoundedRect(QRectF(x - r, yTip - len, d, len), 2, 2);
+    // Helis olukları
+    p.setPen(QPen(kGoldDark.darker(140), 1.3));
+    for (double y = yTip - len + 6; y < yTip - 2; y += 9) p.drawLine(QPointF(x - r, y + 5), QPointF(x + r, y - 2));
+    // Sap
+    p.setBrush(kSteel);
+    p.setPen(QPen(kSteelDark, 1));
+    p.drawRect(QRectF(x - r * 0.9, yTip - len - 22, d * 0.9, 22));
+}
+
+}  // namespace
+
+QIcon stripIcon(Strip s, int size) {
+    QPixmap pm(size, size);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    begin(p);
+    const double u = size / 30.0;
+    p.scale(u, u);
+    const QColor ink(40, 40, 40);
+    switch (s) {
+    case Strip::Operation: {
+        // Üst üste yüzey levhaları
+        for (int k = 0; k < 3; ++k) {
+            QPolygonF q;
+            q << QPointF(5 + k * 2, 9 + k * 5) << QPointF(19 + k * 2, 5 + k * 5) << QPointF(25 - k, 10 + k * 5) << QPointF(11 - k, 14 + k * 5);
+            p.setBrush(k == 1 ? QColor(255, 255, 255) : QColor(70, 70, 70));
+            p.setPen(QPen(ink, 1));
+            p.drawPolygon(q);
+        }
+        break;
+    }
+    case Strip::Tool:
+        p.setBrush(kGold);
+        p.setPen(QPen(kGoldDark, 1));
+        p.drawRect(QRectF(11, 10, 8, 16));
+        p.setPen(QPen(kGoldDark.darker(130), 1));
+        for (double y = 12; y < 26; y += 4) p.drawLine(QPointF(11, y + 2), QPointF(19, y - 1));
+        p.setBrush(kSteel);
+        p.setPen(QPen(kSteelDark, 1));
+        p.drawRect(QRectF(11.5, 3, 7, 7));
+        break;
+    case Strip::Boundary:
+        p.setBrush(QColor(200, 200, 200));
+        p.setPen(QPen(ink, 1));
+        p.drawRect(QRectF(6, 8, 18, 12));
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(QColor(255, 255, 255), 1.6, Qt::DashLine));
+        p.drawRect(QRectF(3, 5, 24, 18));
+        break;
+    case Strip::Start:
+        p.setPen(QPen(QColor(230, 230, 230), 1.6));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(QPointF(15, 15), 7, 7);
+        p.drawLine(QPointF(15, 4), QPointF(15, 26));
+        p.drawLine(QPointF(4, 15), QPointF(26, 15));
+        break;
+    case Strip::Info:
+        p.setBrush(QColor(230, 230, 230));
+        p.setPen(Qt::NoPen);
+        p.drawEllipse(QPointF(15, 15), 11, 11);
+        p.setPen(QPen(QColor(40, 40, 40), 3, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(QPointF(15, 13), QPointF(15, 21));
+        p.drawPoint(QPointF(15, 9));
+        break;
+    }
+    return QIcon(pm);
+}
+
+QPixmap general(int strategy, int w, int h) {
+    QPixmap pm = canvas(w, h);
+    QPainter p(&pm);
+    begin(p);
+    // Eğrisel yüzey (EdgeCAM'deki gibi yay şeklinde kabuk)
+    const double cx = w * 0.5, base = h * 0.78;
+    QPainterPath surf;
+    surf.moveTo(w * 0.06, base - h * 0.08);
+    surf.cubicTo(w * 0.3, base - h * 0.30, w * 0.7, base - h * 0.30, w * 0.94, base - h * 0.08);
+    surf.cubicTo(w * 0.72, base - h * 0.16, w * 0.6, base + h * 0.12, cx, base + h * 0.12);
+    surf.cubicTo(w * 0.4, base + h * 0.12, w * 0.28, base - h * 0.16, w * 0.06, base - h * 0.08);
+    QLinearGradient g(0, base - h * 0.3, 0, base + h * 0.12);
+    g.setColorAt(0, QColor(225, 225, 225));
+    g.setColorAt(1, QColor(95, 95, 95));
+    p.setPen(QPen(QColor(80, 80, 80), 1));
+    p.setBrush(g);
+    p.drawPath(surf);
+    // Yol deseni yüzey üstünde
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(kPath, 1.6));
+    if (strategy == 0) {
+        for (int k = 0; k < 4; ++k) {
+            const double rx = w * (0.36 - k * 0.075), ry = h * (0.08 - k * 0.016);
+            p.drawEllipse(QPointF(cx, base - h * 0.06), rx, ry);
+        }
+    } else if (strategy == 1) {
+        for (int k = -4; k <= 4; ++k) {
+            const double x = cx + k * w * 0.07;
+            p.drawLine(QPointF(x - w * 0.05, base - h * 0.15 + std::abs(k) * h * 0.012), QPointF(x + w * 0.05, base + h * 0.03 - std::abs(k) * h * 0.01));
+        }
+    } else if (strategy == 2) {
+        QPainterPath tro;
+        for (int k = 0; k <= 160; ++k) {
+            const double t = k / 160.0;
+            const double x = w * 0.18 + t * w * 0.64 + std::cos(t * 2 * kPi * 7) * w * 0.035;
+            const double y = base - h * 0.06 + std::sin(t * 2 * kPi * 7) * h * 0.035;
+            if (k == 0) tro.moveTo(x, y);
+            else tro.lineTo(x, y);
+        }
+        p.drawPath(tro);
+    }
+    // Takım
+    drawCutter(p, cx, base - h * 0.22, w * 0.11, h * 0.36);
+    return pm;
+}
+
+QPixmap depth(bool flats, int w, int h) {
+    QPixmap pm = canvas(w, h);
+    QPainter p(&pm);
+    begin(p);
+    // Ham parça kesiti ve cep
+    const QRectF blk(w * 0.06, h * 0.38, w * 0.6, h * 0.55);
+    const QRectF pocket(w * 0.2, h * 0.38, w * 0.38, h * 0.34);
+    p.setPen(QPen(QColor(60, 60, 60), 1.2));
+    p.setBrush(QColor(205, 205, 205));
+    p.drawRect(blk);
+    p.setBrush(Qt::white);
+    p.drawRect(pocket);
+    if (flats) {
+        // Cep içinde basamak (düz alan)
+        p.setBrush(QColor(205, 205, 205));
+        p.drawRect(QRectF(pocket.left(), pocket.top() + pocket.height() * 0.55, pocket.width() * 0.35, pocket.height() * 0.45));
+    }
+    // Paso seviyeleri
+    p.setPen(QPen(kPath, 1.4, Qt::DashLine));
+    for (int k = 1; k <= 4; ++k) {
+        const double y = pocket.top() + pocket.height() * k / 4.0;
+        p.drawLine(QPointF(pocket.left() + 3, y), QPointF(pocket.right() - 3, y));
+    }
+    if (flats) {
+        p.setPen(QPen(QColor(220, 60, 60), 1.6));
+        const double y = pocket.top() + pocket.height() * 0.55;
+        p.drawLine(QPointF(pocket.left() + 3, y), QPointF(pocket.right() - 3, y));
+    }
+    // Emniyet düzlemi
+    p.setPen(QPen(QColor(0, 140, 0), 1.6));
+    const double safeY = h * 0.16;
+    p.drawLine(QPointF(w * 0.04, safeY), QPointF(w * 0.74, safeY));
+    drawCutter(p, pocket.center().x(), safeY - 2, w * 0.07, h * 0.12);
+    // Ölçü okları ve yazılar
+    QFont f = p.font();
+    f.setPointSizeF(7.5);
+    p.setFont(f);
+    auto dim = [&](double x, double y0, double y1, const QString &t, QColor c) {
+        arrow(p, QPointF(x, (y0 + y1) / 2), QPointF(x, y0 + 1), c, 1.3);
+        arrow(p, QPointF(x, (y0 + y1) / 2), QPointF(x, y1 - 1), c, 1.3);
+        p.setPen(c);
+        p.drawText(QRectF(x + 5, (y0 + y1) / 2 - 8, w - x - 6, 16), Qt::AlignLeft | Qt::AlignVCenter, t);
+    };
+    dim(w * 0.72, safeY, blk.top(), QStringLiteral("Emniyet"), QColor(0, 120, 0));
+    dim(w * 0.72, blk.top(), pocket.bottom(), QStringLiteral("Derinlik"), kPath);
+    p.setPen(QColor(60, 60, 60));
+    p.drawText(QRectF(w * 0.08, blk.top() - 16, w * 0.5, 14), Qt::AlignLeft, QStringLiteral("Başlangıç"));
+    return pm;
+}
+
+QPixmap control(int order, bool regional, int w, int h) {
+    QPixmap pm = canvas(w, h);
+    QPainter p(&pm);
+    begin(p);
+    const QRectF box(w * 0.12, h * 0.06, w * 0.8, h * 0.88);
+    p.setPen(QPen(QColor(120, 120, 120), 1));
+    p.setBrush(QColor(208, 208, 208));
+    p.drawRect(box);
+    const QPointF pts[6] = {{0.22, 0.82}, {0.22, 0.5}, {0.22, 0.2}, {0.5, 0.2}, {0.82, 0.24}, {0.74, 0.82}};
+    QPointF q[6];
+    for (int k = 0; k < 6; ++k) q[k] = QPointF(box.left() + pts[k].x() * box.width(), box.top() + pts[k].y() * box.height());
+    const double r = std::min(w, h) * 0.075;
+    if (regional) {
+        p.setPen(QPen(QColor(220, 120, 0), 1.6, Qt::DashLine));
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(QRectF(q[2].x() - 2 * r, q[2].y() - 1.6 * r, 2 * r * 2, q[0].y() - q[2].y() + 3.2 * r), 6, 6);
+    }
+    p.setPen(QPen(QColor(60, 60, 60), 1));
+    p.setBrush(Qt::white);
+    for (const QPointF &c : q) p.drawEllipse(c, r, r);
+    // Sıra okları
+    const int seqNear[6] = {0, 1, 2, 3, 4, 5};
+    const int seqRow[6] = {2, 3, 4, 1, 0, 5};
+    const int *seq = order == 0 ? seqNear : seqRow;
+    for (int k = 0; k + 1 < 6; ++k) {
+        const QPointF a = q[seq[k]], b = q[seq[k + 1]];
+        const QPointF d = (b - a) / std::max(1e-6, std::hypot(b.x() - a.x(), b.y() - a.y()));
+        arrow(p, a + d * r * 0.4, b - d * r * 1.05, kPath, 2.2);
+    }
+    return pm;
+}
+
+QPixmap approach(int type, int w, int h) {
+    QPixmap pm = canvas(w, h);
+    QPainter p(&pm);
+    begin(p);
+    // Eşölçülü blok
+    const double s = std::min(w / 190.0, h / 150.0);
+    auto P = [&](double x, double y, double z) { return QPointF(w * 0.46 + (x - y) * 0.85 * s, h * 0.6 + (x + y) * 0.42 * s - z * s); };
+    const double L = 70, W = 45, H = 30;
+    auto face = [&](std::initializer_list<QPointF> l, QColor c) {
+        QPolygonF pg;
+        for (const QPointF &q : l) pg << q;
+        p.setBrush(c);
+        p.setPen(QPen(QColor(30, 30, 30), 1.4));
+        p.drawPolygon(pg);
+    };
+    face({P(-L, W, H), P(L, W, H), P(L, W, 0), P(-L, W, 0)}, QColor(70, 70, 70));
+    face({P(L, -W, H), P(L, W, H), P(L, W, 0), P(L, -W, 0)}, QColor(45, 45, 45));
+    face({P(-L, -W, H), P(L, -W, H), P(L, W, H), P(-L, W, H)}, QColor(150, 150, 150));
+    // Cep ağızları (elips)
+    auto ell = [&](double cx, double cy, double r, QColor c) {
+        QPainterPath e;
+        for (int k = 0; k <= 48; ++k) {
+            const double a = 2 * kPi * k / 48;
+            const QPointF q = P(cx + r * std::cos(a), cy + r * std::sin(a), H);
+            if (k == 0) e.moveTo(q);
+            else e.lineTo(q);
+        }
+        p.setBrush(c);
+        p.setPen(QPen(QColor(40, 40, 40), 1));
+        p.drawPath(e);
+    };
+    ell(-28, 0, 20, QColor(215, 215, 215));
+    ell(28, 0, 18, QColor(215, 215, 215));
+    p.setBrush(Qt::NoBrush);
+    // Giriş hareketi
+    QPainterPath path;
+    const double cx = -28, cy = 0;
+    const double top = H + 36;
+    if (type == 0 || type == 1) {
+        const double rr = 10;
+        for (int k = 0; k <= 360 * 3; k += 6) {
+            const double a = k * kPi / 180;
+            const double z = top - (top - (H - 8)) * k / (360.0 * 3);
+            const QPointF q = P(cx + rr * std::cos(a), cy + rr * std::sin(a), z);
+            if (k == 0) path.moveTo(q);
+            else path.lineTo(q);
+        }
+    } else if (type == 2) {
+        path.moveTo(P(cx - 15, cy, top));
+        double z = top;
+        bool right = true;
+        while (z > H - 8) {
+            z -= 14;
+            path.lineTo(P(cx + (right ? 15 : -15), cy, std::max(z, H - 8.0)));
+            right = !right;
+        }
+    } else {
+        path.moveTo(P(cx, cy, top));
+        path.lineTo(P(cx, cy, H - 8));
+    }
+    p.setPen(QPen(kPath, 1.8));
+    p.drawPath(path);
+    // Emniyet seviyesinden gelen hızlı hareket (noktalı)
+    p.setPen(QPen(QColor(30, 30, 200), 1.6, Qt::DotLine));
+    p.drawLine(P(cx + 12, cy, top), P(cx + 50, cy, top));
+    p.drawLine(P(cx + 50, cy, top), P(cx + 62, cy, H - 8));
+    // Yenileme simgesi (otomatik)
+    if (type == 0) {
+        const QPointF c(w * 0.82, h * 0.18);
+        const double rr = std::min(w, h) * 0.1;
+        p.setPen(QPen(QColor(110, 180, 40), rr * 0.45, Qt::SolidLine, Qt::FlatCap));
+        p.drawArc(QRectF(c.x() - rr, c.y() - rr, 2 * rr, 2 * rr), 30 * 16, 140 * 16);
+        p.drawArc(QRectF(c.x() - rr, c.y() - rr, 2 * rr, 2 * rr), 210 * 16, 140 * 16);
+    }
+    return pm;
+}
+
+}  // namespace oppic

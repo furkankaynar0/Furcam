@@ -1,4 +1,5 @@
 #include "Adaptive.h"
+#include "Roughing.h"
 
 #include "HeightMap.h"
 
@@ -548,7 +549,7 @@ bool computeAdaptiveRough(Operation &op, const MachiningContext &ctx, const Tool
         op.warnings << QStringLiteral("Adaptif kaba işleme için 3D model gerekli.");
         return false;
     }
-    if (tool.type == ToolType::Drill || tool.type == ToolType::Tap || tool.type == ToolType::Chamfer) {
+    if (!isCuttingMill(tool.type) && tool.type != ToolType::Lollipop) {
         op.warnings << QStringLiteral("Adaptif kaba işleme için parmak, köşe radyuslu veya küre uçlu freze seçin.");
         return false;
     }
@@ -565,7 +566,8 @@ bool computeAdaptiveRough(Operation &op, const MachiningContext &ctx, const Tool
                                    double(ctx.stock.max.x() - ctx.model.max.x()), double(ctx.stock.max.y() - ctx.model.max.y()), 0.0});
     const HeightMap hm = HeightMap::fromMesh(*ctx.mesh, resF, extra + R + 8 * resC + 2, ctx.model.min.z());
     if (ctx.progress && !ctx.progress(0.02)) return false;
-    const HeightMap cl = computeClMap(hm, tool, p.allowance);
+    HeightMap cl = computeClMap(hm, tool, p.effXY());
+    rough::applyZAllowance(cl, p);
     if (ctx.progress && !ctx.progress(0.08)) return false;
 
     // Kaba ızgara: her hücre, kapsadığı ince hücrelerin en kötü (en yüksek) değerini alır
@@ -591,28 +593,35 @@ bool computeAdaptiveRough(Operation &op, const MachiningContext &ctx, const Tool
         }
 
     // Takım merkezi ham parça kenarından tamamen dışarı çıkabilir (açık kenardan giriş)
-    const double regM = R + 5 * resC;
-    const double rx0 = ctx.stock.min.x() - regM, ry0 = ctx.stock.min.y() - regM;
-    const double rx1 = ctx.stock.max.x() + regM, ry1 = ctx.stock.max.y() + regM;
+    // Açık cepleri kapa: takım merkezi ham parça sınırında kalır, malzemeye içeriden helisle girer
+    const double sOff = std::max(0.0, p.stockOffset);
+    const double sx0 = ctx.stock.min.x() - sOff, sy0 = ctx.stock.min.y() - sOff, sx1 = ctx.stock.max.x() + sOff, sy1 = ctx.stock.max.y() + sOff;
+    const double regM = p.closeOpenPockets ? 0.0 : R + 5 * resC;
+    const double rx0 = sx0 - regM, ry0 = sy0 - regM;
+    const double rx1 = sx1 + regM, ry1 = sy1 + regM;
     auto inReg = [&](int I, int J) {
         const double x = g.xAt(I), y = g.yAt(J);
         return x >= rx0 && x <= rx1 && y >= ry0 && y <= ry1;
     };
     auto inStock = [&](int I, int J) {
         const double x = g.xAt(I), y = g.yAt(J);
-        return x >= ctx.stock.min.x() && x <= ctx.stock.max.x() && y >= ctx.stock.min.y() && y <= ctx.stock.max.y();
+        return x >= sx0 && x <= sx1 && y >= sy0 && y <= sy1;
     };
 
-    const double top = ctx.stock.max.z();
+    const double stockTopZ = ctx.stock.max.z() + sOff;
+    const double top = p.useStockTop ? stockTopZ : std::min(p.topZ, stockTopZ);
     double minCl = 1e30;
     for (int J = 0; J < g.ny; ++J)
         for (int I = 0; I < g.nx; ++I)
             if (inReg(I, J) && inStock(I, J)) minCl = std::min<double>(minCl, clC[g.idx(I, J)]);
-    const double bottom = std::max(minCl, double(ctx.model.min.z()));
-    const double stepDown = std::max(0.05, p.stepDown);
-    std::vector<double> zs;
-    for (double z = top - stepDown; z > bottom + 1e-6; z -= stepDown) zs.push_back(z);
-    if (bottom < top - 1e-6) zs.push_back(bottom);
+    double bottom = std::max(minCl, double(ctx.model.min.z()));
+    if (p.limitBottom) bottom = std::max(bottom, p.bottomZ);
+    std::vector<double> flats;
+    if (p.detectFlats) {
+        const double w = p.flatMinWidth > 0 ? p.flatMinWidth : tool.diameter;
+        flats = rough::findFlats(cl, {}, std::max(4.0, 0.785 * (w / resF) * (w / resF)), top, bottom);
+    }
+    const std::vector<double> zs = rough::levels(top, bottom, p, flats);
     if (zs.empty()) {
         op.warnings << QStringLiteral("Kaldırılacak malzeme bulunamadı.");
         return false;
@@ -628,7 +637,7 @@ bool computeAdaptiveRough(Operation &op, const MachiningContext &ctx, const Tool
     as.engagement = std::max(resC, tool.diameter * std::clamp(p.stepOverPct, 2.0, 50.0) / 100.0);
     as.step = std::clamp(0.2 * tool.diameter, 3 * resC, 4.0);
     as.climb = p.climb;
-    as.helixRadius = std::max(0.5 * R, resC);
+    as.helixRadius = std::max(resC, tool.diameter * std::clamp(p.maxHelixPct, 5.0, 100.0) / 200.0);
     as.maxLink = 3 * tool.diameter;
     const double r2 = std::floor((R / resC - 0.5) * (R / resC - 0.5) + 1e-9);  // yarım hücre tolerans: duvar dibinde ince şerit kalabilir
     const double stampR = R - 0.5 * resC;  // Ham parça yüksekliği güncellemesinde emniyetli taraf
@@ -692,7 +701,10 @@ bool computeAdaptiveRough(Operation &op, const MachiningContext &ctx, const Tool
     if (ctx.region) regionMask = rasterizeRegion(*ctx.region, g.x0, g.y0, resC, g.nx, g.ny);
 
     AdaptiveStats stats;
-    QPointF cur(ctx.stock.min.x() - R, ctx.stock.min.y() - R);
+    QPointF cur = p.autoStart ? QPointF(sx0 - R, sy0 - R) : QPointF(p.startX, p.startY);
+    const double ad = std::max(0.05, p.approachDist);
+    const double safeTop = top + p.safeZ;
+    int cleanupRings = 0;
     bool atLevel = false;
     bool cancelled = false;
     for (size_t li = 0; li < zs.size() && !cancelled; ++li) {
@@ -734,16 +746,21 @@ bool computeAdaptiveRough(Operation &op, const MachiningContext &ctx, const Tool
             if (pts.empty()) continue;
             const QPointF e = pts.front();
             const QPointF here(b.cur.x(), b.cur.y());
-            if (ps.linkFeed && atLevel && b.hasCur && std::abs(b.cur.z() - z) < 1e-6) {
+            if (ps.linkFeed && p.linkMethod == 0 && atLevel && b.hasCur && std::abs(b.cur.z() - z) < 1e-6) {
+                if (p.linkLift > 1e-6) {
+                    // Geçiş yüksekliği: temiz bölgede tabana sürtmeden geç
+                    b.feed(here.x(), here.y(), z + p.linkLift);
+                    b.feed(e.x(), e.y(), z + p.linkLift);
+                }
                 b.feed(e.x(), e.y(), z);
             } else {
                 // Ham parçanın üstünden geç; yol çok yüksekse güvenli yüksekliğe çık
                 // Giriş noktasında takımın altındaki en yüksek malzeme (takım diskinin içi; yandaki duvarlar sayılmaz)
                 const double startTop = ps.entry == AdaptivePass::Helix ? stockMaxInDisc(ps.helixCenter, R + ps.helixRadius, z) : stockMaxInDisc(e, R, z);
-                double hop = std::max(z, startTop) + 1.0;
-                if (b.hasCur) {
-                    const double pass = std::max(stockMaxAlong(here, e), z) + 1.0;
-                    if (pass < top + p.safeZ - 1e-6 && b.cur.z() <= top + p.safeZ - 1e-6) {
+                double hop = std::max(z, startTop) + ad;
+                if (b.hasCur && p.linkMethod != 2) {
+                    const double pass = std::max(stockMaxAlong(here, e), z) + ad;
+                    if (pass < safeTop - 1e-6 && b.cur.z() <= safeTop - 1e-6) {
                         hop = std::max({hop, pass, double(b.cur.z())});
                         b.rapid(here.x(), here.y(), hop);
                         b.rapid(e.x(), e.y(), hop);
@@ -753,9 +770,11 @@ bool computeAdaptiveRough(Operation &op, const MachiningContext &ctx, const Tool
                 } else {
                     b.rapidAbove(e.x(), e.y());
                 }
-                const double approach = std::min(std::max(z, startTop) + 1.0, top + p.safeZ);
+                const double approach = p.approachFromSafety ? std::min(std::max(z, startTop) + ad, safeTop) : safeTop;
                 b.rapid(e.x(), e.y(), approach);
-                if (ps.entry == AdaptivePass::Helix) {
+                // Malzeme sığsa (en fazla dalma derinliği) veya dik dalış seçiliyse helis yerine doğrudan in
+                const bool shallow = startTop - (z + bottomRise) <= p.maxPlunge;
+                if (ps.entry == AdaptivePass::Helix && !shallow && p.approach != 3) {
                     helixDown(b, ps.helixCenter, ps.helixRadius, ps.helixCcw, approach, z, p.rampAngle);
                     for (int s = 0; s < 36; ++s) {
                         const double a0 = 2 * kPi * s / 36.0, a1 = 2 * kPi * (s + 1) / 36.0;
@@ -763,6 +782,10 @@ bool computeAdaptiveRough(Operation &op, const MachiningContext &ctx, const Tool
                               ps.helixCenter + QPointF(std::cos(a1), std::sin(a1)) * ps.helixRadius, z);
                     }
                 } else {
+                    if (!p.plungeAtFeed) {
+                        const double fast = std::max(z, startTop) + ad;
+                        if (b.cur.z() > fast + 1e-6) b.rapid(e.x(), e.y(), fast);
+                    }
                     b.plunge(e.x(), e.y(), z);
                 }
             }
@@ -773,8 +796,33 @@ bool computeAdaptiveRough(Operation &op, const MachiningContext &ctx, const Tool
             }
             atLevel = true;
         }
+        if (p.cleanupPass) {
+            // Temizleme pasosu: takım merkezinin dolaşabildiği bölgenin sınırı boyunca (duvarlarda kalan şeritler)
+            const Clipper2Lib::PathsD rings = rough::maskToPaths(g.allowed, g.nx, g.ny, g.x0, g.y0, resC);
+            for (const auto &ring : rings) {
+                std::vector<QPointF> pts;
+                for (const auto &q : ring) pts.emplace_back(q.x, q.y);
+                if (pts.size() < 3) continue;
+                bool touchesStock = false;
+                for (const QPointF &q : pts) touchesStock = touchesStock || (q.x() > sx0 - R && q.x() < sx1 + R && q.y() > sy0 - R && q.y() < sy1 + R);
+                if (!touchesStock) continue;
+                if (!p.climb) std::reverse(pts.begin(), pts.end());
+                pts.push_back(pts.front());
+                const QPointF e = pts.front();
+                const double hopZ = std::min(safeTop, std::max(z, stockMaxAlong(e, e)) + ad);
+                b.rapidAbove(e.x(), e.y());
+                b.rapid(e.x(), e.y(), hopZ);
+                b.plunge(e.x(), e.y(), z);
+                for (size_t q = 1; q < pts.size(); ++q) {
+                    b.feed(pts[q].x(), pts[q].y(), z);
+                    stamp(pts[q - 1], pts[q], z);
+                }
+                ++cleanupRings;
+            }
+            atLevel = false;
+        }
     }
-    b.retract();
+    if (p.endRetract == 0) b.retract();
     if (cancelled) {
         op.path = Toolpath{};
         op.warnings << QStringLiteral("Hesap iptal edildi.");

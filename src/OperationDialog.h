@@ -4,46 +4,84 @@
 
 #include <QDialog>
 
+class QButtonGroup;
+class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
-class QSpinBox;
-class QCheckBox;
+class QLabel;
 class QLineEdit;
 class QListWidget;
+class QRadioButton;
+class QSpinBox;
+class QStackedWidget;
+class QTabWidget;
 
-// İşlem ekleme / düzenleme penceresi. İşlem tipine göre ilgili alanlar gösterilir.
+// İşlem ekleme / düzenleme penceresi (EdgeCAM düzeni): üstte simgeli sayfa şeridi
+// (İşlem, Takım, Sınır, Başlangıç noktası, Bilgi), İşlem sayfasında Genel / Derinlik / Kontrol / Yaklaşma sekmeleri.
+// Tüm stratejiler aynı düzeni kullanır; stratejiye uymayan alanlar soluk gösterilir.
 class OperationDialog : public QDialog {
     Q_OBJECT
 public:
     OperationDialog(const Operation &op, const MachiningContext &ctx, MaterialGroup material, int maxRpm, QWidget *parent = nullptr);
     Operation result() const;
+    // "Kütüphane…" düğmesi için düzenlenebilir kütüphane (MainWindow'un m_tools'u). Verilmezse yalnız seçim yapılır.
+    void setToolLibrary(ToolLibrary *lib) { m_editLib = lib; }
+    bool libraryChanged() const { return m_libChanged; }
+
+    // Sınama için: sayfa / sekme sayısı
+    int pageCount() const;
+    int tabCount() const;
+    void showPage(int page, int tab = -1);
 
 private slots:
     void suggest();
+    void updateState();
+    void showHelp();
 
 private:
+    OpType currentType() const;
+    void openLibrary();
+    void fillToolCombo(QComboBox *c, int selectNumber);
+
     Operation m_op;
-    const MachiningContext &m_ctx;
+    MachiningContext m_ctx;  // kopya: çağıranın geçici nesnesine bağlı kalmaz
+    ToolLibrary *m_editLib = nullptr;
+    bool m_libChanged = false;
     MaterialGroup m_material;
     int m_maxRpm;
 
+    // Tip bayrakları
+    bool m_roughFamily = false;  // Z-seviye / artık / adaptif: strateji ve kütük tipiyle birbirine geçilebilir
+    bool m_is2D = false, m_is3D = false;
+
+    QButtonGroup *m_pages = nullptr;
+    QStackedWidget *m_stack = nullptr;
+    QTabWidget *m_tabs = nullptr;
+    QLabel *m_picGeneral = nullptr, *m_picDepth = nullptr, *m_picControl = nullptr, *m_picApproach = nullptr;
+
+    // Genel
     QLineEdit *m_name = nullptr;
-    QComboBox *m_tool = nullptr;
-    QSpinBox *m_rpm = nullptr;
-    QDoubleSpinBox *m_feed = nullptr, *m_plunge = nullptr;
-    QCheckBox *m_coolant = nullptr;
-    QDoubleSpinBox *m_safeZ = nullptr, *m_stepDown = nullptr, *m_stepOver = nullptr, *m_allow = nullptr, *m_ramp = nullptr;
-    QDoubleSpinBox *m_topZ = nullptr, *m_bottomZ = nullptr;
-    QComboBox *m_side = nullptr;
-    QCheckBox *m_climb = nullptr;
-    QComboBox *m_cycle = nullptr;
-    QDoubleSpinBox *m_peck = nullptr, *m_dwell = nullptr;
+    QRadioButton *m_modelLine = nullptr, *m_modelSurface = nullptr;
+    QComboBox *m_strategy = nullptr;
+    QComboBox *m_cutDir = nullptr;
+    QDoubleSpinBox *m_allow = nullptr;
+    QLineEdit *m_xyAllow = nullptr, *m_zAllow = nullptr;
     QDoubleSpinBox *m_res = nullptr;
-    QComboBox *m_dir = nullptr;
-    QComboBox *m_slopeMode = nullptr;
-    QDoubleSpinBox *m_slopeLimit = nullptr, *m_zStep = nullptr;
+    QDoubleSpinBox *m_finalStep = nullptr;
+    QLineEdit *m_comment = nullptr;
+    QCheckBox *m_interRough = nullptr;
+    QDoubleSpinBox *m_stepOver = nullptr;
+    QDoubleSpinBox *m_angle = nullptr;
+    QComboBox *m_stockType = nullptr;
     QComboBox *m_refTool = nullptr;
     QDoubleSpinBox *m_refAllow = nullptr;
+    QDoubleSpinBox *m_stockOffset = nullptr;
+    QDoubleSpinBox *m_feed = nullptr, *m_plunge = nullptr;
+    QSpinBox *m_rpm = nullptr;
+    QComboBox *m_tech = nullptr;
+    // Stratejiye özel
+    QComboBox *m_side = nullptr;
+    QComboBox *m_dir = nullptr;
     QDoubleSpinBox *m_chamferW = nullptr, *m_chamferTip = nullptr;
     QDoubleSpinBox *m_slotWidth = nullptr;
     QDoubleSpinBox *m_threadDia = nullptr, *m_threadPitch = nullptr;
@@ -52,7 +90,55 @@ private:
     QDoubleSpinBox *m_textHeight = nullptr, *m_textX = nullptr, *m_textY = nullptr, *m_textAngle = nullptr;
     QSpinBox *m_passes = nullptr;
     QCheckBox *m_insideOut = nullptr;
+
+    // Derinlik
+    QComboBox *m_endRetract = nullptr;
+    QCheckBox *m_detectFlats = nullptr;
+    QDoubleSpinBox *m_flatMinW = nullptr;
+    QCheckBox *m_flatsFirst = nullptr;
+    QDoubleSpinBox *m_safeZ = nullptr;
+    QDoubleSpinBox *m_topZ = nullptr, *m_bottomZ = nullptr;
+    QCheckBox *m_useStockTop = nullptr, *m_toModelBottom = nullptr;
+    QDoubleSpinBox *m_stepDown = nullptr;
+    QCheckBox *m_evenSteps = nullptr;
+    QDoubleSpinBox *m_interStep = nullptr;
+    QDoubleSpinBox *m_zStep = nullptr;
+    QComboBox *m_cycle = nullptr;
+    QDoubleSpinBox *m_peck = nullptr, *m_dwell = nullptr;
+
+    // Kontrol
+    QComboBox *m_order = nullptr;
+    QCheckBox *m_smooth = nullptr, *m_regional = nullptr, *m_closeOpen = nullptr;
+    QDoubleSpinBox *m_minRadius = nullptr;
+    QComboBox *m_boundaryCtrl = nullptr;
+    QDoubleSpinBox *m_boundaryOff = nullptr;
+    QComboBox *m_slopeMode = nullptr;
+    QDoubleSpinBox *m_slopeLimit = nullptr;
+    QDoubleSpinBox *m_linkLift = nullptr;
+    QCheckBox *m_cleanup = nullptr;
+
+    // Yaklaşma
+    QComboBox *m_approach = nullptr;
+    QDoubleSpinBox *m_maxPlunge = nullptr;
+    QCheckBox *m_centerCut = nullptr;
+    QDoubleSpinBox *m_ramp = nullptr;
+    QDoubleSpinBox *m_minHelix = nullptr, *m_maxHelix = nullptr;
+    QCheckBox *m_fromSafety = nullptr;
+    QComboBox *m_linkMethod = nullptr;
+    QDoubleSpinBox *m_approachDist = nullptr;
+    QCheckBox *m_plungeAtFeed = nullptr;
+
+    // Takım sayfası
+    QComboBox *m_tool = nullptr;
+    QLabel *m_toolInfo = nullptr;
+    QCheckBox *m_coolant = nullptr;
+
+    // Sınır sayfası
     QListWidget *m_geom = nullptr;
-    QListWidget *m_feat = nullptr;     // Modelden bulunan unsurlar (seçili olanlarla sınırlanır)
+    QListWidget *m_feat = nullptr;
     QCheckBox *m_zFromFeat = nullptr;
+
+    // Başlangıç noktası
+    QCheckBox *m_autoStart = nullptr;
+    QDoubleSpinBox *m_startX = nullptr, *m_startY = nullptr;
 };

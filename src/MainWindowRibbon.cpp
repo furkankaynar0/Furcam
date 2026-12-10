@@ -7,6 +7,7 @@
 #include "RibbonIcons.h"
 #include "TestParts.h"
 #include "Theme.h"
+#include "ToolPictures.h"
 #include "Viewer.h"
 
 #include <QAction>
@@ -97,7 +98,7 @@ QString toolLabel(const ToolLibrary &lib, int number) {
             return QStringLiteral("T%1  Ø%2 %3%4")
                 .arg(t.number)
                 .arg(t.diameter, 0, 'g', 4)
-                .arg(toolTypeNames().value(static_cast<int>(t.type)), t.name.isEmpty() ? QString() : QStringLiteral(" · ") + t.name);
+                .arg(toolTypeName(t.type), t.name.isEmpty() ? QString() : QStringLiteral(" · ") + t.name);
     return QStringLiteral("T%1 (kütüphanede yok)").arg(number);
 }
 
@@ -743,6 +744,8 @@ void MainWindow::refreshTree() {
                                                      .arg(n++)
                                                      .arg(toolLabel(m_tools, number), pending ? QStringLiteral("  (strateji ekleyin)") : QString())});
             g->setIcon(0, cmdIcon(Cmd::ToolLib));
+            for (const Tool &tl : m_tools.tools)
+                if (tl.number == number) g->setIcon(0, toolTypeIcon(tl.type, 20));
             g->setData(0, kRoleTool, number);
             g->setToolTip(0, QStringLiteral("Tıklayın: bu takımı seçer; yeni stratejiler bunun altına eklenir"));
             if (number == m_activeTool) {
@@ -780,9 +783,13 @@ void MainWindow::refreshTree() {
         }
         auto *tools = new QTreeWidgetItem(m_tree, {QStringLiteral("Takım deposu (%1)").arg(m_tools.tools.size())});
         tools->setIcon(0, cmdIcon(Cmd::StockDb));
-        for (const Tool &t : m_tools.tools) {
-            auto *ti = new QTreeWidgetItem(tools, {toolLabel(m_tools, t.number)});
-            ti->setData(0, kRoleTool, t.number);
+        std::vector<const Tool *> sorted;
+        for (const Tool &t : m_tools.tools) sorted.push_back(&t);
+        std::sort(sorted.begin(), sorted.end(), [](const Tool *a, const Tool *b) { return a->number < b->number; });
+        for (const Tool *t : sorted) {
+            auto *ti = new QTreeWidgetItem(tools, {toolLabel(m_tools, t->number)});
+            ti->setIcon(0, toolTypeIcon(t->type, 20));
+            ti->setData(0, kRoleTool, t->number);
         }
         m_tree->expandAll();
         tools->setExpanded(false);
@@ -928,7 +935,7 @@ void MainWindow::fillToolMenu(QMenu *menu) {
     autoA->setChecked(m_activeTool <= 0);
     menu->addSeparator();
     for (const Tool &t : m_tools.tools) {
-        QAction *a = menu->addAction(cmdIcon(Cmd::ToolLib), toolLabel(m_tools, t.number), this, [this, n = t.number] { setActiveTool(n); });
+        QAction *a = menu->addAction(toolTypeIcon(t.type, 20), toolLabel(m_tools, t.number), this, [this, n = t.number] { setActiveTool(n); });
         a->setCheckable(true);
         a->setChecked(t.number == m_activeTool);
     }

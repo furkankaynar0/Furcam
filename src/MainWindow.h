@@ -51,6 +51,7 @@ private slots:
     void onImportDxf();
     void onStockChanged();
     void onToolLibrary();
+    void toolLibraryChanged();  // işlem penceresinden kütüphane değişince: kaydet, ağacı yenile
     void onAddOperation(OpType type);
     void onEditOperation(int index);
     void onRecomputeAll();
@@ -117,6 +118,7 @@ private:
     int m_selectedOp = -1;
     MaterialGroup m_material = MaterialGroup::ToolSteelSoft;
     int m_maxRpm = 12000;
+    static constexpr int kAtcPockets = 24;  // Wellon VMC 1160 takım deposu
     double m_postTolerance = 0.01;  // G-code nokta birleştirme toleransı (mm)
     bool m_postArcs = true;         // G2/G3 yay çıkışı
     QString m_shopName;             // G-code başlığında firma adı

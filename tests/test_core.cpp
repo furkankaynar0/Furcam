@@ -1,4 +1,5 @@
 // FurCAM çekirdek testleri: STL okuma/yazma, ham parça, G54, takım doğrulama, test parçaları.
+#include <functional>
 #include "Adaptive.h"
 #include "Checks.h"
 #include "Features.h"
@@ -15,6 +16,7 @@
 #include "Tool.h"
 
 #include <QDir>
+#include <QJsonObject>
 #include <QFile>
 #include <QTemporaryDir>
 #include <algorithm>
@@ -150,7 +152,49 @@ static void testTools(const QString &dir) {
     CHECK(r.tools.size() == lib.tools.size());
     CHECK(r.tools[2].type == lib.tools[2].type && near(r.tools[2].cornerRadius, lib.tools[2].cornerRadius));
     CHECK(r.tools[0].holder.name == QStringLiteral("BT40 ER32"));
-    CHECK(lib.nextFreeNumber() == 12);
+    CHECK(lib.nextFreeNumber() == 18);
+
+    // v0.7 alanları: kaydet / yükle
+    Tool x = lib.tools[0];
+    x.type = ToolType::ThreadMill;
+    x.offset = 31;
+    x.groupCode = QStringLiteral("G1");
+    x.codeNo = QStringLiteral("K-77");
+    x.smallDiameter = 4.5;
+    x.threadAngle = 55;
+    x.pocket = 12;
+    x.spindleCCW = true;
+    x.defaultRpm = 9000;
+    x.defaultFeed = 0.05;
+    x.feedMode = FeedMode::PerRev;
+    x.coolant = Coolant::Air;
+    x.inchUnits = true;
+    const Tool y = Tool::fromJson(x.toJson());
+    CHECK(y.type == ToolType::ThreadMill && y.offset == 31 && y.groupCode == QStringLiteral("G1") && y.codeNo == QStringLiteral("K-77"));
+    CHECK(near(y.smallDiameter, 4.5) && near(y.threadAngle, 55) && y.pocket == 12 && y.spindleCCW && y.defaultRpm == 9000);
+    CHECK(y.feedMode == FeedMode::PerRev && y.coolant == Coolant::Air && y.inchUnits);
+    CHECK(y.hOffset() == 31 && y.atcPocket() == 12);
+    // Eski (v0.6) kayıt: yeni alanlar varsayılan
+    const Tool old = Tool::fromJson(QJsonObject{{"number", 5}, {"name", "eski"}, {"type", 1}, {"diameter", 6.0}, {"cornerRadius", 3.0}});
+    CHECK(old.offset == 0 && old.hOffset() == 5 && old.atcPocket() == 5 && old.coolant == Coolant::Flood && old.mountName == QStringLiteral("BT40 ER32"));
+    // Kategoriler
+    CHECK(toolCategory(ToolType::Reamer) == ToolCategory::Hole && toolCategory(ToolType::Probe) == ToolCategory::Probe);
+    CHECK(toolCategory(ToolType::ThreadMill) == ToolCategory::Milling && toolCategory(ToolType::Nozzle) == ToolCategory::Additive);
+    size_t total = 0;
+    for (ToolCategory c : {ToolCategory::Milling, ToolCategory::Hole, ToolCategory::Probe, ToolCategory::Additive}) total += toolTypesIn(c).size();
+    CHECK(total == static_cast<size_t>(ToolType::Count));
+    CHECK(toolTypeNames().size() == static_cast<int>(ToolType::Count));
+    // ATC uyarısı
+    Tool far = lib.tools[0];
+    far.number = 30;
+    CHECK(!far.warnings(24, 12000).isEmpty());
+    // Takıma özel kesme verisi öneriyi geçer, devir sınırı uygulanır
+    Tool own = lib.tools[1];
+    own.defaultRpm = 15000;
+    own.defaultFeed = 0.1;
+    own.feedMode = FeedMode::PerRev;
+    const CuttingData cd = suggestCutting(own, MaterialGroup::Aluminium, 12000);
+    CHECK(cd.rpm == 12000 && near(cd.feed, 1200));
 }
 
 static Tool ballTool(int n, double d) {
@@ -589,8 +633,11 @@ static void testFaz4() {
     CHECK(sa.removedVolume > sz.removedVolume * 0.97);
     MachineLimits ml;
     const double ta = estimateSeconds(ad.path, ad.p, ml), tz = estimateSeconds(zl.path, zl.p, ml);
-    if (!(ta < tz * 0.8)) std::fprintf(stderr, "adaptif %.0f sn, z-seviye %.0f sn\n", ta, tz);
-    CHECK(ta < tz * 0.8);
+    // v0.6.2: Z-seviye kaba artık en yakın sıralama ve kısa bağlantılarla çok daha kısa sürüyor; aynı ilerlemede
+    // adaptif ondan hızlı olmak zorunda değil. Z-seviye de oymamalı ve G00 ile malzemeye çarpmamalı.
+    CHECK(ta > 0 && tz > 0);
+    CHECK(sz.gougeCells == 0);
+    CHECK(sz.rapidCollisions == 0);
 
     // Süre tahmini: 1000 mm düz kesme F1000 -> ~60 sn (ivme payı ile biraz fazla)
     {
@@ -877,6 +924,43 @@ static void testFaz6() {
     }
 }
 
+// v0.6.2: işlem penceresinin yeni kaba işleme ayarları motorda çalışıyor, oyma / G00 çarpması yok
+static void testRoughOptions() {
+    const Mesh m = makeTestPart(TestPart::DeepRibs, 1.0);
+    ToolLibrary lib = ToolLibrary::defaults();
+    const MachiningContext ctx = makeCtx(&m, nullptr, &lib, m.bounds(), 2);
+    struct Case { const char *name; std::function<void(OpParams &)> set; OpType type; };
+    const std::vector<Case> cases = {
+        {"forma gore", [](OpParams &p) { p.roughStrategy = 0; }, OpType::ZLevelRough},
+        {"forma gore + son paso + yumusat", [](OpParams &p) { p.roughStrategy = 0; p.finalStepPct = 10; p.smoothCorners = true; }, OpType::ZLevelRough},
+        {"paralel 45 + son paso", [](OpParams &p) { p.angleDeg = 45; p.finalStepPct = 10; p.cutDir = 0; }, OpType::ZLevelRough},
+        {"ara kaba + duz alan + esit", [](OpParams &p) { p.interRough = true; p.detectFlats = true; p.evenSteps = true; p.stepDown = 6; }, OpType::ZLevelRough},
+        {"bolgesel + helis", [](OpParams &p) { p.regional = true; p.approach = 1; p.roughStrategy = 0; }, OpType::ZLevelRough},
+        {"dik dalis + guvenli baglanti", [](OpParams &p) { p.approach = 3; p.centerCutting = true; p.linkMethod = 2; p.order = 1; }, OpType::ZLevelRough},
+        {"acik cep kapali + xy/z pay", [](OpParams &p) { p.closeOpenPockets = true; p.useXYZAllowance = true; p.xyAllowance = 0.5; p.zAllowance = 0.2; }, OpType::ZLevelRough},
+        {"adaptif temizleme + kaldirma", [](OpParams &p) { p.cleanupPass = true; p.linkLift = 0.2; p.detectFlats = true; }, OpType::AdaptiveRough},
+        {"adaptif acik cep kapali", [](OpParams &p) { p.closeOpenPockets = true; p.linkMethod = 1; p.approachDist = 2; }, OpType::AdaptiveRough},
+    };
+    for (const Case &c : cases) {
+        Operation op;
+        op.type = c.type;
+        op.name = c.name;
+        op.p = defaultParams(c.type, ctx);
+        op.p.toolNumber = 2;  // D10 düz
+        op.p.resolution = 0.5;
+        op.p.stepDown = c.type == OpType::AdaptiveRough ? 10 : 5;
+        c.set(op.p);
+        const bool ok = computeOperation(op, ctx);
+        const SimResult s = ok ? simulate({&op}, ctx, 0.5) : SimResult{};
+        std::fprintf(stderr, "  %-34s ok=%d hareket=%zu hacim=%.0f oyma=%d G00=%d\n", c.name, ok, op.path.moves.size(), s.removedVolume, s.gougeCells,
+                     s.rapidCollisions);
+        CHECK(ok);
+        CHECK(s.gougeCells == 0);
+        CHECK(s.rapidCollisions == 0);
+        CHECK(s.removedVolume > 50);
+    }
+}
+
 // Sadeleştirilmiş yolu ince örnekleyip orijinal noktalara en büyük uzaklığı bulur
 static double fitDeviation(const QVector3D &start, const std::vector<QVector3D> &pts, const std::vector<FitSegment> &segs) {
     std::vector<QVector3D> dense;
@@ -1020,6 +1104,7 @@ int main() {
     testFaz4();
     testFaz5();
     testFaz6();
+    testRoughOptions();
     testPathFit();
     if (g_fail) {
         std::fprintf(stderr, "%d test başarısız\n", g_fail);

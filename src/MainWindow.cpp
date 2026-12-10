@@ -10,7 +10,11 @@
 #include "PostM80.h"
 #include "Simulation.h"
 #include "TestParts.h"
+#include "ToolEditDialog.h"
+#include <QTabBar>
+#include <QTabWidget>
 #include "ToolLibraryDialog.h"
+#include "ToolPictures.h"
 #include "Viewer.h"
 
 #include <QAction>
@@ -32,6 +36,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPixmap>
+#include <QPlainTextEdit>
 #include <QProgressDialog>
 #include <QSpinBox>
 #include <QStandardPaths>
@@ -348,7 +353,8 @@ void MainWindow::onAddOperation(OpType type) {
     case OpType::ProjectFlow:
     case OpType::ProjectCircular: op.p.toolNumber = pick({ToolType::BallEndMill}); break;
     case OpType::Engrave:
-    case OpType::TextEngrave: op.p.toolNumber = pick({ToolType::Chamfer, ToolType::BallEndMill, ToolType::FlatEndMill}); break;
+    case OpType::TextEngrave: op.p.toolNumber = pick({ToolType::Engraver, ToolType::Chamfer, ToolType::BallEndMill, ToolType::FlatEndMill}); break;
+    case OpType::ThreadMill: op.p.toolNumber = pick({ToolType::ThreadMill, ToolType::FlatEndMill}); break;
     case OpType::ZLevelRough: op.p.toolNumber = pick({ToolType::BullNose, ToolType::FlatEndMill}); break;
     case OpType::AdaptiveRough:
         op.p.toolNumber = pick({ToolType::BullNose, ToolType::FlatEndMill});
@@ -366,7 +372,7 @@ void MainWindow::onAddOperation(OpType type) {
         break;
     case OpType::ParallelFinish:
     case OpType::ZConstFinish: op.p.toolNumber = pick({ToolType::BallEndMill}); break;
-    case OpType::Chamfer2D: op.p.toolNumber = pick({ToolType::Chamfer}); break;
+    case OpType::Chamfer2D: op.p.toolNumber = pick({ToolType::Chamfer, ToolType::Countersink, ToolType::Engraver}); break;
     case OpType::RestRough: {
         // Önceki kaba işlemin takımını referans al, ondan küçük bir takım öner
         const Tool *prev = nullptr;
@@ -412,7 +418,10 @@ void MainWindow::onAddOperation(OpType type) {
             }
     }
     OperationDialog dlg(op, ctx, m_material, m_maxRpm, this);
-    if (dlg.exec() != QDialog::Accepted) return;
+    dlg.setToolLibrary(&m_tools);
+    const bool accepted = dlg.exec() == QDialog::Accepted;
+    if (dlg.libraryChanged()) toolLibraryChanged();
+    if (!accepted) return;
     Operation res = dlg.result();
     computeOp(res);
     // Seçili takımın son işleminin arkasına ekle (ağaçta o takımın altına düşer); yoksa sona
@@ -433,7 +442,10 @@ void MainWindow::onAddOperation(OpType type) {
 void MainWindow::onEditOperation(int index) {
     if (index < 0 || index >= static_cast<int>(m_ops.size())) return;
     OperationDialog dlg(m_ops[static_cast<size_t>(index)], context(), m_material, m_maxRpm, this);
-    if (dlg.exec() != QDialog::Accepted) return;
+    dlg.setToolLibrary(&m_tools);
+    const bool accepted = dlg.exec() == QDialog::Accepted;
+    if (dlg.libraryChanged()) toolLibraryChanged();
+    if (!accepted) return;
     Operation res = dlg.result();
     computeOp(res);
     m_ops[static_cast<size_t>(index)] = std::move(res);
@@ -677,6 +689,70 @@ int MainWindow::selfTest() {
         onAutoDrillHoles();
         QCoreApplication::processEvents();
         step(QStringLiteral("bitti: %1 işlem").arg(m_ops.size()));
+    }
+    // İşlem penceresi: her strateji için açılır, tüm sayfa / sekmeler gezilir, sonuç okunur
+    {
+        const MachiningContext ctx = context();
+        const int nTypes = static_cast<int>(opTypeNames().size());
+        for (int ti = 0; ti < nTypes; ++ti) {
+            step(QStringLiteral("işlem penceresi: %1").arg(opTypeNames().value(ti)));
+            Operation o;
+            o.type = static_cast<OpType>(ti);
+            o.p = defaultParams(o.type, ctx);
+            OperationDialog dlg(o, ctx, m_material, m_maxRpm, this);
+            for (int pg = 0; pg < dlg.pageCount(); ++pg)
+                for (int tb = 0; tb < (pg == 0 ? dlg.tabCount() : 1); ++tb) {
+                    dlg.showPage(pg, pg == 0 ? tb : -1);
+                    QCoreApplication::processEvents();
+                }
+            const Operation r = dlg.result();
+            if (r.name.isEmpty()) ++failures;
+        }
+    }
+    // Takım pencereleri: her sekme ve her takım tipi resmiyle açılıp kapanır
+    {
+        step(QStringLiteral("takım deposu penceresi"));
+        ToolLibraryDialog lib(m_tools, this);
+        lib.setMachine(m_material, m_maxRpm, kAtcPockets);
+        lib.show();
+        for (int c = 0; c < 4; ++c) {
+            lib.findChild<QTabBar *>()->setCurrentIndex(c);
+            QCoreApplication::processEvents();
+        }
+        lib.close();
+        for (int ty = 0; ty < static_cast<int>(ToolType::Count); ++ty) {
+            step(QStringLiteral("takım penceresi, tip %1").arg(ty));
+            Tool t = m_tools.tools.empty() ? Tool() : m_tools.tools.front();
+            t.type = static_cast<ToolType>(ty);
+            if (t.type == ToolType::BallEndMill || t.type == ToolType::Lollipop) t.cornerRadius = t.diameter / 2;
+            ToolEditDialog ed(t, &m_tools, this, m_material, m_maxRpm, kAtcPockets);
+            ed.show();
+            auto *tabs = ed.findChild<QTabWidget *>();
+            for (int i = 0; tabs && i < tabs->count(); ++i) {
+                tabs->setCurrentIndex(i);
+                QCoreApplication::processEvents();
+            }
+            if (!ed.tool().validate().isEmpty() && ty == static_cast<int>(ToolType::FlatEndMill)) ++failures;
+            ed.close();
+        }
+    }
+    // Şerit sekmeleri, NC kod önizlemesi ve temalar
+    {
+        step(QStringLiteral("şerit sekmeleri ve NC kod önizlemesi"));
+        for (int pg = 0; pg < 5; ++pg) {
+            showRibbonPage(pg);
+            QCoreApplication::processEvents();
+        }
+        onGcodePreview();
+        if (!m_ops.empty() && m_ncView->toPlainText().isEmpty()) ++failures;
+        const int saved = m_theme;
+        for (int t = 0; t < 5; ++t) {
+            step(QStringLiteral("tema %1").arg(t));
+            applyTheme(t);
+            QCoreApplication::processEvents();
+        }
+        applyTheme(saved);
+        showRibbonPage(1);
     }
     step(QStringLiteral("TAMAM, hata %1").arg(failures));
     m_quiet = false;
@@ -993,8 +1069,16 @@ void MainWindow::onShowModel() {
 
 void MainWindow::onToolLibrary() {
     ToolLibraryDialog dlg(m_tools, this);
-    if (dlg.exec() != QDialog::Accepted) return;
+    dlg.setStoragePath(toolLibraryPath());  // her değişiklik hemen dosyaya yazılır
+    dlg.setMachine(m_material, m_maxRpm, kAtcPockets);
+    dlg.exec();
+    if (!dlg.modified()) return;
     m_tools = dlg.library();
+    for (auto &op : m_ops) op.dirty = true;
+    refreshTree();
+}
+
+void MainWindow::toolLibraryChanged() {
     QString err;
     if (!m_tools.save(toolLibraryPath(), &err)) QMessageBox::warning(this, QStringLiteral("Hata"), err);
     for (auto &op : m_ops) op.dirty = true;
