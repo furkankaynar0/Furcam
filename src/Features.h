@@ -14,7 +14,7 @@
 //  - Cep: dairesel olmayan, dik duvarlı açıklık
 //  - Serbest form boşluk: duvarları eğimli / eğrisel açıklık (ör. kalıp gözü)
 struct Feature {
-    enum Type { Hole, Pocket, Cavity, Flat };
+    enum Type { Hole, Pocket, Cavity, Flat, Island, OpenPocket, OuterContour };
     Type type = Flat;
     std::vector<QPointF> boundary;                 // Kapalı dış sınır (saat yönünün tersi)
     std::vector<std::vector<QPointF>> islands;     // Düz yüzeydeki iç sınırlar (açıklıklar / adalar)
@@ -30,6 +30,27 @@ struct Feature {
     // XY noktası unsurun bölgesinde mi (düz yüzeyde iç sınırlar hariç)
     bool contains(QPointF p) const;
 };
+
+// Unsur Bul penceresindeki seçenekler (EdgeCAM'deki Unsur Bul / Freze / Delik seçenekleri gibi)
+struct FeatureSearchOptions {
+    bool pocket2D = true;        // 2 boyut cep: dik duvarlı, dairesel olmayan açıklık
+    bool pocket3D = true;        // 3 boyut cep: eğimli / serbest form boşluk
+    bool island2D = true;        // 2 boyut ada: çevresinden yükselen düz tepeli bölge
+    bool openPocket = true;      // açık cep: model kenarına açılan basamak
+    bool openContour = true;     // açık kontür: parçanın dış kontürü
+    bool flatSurfaces = true;    // düzlemsel yüzeyler
+    bool holes = true;           // dik delikler
+    // Delik seçenekleri
+    double maxHoleDiameter = 25.0;
+    bool throughHoles = true;
+    bool blindHoles = true;
+    bool groupSimilarHoles = true;  // aynı çaplı delikler tek işlemde
+    // Freze seçenekleri
+    bool toTopZ = true;          // cepler en yüksek Z seviyesinden başlar
+};
+
+// Seçeneklere uymayan unsurları ayıklar
+std::vector<Feature> filterFeatures(const std::vector<Feature> &all, const FeatureSearchOptions &o);
 
 // Modeldeki unsurları bulur. res: iç kontroller için yükseklik haritası hücresi (0 = otomatik).
 std::vector<Feature> recognizeFeatures(const Mesh &mesh, double res = 0);

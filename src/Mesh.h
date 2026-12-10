@@ -1,5 +1,6 @@
 #pragma once
 #include <QString>
+#include <QMatrix4x4>
 #include <QVector3D>
 #include <vector>
 
@@ -30,6 +31,7 @@ public:
     Bounds bounds() const;
     void recomputeNormals();
     void translate(const QVector3D &d);
+    void transform(const QMatrix4x4 &m);  // Noktaları dönüştürür, normalleri yeniden hesaplar
 
     // STL okuma: ASCII ve binary otomatik algılanır. Hata olursa false döner ve error doldurulur.
     bool loadStl(const QString &path, QString *error = nullptr);

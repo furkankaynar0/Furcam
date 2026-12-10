@@ -1,4 +1,7 @@
+#include "Pictograms.h"
 #include "MainWindow.h"
+#include "FeatureDialogs.h"
+#include <QScrollArea>
 #include "CrashGuard.h"
 
 #include "Checks.h"
@@ -119,20 +122,11 @@ void MainWindow::buildMenus() {
     QMenu *ops = menuBar()->addMenu(QStringLiteral("İş&lemler"));
     QToolBar *otb = addToolBar(QStringLiteral("İşlemler"));
     otb->setObjectName(QStringLiteral("opsToolbar"));
-    const QStringList opNames = opTypeNames();
-    // Menü sırası: 2D işlemler, sonra 3D işlemler
-    const int order[] = {0, 1, 2, 10, 8, 3, -1, 9, 4, 7, 5, 6};
-    for (int i : order) {
-        if (i < 0) {
-            ops->addSeparator();
-            otb->addSeparator();
-            continue;
-        }
-        QAction *a = ops->addAction(opNames[i] + QStringLiteral("…"), this, [this, i] { onAddOperation(static_cast<OpType>(i)); });
-        otb->addAction(a);
-    }
+    // EdgeCAM "Freze çevrimi" düzeni: gruplu menü, her strateji simgeli
+    populateStrategyMenu(ops, otb);
     ops->addSeparator();
     ops->addAction(QStringLiteral("Bulunan delikleri programla (otomatik)"), this, &MainWindow::onAutoDrillHoles);
+    ops->addAction(QStringLiteral("Unsur bul…"), this, &MainWindow::onFindFeatures);
     ops->addAction(QStringLiteral("Unsurları yeniden bul"), this, [this] {
         recomputeFeatures();
         refreshTree();
@@ -183,7 +177,7 @@ void MainWindow::buildSetupPanel() {
         s->setSingleStep(0.5);
         s->setSuffix(QStringLiteral(" mm"));
         s->setValue(v);
-        connect(s, &QDoubleSpinBox::valueChanged, this, &MainWindow::onStockChanged);
+        connect(s, &QDoubleSpinBox::valueChanged, this, &MainWindow::onStockOffsetEdited);
         return s;
     };
     m_offXY = spin(m_stock.offsetXY);
@@ -201,25 +195,7 @@ void MainWindow::buildSetupPanel() {
     form->addRow(m_showStock);
     lay->addWidget(stockBox);
 
-    auto *originBox = new QGroupBox(QStringLiteral("İş parçası sıfırı (G54) ve malzeme"));
-    auto *of = new QFormLayout(originBox);
-    m_origin = new QComboBox;
-    m_origin->addItems(originModeNames());
-    connect(m_origin, &QComboBox::currentIndexChanged, this, &MainWindow::onStockChanged);
-    of->addRow(QStringLiteral("G54 konumu"), m_origin);
-    m_materialCombo = new QComboBox;
-    m_materialCombo->addItems(materialNames());
-    connect(m_materialCombo, &QComboBox::currentIndexChanged, this, [this](int i) { m_material = static_cast<MaterialGroup>(i); });
-    of->addRow(QStringLiteral("Malzeme"), m_materialCombo);
-    m_maxRpmSpin = new QSpinBox;
-    m_maxRpmSpin->setRange(1000, 30000);
-    m_maxRpmSpin->setSingleStep(500);
-    m_maxRpmSpin->setValue(m_maxRpm);
-    m_maxRpmSpin->setSuffix(QStringLiteral(" dev/dk"));
-    m_maxRpmSpin->setToolTip(QStringLiteral("Wellon VMC 1160 iş mili en yüksek devri. Makinenizin etiketine göre düzeltin."));
-    connect(m_maxRpmSpin, &QSpinBox::valueChanged, this, [this](int v) { m_maxRpm = v; });
-    of->addRow(QStringLiteral("İş mili sınırı"), m_maxRpmSpin);
-    lay->addWidget(originBox);
+    lay->addWidget(buildAyarWidget());
 
     m_info = new QLabel;
     m_info->setWordWrap(true);
@@ -229,7 +205,11 @@ void MainWindow::buildSetupPanel() {
 
     auto *dock = new QDockWidget(QStringLiteral("Kurulum"), this);
     dock->setObjectName(QStringLiteral("setupDock"));
-    dock->setWidget(panel);
+    auto *scroll = new QScrollArea;
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidget(panel);
+    dock->setWidget(scroll);
     dock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
     addDockWidget(Qt::LeftDockWidgetArea, dock);
 }
@@ -268,6 +248,9 @@ bool MainWindow::openModel(const QString &path) {
     m_showingSim = false;
     m_viewer->setMesh(m_mesh);
     recomputeFeatures();
+    m_stock.manual = false;
+    m_stock.useCustom = false;
+    m_rotCenterSet = false;
     onStockChanged();
     m_viewer->setView(Viewer::View::Iso);
     statusBar()->showMessage(QStringLiteral("%1 açıldı (%2 üçgen)").arg(QFileInfo(path).fileName()).arg(m_mesh.triangles.size()));
@@ -282,6 +265,9 @@ bool MainWindow::openDxf(const QString &path) {
         return false;
     }
     m_drawing = std::move(d);
+    m_stock.manual = false;
+    m_stock.useCustom = false;
+    m_rotCenterSet = false;
     onStockChanged();
     m_viewer->fitAll();
     int circles = 0, closed = 0;
@@ -302,6 +288,9 @@ void MainWindow::loadTestPart(int index) {
     m_showingSim = false;
     m_viewer->setMesh(m_mesh);
     recomputeFeatures();
+    m_stock.manual = false;
+    m_stock.useCustom = false;
+    m_rotCenterSet = false;
     onStockChanged();
     m_viewer->setView(Viewer::View::Iso);
     statusBar()->showMessage(QStringLiteral("Test parçası oluşturuldu: %1 (%2 unsur bulundu)").arg(testPartNames().value(index)).arg(m_features.size()));
@@ -353,7 +342,7 @@ void MainWindow::onStockChanged() {
     m_stock.offsetXY = m_offXY->value();
     m_stock.offsetTop = m_offTop->value();
     m_stock.offsetBottom = m_offBottom->value();
-    m_stock.origin = static_cast<OriginMode>(m_origin->currentIndex());
+    syncOriginFromUi();
     const Bounds mb = modelBounds();
     m_viewer->setStock(m_stock.box(mb));
     m_viewer->setOrigin(mb.valid ? m_stock.originPoint(mb) : QVector3D());
@@ -477,7 +466,20 @@ void MainWindow::onAddOperation(OpType type) {
     };
     switch (type) {
     case OpType::Facing: op.p.toolNumber = pick({ToolType::FaceMill, ToolType::BullNose, ToolType::FlatEndMill}); break;
-    case OpType::Drilling: op.p.toolNumber = pick({ToolType::Drill}); break;
+    case OpType::Drilling:
+    case OpType::GunDrill: op.p.toolNumber = pick({ToolType::Drill}); break;
+    case OpType::PlungeRough: op.p.toolNumber = pick({ToolType::FlatEndMill, ToolType::BullNose}); break;
+    case OpType::FloorFinish: op.p.toolNumber = pick({ToolType::FlatEndMill, ToolType::BullNose}); break;
+    case OpType::CornerClean:
+    case OpType::SpringPass:
+    case OpType::Scallop:
+    case OpType::SurfaceForm:
+    case OpType::ProjectCurve:
+    case OpType::ProjectBoundary:
+    case OpType::ProjectFlow:
+    case OpType::ProjectCircular: op.p.toolNumber = pick({ToolType::BallEndMill}); break;
+    case OpType::Engrave:
+    case OpType::TextEngrave: op.p.toolNumber = pick({ToolType::Chamfer, ToolType::BallEndMill, ToolType::FlatEndMill}); break;
     case OpType::ZLevelRough: op.p.toolNumber = pick({ToolType::BullNose, ToolType::FlatEndMill}); break;
     case OpType::AdaptiveRough:
         op.p.toolNumber = pick({ToolType::BullNose, ToolType::FlatEndMill});
@@ -527,7 +529,7 @@ void MainWindow::onAddOperation(OpType type) {
     }
     // Seçili unsurlar varsa işlem yalnız onlarda çalışır
     op.p.features = selectedFeatures();
-    if (type == OpType::Drilling && !op.p.features.empty()) {
+    if ((type == OpType::Drilling || type == OpType::GunDrill) && !op.p.features.empty()) {
         // Seçili deliklerin çapına en yakın matkabı öner
         double want = 0;
         for (int fi : op.p.features)
@@ -580,9 +582,7 @@ void MainWindow::onTreeContextMenu(const QPoint &pos) {
         const std::vector<int> sel = selectedFeatures();
         QMenu *sub = menu.addMenu(sel.empty() ? QStringLiteral("İşlem ekle (unsur seçilmedi: tüm parça)")
                                               : QStringLiteral("Seçili %1 unsura işlem ekle").arg(sel.size()));
-        const QStringList opNames = opTypeNames();
-        for (int i : {9, 4, 1, 0, 2, 10, 8, 3, 5, 6, 7})
-            sub->addAction(opNames[i] + QStringLiteral("…"), this, [this, i] { onAddOperation(static_cast<OpType>(i)); });
+        populateStrategyMenu(sub, nullptr);
         menu.addAction(QStringLiteral("Delikleri programla (otomatik)"), this, &MainWindow::onAutoDrillHoles);
         menu.addSeparator();
         menu.addAction(QStringLiteral("Tüm delikleri seç"), this, [this] {
@@ -660,7 +660,8 @@ void MainWindow::onTreeSelection() {
 }
 
 void MainWindow::recomputeFeatures() {
-    m_features = m_mesh.empty() ? std::vector<Feature>{} : recognizeFeatures(m_mesh);
+    m_featuresAll = m_mesh.empty() ? std::vector<Feature>{} : recognizeFeatures(m_mesh);
+    m_features = filterFeatures(m_featuresAll, m_featOpts);
     m_featSel.assign(m_features.size(), 0);
 }
 
@@ -687,6 +688,19 @@ void MainWindow::updateFeatureSelectionInTree() {
 }
 
 void MainWindow::onPointPicked(QVector3D p, bool additive) {
+    if (m_pickMode != 0) {
+        if (m_pickMode == 1) {
+            m_stock.useCustom = true;
+            m_stock.customPoint = p;
+            onStockChanged();
+        } else {
+            m_rotCenterSet = true;
+            m_rotCenter = p;
+            statusBar()->showMessage(QStringLiteral("Dönme merkezi: X%1 Y%2 Z%3").arg(p.x(), 0, 'f', 2).arg(p.y(), 0, 'f', 2).arg(p.z(), 0, 'f', 2), 5000);
+        }
+        m_pickMode = 0;
+        return;
+    }
     if (m_features.empty() || m_showingSim) return;
     // Tıklanan noktayı içeren en küçük unsur (Z aralığı da tutmalı)
     int best = -1;
@@ -741,7 +755,7 @@ void MainWindow::onAutoDrillHoles() {
     std::vector<int> sel = selectedFeatures();
     std::vector<int> holes;
     for (size_t k = 0; k < m_features.size(); ++k)
-        if (m_features[k].type == Feature::Hole && m_features[k].diameter <= 25.0 &&
+        if (m_features[k].type == Feature::Hole && m_features[k].diameter <= m_featOpts.maxHoleDiameter &&
             (sel.empty() || std::find(sel.begin(), sel.end(), int(k)) != sel.end()))
             holes.push_back(static_cast<int>(k));
     if (holes.empty()) {
@@ -751,7 +765,7 @@ void MainWindow::onAutoDrillHoles() {
     std::vector<std::pair<double, std::vector<int>>> groups;
     for (int h : holes) {
         const double d = m_features[static_cast<size_t>(h)].diameter;
-        auto it = std::find_if(groups.begin(), groups.end(), [&](const auto &g) { return std::abs(g.first - d) < 0.1; });
+        auto it = std::find_if(groups.begin(), groups.end(), [&](const auto &g) { return m_featOpts.groupSimilarHoles && std::abs(g.first - d) < 0.1; });
         if (it == groups.end()) groups.push_back({d, {h}});
         else it->second.push_back(h);
     }
@@ -990,7 +1004,7 @@ void MainWindow::refreshTree() {
     new QTreeWidgetItem(m_tree, {QStringLiteral("Model: %1").arg(m_mesh.empty() ? QStringLiteral("yok") : m_mesh.name)});
     if (!m_drawing.empty())
         new QTreeWidgetItem(m_tree, {QStringLiteral("Çizim: %1 (%2 eleman)").arg(m_drawing.name).arg(m_drawing.items.size())});
-    new QTreeWidgetItem(m_tree, {QStringLiteral("G54: %1").arg(originModeNames().value(static_cast<int>(m_stock.origin)))});
+    new QTreeWidgetItem(m_tree, {QStringLiteral("G54: %1").arg(originDescription())});
     auto *tools = new QTreeWidgetItem(m_tree, {QStringLiteral("Takımlar (%1)").arg(m_tools.tools.size())});
     for (const Tool &t : m_tools.tools) new QTreeWidgetItem(tools, {QStringLiteral("T%1  %2").arg(t.number).arg(t.name)});
     if (!m_features.empty()) {
@@ -1191,4 +1205,76 @@ void MainWindow::onAbout() {
                                       "Üretilen G-code makinede çalıştırılmadan önce mutlaka simülasyonda ve havada denenmelidir.")
                     .arg(QApplication::applicationVersion()));
     box.exec();
+}
+
+void MainWindow::onFindFeatures() {
+    if (m_mesh.empty()) {
+        QMessageBox::information(this, QStringLiteral("Unsur bul"), QStringLiteral("Önce bir STL modeli veya test parçası açın."));
+        return;
+    }
+    FeatureFindDialog dlg(m_featOpts, this);
+    if (dlg.exec() != QDialog::Accepted) return;
+    m_featOpts = dlg.options();
+    m_features = filterFeatures(m_featuresAll, m_featOpts);
+    m_featSel.assign(m_features.size(), 0);
+    for (auto &op : m_ops) {
+        if (!op.p.features.empty()) op.dirty = true;
+        op.p.features.clear();  // unsur numaraları değişti
+    }
+    refreshTree();
+    refreshOverlay();
+    updateInfo();
+    statusBar()->showMessage(QStringLiteral("%1 unsur bulundu.").arg(m_features.size()), 6000);
+}
+
+// Strateji menüsü: gruplu, simgeli. Desteklenmeyen EdgeCAM çevrimleri soluk gösterilir.
+void MainWindow::populateStrategyMenu(QMenu *menu, QToolBar *tb) {
+    const QStringList names = opTypeNames();
+    auto add = [&](QMenu *m, OpType t, Pic pic, bool toolbar = false) {
+        const int i = static_cast<int>(t);
+        QAction *a = m->addAction(strategyIcon(pic), names[i] + QStringLiteral("…"), this, [this, t] { onAddOperation(t); });
+        if (tb && toolbar) tb->addAction(a);
+    };
+    auto grey = [&](QMenu *m, const QString &name, Pic pic) {
+        QAction *a = m->addAction(strategyIcon(pic), name);
+        a->setEnabled(false);
+        a->setToolTip(QStringLiteral("Bu sürümde yok"));
+    };
+    QMenu *g2 = menu->addMenu(QStringLiteral("2D / 2.5D çevrimler"));
+    add(g2, OpType::Facing, Pic::Facing, true);
+    add(g2, OpType::Contour2D, Pic::Contour, true);
+    add(g2, OpType::Pocket2D, Pic::Pocket, true);
+    add(g2, OpType::TrochoidalSlot, Pic::Slot, true);
+    add(g2, OpType::Chamfer2D, Pic::Chamfer, true);
+    add(g2, OpType::Engrave, Pic::Engrave);
+    add(g2, OpType::TextEngrave, Pic::Text);
+    QMenu *gd = menu->addMenu(QStringLiteral("Delik çevrimleri"));
+    add(gd, OpType::Drilling, Pic::Drill, true);
+    add(gd, OpType::GunDrill, Pic::GunDrill);
+    add(gd, OpType::ThreadMill, Pic::Thread);
+    if (tb) tb->addSeparator();
+    QMenu *gr = menu->addMenu(QStringLiteral("3D kaba işleme"));
+    add(gr, OpType::AdaptiveRough, Pic::Adaptive, true);
+    add(gr, OpType::ZLevelRough, Pic::ZRough, true);
+    add(gr, OpType::PlungeRough, Pic::PlungeRough);
+    add(gr, OpType::RestRough, Pic::RestRough, true);
+    QMenu *gf = menu->addMenu(QStringLiteral("3D bitirme"));
+    add(gf, OpType::ZConstFinish, Pic::ZConst, true);
+    add(gf, OpType::FloorFinish, Pic::Floor);
+    add(gf, OpType::ParallelFinish, Pic::Parallel, true);
+    add(gf, OpType::Scallop, Pic::Scallop);
+    add(gf, OpType::CornerClean, Pic::Corner);
+    add(gf, OpType::SpringPass, Pic::Spring);
+    add(gf, OpType::SurfaceForm, Pic::IsoLines);
+    grey(gf, QStringLiteral("Yüzey hattında tarama (gerçek yüzey gerekir)"), Pic::IsoLines);
+    QMenu *gp = menu->addMenu(QStringLiteral("Yansıtma"));
+    add(gp, OpType::ProjectCurve, Pic::ProjCurve);
+    add(gp, OpType::ProjectBoundary, Pic::ProjBoundary);
+    add(gp, OpType::ProjectFlow, Pic::ProjFlow);
+    add(gp, OpType::ProjectCircular, Pic::ProjCircular);
+    QMenu *gx = menu->addMenu(QStringLiteral("Çok eksen (bu sürümde yok)"));
+    grey(gx, QStringLiteral("3-5 eksen döndür"), Pic::FiveAxis);
+    grey(gx, QStringLiteral("Beş eksen"), Pic::FiveAxis);
+    grey(gx, QStringLiteral("İleri beş eksen"), Pic::FiveAxis);
+    grey(gx, QStringLiteral("Eklemeli imalat"), Pic::Additive);
 }

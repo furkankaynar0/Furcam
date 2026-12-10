@@ -46,6 +46,12 @@ private:
     QDoubleSpinBox *m_refAllow = nullptr;
     QDoubleSpinBox *m_chamferW = nullptr, *m_chamferTip = nullptr;
     QDoubleSpinBox *m_slotWidth = nullptr;
+    QDoubleSpinBox *m_threadDia = nullptr, *m_threadPitch = nullptr;
+    QComboBox *m_threadInt = nullptr;
+    QLineEdit *m_text = nullptr, *m_textFont = nullptr;
+    QDoubleSpinBox *m_textHeight = nullptr, *m_textX = nullptr, *m_textY = nullptr, *m_textAngle = nullptr;
+    QSpinBox *m_passes = nullptr;
+    QCheckBox *m_insideOut = nullptr;
     QListWidget *m_geom = nullptr;
     QListWidget *m_feat = nullptr;     // Modelden bulunan unsurlar (seçili olanlarla sınırlanır)
     QCheckBox *m_zFromFeat = nullptr;

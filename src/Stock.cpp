@@ -8,6 +8,7 @@ QStringList originModeNames() {
 Bounds Stock::box(const Bounds &m) const {
     Bounds b;
     if (!m.valid) return b;
+    if (manual && manualBox.valid) return manualBox;
     const float xy = static_cast<float>(offsetXY);
     b.min = m.min - QVector3D(xy, xy, static_cast<float>(offsetBottom));
     b.max = m.max + QVector3D(xy, xy, static_cast<float>(offsetTop));
@@ -19,6 +20,12 @@ QVector3D Stock::originPoint(const Bounds &model) const {
     const Bounds b = box(model);
     if (!b.valid) return {};
     const QVector3D c = b.center();
+    if (useCustom) return customPoint;
+    if (useGrid) {
+        const Bounds &r = (refPart && model.valid) ? model : b;
+        auto pick = [](int g, float lo, float hi) { return g <= 0 ? lo : g == 1 ? 0.5f * (lo + hi) : hi; };
+        return {pick(gridX, r.min.x(), r.max.x()), pick(gridY, r.min.y(), r.max.y()), pick(gridZ, r.min.z(), r.max.z())};
+    }
     switch (origin) {
     case OriginMode::TopCenter: return {c.x(), c.y(), b.max.z()};
     case OriginMode::TopFrontLeft: return {b.min.x(), b.min.y(), b.max.z()};

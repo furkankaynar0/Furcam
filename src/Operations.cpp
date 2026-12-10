@@ -1,4 +1,5 @@
 #include "Operations.h"
+#include "Strategies.h"
 
 #include "Adaptive.h"
 #include "Checks.h"
@@ -979,7 +980,14 @@ QStringList opTypeNames() {
             QStringLiteral("3D Z-seviye kaba işleme"), QStringLiteral("3D paralel bitirme"),
             QStringLiteral("3D Z-sabit bitirme"),   QStringLiteral("3D artık malzeme kaba işleme"),
             QStringLiteral("2D pah kırma"),        QStringLiteral("3D adaptif kaba işleme (trokoidal)"),
-            QStringLiteral("2D trokoidal kanal")};
+            QStringLiteral("2D trokoidal kanal"),
+            QStringLiteral("3D taban finiş"),      QStringLiteral("3D köşe temizleme (kalem)"),
+            QStringLiteral("Son kalem pasosu"),    QStringLiteral("3D sabit aralıklı"),
+            QStringLiteral("Çürüterek kaba işleme"), QStringLiteral("Diş açma (helis)"),
+            QStringLiteral("Gun drilling (derin delik)"), QStringLiteral("Gravür (çizgi)"),
+            QStringLiteral("Yazı gravürü"),        QStringLiteral("Eğri yansıtma"),
+            QStringLiteral("Sınır yansıtma"),      QStringLiteral("İki eğri akışında yansıtma"),
+            QStringLiteral("Dairesel yansıtma"),   QStringLiteral("Yüzey formunda işleme")};
 }
 
 QString Operation::typeName() const { return opTypeNames().value(static_cast<int>(type)); }
@@ -1056,6 +1064,75 @@ OpParams defaultParams(OpType type, const MachiningContext &ctx) {
         p.slotWidth = 14;
         p.rampAngle = 2.0;
         break;
+    case OpType::FloorFinish:
+        p.stepOverPct = 60;
+        p.allowance = 0;
+        p.resolution = 0.1;
+        p.slopeLimitDeg = 3;
+        break;
+    case OpType::CornerClean:
+        p.allowance = 0;
+        p.resolution = 0.1;
+        break;
+    case OpType::SpringPass:
+        p.allowance = 0;
+        p.resolution = 0.1;
+        p.zStep = 0.3;
+        p.slopeMode = 0;
+        break;
+    case OpType::Scallop:
+        p.stepOverPct = 8;
+        p.allowance = 0;
+        p.resolution = 0.1;
+        p.passes = 0;
+        break;
+    case OpType::PlungeRough:
+        p.stepDown = 4;
+        p.stepOverPct = 80;
+        p.allowance = 0.3;
+        p.resolution = 0.5;
+        break;
+    case OpType::ThreadMill:
+        p.topZ = modelTop;
+        p.bottomZ = modelTop - 10;
+        p.threadDia = 10;
+        p.threadPitch = 1.5;
+        p.threadInternal = true;
+        break;
+    case OpType::GunDrill:
+        p.topZ = modelTop;
+        p.bottomZ = modelTop - 40;
+        p.cycle = DrillCycle::Peck;
+        break;
+    case OpType::Engrave:
+        p.topZ = modelTop;
+        p.bottomZ = modelTop - 0.3;
+        p.stepDown = 0.3;
+        p.side = ContourSide::On;
+        break;
+    case OpType::TextEngrave:
+        p.topZ = modelTop;
+        p.bottomZ = modelTop - 0.2;
+        p.stepDown = 0.2;
+        p.text = QStringLiteral("FURCAM");
+        p.textFont = QStringLiteral("Arial");
+        p.textHeight = 5;
+        break;
+    case OpType::ProjectCurve:
+    case OpType::ProjectBoundary:
+    case OpType::ProjectFlow:
+    case OpType::ProjectCircular:
+        p.stepOverPct = 8;
+        p.allowance = 0;
+        p.resolution = 0.1;
+        break;
+    case OpType::SurfaceForm:
+        p.allowance = 0;
+        p.resolution = 0.1;
+        p.zStep = 0.3;
+        p.stepOverPct = 5;
+        p.slopeLimitDeg = 45;
+        break;
     }
     return p;
 }
@@ -1078,7 +1155,8 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
     Drawing2D featDrawing;
     Operation work = op;  // 2D işlemlerde geometri indeksleri geçici çizime göre değiştirilir
     const bool is2D = op.type == OpType::Contour2D || op.type == OpType::Pocket2D || op.type == OpType::Drilling ||
-                      op.type == OpType::Chamfer2D || op.type == OpType::TrochoidalSlot;
+                      op.type == OpType::Chamfer2D || op.type == OpType::TrochoidalSlot ||
+                      op.type == OpType::ThreadMill || op.type == OpType::GunDrill || op.type == OpType::Engrave;
     std::vector<const Feature *> feats;
     std::vector<int> drawIdx;  // feats[k] -> featDrawing indeksi
     if (!op.p.features.empty()) {
@@ -1131,7 +1209,7 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
     }
 
     bool ok = false;
-    if (is2D && !feats.empty() && op.type == OpType::Drilling) {
+    if (is2D && !feats.empty() && (op.type == OpType::Drilling || op.type == OpType::GunDrill)) {
         // Delikler derinliklerine göre gruplanır; boydan boya deliklerde matkap ucu 1 mm + uç boyu kadar aşağı iner
         const double tip = tool->type == ToolType::Drill ? tool->diameter / 2.0 / std::tan(tool->pointAngle / 2.0 * kPi / 180.0) : 0.0;
         std::vector<std::pair<std::pair<double, double>, std::vector<int>>> groups;
@@ -1173,6 +1251,8 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
         case OpType::Pocket2D: ok = computePocket(work, c2, *tool); break;
         case OpType::Chamfer2D: ok = computeChamfer(work, c2, *tool); break;
         case OpType::TrochoidalSlot: ok = computeTrochoidalSlot(work, c2, *tool); break;
+        case OpType::ThreadMill: ok = computeThreadMill(work, c2, *tool); break;
+        case OpType::Engrave: work.p.side = ContourSide::On; ok = computeContour(work, c2, *tool); break;
         default: break;
         }
         op.path = std::move(work.path);
@@ -1207,6 +1287,63 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
     case OpType::Chamfer2D: ok = computeChamfer(op, c2, *tool); break;
     case OpType::AdaptiveRough: ok = computeAdaptiveRough(op, c2, *tool); break;
     case OpType::TrochoidalSlot: ok = computeTrochoidalSlot(op, c2, *tool); break;
+    case OpType::GunDrill: ok = computeDrilling(op, c2, *tool); break;
+    case OpType::Engrave: {
+        Operation e = op;
+        e.p.side = ContourSide::On;
+        ok = computeContour(e, c2, *tool);
+        op.path = std::move(e.path);
+        op.warnings << e.warnings;
+        break;
+    }
+    case OpType::ThreadMill: ok = computeThreadMill(op, c2, *tool); break;
+    case OpType::TextEngrave: ok = computeTextEngrave(op, c2, *tool); break;
+    case OpType::FloorFinish:
+    case OpType::CornerClean:
+    case OpType::Scallop:
+    case OpType::ProjectCurve:
+    case OpType::ProjectBoundary:
+    case OpType::ProjectFlow:
+    case OpType::ProjectCircular:
+        switch (op.type) {
+        case OpType::FloorFinish: ok = computeFloorFinish(op, c2, *tool); break;
+        case OpType::CornerClean: ok = computeCornerClean(op, c2, *tool); break;
+        case OpType::Scallop: ok = computeScallop(op, c2, *tool); break;
+        default: ok = computeProjected(op, c2, *tool); break;
+        }
+        if (ok && c2.region && op.type != OpType::ProjectCurve) {
+            clipToRegion(op.path, *c2.region, ctx.stock.max.z() + op.p.safeZ);
+            if (op.path.moves.empty()) {
+                op.warnings << QStringLiteral("Seçili unsurlarda takım yolu kalmadı.");
+                ok = false;
+            }
+        }
+        break;
+    case OpType::PlungeRough: ok = computePlungeRough(op, c2, *tool); break;
+    case OpType::SpringPass: {
+        Operation e = op;
+        e.p.allowance = 0;
+        e.p.slopeMode = 0;
+        ok = computeZConstFinish(e, c2, *tool);
+        op.path = std::move(e.path);
+        op.warnings << e.warnings;
+        if (ok && c2.region) clipToRegion(op.path, *c2.region, ctx.stock.max.z() + op.p.safeZ);
+        break;
+    }
+    case OpType::SurfaceForm: {
+        // Dik yüzeyler Z-sabit, sığ yüzeyler paralel
+        Operation steep = op, shallow = op;
+        steep.p.slopeMode = 2;
+        shallow.p.slopeMode = 1;
+        const bool a = computeZConstFinish(steep, c2, *tool);
+        const bool b2 = computeParallelFinish(shallow, c2, *tool);
+        ok = a || b2;
+        if (a) op.path.moves.insert(op.path.moves.end(), steep.path.moves.begin(), steep.path.moves.end());
+        if (b2) op.path.moves.insert(op.path.moves.end(), shallow.path.moves.begin(), shallow.path.moves.end());
+        op.warnings << steep.warnings << shallow.warnings;
+        if (ok && c2.region) clipToRegion(op.path, *c2.region, ctx.stock.max.z() + op.p.safeZ);
+        break;
+    }
     }
     // Takım boyu kontrolü: en derin nokta, taşma boyunun yetip yetmediği
     if (ok && !op.path.moves.empty()) {

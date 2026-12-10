@@ -17,6 +17,8 @@ class QDoubleSpinBox;
 class QSpinBox;
 class QComboBox;
 class QLabel;
+class QMenu;
+class QToolBar;
 class QCheckBox;
 class QProgressDialog;
 class QTreeWidget;
@@ -54,10 +56,19 @@ private slots:
     void onShowModel();
     void onPointPicked(QVector3D p, bool additive);
     void onAutoDrillHoles();
+    void onStockOffsetEdited();
+    void onFindFeatures();
 
 private:
     void buildMenus();
+    void populateStrategyMenu(QMenu *menu, QToolBar *tb);
     void buildSetupPanel();
+    QWidget *buildAyarWidget();                 // Ayar: tezgah tipi, malzeme, sıfırlama, taşı, döndür
+    void syncOriginFromUi();
+    void moveSetup(const QVector3D &d, bool part, bool stock);
+    void rotateSetup(int axis, double degrees, bool part, bool stock);
+    QString originDescription() const;
+    void invalidateAfterTransform();
     void updateInfo();
     void refreshTree();
     void refreshOverlay();
@@ -77,7 +88,9 @@ private:
     MachineLimits m_machine;
     ToolLibrary m_tools;
     std::vector<Operation> m_ops;
-    std::vector<Feature> m_features;   // Modelden bulunan unsurlar
+    std::vector<Feature> m_featuresAll;  // Modeldeki tüm unsurlar (süzülmemiş)
+    FeatureSearchOptions m_featOpts;     // Unsur Bul seçenekleri
+    std::vector<Feature> m_features;   // Modelden bulunan (seçeneklere göre süzülmüş) unsurlar
     std::vector<char> m_featSel;       // m_features ile aynı boyda seçim bayrakları
     int m_selectedOp = -1;
     MaterialGroup m_material = MaterialGroup::ToolSteelSoft;
@@ -95,9 +108,17 @@ private:
     QDoubleSpinBox *m_offTop = nullptr;
     QDoubleSpinBox *m_offBottom = nullptr;
     QDoubleSpinBox *m_dxfThickness = nullptr;
-    QComboBox *m_origin = nullptr;
     QComboBox *m_materialCombo = nullptr;
     QSpinBox *m_maxRpmSpin = nullptr;
+    std::vector<class QRadioButton *> m_gridXY;  // 9 düğme, satır satır (üst satır = Y max)
+    std::vector<class QRadioButton *> m_gridZ;   // 3 düğme: üst, orta, alt
+    class QRadioButton *m_refStock = nullptr;
+    class QRadioButton *m_refPartBtn = nullptr;
+    QCheckBox *m_movePart = nullptr, *m_moveStock = nullptr, *m_rotPart = nullptr, *m_rotStock = nullptr;
+    QDoubleSpinBox *m_moveStep = nullptr, *m_rotAngle = nullptr;
+    int m_pickMode = 0;  // 0 yok, 1 sıfır noktası seç, 2 dönme merkezi seç
+    bool m_rotCenterSet = false;
+    QVector3D m_rotCenter;
     QCheckBox *m_showStock = nullptr;
     QLabel *m_info = nullptr;
 };

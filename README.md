@@ -19,7 +19,7 @@ Windows SmartScreen "tanınmayan uygulama" uyarısı verirse "Ek bilgi > Yine de
 
 Gereksinim: Windows 10/11 64 bit, OpenGL 3.3 destekli ekran kartı sürücüsü.
 
-## Özellikler (v0.5)
+## Özellikler (v0.6)
 
 **Kurulum**
 - STL modeli açma (ASCII ve binary), DXF çizim içe aktarma (LINE, ARC, CIRCLE, LWPOLYLINE, POLYLINE)
@@ -28,6 +28,11 @@ Gereksinim: Windows 10/11 64 bit, OpenGL 3.3 destekli ekran kartı sürücüsü.
 - Ham parça payları, G54 sıfırı (üst merkez, köşeler, alt merkez), makine stroğu kontrolü
 - Malzeme seçimi (kalıp çeliği, sertleştirilmiş çelik, paslanmaz, dökme demir, alüminyum, bakır, grafit, plastik) ve buna göre devir / ilerleme önerisi; iş mili devir sınırı
 - Takım kütüphanesi (BT40 ER32, sap en fazla 20 mm kontrolü), `%APPDATA%\FurCAM\FurCAM\takimlar.json`
+
+**v0.6 yenilikleri**
+- **Ayar paneli (EdgeCAM düzeni):** Sıfırlama (XY 3×3 ızgara, Z üst/orta/alt, Kütük veya Parça referansı, "Nokta seç"), Taşı (parça ve/veya kütük, adım ve ok düğmeleri), Döndür (X/Y/Z ekseni, açı, dönme merkezi seçimi); hepsinde açıklayıcı resimler
+- **Unsur bul penceresi:** 2B cep, 2B ada, açık cep, açık kontür, düzlemsel yüzeyler, dik delikler, 3B cep; Freze seçenekleri ve Delik seçenekleri (en büyük delik çapı, boydan boya / kör, benzer delikleri grupla); "parça → bulunan unsurlar" resmi
+- **Gruplu, simgeli strateji menüsü** (EdgeCAM "Freze çevrimi" gibi) ve yeni stratejiler: taban finiş, köşe temizleme (kalem yolu), son kalem pasosu, sabit aralıklı, çürüterek kaba, diş açma (helis), gun drilling, gravür, yazı gravürü, eğri / sınır / iki eğri akışı / dairesel yansıtma, yüzey formunda işleme. Bu sürümde olmayanlar (beş eksen, eklemeli imalat, yüzey hattında tarama) soluk gösterilir
 
 **Unsur bulma ve seçili unsura programlama (v0.5)**
 - Model açılınca unsurlar otomatik bulunur ve ağaçta "Unsurlar" altında listelenir: delik (çap, boydan boya / kör, derinlik), dairesel cep (Ø25 üstü), cep (dik duvarlı, düz tabanlı), serbest form boşluk, düz yüzey
@@ -63,7 +68,8 @@ Gereksinim: Windows 10/11 64 bit, OpenGL 3.3 destekli ekran kartı sürücüsü.
 3. **Faz 3 – Kalıp kalitesi:** Z-sabit bitirme, eğime göre alan ayırma, artık işleme, pah, malzeme kaldırma simülasyonu (v0.3, tamamlandı)
 4. **Faz 4 – Verim ve güvenlik:** adaptif (trokoidal) kaba işleme, trokoidal kanal, tutucu çarpışma kontrolü ve taşma boyu önerisi, ivmeli süre tahmini, makine stroğu kontrolü, arka planda hesap (v0.4, tamamlandı)
 5. **Unsur tanıma:** delik / cep / düz yüzey / boşluk bulma, seçili unsura programlama, otomatik delik programı (v0.5, tamamlandı)
-6. **Çok eksen:** 3+2, ardından 5 eksen
+6. **Strateji genişletme:** EdgeCAM benzeri tüm 3 eksen stratejiler, Ayar paneli, Unsur bul penceresi (v0.6, tamamlandı)
+7. **Çok eksen:** 3+2, ardından 5 eksen
 
 ## Kaynaktan derleme (Windows)
 
