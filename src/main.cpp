@@ -4,6 +4,7 @@
 #include <QMessageBox>
 
 #include <QApplication>
+#include <QTimer>
 #include <QIcon>
 #include <QSurfaceFormat>
 
@@ -58,5 +59,15 @@ int main(int argc, char *argv[]) {
     else if (args.size() >= 2)
         w.openModel(args[1]);
 
+    // Ekran görüntüsü (belgeler ve CI için): --shot dosya.png <sekme> [sonraki argümanlar yukarıdaki gibi]
+    const int shot = args.indexOf(QStringLiteral("--shot"));
+    if (shot >= 0 && shot + 2 < args.size()) {
+        const QString file = args[shot + 1];
+        w.showRibbonPage(args[shot + 2].toInt());
+        QTimer::singleShot(1500, &w, [&w, file] {
+            w.grab().save(file);
+            QApplication::quit();
+        });
+    }
     return app.exec();
 }

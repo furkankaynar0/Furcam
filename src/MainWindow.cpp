@@ -36,6 +36,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPixmap>
+#include <QPlainTextEdit>
 #include <QProgressDialog>
 #include <QSpinBox>
 #include <QStandardPaths>
@@ -52,7 +53,6 @@
 
 namespace {
 constexpr int kRoleOp = Qt::UserRole + 1;    // İşlem indeksi
-constexpr int kRoleFeat = Qt::UserRole + 2;  // Unsur indeksi
 }
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
@@ -72,11 +72,11 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     // Takım kütüphanesini kullanıcı klasöründen yükle, yoksa varsayılanları kullan
     if (!m_tools.load(toolLibraryPath())) m_tools = ToolLibrary::defaults();
 
-    buildMenus();
     buildSetupPanel();
+    buildMenus();
     refreshTree();
     updateInfo();
-    statusBar()->showMessage(QStringLiteral("Hazır. Dosya menüsünden STL modeli veya DXF çizimi açın, ya da test parçası oluşturun."));
+    statusBar()->showMessage(QStringLiteral("Hazır. DOSYA sekmesinden STL modeli veya DXF çizimi açın, ya da test parçası oluşturun."));
 }
 
 QString MainWindow::toolLibraryPath() const {
@@ -85,138 +85,7 @@ QString MainWindow::toolLibraryPath() const {
     return dir + QStringLiteral("/takimlar.json");
 }
 
-void MainWindow::buildMenus() {
-    QMenu *file = menuBar()->addMenu(QStringLiteral("&Dosya"));
-    QAction *open = file->addAction(QStringLiteral("Model &aç (STL)…"), this, &MainWindow::onOpen);
-    open->setShortcut(QKeySequence::Open);
-    file->addAction(QStringLiteral("&DXF içe aktar (2D çizim)…"), this, &MainWindow::onImportDxf);
-    QMenu *test = file->addMenu(QStringLiteral("&Test parçası oluştur"));
-    const QStringList names = testPartNames();
-    for (int i = 0; i < names.size(); ++i) test->addAction(names[i], this, [this, i] { loadTestPart(i); });
-    file->addAction(QStringLiteral("Modeli STL olarak &kaydet…"), this, [this] {
-        if (m_mesh.empty()) return;
-        const QString p = QFileDialog::getSaveFileName(this, QStringLiteral("STL kaydet"), m_mesh.name + QStringLiteral(".stl"),
-                                                       QStringLiteral("STL (*.stl)"));
-        QString err;
-        if (!p.isEmpty() && !m_mesh.saveStlBinary(p, &err)) QMessageBox::warning(this, QStringLiteral("Hata"), err);
-    });
-    file->addSeparator();
-    QAction *gcode = file->addAction(QStringLiteral("&G-code kaydet (Mitsubishi M80)…"), this, &MainWindow::onSaveGcode);
-    gcode->setShortcut(QKeySequence(QStringLiteral("Ctrl+G")));
-    file->addSeparator();
-    QAction *quit = file->addAction(QStringLiteral("Çı&kış"), qApp, &QApplication::quit);
-    quit->setShortcut(QKeySequence::Quit);
 
-    QMenu *view = menuBar()->addMenu(QStringLiteral("&Görünüm"));
-    QToolBar *tb = addToolBar(QStringLiteral("Görünüm"));
-    tb->setObjectName(QStringLiteral("viewToolbar"));
-    struct V { QString name; Viewer::View v; QString key; };
-    for (const V &v : {V{QStringLiteral("İzometrik"), Viewer::View::Iso, QStringLiteral("0")},
-                       V{QStringLiteral("Üst"), Viewer::View::Top, QStringLiteral("1")},
-                       V{QStringLiteral("Ön"), Viewer::View::Front, QStringLiteral("2")},
-                       V{QStringLiteral("Sağ"), Viewer::View::Right, QStringLiteral("3")}}) {
-        QAction *a = view->addAction(v.name, this, [this, vv = v.v] { m_viewer->setView(vv); });
-        a->setShortcut(QKeySequence(v.key));
-        tb->addAction(a);
-    }
-    QAction *fit = view->addAction(QStringLiteral("Tümünü sığdır"), m_viewer, &Viewer::fitAll);
-    fit->setShortcut(QKeySequence(QStringLiteral("F")));
-    tb->addAction(fit);
-
-    QMenu *ops = menuBar()->addMenu(QStringLiteral("İş&lemler"));
-    QToolBar *otb = addToolBar(QStringLiteral("İşlemler"));
-    otb->setObjectName(QStringLiteral("opsToolbar"));
-    // EdgeCAM "Freze çevrimi" düzeni: gruplu menü, her strateji simgeli
-    populateStrategyMenu(ops, otb);
-    ops->addSeparator();
-    ops->addAction(QStringLiteral("Bulunan delikleri programla (otomatik)"), this, &MainWindow::onAutoDrillHoles);
-    ops->addAction(QStringLiteral("Unsur bul…"), this, &MainWindow::onFindFeatures);
-    ops->addAction(QStringLiteral("Unsurları yeniden bul"), this, [this] {
-        recomputeFeatures();
-        refreshTree();
-        refreshOverlay();
-    });
-    ops->addSeparator();
-    ops->addAction(QStringLiteral("Tümünü yeniden hesapla"), this, &MainWindow::onRecomputeAll);
-
-    QMenu *sim = menuBar()->addMenu(QStringLiteral("&Simülasyon"));
-    QAction *runSim = sim->addAction(QStringLiteral("Tüm işlemleri &simüle et"), this, [this] { onSimulate(false); });
-    runSim->setShortcut(QKeySequence(QStringLiteral("Ctrl+R")));
-    sim->addAction(QStringLiteral("Seçili işleme kadar simüle et"), this, [this] { onSimulate(true); });
-    sim->addAction(QStringLiteral("&Modeli göster"), this, &MainWindow::onShowModel);
-    QToolBar *stb = addToolBar(QStringLiteral("Simülasyon"));
-    stb->setObjectName(QStringLiteral("simToolbar"));
-    stb->addAction(runSim);
-
-    QMenu *tools = menuBar()->addMenu(QStringLiteral("&Takımlar"));
-    tools->addAction(QStringLiteral("Takım &kütüphanesi…"), this, &MainWindow::onToolLibrary);
-
-    QMenu *help = menuBar()->addMenu(QStringLiteral("&Yardım"));
-    help->addAction(QStringLiteral("FurCAM &hakkında"), this, &MainWindow::onAbout);
-}
-
-void MainWindow::buildSetupPanel() {
-    auto *panel = new QWidget;
-    auto *lay = new QVBoxLayout(panel);
-
-    m_tree = new QTreeWidget;
-    m_tree->setHeaderLabel(QStringLiteral("İş"));
-    m_tree->setMinimumHeight(220);
-    m_tree->setContextMenuPolicy(Qt::CustomContextMenu);
-    m_tree->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    connect(m_tree, &QTreeWidget::customContextMenuRequested, this, &MainWindow::onTreeContextMenu);
-    connect(m_tree, &QTreeWidget::itemSelectionChanged, this, &MainWindow::onTreeSelection);
-    connect(m_tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *it) {
-        const QVariant v = it->data(0, kRoleOp);
-        if (v.isValid()) onEditOperation(v.toInt());
-    });
-    lay->addWidget(m_tree, 2);
-
-    auto *stockBox = new QGroupBox(QStringLiteral("Ham parça (blok)"));
-    auto *form = new QFormLayout(stockBox);
-    auto spin = [this](double v) {
-        auto *s = new QDoubleSpinBox;
-        s->setRange(0, 500);
-        s->setDecimals(2);
-        s->setSingleStep(0.5);
-        s->setSuffix(QStringLiteral(" mm"));
-        s->setValue(v);
-        connect(s, &QDoubleSpinBox::valueChanged, this, &MainWindow::onStockOffsetEdited);
-        return s;
-    };
-    m_offXY = spin(m_stock.offsetXY);
-    m_offTop = spin(m_stock.offsetTop);
-    m_offBottom = spin(m_stock.offsetBottom);
-    m_dxfThickness = spin(20);
-    m_dxfThickness->setToolTip(QStringLiteral("3D model yokken DXF çizimi için parça kalınlığı. Çizim Z = kalınlık seviyesine yerleşir."));
-    form->addRow(QStringLiteral("X/Y payı (her yana)"), m_offXY);
-    form->addRow(QStringLiteral("Üst pay"), m_offTop);
-    form->addRow(QStringLiteral("Alt pay"), m_offBottom);
-    form->addRow(QStringLiteral("Parça kalınlığı (yalnız DXF)"), m_dxfThickness);
-    m_showStock = new QCheckBox(QStringLiteral("Ham parçayı göster"));
-    m_showStock->setChecked(true);
-    connect(m_showStock, &QCheckBox::toggled, m_viewer, &Viewer::setStockVisible);
-    form->addRow(m_showStock);
-    lay->addWidget(stockBox);
-
-    lay->addWidget(buildAyarWidget());
-
-    m_info = new QLabel;
-    m_info->setWordWrap(true);
-    m_info->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    m_info->setAlignment(Qt::AlignTop | Qt::AlignLeft);
-    lay->addWidget(m_info, 1);
-
-    auto *dock = new QDockWidget(QStringLiteral("Kurulum"), this);
-    dock->setObjectName(QStringLiteral("setupDock"));
-    auto *scroll = new QScrollArea;
-    scroll->setWidgetResizable(true);
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setWidget(panel);
-    dock->setWidget(scroll);
-    dock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
-    addDockWidget(Qt::LeftDockWidgetArea, dock);
-}
 
 Bounds MainWindow::modelBounds() const {
     Bounds b = m_mesh.bounds();
@@ -463,6 +332,7 @@ void MainWindow::onAddOperation(OpType type) {
     op.p = defaultParams(type, ctx);
     // Uygun bir varsayılan takım seç
     auto pick = [&](std::initializer_list<ToolType> prefs) {
+        if (m_activeTool > 0) return m_activeTool;  // İŞLEME'de takım seçildiyse işlem o takımın altına eklenir
         for (ToolType tt : prefs)
             for (const Tool &t : m_tools.tools)
                 if (t.type == tt) return t.number;
@@ -532,9 +402,10 @@ void MainWindow::onAddOperation(OpType type) {
     }
     default: op.p.toolNumber = pick({ToolType::FlatEndMill}); break;
     }
+    if (m_activeTool > 0) op.p.toolNumber = m_activeTool;
     // Seçili unsurlar varsa işlem yalnız onlarda çalışır
     op.p.features = selectedFeatures();
-    if ((type == OpType::Drilling || type == OpType::GunDrill) && !op.p.features.empty()) {
+    if (m_activeTool <= 0 && (type == OpType::Drilling || type == OpType::GunDrill) && !op.p.features.empty()) {
         // Seçili deliklerin çapına en yakın matkabı öner
         double want = 0;
         for (int fi : op.p.features)
@@ -553,8 +424,16 @@ void MainWindow::onAddOperation(OpType type) {
     if (!accepted) return;
     Operation res = dlg.result();
     computeOp(res);
-    m_ops.push_back(std::move(res));
-    m_selectedOp = static_cast<int>(m_ops.size()) - 1;
+    // Seçili takımın son işleminin arkasına ekle (ağaçta o takımın altına düşer); yoksa sona
+    size_t at = m_ops.size();
+    if (m_activeTool > 0)
+        for (size_t k = m_ops.size(); k-- > 0;)
+            if (m_ops[k].p.toolNumber == res.p.toolNumber) {
+                at = k + 1;
+                break;
+            }
+    m_ops.insert(m_ops.begin() + static_cast<std::ptrdiff_t>(at), std::move(res));
+    m_selectedOp = static_cast<int>(at);
     refreshTree();
     refreshOverlay();
     updateInfo();
@@ -588,27 +467,6 @@ void MainWindow::onRecomputeAll() {
 
 void MainWindow::onTreeContextMenu(const QPoint &pos) {
     QTreeWidgetItem *it = m_tree->itemAt(pos);
-    if (it && (it->data(0, kRoleFeat).isValid() || it->text(0).startsWith(QStringLiteral("Unsurlar")))) {
-        QMenu menu(this);
-        const std::vector<int> sel = selectedFeatures();
-        QMenu *sub = menu.addMenu(sel.empty() ? QStringLiteral("İşlem ekle (unsur seçilmedi: tüm parça)")
-                                              : QStringLiteral("Seçili %1 unsura işlem ekle").arg(sel.size()));
-        populateStrategyMenu(sub, nullptr);
-        menu.addAction(QStringLiteral("Delikleri programla (otomatik)"), this, &MainWindow::onAutoDrillHoles);
-        menu.addSeparator();
-        menu.addAction(QStringLiteral("Tüm delikleri seç"), this, [this] {
-            for (size_t k = 0; k < m_features.size(); ++k) m_featSel[k] = m_features[k].type == Feature::Hole;
-            updateFeatureSelectionInTree();
-            refreshOverlay();
-        });
-        menu.addAction(QStringLiteral("Seçimi temizle"), this, [this] {
-            std::fill(m_featSel.begin(), m_featSel.end(), 0);
-            updateFeatureSelectionInTree();
-            refreshOverlay();
-        });
-        menu.exec(m_tree->viewport()->mapToGlobal(pos));
-        return;
-    }
     if (!it || !it->data(0, kRoleOp).isValid()) return;
     const int idx = it->data(0, kRoleOp).toInt();
     QMenu menu(this);
@@ -652,23 +510,6 @@ void MainWindow::onTreeContextMenu(const QPoint &pos) {
     menu.exec(m_tree->viewport()->mapToGlobal(pos));
 }
 
-void MainWindow::onTreeSelection() {
-    const auto sel = m_tree->selectedItems();
-    int idx = -1;
-    std::vector<char> fs(m_features.size(), 0);
-    for (QTreeWidgetItem *it : sel) {
-        if (idx < 0 && it->data(0, kRoleOp).isValid()) idx = it->data(0, kRoleOp).toInt();
-        if (it->data(0, kRoleFeat).isValid()) {
-            const int f = it->data(0, kRoleFeat).toInt();
-            if (f >= 0 && f < static_cast<int>(fs.size())) fs[static_cast<size_t>(f)] = 1;
-        }
-    }
-    if (idx == m_selectedOp && fs == m_featSel) return;
-    m_selectedOp = idx;
-    m_featSel = fs;
-    refreshOverlay();
-    updateInfo();
-}
 
 void MainWindow::recomputeFeatures() {
     m_featuresAll = m_mesh.empty() ? std::vector<Feature>{} : recognizeFeatures(m_mesh);
@@ -683,20 +524,6 @@ std::vector<int> MainWindow::selectedFeatures() const {
     return r;
 }
 
-void MainWindow::updateFeatureSelectionInTree() {
-    const QSignalBlocker block(m_tree);
-    for (QTreeWidgetItemIterator it(m_tree); *it; ++it) {
-        const QVariant v = (*it)->data(0, kRoleFeat);
-        if (v.isValid()) {
-            const int f = v.toInt();
-            (*it)->setSelected(f >= 0 && f < static_cast<int>(m_featSel.size()) && m_featSel[static_cast<size_t>(f)]);
-        } else if ((*it)->data(0, kRoleOp).isValid()) {
-            (*it)->setSelected(false);
-        }
-    }
-    m_selectedOp = -1;
-    updateInfo();
-}
 
 void MainWindow::onPointPicked(QVector3D p, bool additive) {
     if (m_pickMode != 0) {
@@ -909,6 +736,24 @@ int MainWindow::selfTest() {
             ed.close();
         }
     }
+    // Şerit sekmeleri, NC kod önizlemesi ve temalar
+    {
+        step(QStringLiteral("şerit sekmeleri ve NC kod önizlemesi"));
+        for (int pg = 0; pg < 5; ++pg) {
+            showRibbonPage(pg);
+            QCoreApplication::processEvents();
+        }
+        onGcodePreview();
+        if (!m_ops.empty() && m_ncView->toPlainText().isEmpty()) ++failures;
+        const int saved = m_theme;
+        for (int t = 0; t < 5; ++t) {
+            step(QStringLiteral("tema %1").arg(t));
+            applyTheme(t);
+            QCoreApplication::processEvents();
+        }
+        applyTheme(saved);
+        showRibbonPage(1);
+    }
     step(QStringLiteral("TAMAM, hata %1").arg(failures));
     m_quiet = false;
     return failures;
@@ -1055,69 +900,19 @@ void MainWindow::updateInfo() {
     m_info->setText(text);
 }
 
-void MainWindow::refreshTree() {
-    const QSignalBlocker block(m_tree);
-    m_tree->clear();
-    new QTreeWidgetItem(m_tree, {QStringLiteral("Model: %1").arg(m_mesh.empty() ? QStringLiteral("yok") : m_mesh.name)});
-    if (!m_drawing.empty())
-        new QTreeWidgetItem(m_tree, {QStringLiteral("Çizim: %1 (%2 eleman)").arg(m_drawing.name).arg(m_drawing.items.size())});
-    new QTreeWidgetItem(m_tree, {QStringLiteral("G54: %1").arg(originDescription())});
-    auto *tools = new QTreeWidgetItem(m_tree, {QStringLiteral("Takımlar (%1)").arg(m_tools.tools.size())});
-    {
-        std::vector<const Tool *> sorted;
-        for (const Tool &t : m_tools.tools) sorted.push_back(&t);
-        std::sort(sorted.begin(), sorted.end(), [](const Tool *a, const Tool *b) { return a->number < b->number; });
-        for (const Tool *t : sorted) {
-            auto *it = new QTreeWidgetItem(tools, {QStringLiteral("T%1  %2").arg(t->number).arg(t->name)});
-            it->setIcon(0, toolTypeIcon(t->type, 16));
-            it->setToolTip(0, QStringLiteral("%1, Ø%2 mm").arg(toolTypeName(t->type)).arg(t->diameter));
-        }
-    }
-    if (!m_features.empty()) {
-        auto *fg = new QTreeWidgetItem(m_tree, {QStringLiteral("Unsurlar (%1)").arg(m_features.size())});
-        fg->setToolTip(0, QStringLiteral("Unsura tıklayın veya 3D ekranda üstüne tıklayın (Ctrl ile çoklu seçim). Sağ tık: seçili unsurlara işlem ekle."));
-        for (size_t k = 0; k < m_features.size(); ++k) {
-            auto *it = new QTreeWidgetItem(fg, {QStringLiteral("%1. %2").arg(k + 1).arg(m_features[k].describe())});
-            it->setData(0, kRoleFeat, static_cast<int>(k));
-            if (k < m_featSel.size() && m_featSel[k]) it->setSelected(true);
-        }
-        fg->setExpanded(true);
-    }
-    auto *ops = new QTreeWidgetItem(m_tree, {QStringLiteral("İşlemler (%1)").arg(m_ops.size())});
-    for (int i = 0; i < static_cast<int>(m_ops.size()); ++i) {
-        const Operation &op = m_ops[static_cast<size_t>(i)];
-        QString label = QStringLiteral("%1. %2  [T%3]").arg(i + 1).arg(op.name).arg(op.p.toolNumber);
-        if (op.dirty) label += QStringLiteral("  (hesaplanmadı)");
-        else if (!op.warnings.isEmpty()) label += QStringLiteral("  (uyarı var)");
-        auto *it = new QTreeWidgetItem(ops, {label});
-        it->setData(0, kRoleOp, i);
-        it->setToolTip(0, op.warnings.join('\n'));
-        if (i == m_selectedOp) it->setSelected(true);
-    }
-    ops->setExpanded(true);
-    tools->setExpanded(false);
-}
 
-void MainWindow::onSaveGcode() {
-    if (m_ops.empty()) {
-        QMessageBox::information(this, QStringLiteral("G-code"), QStringLiteral("Önce İşlemler menüsünden en az bir işlem ekleyin."));
-        return;
-    }
+bool MainWindow::generateGcode(QString &code, QStringList &warnings, const QString &programName) {
+    if (m_ops.empty()) return false;
     // Hesaplanmamış işlemleri önce hesapla
     for (auto &op : m_ops)
         if (op.dirty) {
             computeOp(op);
-            if (m_lastCancelled) return;
+            if (m_lastCancelled) return false;
         }
     std::vector<const Operation *> list;
     for (const auto &op : m_ops) list.push_back(&op);
-
-    const QString base = m_mesh.empty() ? (m_drawing.empty() ? QStringLiteral("program") : m_drawing.name) : m_mesh.name;
-    const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("G-code kaydet (Mitsubishi M80)"), base + QStringLiteral(".nc"),
-                                                      QStringLiteral("G-code (*.nc *.tap *.txt)"));
-    if (path.isEmpty()) return;
     PostOptions po;
-    po.programName = base;
+    po.programName = programName;
     po.workOrigin = m_stock.originPoint(modelBounds());
     po.maxRpm = m_maxRpm;
     po.tolerance = m_postTolerance;
@@ -1125,9 +920,25 @@ void MainWindow::onSaveGcode() {
     po.shopName = m_shopName;
     po.highSpeed = m_postHighSpeed;
     po.cycleMinutes = estimateProgramSeconds(list, m_machine) / 60.0;
-    QStringList warnings;
-    const QString code = postMitsubishiM80(list, m_tools, po, &warnings);
+    warnings.clear();
+    code = postMitsubishiM80(list, m_tools, po, &warnings);
     warnings << checkMachineTravel(list, m_tools, m_machine);
+    return true;
+}
+
+void MainWindow::onSaveGcode() {
+    if (m_ops.empty()) {
+        QMessageBox::information(this, QStringLiteral("G-code"), QStringLiteral("Önce İŞLEME sekmesinden en az bir işlem ekleyin."));
+        return;
+    }
+    const QString base = m_mesh.empty() ? (m_drawing.empty() ? QStringLiteral("program") : m_drawing.name) : m_mesh.name;
+    QString code;
+    QStringList warnings;
+    if (!generateGcode(code, warnings, base)) return;
+    if (m_ncView) onGcodePreview();
+    const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("G-code kaydet (Mitsubishi M80)"), base + QStringLiteral(".nc"),
+                                                      QStringLiteral("G-code (*.nc *.tap *.txt)"));
+    if (path.isEmpty()) return;
     QFile f(path);
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
         QMessageBox::warning(this, QStringLiteral("Hata"), QStringLiteral("Dosya yazılamadı: %1").arg(path));

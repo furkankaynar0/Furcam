@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.8.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.9.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -62,6 +62,13 @@ add_executable(FurCAM WIN32
   src/CrashGuard.h
   src/MainWindow.cpp
   src/MainWindowSetup.cpp
+  src/MainWindowRibbon.cpp
+  src/Ribbon.cpp
+  src/Ribbon.h
+  src/RibbonIcons.cpp
+  src/RibbonIcons.h
+  src/Theme.cpp
+  src/Theme.h
   src/FeatureDialogs.cpp
   src/FeatureDialogs.h
   src/Pictograms.cpp
