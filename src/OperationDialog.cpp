@@ -35,10 +35,18 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     const OpParams &p = op.p;
     const OpType t = op.type;
     const bool troch = t == OpType::TrochoidalSlot, adaptive = t == OpType::AdaptiveRough;
-    const bool is2D = t == OpType::Facing || t == OpType::Contour2D || t == OpType::Pocket2D || t == OpType::Drilling || t == OpType::Chamfer2D || troch;
-    const bool needsGeom = t == OpType::Contour2D || t == OpType::Pocket2D || t == OpType::Drilling || t == OpType::Chamfer2D || troch;
-    const bool is3D = t == OpType::ZLevelRough || t == OpType::ParallelFinish || t == OpType::ZConstFinish || t == OpType::RestRough || adaptive;
-    const bool isRough3D = t == OpType::ZLevelRough || t == OpType::RestRough || adaptive;
+    const bool gun = t == OpType::GunDrill, thread = t == OpType::ThreadMill, engr = t == OpType::Engrave, txt = t == OpType::TextEngrave;
+    const bool drillLike = t == OpType::Drilling || gun;
+    const bool proj = t == OpType::ProjectCurve || t == OpType::ProjectBoundary || t == OpType::ProjectFlow || t == OpType::ProjectCircular;
+    const bool extra3D = t == OpType::FloorFinish || t == OpType::CornerClean || t == OpType::SpringPass || t == OpType::Scallop ||
+                         t == OpType::PlungeRough || t == OpType::SurfaceForm || proj;
+    const bool is2D = t == OpType::Facing || t == OpType::Contour2D || t == OpType::Pocket2D || drillLike || t == OpType::Chamfer2D || troch ||
+                      thread || engr || txt;
+    const bool needsGeom = t == OpType::Contour2D || t == OpType::Pocket2D || drillLike || t == OpType::Chamfer2D || troch || thread || engr ||
+                           t == OpType::ProjectCurve || t == OpType::ProjectFlow || t == OpType::ProjectBoundary || t == OpType::ProjectCircular;
+    const bool is3D = t == OpType::ZLevelRough || t == OpType::ParallelFinish || t == OpType::ZConstFinish || t == OpType::RestRough || adaptive ||
+                      extra3D;
+    const bool isRough3D = t == OpType::ZLevelRough || t == OpType::RestRough || adaptive || t == OpType::PlungeRough;
     const QString mm = QStringLiteral(" mm");
 
     // Genel
@@ -68,7 +76,7 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     rpmRow->addWidget(sug);
     gf->addRow(QStringLiteral("Devir (S)"), rpmRow);
     gf->addRow(QStringLiteral("İlerleme (F)"), m_feed);
-    if (t != OpType::Drilling) gf->addRow(QStringLiteral("Dalma ilerlemesi"), m_plunge);
+    if (!drillLike) gf->addRow(QStringLiteral("Dalma ilerlemesi"), m_plunge);
     m_coolant = new QCheckBox(QStringLiteral("Soğutma sıvısı (M08)"));
     m_coolant->setChecked(p.coolant);
     gf->addRow(m_coolant);
@@ -83,13 +91,15 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
         m_bottomZ = dspin(p.bottomZ, -1000, 1000, mm);
         sf->addRow(QStringLiteral("Üst Z (model koordinatı)"), m_topZ);
         if (t != OpType::Chamfer2D)
-            sf->addRow(t == OpType::Drilling ? QStringLiteral("Delik dibi Z (takım ucu)") : QStringLiteral("Alt Z (model koordinatı)"), m_bottomZ);
+            sf->addRow(drillLike ? QStringLiteral("Delik dibi Z (takım ucu)") : QStringLiteral("Alt Z (model koordinatı)"), m_bottomZ);
     }
-    if (t != OpType::Drilling && t != OpType::ParallelFinish && t != OpType::ZConstFinish && t != OpType::Chamfer2D) {
+    if (!drillLike && !thread && t != OpType::ParallelFinish && t != OpType::ZConstFinish && t != OpType::Chamfer2D && t != OpType::FloorFinish &&
+        t != OpType::CornerClean && t != OpType::SpringPass && t != OpType::Scallop && t != OpType::SurfaceForm && !proj) {
         m_stepDown = dspin(p.stepDown, 0.01, 100, mm);
         sf->addRow(QStringLiteral("Paso derinliği"), m_stepDown);
     }
-    if (t == OpType::Facing || t == OpType::Pocket2D || isRough3D || t == OpType::ParallelFinish) {
+    if (t == OpType::Facing || t == OpType::Pocket2D || isRough3D || t == OpType::ParallelFinish || t == OpType::FloorFinish ||
+        t == OpType::Scallop || t == OpType::SurfaceForm || proj) {
         m_stepOver = dspin(p.stepOverPct, 1, 100, QStringLiteral(" % (takım çapının)"), 1);
         sf->addRow(QStringLiteral("Yan paso"), m_stepOver);
     }
@@ -105,7 +115,7 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
         m_slotWidth->setToolTip(QStringLiteral("Kanal genişliği takım çapından büyük olmalı (öneri: çapın 1,3–1,8 katı)."));
         sf->addRow(QStringLiteral("Kanal genişliği"), m_slotWidth);
     }
-    if (t == OpType::Contour2D || t == OpType::Pocket2D || is3D || troch) {
+    if (t == OpType::Contour2D || t == OpType::Pocket2D || is3D || troch || thread) {
         m_allow = dspin(p.allowance, -5, 20, mm);
         sf->addRow(QStringLiteral("Bırakılacak pay"), m_allow);
     }
@@ -127,12 +137,55 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
         m_chamferTip->setToolTip(QStringLiteral("Takımın sivri ucu kesmesin diye pahın altına inilen ek derinlik."));
         sf->addRow(QStringLiteral("Uç payı"), m_chamferTip);
     }
-    if (t == OpType::Contour2D || t == OpType::Pocket2D || t == OpType::Chamfer2D || adaptive || troch) {
+    if (t == OpType::Contour2D || t == OpType::Pocket2D || t == OpType::Chamfer2D || adaptive || troch || thread || t == OpType::Scallop || proj) {
         m_climb = new QCheckBox(QStringLiteral("Tırmanma frezeleme (önerilen)"));
         m_climb->setChecked(p.climb);
         sf->addRow(m_climb);
     }
-    if (t == OpType::Drilling) {
+    if (thread) {
+        m_threadDia = dspin(p.threadDia, 1, 200, mm, 2);
+        sf->addRow(QStringLiteral("Diş nominal çapı"), m_threadDia);
+        m_threadPitch = dspin(p.threadPitch, 0.1, 10, mm, 3);
+        sf->addRow(QStringLiteral("Diş adımı"), m_threadPitch);
+        m_threadInt = new QComboBox;
+        m_threadInt->addItems({QStringLiteral("İç diş (delik)"), QStringLiteral("Dış diş (zımba)")});
+        m_threadInt->setCurrentIndex(p.threadInternal ? 0 : 1);
+        sf->addRow(QStringLiteral("Diş tipi"), m_threadInt);
+    }
+    if (txt) {
+        m_text = new QLineEdit(p.text);
+        sf->addRow(QStringLiteral("Yazı"), m_text);
+        m_textFont = new QLineEdit(p.textFont);
+        sf->addRow(QStringLiteral("Yazı tipi"), m_textFont);
+        m_textHeight = dspin(p.textHeight, 0.5, 200, mm, 2);
+        sf->addRow(QStringLiteral("Büyük harf yüksekliği"), m_textHeight);
+        m_textX = dspin(p.textX, -2000, 2000, mm, 2);
+        sf->addRow(QStringLiteral("Başlangıç X"), m_textX);
+        m_textY = dspin(p.textY, -2000, 2000, mm, 2);
+        sf->addRow(QStringLiteral("Başlangıç Y"), m_textY);
+        m_textAngle = dspin(p.textAngle, -360, 360, QStringLiteral("°"), 1);
+        sf->addRow(QStringLiteral("Açı"), m_textAngle);
+    }
+    if (t == OpType::Scallop || t == OpType::ProjectBoundary || t == OpType::ProjectFlow || t == OpType::ProjectCircular) {
+        m_passes = new QSpinBox;
+        m_passes->setRange(0, 5000);
+        m_passes->setSpecialValueText(QStringLiteral("Otomatik (tamamı)"));
+        m_passes->setValue(p.passes);
+        sf->addRow(QStringLiteral("Paso sayısı"), m_passes);
+        m_insideOut = new QCheckBox(t == OpType::ProjectCircular ? QStringLiteral("İçten dışa") : QStringLiteral("İçten dışa (aksi halde dıştan içe)"));
+        m_insideOut->setChecked(p.insideOut);
+        sf->addRow(m_insideOut);
+    }
+    if (t == OpType::FloorFinish) {
+        m_slopeLimit = dspin(p.slopeLimitDeg, 0.5, 20, QStringLiteral("°"), 1);
+        m_slopeLimit->setToolTip(QStringLiteral("Bu açıdan yatık olan alanlar 'taban' sayılır."));
+        sf->addRow(QStringLiteral("Taban eğim sınırı"), m_slopeLimit);
+    }
+    if (t == OpType::SpringPass || t == OpType::SurfaceForm) {
+        m_zStep = dspin(p.zStep, 0.01, 10, mm);
+        sf->addRow(QStringLiteral("Z adımı"), m_zStep);
+    }
+    if (drillLike) {
         m_cycle = new QComboBox;
         m_cycle->addItems({QStringLiteral("G81 / G82 normal delme"), QStringLiteral("G83 gagalama"), QStringLiteral("G84 kılavuz çekme")});
         m_cycle->setCurrentIndex(static_cast<int>(p.cycle));
@@ -192,13 +245,13 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     const bool hasFeatures = ctx.features && !ctx.features->empty() && t != OpType::Facing;
     const bool hasDrawing = ctx.drawing && !ctx.drawing->items.empty();
     if (needsGeom && (hasDrawing || !hasFeatures)) {
-        auto *geo = new QGroupBox(t == OpType::Drilling ? QStringLiteral("Delikler (daireler)") : troch ? QStringLiteral("Kanal orta çizgisi") : QStringLiteral("Konturlar"));
+        auto *geo = new QGroupBox((drillLike || thread) ? QStringLiteral("Delikler (daireler)") : troch ? QStringLiteral("Kanal orta çizgisi") : QStringLiteral("Konturlar"));
         auto *gl = new QVBoxLayout(geo);
         m_geom = new QListWidget;
         if (ctx.drawing) {
             for (int i = 0; i < static_cast<int>(ctx.drawing->items.size()); ++i) {
                 const Polyline2D &pl = ctx.drawing->items[static_cast<size_t>(i)];
-                if (t == OpType::Drilling && !pl.isCircle) continue;
+                if ((drillLike || thread) && !pl.isCircle) continue;
                 if ((t == OpType::Pocket2D || t == OpType::Chamfer2D) && !pl.closed) continue;
                 auto *it = new QListWidgetItem(QStringLiteral("%1. %2").arg(i + 1).arg(pl.describe()), m_geom);
                 it->setData(Qt::UserRole, i);
@@ -223,7 +276,7 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
         m_feat = new QListWidget;
         for (int i = 0; i < static_cast<int>(ctx.features->size()); ++i) {
             const Feature &f = (*ctx.features)[static_cast<size_t>(i)];
-            if (t == OpType::Drilling && f.type != Feature::Hole) continue;
+            if ((drillLike || thread) && f.type != Feature::Hole) continue;
             if ((t == OpType::Pocket2D || troch) && f.type == Feature::Flat) continue;
             auto *it = new QListWidgetItem(QStringLiteral("%1. %2").arg(i + 1).arg(f.describe()), m_feat);
             it->setData(Qt::UserRole, i);
@@ -286,7 +339,7 @@ void OperationDialog::suggest() {
             }
             m_feed->setValue(std::round(feed));
             m_plunge->setValue(c.plungeFeed);
-            if (m_op.type == OpType::Drilling && t.type == ToolType::Tap && m_cycle) m_cycle->setCurrentIndex(2);
+            if ((m_op.type == OpType::Drilling || m_op.type == OpType::GunDrill) && t.type == ToolType::Tap && m_cycle) m_cycle->setCurrentIndex(2);
             return;
         }
 }
@@ -322,6 +375,17 @@ Operation OperationDialog::result() const {
     if (m_chamferW) p.chamferWidth = m_chamferW->value();
     if (m_chamferTip) p.chamferTipClear = m_chamferTip->value();
     if (m_slotWidth) p.slotWidth = m_slotWidth->value();
+    if (m_threadDia) p.threadDia = m_threadDia->value();
+    if (m_threadPitch) p.threadPitch = m_threadPitch->value();
+    if (m_threadInt) p.threadInternal = m_threadInt->currentIndex() == 0;
+    if (m_text) p.text = m_text->text();
+    if (m_textFont) p.textFont = m_textFont->text();
+    if (m_textHeight) p.textHeight = m_textHeight->value();
+    if (m_textX) p.textX = m_textX->value();
+    if (m_textY) p.textY = m_textY->value();
+    if (m_textAngle) p.textAngle = m_textAngle->value();
+    if (m_passes) p.passes = m_passes->value();
+    if (m_insideOut) p.insideOut = m_insideOut->isChecked();
     if (m_geom) {
         p.geometry.clear();
         for (int i = 0; i < m_geom->count(); ++i)

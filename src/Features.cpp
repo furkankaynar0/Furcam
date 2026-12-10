@@ -202,6 +202,9 @@ QString Feature::typeName() const {
     case Pocket: return QStringLiteral("Cep");
     case Cavity: return QStringLiteral("Serbest form boşluk");
     case Flat: return QStringLiteral("Düz yüzey");
+    case Island: return QStringLiteral("Ada");
+    case OpenPocket: return QStringLiteral("Açık cep");
+    case OuterContour: return QStringLiteral("Dış kontür");
     }
     return {};
 }
@@ -221,6 +224,9 @@ QString Feature::describe() const {
     case Pocket: return QStringLiteral("Cep %1, %2 (Z%3)").arg(size, depth).arg(topZ, 0, 'f', 2);
     case Cavity: return QStringLiteral("Serbest form boşluk %1, %2 (Z%3)").arg(size, depth).arg(topZ, 0, 'f', 2);
     case Flat: return QStringLiteral("Düz yüzey Z%1, %2 mm²").arg(topZ, 0, 'f', 2).arg(area, 0, 'f', 0);
+    case Island: return QStringLiteral("Ada %1, yükseklik %2 (Z%3)").arg(size).arg(topZ - bottomZ, 0, 'f', 2).arg(topZ, 0, 'f', 2);
+    case OpenPocket: return QStringLiteral("Açık cep %1, %2 (Z%3)").arg(size, depth).arg(topZ, 0, 'f', 2);
+    case OuterContour: return QStringLiteral("Dış kontür %1").arg(size);
     }
     return {};
 }
@@ -291,6 +297,81 @@ std::vector<Feature> recognizeFeatures(const Mesh &mesh, double res) {
         kept.push_back(f);
     }
     out.swap(kept);
+    // Ada, açık cep ve dış kontür: düz yüzeylerin çevresindeki yüksekliklerden türetilir
+    {
+        const double mx0 = mb.min.x(), mx1 = mb.max.x(), my0 = mb.min.y(), my1 = mb.max.y();
+        auto ringMedian = [&](const std::vector<QPointF> &loop, bool outside, bool &any) {
+            std::vector<std::vector<QPointF>> polys;
+            const double sgn = outside ? -1.0 : 1.0;
+            for (double d : {0.4, 1.5})
+                for (auto &q : inset(loop, sgn * d)) polys.push_back(q);
+            std::vector<float> v;
+            forCells(polys, hm, [&](int i, int j) { v.push_back(hm.at(i, j)); });
+            any = !v.empty();
+            if (v.empty()) return 0.0;
+            std::nth_element(v.begin(), v.begin() + static_cast<long>(v.size() / 2), v.end());
+            return static_cast<double>(v[v.size() / 2]);
+        };
+        std::vector<Feature> extra;
+        for (const Feature &f : out) {
+            if (f.type != Feature::Flat || f.area < 20.0) continue;
+            bool touches = false;
+            for (const QPointF &q : f.boundary)
+                if (q.x() < mx0 + 0.05 || q.x() > mx1 - 0.05 || q.y() < my0 + 0.05 || q.y() > my1 - 0.05) touches = true;
+            bool any = false;
+            if (!touches) {
+                const double around = ringMedian(f.boundary, true, any);
+                if (any && around < f.topZ - 0.3) {
+                    Feature o = f;
+                    o.type = Feature::Island;
+                    o.islands.clear();
+                    o.bottomZ = around;
+                    extra.push_back(o);
+                }
+            } else {
+                // Model kenarına dayanan alçak düz yüzey: komşu (içerideki) yükseklik daha yüksekse açık cep
+                const double inside = ringMedian(f.boundary, true, any);
+                if (any && inside > f.topZ + 0.3) {
+                    Feature o = f;
+                    o.type = Feature::OpenPocket;
+                    o.islands.clear();
+                    o.bottomZ = f.topZ;
+                    o.topZ = inside;
+                    extra.push_back(o);
+                }
+            }
+        }
+        // Dış kontür: tüm üçgenlerin XY izdüşümünün dış sınırı
+        PathsD all;
+        for (const Triangle &t : mesh.triangles) {
+            PathD p{{t.v[0].x(), t.v[0].y()}, {t.v[1].x(), t.v[1].y()}, {t.v[2].x(), t.v[2].y()}};
+            if (std::abs(Area(p)) < 1e-9) continue;
+            if (Area(p) < 0) std::reverse(p.begin(), p.end());
+            all.push_back(std::move(p));
+        }
+        if (!all.empty()) {
+            PathsD u = Union(all, FillRule::NonZero, 4);
+            u = SimplifyPaths(u, 0.01);
+            PolyTreeD tree;
+            ClipperD cl2(4);
+            cl2.AddSubject(u);
+            cl2.Execute(ClipType::Union, FillRule::NonZero, tree);
+            for (size_t k = 0; k < tree.Count(); ++k) {
+                Feature o;
+                o.type = Feature::OuterContour;
+                o.boundary = fromPath(tree.Child(k)->Polygon());
+                if (Area(tree.Child(k)->Polygon()) < 0) std::reverse(o.boundary.begin(), o.boundary.end());
+                o.topZ = mb.max.z();
+                o.bottomZ = mb.min.z();
+                o.area = std::abs(Area(tree.Child(k)->Polygon()));
+                QPointF mn2, mx2;
+                bbox(o.boundary, mn2, mx2);
+                o.center = (mn2 + mx2) / 2;
+                if (o.boundary.size() >= 3) extra.push_back(o);
+            }
+        }
+        out.insert(out.end(), extra.begin(), extra.end());
+    }
     // Sıra: delikler, cepler, boşluklar, düz yüzeyler; her grupta yukarıdan aşağı
     std::stable_sort(out.begin(), out.end(), [](const Feature &a, const Feature &b) {
         if (a.type != b.type) return a.type < b.type;
@@ -298,6 +379,28 @@ std::vector<Feature> recognizeFeatures(const Mesh &mesh, double res) {
         if (std::abs(a.center.x() - b.center.x()) > 1e-6) return a.center.x() < b.center.x();
         return a.center.y() < b.center.y();
     });
+    return out;
+}
+
+std::vector<Feature> filterFeatures(const std::vector<Feature> &all, const FeatureSearchOptions &o) {
+    std::vector<Feature> out;
+    for (const Feature &f : all) {
+        bool keep = true;
+        switch (f.type) {
+        case Feature::Hole:
+            keep = o.holes && f.diameter <= o.maxHoleDiameter + 1e-9 && (f.through ? o.throughHoles : o.blindHoles);
+            break;
+        case Feature::Pocket: keep = o.pocket2D; break;
+        case Feature::Cavity: keep = o.pocket3D; break;
+        case Feature::Flat: keep = o.flatSurfaces; break;
+        case Feature::Island: keep = o.island2D; break;
+        case Feature::OpenPocket: keep = o.openPocket; break;
+        case Feature::OuterContour: keep = o.openContour; break;
+        }
+        // Büyük dairesel açıklıklar delik değil cep olarak listelenir
+        if (f.type == Feature::Hole && f.diameter > o.maxHoleDiameter) keep = o.pocket2D;
+        if (keep) out.push_back(f);
+    }
     return out;
 }
 

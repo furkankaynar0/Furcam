@@ -33,6 +33,17 @@ struct Stock {
     double offsetBottom = 0.0;
     OriginMode origin = OriginMode::TopCenter;
 
+    // Sıfırlama ızgarası (Ayar paneli): X/Y: 0 = min, 1 = orta, 2 = max; Z: 0 = alt, 1 = orta, 2 = üst
+    bool useGrid = false;
+    int gridX = 1, gridY = 1, gridZ = 2;
+    bool useCustom = false;       // "Nokta seç" ile elle seçilmiş sıfır
+    QVector3D customPoint;
+    bool refPart = false;  // true: sıfır parçaya göre, false: kütüğe (ham parçaya) göre
+
+    // Elle konumlandırılmış kütük (Taşı / Döndür ile parçadan bağımsız hareket ettirilmişse)
+    bool manual = false;
+    Bounds manualBox;
+
     Bounds box(const Bounds &model) const;
     // G54 sıfır noktasının model koordinatlarındaki yeri
     QVector3D originPoint(const Bounds &model) const;

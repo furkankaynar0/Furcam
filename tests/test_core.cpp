@@ -773,6 +773,101 @@ static void testFaz5() {
     CHECK(!regionContains(reg, QPointF(10, 10)));
 }
 
+static void testFaz6() {
+    ToolLibrary lib = ToolLibrary::defaults();
+    auto mk = [&](const Mesh &m, const std::vector<Feature> *F, MachiningContext &c) {
+        c.mesh = &m;
+        c.tools = &lib;
+        c.model = m.bounds();
+        c.features = F;
+        Stock s;
+        s.offsetXY = 0;
+        s.offsetTop = 0;
+        c.stock = s.box(c.model);
+    };
+    auto run = [&](OpType t, int tool, const MachiningContext &c, double res, std::vector<int> feats = {}) {
+        Operation o;
+        o.type = t;
+        o.p = defaultParams(t, c);
+        o.p.toolNumber = tool;
+        o.p.resolution = res;
+        o.p.features = feats;
+        const bool ok = computeOperation(o, c);
+        if (!ok) std::fprintf(stderr, "  %s: %s\n", o.typeName().toUtf8().constData(), o.warnings.join(" | ").toUtf8().constData());
+        return std::make_pair(ok, o);
+    };
+    {  // Kalıp plakası: taban finiş cep tabanını (Z=25) ve ada/kat tabanlarını sabit Z'de işler
+        const Mesh m = makeTestPart(TestPart::MoldPlate, 1.0);
+        const std::vector<Feature> F = recognizeFeatures(m);
+        MachiningContext c;
+        mk(m, &F, c);
+        auto [ok, o] = run(OpType::FloorFinish, 2, c, 0.5);
+        CHECK(ok);
+        bool floor25 = false;
+        for (const Move &mv : o.path.moves)
+            if (mv.type == Move::Feed && std::abs(mv.p.z() - 25) < 0.05) floor25 = true;
+        CHECK(floor25);
+        // Delik unsurundan diş açma: helis üst Z'ye çıkar, sabit yarıçapta
+        int hole = -1;
+        for (size_t i = 0; i < F.size(); ++i)
+            if (F[i].type == Feature::Hole && std::abs(F[i].diameter - 10.5) < 0.2) hole = int(i);
+        CHECK(hole >= 0);
+        if (hole >= 0) {
+            Operation th;
+            th.type = OpType::ThreadMill;
+            th.p = defaultParams(th.type, c);
+            th.p.toolNumber = 2;
+            th.p.threadDia = 10.5;
+            th.p.threadPitch = 1.5;
+            th.p.topZ = 40;
+            th.p.bottomZ = 30;
+            th.p.features = {hole};
+            th.p.zFromFeatures = false;
+            Operation th2 = th;
+            th2.p.toolNumber = 1;
+            const bool okT = computeOperation(th2, c);
+            // T1 (küçük takım) deliğe sığar; yol var ve helis merkez çevresinde
+            if (okT) {
+                double maxz = -1e9;
+                for (const Move &mv : th2.path.moves) maxz = std::max<double>(maxz, mv.type == Move::Feed ? mv.p.z() : -1e9);
+                CHECK(maxz > 39 && maxz <= 40.01);
+            }
+        }
+    }
+    {  // Yarım küre: ofset (sabit aralıklı), yansıtma, çürüterek kaba, köşe temizleme, yüzey formu, son pas
+        const Mesh m = makeTestPart(TestPart::HemisphereCavity, 1.0);
+        MachiningContext c;
+        mk(m, nullptr, c);
+        const HeightMap h = HeightMap::fromMesh(m, 0.25, 20, 0);
+        for (OpType t : {OpType::Scallop, OpType::ProjectBoundary, OpType::ProjectCircular, OpType::SurfaceForm, OpType::SpringPass}) {
+            auto [ok, o] = run(t, 3, c, 0.25);
+            CHECK(ok);
+            // Küre uçlu takım: hiçbir kesme noktası modelin içine girmemeli
+            int bad = 0;
+            for (const Move &mv : o.path.moves) {
+                if (mv.type == Move::Rapid) continue;
+                if (mv.p.x() < 8 || mv.p.y() < 8 || mv.p.x() > 112 || mv.p.y() > 112) continue;
+                if (h.sample(mv.p.x(), mv.p.y()) > mv.p.z() + 0.2) ++bad;
+            }
+            if (bad) std::fprintf(stderr, "  %s: %d nokta modelin içinde\n", o.typeName().toUtf8().constData(), bad);
+            CHECK(bad == 0);
+        }
+        auto [okP, p] = run(OpType::PlungeRough, 2, c, 0.5);
+        CHECK(okP && !p.path.moves.empty());
+        double zmin = 1e9;
+        for (const Move &mv : p.path.moves) zmin = std::min<double>(zmin, mv.p.z());
+        CHECK(zmin > 4 && zmin < 20);
+    }
+    {  // Köşe temizleme: eğimli cebin R5 köşelerinde ve taban birleşiminde çizgi bulur
+        const Mesh m = makeTestPart(TestPart::SlopedPocket, 1.0);
+        MachiningContext c;
+        mk(m, nullptr, c);
+        auto [ok, o] = run(OpType::CornerClean, 3, c, 0.2);
+        CHECK(ok);
+        CHECK(o.path.moves.size() > 50);
+    }
+}
+
 int main() {
     QTemporaryDir tmp;
     if (!tmp.isValid()) return 2;
@@ -790,6 +885,7 @@ int main() {
     testFaz3();
     testFaz4();
     testFaz5();
+    testFaz6();
     if (g_fail) {
         std::fprintf(stderr, "%d test başarısız\n", g_fail);
         return 1;

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.5.2 LANGUAGES CXX)
+project(FurCAM VERSION 0.6.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -42,6 +42,8 @@ add_library(furcamcore STATIC
   src/Adaptive.cpp
   src/Checks.cpp
   src/Features.cpp
+  src/Strategies.cpp
+  src/Strategies.h
   src/Mesh.h
   src/Stock.h
   src/Tool.h
@@ -56,6 +58,11 @@ add_executable(FurCAM WIN32
   src/CrashGuard.cpp
   src/CrashGuard.h
   src/MainWindow.cpp
+  src/MainWindowSetup.cpp
+  src/FeatureDialogs.cpp
+  src/FeatureDialogs.h
+  src/Pictograms.cpp
+  src/Pictograms.h
   src/Viewer.cpp
   src/ToolLibraryDialog.cpp
   src/OperationDialog.cpp

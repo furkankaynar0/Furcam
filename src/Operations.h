@@ -52,7 +52,21 @@ enum class OpType {
     RestRough,      // 3D artık malzeme kaba işleme (önceki takımın bıraktığı)
     Chamfer2D,      // 2D pah kırma
     AdaptiveRough,  // 3D adaptif (sabit kavramalı, trokoidal) kaba işleme
-    TrochoidalSlot  // 2D trokoidal kanal
+    TrochoidalSlot, // 2D trokoidal kanal
+    FloorFinish,    // 3D taban finiş (yatay tabanlar)
+    CornerClean,    // 3D köşe temizleme (kalem yolu)
+    SpringPass,     // Son kalem pasosu (paysız tekrar)
+    Scallop,        // 3D sabit aralıklı (ofset) işleme
+    PlungeRough,    // Çürüterek (dalarak) kaba işleme
+    ThreadMill,     // Diş açma (helis frezeleme)
+    GunDrill,       // Derin delik (gun drilling)
+    Engrave,        // Gravür (çizgi üzerinde, sabit derinlik)
+    TextEngrave,    // Yazı
+    ProjectCurve,   // Takım yolu / eğri yansıtma
+    ProjectBoundary,// Sınır yansıtma
+    ProjectFlow,    // İki eğri akışında yansıtma
+    ProjectCircular,// Dairesel yansıtma
+    SurfaceForm     // Yüzey formunda işleme (dik: Z-sabit, yatık: paralel)
 };
 
 QStringList opTypeNames();
@@ -103,6 +117,21 @@ struct OpParams {
 
     // Trokoidal kanal
     double slotWidth = 14.0;   // Kanal genişliği (mm)
+
+    // Diş açma
+    double threadDia = 10.0;   // Diş (nominal / büyük) çapı
+    double threadPitch = 1.5;  // Diş adımı
+    bool threadInternal = true;
+
+    // Yazı
+    QString text = QStringLiteral("FurCAM");
+    QString textFont = QStringLiteral("Arial");
+    double textHeight = 5.0;   // Büyük harf yüksekliği (mm)
+    double textX = 0, textY = 0, textAngle = 0;
+
+    // Yansıtma / ofset: pas sayısı (0 = yan pasodan otomatik) ve yön
+    int passes = 0;
+    bool insideOut = false;    // true: içten dışa
 
     // Seçilen 2D geometri (Drawing2D.items indeksleri)
     std::vector<int> geometry;

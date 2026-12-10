@@ -1,0 +1,382 @@
+#include "Pictograms.h"
+
+#include <QBrush>
+#include <QLinearGradient>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPen>
+#include <QPolygonF>
+
+#include <cmath>
+
+namespace {
+const QColor kBlue(31, 95, 168), kOrange(232, 131, 42), kBg(234, 241, 251), kEdge(138, 160, 190), kGreen(70, 160, 70), kRed(210, 50, 50);
+
+// Eşolçülü (izometrik) izdüşüm: x sağ-aşağı, y sol-aşağı, z yukarı
+struct Iso {
+    double ox, oy, s;
+    QPointF p(double x, double y, double z) const { return {ox + (x - y) * 0.866 * s, oy + (x + y) * 0.5 * s - z * s}; }
+};
+
+QPolygonF poly(const Iso &i, std::initializer_list<std::array<double, 3>> pts) {
+    QPolygonF pg;
+    for (const auto &q : pts) pg << i.p(q[0], q[1], q[2]);
+    return pg;
+}
+
+// Düz renkli blok: üst, sol, sağ yüz
+void drawBox(QPainter &p, const Iso &i, double x0, double y0, double z0, double x1, double y1, double z1, QColor top, QColor left, QColor right, bool wire = false) {
+    if (wire) {
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(QColor(60, 60, 60), 1));
+    } else {
+        p.setPen(QPen(top.darker(160), 1));
+    }
+    if (!wire) p.setBrush(left);
+    p.drawPolygon(poly(i, {{x0, y1, z1}, {x1, y1, z1}, {x1, y1, z0}, {x0, y1, z0}}));
+    if (!wire) p.setBrush(right);
+    p.drawPolygon(poly(i, {{x1, y0, z1}, {x1, y1, z1}, {x1, y1, z0}, {x1, y0, z0}}));
+    if (!wire) p.setBrush(top);
+    p.drawPolygon(poly(i, {{x0, y0, z1}, {x1, y0, z1}, {x1, y1, z1}, {x0, y1, z1}}));
+}
+
+void ellipseOnTop(QPainter &p, const Iso &i, double cx, double cy, double z, double r, QBrush b, QPen pen = QPen(QColor(30, 50, 80), 1)) {
+    QPainterPath path;
+    for (int k = 0; k <= 48; ++k) {
+        const double a = 2 * M_PI * k / 48;
+        const QPointF q = i.p(cx + r * std::cos(a), cy + r * std::sin(a), z);
+        if (k == 0) path.moveTo(q);
+        else path.lineTo(q);
+    }
+    p.setBrush(b);
+    p.setPen(pen);
+    p.drawPath(path);
+}
+
+void cylinder(QPainter &p, const Iso &i, double cx, double cy, double z0, double z1, double r, QColor c) {
+    // gövde: iki yan çizgi + üst/alt elips
+    QPainterPath body;
+    const QPointF l0 = i.p(cx - r, cy + r, z0), l1 = i.p(cx - r, cy + r, z1), r0 = i.p(cx + r, cy - r, z0), r1 = i.p(cx + r, cy - r, z1);
+    Q_UNUSED(l0) Q_UNUSED(l1) Q_UNUSED(r0) Q_UNUSED(r1)
+    ellipseOnTop(p, i, cx, cy, z0, r, c.darker(130), QPen(c.darker(170), 1));
+    p.setPen(QPen(c.darker(170), 1));
+    p.drawLine(i.p(cx - r * 0.7071, cy + r * 0.7071, z0), i.p(cx - r * 0.7071, cy + r * 0.7071, z1));
+    p.drawLine(i.p(cx + r * 0.7071, cy - r * 0.7071, z0), i.p(cx + r * 0.7071, cy - r * 0.7071, z1));
+    ellipseOnTop(p, i, cx, cy, z1, r, c, QPen(c.darker(170), 1));
+}
+
+QPixmap blank(int w, int h) {
+    QPixmap pm(w, h);
+    pm.fill(Qt::transparent);
+    return pm;
+}
+
+void setup(QPainter &p) {
+    p.setRenderHint(QPainter::Antialiasing, true);
+}
+
+void arrowHead(QPainter &p, QPointF tip, double ang, double len, QColor c) {
+    p.setPen(Qt::NoPen);
+    p.setBrush(c);
+    QPolygonF h;
+    h << tip << tip - QPointF(std::cos(ang - 0.45) * len, std::sin(ang - 0.45) * len) << tip - QPointF(std::cos(ang + 0.45) * len, std::sin(ang + 0.45) * len);
+    p.drawPolygon(h);
+}
+}  // namespace
+
+QPixmap featurePart(int w, int h) {
+    QPixmap pm = blank(w, h);
+    QPainter p(&pm);
+    setup(p);
+    const double s = std::min(w, h) / 6.0;
+    const Iso i{w * 0.50, h * 0.25, s};
+    const QColor top(60, 150, 230), left(30, 100, 190), right(20, 80, 160);
+    drawBox(p, i, 0, 0, 0, 3.4, 2.6, 1.0, top, left, right);
+    // cep (koyu)
+    p.setPen(QPen(QColor(10, 40, 90), 1));
+    p.setBrush(QColor(10, 50, 110));
+    p.drawPolygon(poly(i, {{0.5, 0.5, 1.0}, {1.8, 0.5, 1.0}, {1.8, 1.5, 1.0}, {0.5, 1.5, 1.0}}));
+    // ada
+    drawBox(p, i, 2.2, 0.4, 1.0, 3.0, 1.0, 1.3, top.lighter(110), left, right);
+    // delikler
+    ellipseOnTop(p, i, 2.5, 1.9, 1.0, 0.35, QColor(10, 50, 110));
+    ellipseOnTop(p, i, 1.1, 2.1, 1.0, 0.22, QColor(10, 50, 110));
+    return pm;
+}
+
+QPixmap featureFound(FeatureView v, int w, int h) {
+    QPixmap pm = blank(w, h);
+    QPainter p(&pm);
+    setup(p);
+    const double s = std::min(w, h) / 6.0;
+    const Iso i{w * 0.50, h * 0.25, s};
+    drawBox(p, i, 0, 0, 0, 3.4, 2.6, 1.0, Qt::NoBrush, Qt::NoBrush, Qt::NoBrush, true);
+    const bool all = v == FeatureView::AllPart;
+    if (all || v == FeatureView::Pocket || v == FeatureView::OpenPocket) {
+        const QColor g(60, 170, 60, 220);
+        p.setPen(QPen(QColor(20, 90, 20), 1));
+        p.setBrush(g);
+        p.drawPolygon(poly(i, {{0.5, 0.5, 1.0}, {1.8, 0.5, 1.0}, {1.8, 1.5, 1.0}, {0.5, 1.5, 1.0}}));
+        p.setBrush(g.darker(120));
+        p.drawPolygon(poly(i, {{0.5, 1.5, 1.0}, {1.8, 1.5, 1.0}, {1.8, 1.5, 0.4}, {0.5, 1.5, 0.4}}));
+        p.drawPolygon(poly(i, {{1.8, 0.5, 1.0}, {1.8, 1.5, 1.0}, {1.8, 1.5, 0.4}, {1.8, 0.5, 0.4}}));
+    }
+    if (all || v == FeatureView::Island) {
+        drawBox(p, i, 2.2, 0.4, 1.0, 3.0, 1.0, 1.3, QColor(240, 170, 60), QColor(200, 130, 30), QColor(170, 110, 20));
+    }
+    if (all || v == FeatureView::Flat) {
+        p.setPen(QPen(kBlue, 1.5, Qt::DashLine));
+        p.setBrush(Qt::NoBrush);
+        p.drawPolygon(poly(i, {{0, 0, 0}, {3.4, 0, 0}, {3.4, 2.6, 0}, {0, 2.6, 0}}));
+    }
+    if (all || v == FeatureView::Holes) {
+        cylinder(p, i, 2.5, 1.9, 0.0, 1.0, 0.35, QColor(40, 190, 230));
+        cylinder(p, i, 1.1, 2.1, 0.0, 1.0, 0.22, QColor(40, 190, 230));
+    }
+    if (v == FeatureView::Wall) {
+        p.setPen(QPen(kRed, 2));
+        p.drawLine(i.p(0, 2.6, 1.0), i.p(3.4, 2.6, 1.0));
+        p.drawLine(i.p(3.4, 0, 1.0), i.p(3.4, 2.6, 1.0));
+    }
+    return pm;
+}
+
+QPixmap pictoArrow(int w, int h) {
+    QPixmap pm = blank(w, h);
+    QPainter p(&pm);
+    setup(p);
+    p.setPen(Qt::NoPen);
+    p.setBrush(kRed);
+    const double cy = h / 2.0, th = h * 0.14, hw = h * 0.34;
+    QPolygonF a;
+    a << QPointF(0, cy - th) << QPointF(w * 0.62, cy - th) << QPointF(w * 0.62, cy - hw) << QPointF(w, cy) << QPointF(w * 0.62, cy + hw) << QPointF(w * 0.62, cy + th) << QPointF(0, cy + th);
+    p.drawPolygon(a);
+    return pm;
+}
+
+QPixmap pictoZero(int w, int h) {
+    QPixmap pm = blank(w, h);
+    QPainter p(&pm);
+    setup(p);
+    const double s = std::min(w, h) / 6.5;
+    const Iso i{w * 0.5, h * 0.3, s};
+    drawBox(p, i, 0, 0, 0, 3.2, 2.4, 1.3, QColor(250, 205, 90), QColor(215, 165, 50), QColor(185, 140, 40));
+    // G54 eksenleri (sol-ön-üst köşe)
+    const QPointF o = i.p(0, 2.4, 1.3);
+    p.setPen(QPen(kRed, 2));
+    p.drawLine(o, i.p(1.6, 2.4, 1.3));
+    p.setPen(QPen(kGreen, 2));
+    p.drawLine(o, i.p(0, 0.8, 1.3));
+    p.setPen(QPen(kBlue, 2));
+    p.drawLine(o, i.p(0, 2.4, 2.6));
+    p.setPen(Qt::NoPen);
+    p.setBrush(Qt::white);
+    p.drawEllipse(o, 4, 4);
+    return pm;
+}
+
+QPixmap pictoMove(int w, int h) {
+    QPixmap pm = blank(w, h);
+    QPainter p(&pm);
+    setup(p);
+    const double cx = w / 2.0, cy = h / 2.0, r = std::min(w, h) * 0.42;
+    drawBox(p, Iso{cx, cy - r * 0.35, r * 0.35}, -0.9, -0.9, -0.3, 0.9, 0.9, 0.5, QColor(190, 200, 215), QColor(150, 160, 180), QColor(120, 130, 150));
+    const double ang[3] = {-0.5236, 2.618, -M_PI / 2};  // X sağ-yukarı çapraz, Y sol-yukarı çapraz, Z yukarı
+    const QColor col[3] = {kRed, kGreen, kBlue};
+    for (int k = 0; k < 3; ++k)
+        for (int sg : {1, -1}) {
+            const double a = ang[k] + (sg < 0 ? M_PI : 0);
+            const QPointF tip(cx + std::cos(a) * r, cy + std::sin(a) * r);
+            p.setPen(QPen(col[k], 2));
+            p.drawLine(QPointF(cx, cy), tip);
+            arrowHead(p, tip, a, 7, col[k]);
+        }
+    return pm;
+}
+
+QPixmap pictoRotate(int w, int h) {
+    QPixmap pm = blank(w, h);
+    QPainter p(&pm);
+    setup(p);
+    const double cx = w / 2.0, cy = h / 2.0, r = std::min(w, h) * 0.38;
+    drawBox(p, Iso{cx, cy - r * 0.3, r * 0.3}, -0.9, -0.9, -0.3, 0.9, 0.9, 0.5, QColor(190, 200, 215), QColor(150, 160, 180), QColor(120, 130, 150));
+    p.setBrush(Qt::NoBrush);
+    for (int k = 0; k < 2; ++k) {
+        const double a0 = k ? 200 : 20;
+        p.setPen(QPen(kBlue, 2.5));
+        p.drawArc(QRectF(cx - r, cy - r * 0.8, 2 * r, 1.6 * r), int(a0 * 16), 130 * 16);
+        const double ae = (a0 + 130) * M_PI / 180;
+        const QPointF tip(cx + r * std::cos(ae), cy - 0.8 * r * std::sin(ae));
+        arrowHead(p, tip, -ae - M_PI / 2 + (k ? 0 : 0), 8, kBlue);
+    }
+    return pm;
+}
+
+QIcon strategyIcon(Pic kind, int size) {
+    QPixmap pm(size, size);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    setup(p);
+    const double u = size / 32.0;
+    auto P = [&](double x, double y) { return QPointF(x * u, y * u); };
+    p.setPen(QPen(kEdge, 1));
+    p.setBrush(kBg);
+    p.drawRoundedRect(QRectF(0.5, 0.5, size - 1.0, size - 1.0), 5 * u, 5 * u);
+    const QPen glyph(kBlue, 1.8 * u, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    const QPen path(kOrange, 1.8 * u, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    p.setBrush(Qt::NoBrush);
+    auto line = [&](double x0, double y0, double x1, double y1, bool acc = false) {
+        p.setPen(acc ? path : glyph);
+        p.drawLine(P(x0, y0), P(x1, y1));
+    };
+    auto rect = [&](double x, double y, double w, double h, bool acc = false) {
+        p.setPen(acc ? path : glyph);
+        p.drawRect(QRectF(P(x, y), P(x + w, y + h)));
+    };
+    auto circ = [&](double x, double y, double r, bool acc = false) {
+        p.setPen(acc ? path : glyph);
+        p.drawEllipse(P(x, y), r * u, r * u);
+    };
+    auto pline = [&](std::initializer_list<QPointF> pts, bool acc = true) {
+        QPolygonF pg;
+        for (const auto &q : pts) pg << P(q.x(), q.y());
+        p.setPen(acc ? path : glyph);
+        p.drawPolyline(pg);
+    };
+    switch (kind) {
+    case Pic::Facing:
+        rect(5, 8, 22, 16);
+        pline({{7, 11}, {25, 11}, {25, 16}, {7, 16}, {7, 21}, {25, 21}});
+        break;
+    case Pic::Contour:
+        rect(8, 8, 16, 16);
+        rect(4, 4, 24, 24, true);
+        break;
+    case Pic::Pocket:
+        rect(4, 4, 24, 24);
+        rect(9, 9, 14, 14, true);
+        rect(13, 13, 6, 6, true);
+        break;
+    case Pic::Drill:
+        circ(16, 22, 6);
+        line(16, 3, 16, 17, true);
+        pline({{12, 13}, {16, 18}, {20, 13}});
+        break;
+    case Pic::GunDrill:
+        line(16, 2, 16, 26, true);
+        line(13, 2, 13, 24);
+        line(19, 2, 19, 24);
+        pline({{13, 24}, {16, 29}, {19, 24}});
+        break;
+    case Pic::Thread:
+        circ(16, 16, 11);
+        pline({{9, 12}, {23, 14}, {9, 17}, {23, 19}, {10, 22}, {22, 23}});
+        break;
+    case Pic::ZRough:
+        pline({{3, 8}, {29, 8}}, false);
+        pline({{3, 14}, {22, 14}}, true);
+        pline({{3, 20}, {15, 20}}, true);
+        pline({{3, 26}, {9, 26}}, true);
+        break;
+    case Pic::Adaptive:
+        pline({{4, 20}, {9, 10}, {14, 22}, {19, 10}, {24, 22}, {28, 12}});
+        rect(3, 5, 26, 22);
+        break;
+    case Pic::PlungeRough:
+        for (int k = 0; k < 4; ++k) {
+            line(6 + k * 6.7, 4, 6 + k * 6.7, 20, true);
+            pline({{3.5 + k * 6.7, 17}, {6 + k * 6.7, 21}, {8.5 + k * 6.7, 17}}, false);
+        }
+        line(3, 26, 29, 26);
+        break;
+    case Pic::RestRough:
+        pline({{4, 5}, {4, 27}, {27, 27}}, false);
+        pline({{6, 8}, {6, 25}, {24, 25}}, true);
+        circ(10, 21, 3.2);
+        break;
+    case Pic::ZConst:
+        pline({{4, 8}, {10, 8}, {13, 14}, {19, 14}, {22, 20}, {28, 20}}, false);
+        pline({{4, 12}, {8, 12}, {11, 18}, {17, 18}, {20, 24}, {28, 24}}, true);
+        break;
+    case Pic::Floor:
+        rect(4, 14, 24, 10);
+        line(7, 19, 25, 19, true);
+        line(7, 22, 25, 22, true);
+        line(7, 16, 25, 16, true);
+        break;
+    case Pic::Parallel:
+        pline({{3, 22}, {10, 22}, {16, 8}, {22, 22}, {29, 22}}, false);
+        for (int k = 0; k < 4; ++k) line(5 + k * 7, 6, 5 + k * 7, 27, true);
+        break;
+    case Pic::Scallop:
+        circ(16, 16, 12);
+        circ(16, 16, 8, true);
+        circ(16, 16, 4, true);
+        break;
+    case Pic::Corner:
+        pline({{3, 6}, {16, 24}, {29, 6}}, false);
+        circ(16, 22, 2.6, true);
+        line(16, 24.6, 16, 28, true);
+        break;
+    case Pic::Spring:
+        pline({{3, 18}, {9, 10}, {16, 22}, {23, 10}, {29, 18}}, false);
+        pline({{3, 24}, {9, 16}, {16, 28}, {23, 16}, {29, 24}}, true);
+        break;
+    case Pic::Chamfer:
+        pline({{4, 28}, {4, 12}, {12, 4}, {28, 4}}, false);
+        line(4, 12, 12, 4, true);
+        line(8, 16, 16, 8, true);
+        break;
+    case Pic::Slot:
+        rect(3, 10, 26, 12);
+        pline({{6, 16}, {9, 12}, {12, 20}, {15, 12}, {18, 20}, {21, 12}, {24, 18}, {26, 16}});
+        break;
+    case Pic::Engrave:
+        pline({{4, 24}, {10, 8}, {16, 24}}, false);
+        line(7, 18, 13, 18, false);
+        pline({{19, 8}, {19, 24}, {28, 24}}, true);
+        break;
+    case Pic::Text: {
+        QFont f;
+        f.setBold(true);
+        f.setPixelSize(int(20 * u));
+        p.setFont(f);
+        p.setPen(kBlue);
+        p.drawText(QRectF(0, 0, size, size), Qt::AlignCenter, QStringLiteral("Aa"));
+        break;
+    }
+    case Pic::ProjCurve:
+        pline({{3, 24}, {11, 10}, {21, 10}, {29, 24}}, false);
+        pline({{4, 16}, {10, 10}, {22, 10}, {28, 16}}, true);
+        break;
+    case Pic::ProjBoundary:
+        pline({{3, 24}, {11, 10}, {21, 10}, {29, 24}}, false);
+        rect(8, 12, 16, 8, true);
+        break;
+    case Pic::ProjFlow:
+        pline({{3, 8}, {16, 4}, {29, 8}}, false);
+        pline({{3, 26}, {16, 28}, {29, 26}}, false);
+        for (int k = 1; k < 4; ++k) pline({{3.0, 8 + k * 4.5}, {16.0, 4.0 + k * 6}, {29.0, 8 + k * 4.5}}, true);
+        break;
+    case Pic::ProjCircular:
+        circ(16, 16, 12);
+        for (int k = 0; k < 8; ++k) line(16 + std::cos(k * M_PI / 4) * 3, 16 + std::sin(k * M_PI / 4) * 3, 16 + std::cos(k * M_PI / 4) * 11, 16 + std::sin(k * M_PI / 4) * 11, true);
+        break;
+    case Pic::IsoLines:
+        pline({{3, 22}, {10, 22}, {16, 8}, {22, 22}, {29, 22}}, false);
+        for (int k = 0; k < 4; ++k) pline({{4.0 + k * 7, 26.0}, {7.0 + k * 7, 4.0}}, true);
+        break;
+    case Pic::FiveAxis:
+        circ(16, 16, 11);
+        line(16, 3, 16, 29);
+        line(3, 16, 29, 16);
+        line(7, 7, 25, 25, true);
+        break;
+    case Pic::Additive:
+        rect(6, 20, 20, 6);
+        rect(8, 14, 16, 6);
+        rect(11, 8, 10, 6, true);
+        break;
+    }
+    return QIcon(pm);
+}

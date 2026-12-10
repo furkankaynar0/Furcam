@@ -1,0 +1,11 @@
+#pragma once
+#include "Operations.h"
+
+// Ek işleme stratejileri (EdgeCAM benzeri çevrim listesi). Her biri Operation::path alanını doldurur.
+bool computeFloorFinish(Operation &op, const MachiningContext &ctx, const Tool &tool);   // Taban finiş
+bool computeCornerClean(Operation &op, const MachiningContext &ctx, const Tool &tool);   // Köşe temizleme (kalem)
+bool computeScallop(Operation &op, const MachiningContext &ctx, const Tool &tool);       // Sabit aralıklı (3D ofset)
+bool computePlungeRough(Operation &op, const MachiningContext &ctx, const Tool &tool);   // Çürüterek (dalarak) kaba
+bool computeThreadMill(Operation &op, const MachiningContext &ctx, const Tool &tool);    // Diş açma (helis)
+bool computeProjected(Operation &op, const MachiningContext &ctx, const Tool &tool);     // Yansıtma stratejileri
+bool computeTextEngrave(Operation &op, const MachiningContext &ctx, const Tool &tool);   // Yazı (gravür)

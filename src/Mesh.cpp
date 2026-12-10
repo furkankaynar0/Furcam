@@ -38,6 +38,12 @@ void Mesh::translate(const QVector3D &d) {
         for (auto &v : t.v) v += d;
 }
 
+void Mesh::transform(const QMatrix4x4 &m) {
+    for (auto &t : triangles)
+        for (auto &v : t.v) v = m.map(v);
+    recomputeNormals();
+}
+
 static bool looksLikeAsciiStl(const QByteArray &data) {
     // "solid" ile başlayıp içinde "facet" geçiyorsa ASCII kabul et.
     // Bazı binary dosyalar da "solid" ile başlar, bu yüzden boyut kontrolü de yapılır.

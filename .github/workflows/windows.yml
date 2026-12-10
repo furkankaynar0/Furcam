@@ -103,6 +103,8 @@ jobs:
           "SETUP=dist/FurCAM-Setup-v$num.exe" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Derleme çıktısını sakla
+        # Artifact kotası dolsa bile yayın (Releases) engellenmesin
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: FurCAM-windows-x64
