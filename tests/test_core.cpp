@@ -15,6 +15,7 @@
 #include "Tool.h"
 
 #include <QDir>
+#include <QJsonObject>
 #include <QFile>
 #include <QTemporaryDir>
 #include <algorithm>
@@ -150,7 +151,49 @@ static void testTools(const QString &dir) {
     CHECK(r.tools.size() == lib.tools.size());
     CHECK(r.tools[2].type == lib.tools[2].type && near(r.tools[2].cornerRadius, lib.tools[2].cornerRadius));
     CHECK(r.tools[0].holder.name == QStringLiteral("BT40 ER32"));
-    CHECK(lib.nextFreeNumber() == 12);
+    CHECK(lib.nextFreeNumber() == 18);
+
+    // v0.7 alanları: kaydet / yükle
+    Tool x = lib.tools[0];
+    x.type = ToolType::ThreadMill;
+    x.offset = 31;
+    x.groupCode = QStringLiteral("G1");
+    x.codeNo = QStringLiteral("K-77");
+    x.smallDiameter = 4.5;
+    x.threadAngle = 55;
+    x.pocket = 12;
+    x.spindleCCW = true;
+    x.defaultRpm = 9000;
+    x.defaultFeed = 0.05;
+    x.feedMode = FeedMode::PerRev;
+    x.coolant = Coolant::Air;
+    x.inchUnits = true;
+    const Tool y = Tool::fromJson(x.toJson());
+    CHECK(y.type == ToolType::ThreadMill && y.offset == 31 && y.groupCode == QStringLiteral("G1") && y.codeNo == QStringLiteral("K-77"));
+    CHECK(near(y.smallDiameter, 4.5) && near(y.threadAngle, 55) && y.pocket == 12 && y.spindleCCW && y.defaultRpm == 9000);
+    CHECK(y.feedMode == FeedMode::PerRev && y.coolant == Coolant::Air && y.inchUnits);
+    CHECK(y.hOffset() == 31 && y.atcPocket() == 12);
+    // Eski (v0.6) kayıt: yeni alanlar varsayılan
+    const Tool old = Tool::fromJson(QJsonObject{{"number", 5}, {"name", "eski"}, {"type", 1}, {"diameter", 6.0}, {"cornerRadius", 3.0}});
+    CHECK(old.offset == 0 && old.hOffset() == 5 && old.atcPocket() == 5 && old.coolant == Coolant::Flood && old.mountName == QStringLiteral("BT40 ER32"));
+    // Kategoriler
+    CHECK(toolCategory(ToolType::Reamer) == ToolCategory::Hole && toolCategory(ToolType::Probe) == ToolCategory::Probe);
+    CHECK(toolCategory(ToolType::ThreadMill) == ToolCategory::Milling && toolCategory(ToolType::Nozzle) == ToolCategory::Additive);
+    size_t total = 0;
+    for (ToolCategory c : {ToolCategory::Milling, ToolCategory::Hole, ToolCategory::Probe, ToolCategory::Additive}) total += toolTypesIn(c).size();
+    CHECK(total == static_cast<size_t>(ToolType::Count));
+    CHECK(toolTypeNames().size() == static_cast<int>(ToolType::Count));
+    // ATC uyarısı
+    Tool far = lib.tools[0];
+    far.number = 30;
+    CHECK(!far.warnings(24, 12000).isEmpty());
+    // Takıma özel kesme verisi öneriyi geçer, devir sınırı uygulanır
+    Tool own = lib.tools[1];
+    own.defaultRpm = 15000;
+    own.defaultFeed = 0.1;
+    own.feedMode = FeedMode::PerRev;
+    const CuttingData cd = suggestCutting(own, MaterialGroup::Aluminium, 12000);
+    CHECK(cd.rpm == 12000 && near(cd.feed, 1200));
 }
 
 static Tool ballTool(int n, double d) {

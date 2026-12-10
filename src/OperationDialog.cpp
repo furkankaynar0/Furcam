@@ -1,5 +1,8 @@
 #include "OperationDialog.h"
 
+#include "ToolLibraryDialog.h"
+#include "ToolPictures.h"
+
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -55,14 +58,15 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     m_name = new QLineEdit(op.name);
     gf->addRow(QStringLiteral("İşlem adı"), m_name);
     m_tool = new QComboBox;
-    int sel = 0;
-    if (ctx.tools)
-        for (const Tool &tl : ctx.tools->tools) {
-            if (tl.number == p.toolNumber) sel = m_tool->count();
-            m_tool->addItem(QStringLiteral("T%1  %2").arg(tl.number).arg(tl.name), tl.number);
-        }
-    m_tool->setCurrentIndex(sel);
-    gf->addRow(QStringLiteral("Takım"), m_tool);
+    m_tool->setIconSize(QSize(20, 20));
+    fillToolCombo(m_tool, p.toolNumber);
+    auto *libBtn = new QPushButton(QStringLiteral("Kütüphane…"));
+    libBtn->setToolTip(QStringLiteral("Takım deposunu aç: takım seç, yeni takım oluştur veya düzenle."));
+    connect(libBtn, &QPushButton::clicked, this, &OperationDialog::openLibrary);
+    auto *toolRow = new QHBoxLayout;
+    toolRow->addWidget(m_tool, 1);
+    toolRow->addWidget(libBtn);
+    gf->addRow(QStringLiteral("Takım"), toolRow);
     m_rpm = new QSpinBox;
     m_rpm->setRange(50, 30000);
     m_rpm->setValue(p.rpm);
@@ -197,13 +201,8 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     }
     if (t == OpType::RestRough) {
         m_refTool = new QComboBox;
-        int rsel = 0;
-        if (ctx.tools)
-            for (const Tool &tl : ctx.tools->tools) {
-                if (tl.number == p.refToolNumber) rsel = m_refTool->count();
-                m_refTool->addItem(QStringLiteral("T%1  %2").arg(tl.number).arg(tl.name), tl.number);
-            }
-        m_refTool->setCurrentIndex(rsel);
+        m_refTool->setIconSize(QSize(20, 20));
+        fillToolCombo(m_refTool, p.refToolNumber);
         sf->addRow(QStringLiteral("Önceki kaba takım"), m_refTool);
         m_refAllow = dspin(p.refAllowance, 0, 10, mm);
         sf->addRow(QStringLiteral("Önceki işlemin payı"), m_refAllow);
@@ -322,6 +321,57 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     connect(m_tool, &QComboBox::currentIndexChanged, this, &OperationDialog::suggest);
 }
 
+void OperationDialog::fillToolCombo(QComboBox *c, int selectNumber) {
+    const QSignalBlocker b(c);
+    c->clear();
+    int sel = 0;
+    if (m_ctx.tools) {
+        std::vector<const Tool *> list;
+        for (const Tool &tl : m_ctx.tools->tools) list.push_back(&tl);
+        std::sort(list.begin(), list.end(), [](const Tool *a, const Tool *b) { return a->number < b->number; });
+        for (const Tool *tl : list) {
+            if (tl->number == selectNumber) sel = c->count();
+            c->addItem(toolTypeIcon(tl->type, 20), QStringLiteral("T%1  %2").arg(tl->number).arg(tl->name), tl->number);
+            c->setItemData(c->count() - 1, QStringLiteral("%1, Ø%2 mm, kesme boyu %3 mm, taşma %4 mm")
+                                                   .arg(toolTypeName(tl->type))
+                                                   .arg(tl->diameter)
+                                                   .arg(tl->fluteLength)
+                                                   .arg(tl->stickout),
+                           Qt::ToolTipRole);
+        }
+    }
+    c->setCurrentIndex(sel);
+}
+
+void OperationDialog::openLibrary() {
+    if (!m_ctx.tools) return;
+    const bool hole = m_op.type == OpType::Drilling || m_op.type == OpType::GunDrill;
+    int cur = m_tool->currentData().toInt();
+    ToolCategory cat = hole ? ToolCategory::Hole : ToolCategory::Milling;
+    if (const Tool *t = m_ctx.tools->find(cur)) cat = t->category();
+    ToolLibraryDialog dlg(*m_ctx.tools, this, ToolLibraryDialog::Mode::Select, cat, cur);
+    dlg.setMachine(m_material, m_maxRpm, 24);
+    if (!m_editLib) dlg.setReadOnly(true);
+    const bool ok = dlg.exec() == QDialog::Accepted;
+    if (m_editLib && dlg.modified()) {
+        *m_editLib = dlg.library();
+        m_ctx.tools = m_editLib;
+        m_libChanged = true;
+        const int ref = m_refTool ? m_refTool->currentData().toInt() : 0;
+        fillToolCombo(m_tool, cur);
+        if (m_refTool) fillToolCombo(m_refTool, ref);
+    }
+    if (ok && dlg.selectedNumber() > 0) {
+        const int i = m_tool->findData(dlg.selectedNumber());
+        if (i >= 0) {
+            if (i == m_tool->currentIndex()) suggest();
+            m_tool->setCurrentIndex(i);
+        }
+    } else if (m_libChanged) {
+        suggest();
+    }
+}
+
 void OperationDialog::suggest() {
     if (!m_ctx.tools) return;
     const int num = m_tool->currentData().toInt();
@@ -339,6 +389,7 @@ void OperationDialog::suggest() {
             }
             m_feed->setValue(std::round(feed));
             m_plunge->setValue(c.plungeFeed);
+            if (m_coolant) m_coolant->setChecked(t.coolant == Coolant::Flood || t.coolant == Coolant::Through);
             if ((m_op.type == OpType::Drilling || m_op.type == OpType::GunDrill) && t.type == ToolType::Tap && m_cycle) m_cycle->setCurrentIndex(2);
             return;
         }

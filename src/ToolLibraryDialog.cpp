@@ -1,204 +1,526 @@
 #include "ToolLibraryDialog.h"
 
-#include <QComboBox>
+#include "ToolEditDialog.h"
+#include "ToolPictures.h"
+
+#include <QButtonGroup>
 #include <QDialogButtonBox>
+#include <QDir>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QFormLayout>
+#include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
-#include <QLabel>
 #include <QLineEdit>
+#include <QLocale>
+#include <QMenu>
 #include <QMessageBox>
+#include <QPageSize>
+#include <QPainter>
+#include <QPdfWriter>
 #include <QPushButton>
-#include <QSpinBox>
+#include <QSettings>
+#include <QTabBar>
 #include <QTableWidget>
+#include <QToolButton>
 #include <QVBoxLayout>
+
 #include <algorithm>
+#include <cmath>
 
-ToolLibraryDialog::ToolLibraryDialog(const ToolLibrary &lib, QWidget *parent) : QDialog(parent), m_lib(lib) {
-    setWindowTitle(QStringLiteral("Takım kütüphanesi"));
-    resize(900, 420);
+namespace {
+// Sayısal sütunlarda doğru sıralama: değer UserRole'de, boş hücre en sonda
+class NumItem : public QTableWidgetItem {
+public:
+    NumItem(const QString &text, double v) : QTableWidgetItem(text) {
+        setData(Qt::UserRole, v);
+        setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    }
+    bool operator<(const QTableWidgetItem &o) const override {
+        const QVariant a = data(Qt::UserRole), b = o.data(Qt::UserRole);
+        if (a.isValid() && b.isValid()) return a.toDouble() < b.toDouble();
+        return QTableWidgetItem::operator<(o);
+    }
+};
 
-    m_table = new QTableWidget(this);
-    m_table->setColumnCount(9);
-    m_table->setHorizontalHeaderLabels({QStringLiteral("T"), QStringLiteral("Ad"), QStringLiteral("Tip"),
-                                        QStringLiteral("Çap (mm)"), QStringLiteral("Köşe R (mm)"),
-                                        QStringLiteral("Sap (mm)"), QStringLiteral("Kesme boyu (mm)"),
-                                        QStringLiteral("Taşma (mm)"), QStringLiteral("Tutucu")});
+const char *kColNames[] = {"Takım Tanımı", "Max Kesme Boyu", "Çap", "Uç Açısı", "Takım Kesme Boyu", "Küçük Çap", "Köşe Radyusu", "Diş Açısı",
+                           "Adım", "Ağız", "Takım No", "Cep", "Bağlama", "Açıklama"};
+constexpr int kRoleIndex = Qt::UserRole + 1;
+
+bool hasAngle(ToolType t) {
+    switch (t) {
+    case ToolType::Drill:
+    case ToolType::Chamfer:
+    case ToolType::Engraver:
+    case ToolType::TaperMill:
+    case ToolType::Dovetail:
+    case ToolType::CenterDrill:
+    case ToolType::Countersink: return true;
+    default: return false;
+    }
+}
+}  // namespace
+
+ToolLibraryDialog::ToolLibraryDialog(const ToolLibrary &lib, QWidget *parent, Mode mode, ToolCategory cat, int preselect)
+    : QDialog(parent), m_lib(lib), m_mode(mode), m_selected(preselect) {
+    setWindowTitle(QStringLiteral("FurCAM - Takım Deposu"));
+    resize(1120, 600);
+    m_hidden.assign(CCount, false);
+    QSettings st;
+    const QStringList hid = st.value(QStringLiteral("toolLibrary/hiddenColumns")).toStringList();
+    for (const QString &h : hid)
+        if (h.toInt() >= 0 && h.toInt() < CCount) m_hidden[static_cast<size_t>(h.toInt())] = true;
+    m_inch = st.value(QStringLiteral("toolLibrary/inch"), false).toBool();
+
+    // Sekmeler
+    m_tabs = new QTabBar;
+    m_tabs->setExpanding(false);
+    m_tabs->setIconSize(QSize(18, 18));
+    for (ToolCategory c : {ToolCategory::Milling, ToolCategory::Hole, ToolCategory::Probe, ToolCategory::Additive})
+        m_tabs->addTab(toolCategoryIcon(c, 18), QStringLiteral("  %1  ").arg(toolCategoryName(c)));
+    m_tabs->setCurrentIndex(static_cast<int>(cat));
+
+    m_table = new QTableWidget;
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setSelectionMode(QAbstractItemView::SingleSelection);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    m_table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    m_table->setIconSize(QSize(16, 16));
     m_table->verticalHeader()->hide();
-    connect(m_table, &QTableWidget::cellDoubleClicked, this, &ToolLibraryDialog::editTool);
+    m_table->verticalHeader()->setDefaultSectionSize(18);
+    m_table->setAlternatingRowColors(false);
+    m_table->setShowGrid(false);
+    m_table->setSortingEnabled(true);
+    m_table->horizontalHeader()->setSectionsMovable(true);
+    m_table->horizontalHeader()->setHighlightSections(false);
+    m_table->setStyleSheet(QStringLiteral("QTableWidget{border:1px solid #c8cdd5;} QTableWidget::item:selected{background:#cde4fa;color:black;}"));
 
-    auto *btnAdd = new QPushButton(QStringLiteral("Ekle"));
-    auto *btnEdit = new QPushButton(QStringLiteral("Düzenle"));
-    auto *btnDel = new QPushButton(QStringLiteral("Sil"));
-    auto *btnLoad = new QPushButton(QStringLiteral("Dosyadan yükle…"));
-    auto *btnSave = new QPushButton(QStringLiteral("Dosyaya kaydet…"));
-    connect(btnAdd, &QPushButton::clicked, this, &ToolLibraryDialog::addTool);
-    connect(btnEdit, &QPushButton::clicked, this, &ToolLibraryDialog::editTool);
-    connect(btnDel, &QPushButton::clicked, this, &ToolLibraryDialog::removeTool);
-    connect(btnLoad, &QPushButton::clicked, this, &ToolLibraryDialog::loadFile);
-    connect(btnSave, &QPushButton::clicked, this, &ToolLibraryDialog::saveFile);
+    // Altta takım tipi filtre düğmeleri
+    m_filterRow = new QHBoxLayout;
+    m_filterRow->setSpacing(2);
+    m_typeButtons = new QButtonGroup(this);
+    m_typeButtons->setExclusive(false);
+    m_inchBtn = new QPushButton(QStringLiteral("İnç"));
+    m_mmBtn = new QPushButton(QStringLiteral("Milimetre"));
+    for (QPushButton *b : {m_inchBtn, m_mmBtn}) {
+        b->setCheckable(true);
+        b->setMinimumWidth(64);
+    }
+    auto *unitGroup = new QButtonGroup(this);
+    unitGroup->addButton(m_inchBtn);
+    unitGroup->addButton(m_mmBtn);
+    (m_inch ? m_inchBtn : m_mmBtn)->setChecked(true);
 
-    auto *side = new QVBoxLayout;
-    for (auto *b : {btnAdd, btnEdit, btnDel}) side->addWidget(b);
-    side->addSpacing(16);
-    side->addWidget(btnLoad);
-    side->addWidget(btnSave);
-    side->addStretch();
+    auto *bottomTools = new QHBoxLayout;
+    bottomTools->addLayout(m_filterRow);
+    bottomTools->addStretch();
+    bottomTools->addWidget(m_inchBtn);
+    bottomTools->addWidget(m_mmBtn);
 
-    auto *row = new QHBoxLayout;
-    row->addWidget(m_table, 1);
-    row->addLayout(side);
+    auto *left = new QVBoxLayout;
+    left->setSpacing(0);
+    left->addWidget(m_tabs);
+    left->addWidget(m_table, 1);
+    left->addSpacing(8);
+    left->addLayout(bottomTools);
 
-    auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    bb->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Tamam"));
-    bb->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("İptal"));
-    connect(bb, &QDialogButtonBox::accepted, this, &QDialog::accept);
-    connect(bb, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    // Sağ: Araçlar ve Filtre
+    auto *tools = new QGroupBox(QStringLiteral("Araçlar"));
+    auto *tl = new QVBoxLayout(tools);
+    m_view = new QPushButton(QStringLiteral("Görünüm…"));
+    m_create = new QPushButton(QStringLiteral("Oluştur…"));
+    m_edit = new QPushButton(QStringLiteral("Düzenle…"));
+    m_delete = new QPushButton(QStringLiteral("Sil"));
+    m_copy = new QPushButton(QStringLiteral("Kopyala…"));
+    for (QPushButton *b : {m_view, m_create, m_edit, m_delete, m_copy}) tl->addWidget(b);
+    auto *filt = new QGroupBox(QStringLiteral("Filtre"));
+    auto *fl = new QVBoxLayout(filt);
+    m_filterSet = new QPushButton(QStringLiteral("Takımlar…"));
+    m_filterUse = new QPushButton(QStringLiteral("Filtre Kullan"));
+    m_filterUse->setCheckable(true);
+    fl->addWidget(m_filterSet);
+    fl->addWidget(m_filterUse);
+    auto *right = new QVBoxLayout;
+    right->addWidget(tools);
+    right->addStretch();
+    right->addWidget(filt);
+
+    auto *mid = new QHBoxLayout;
+    mid->addLayout(left, 1);
+    mid->addSpacing(6);
+    mid->addLayout(right);
+
+    // En alt: Seçenekler, Yazdır ... Seç, İptal, Yardım
+    auto *options = new QToolButton;
+    options->setText(QStringLiteral("Seçenekler"));
+    options->setPopupMode(QToolButton::InstantPopup);
+    options->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    options->setMinimumWidth(110);
+    auto *om = new QMenu(options);
+    om->addAction(QStringLiteral("Dosyadan yükle…"), this, &ToolLibraryDialog::loadFile);
+    om->addAction(QStringLiteral("Dosyaya kaydet…"), this, &ToolLibraryDialog::saveFile);
+    om->addSeparator();
+    om->addAction(QStringLiteral("Örnek takımları ekle (eksik olanlar)"), this, &ToolLibraryDialog::addDefaults);
+    options->setMenu(om);
+    auto *print = new QPushButton(QStringLiteral("Yazdır"));
+    print->setToolTip(QStringLiteral("Görünen takım listesini PDF olarak kaydet."));
+    m_select = new QPushButton(QStringLiteral("Seç"));
+    m_cancel = new QPushButton(mode == Mode::Select ? QStringLiteral("İptal") : QStringLiteral("Kapat"));
+    auto *helpB = new QPushButton(QStringLiteral("Yardım"));
+    for (QPushButton *b : {print, m_select, m_cancel, helpB}) b->setMinimumWidth(80);
+    auto *bottom = new QHBoxLayout;
+    bottom->addWidget(options);
+    bottom->addWidget(print);
+    bottom->addStretch();
+    bottom->addWidget(m_select);
+    bottom->addWidget(m_cancel);
+    bottom->addWidget(helpB);
 
     auto *lay = new QVBoxLayout(this);
-    lay->addLayout(row);
-    lay->addWidget(bb);
+    lay->addLayout(mid, 1);
+    lay->addSpacing(4);
+    lay->addLayout(bottom);
+
+    connect(m_tabs, &QTabBar::currentChanged, this, [this] {
+        rebuildFilterButtons();
+        refresh();
+    });
+    connect(m_table, &QTableWidget::itemSelectionChanged, this, &ToolLibraryDialog::updateButtons);
+    connect(m_table, &QTableWidget::cellDoubleClicked, this, [this] {
+        if (m_mode == Mode::Select) choose();
+        else if (!m_readOnly) editTool();
+    });
+    connect(m_view, &QPushButton::clicked, this, &ToolLibraryDialog::chooseColumns);
+    connect(m_create, &QPushButton::clicked, this, &ToolLibraryDialog::createTool);
+    connect(m_edit, &QPushButton::clicked, this, &ToolLibraryDialog::editTool);
+    connect(m_delete, &QPushButton::clicked, this, &ToolLibraryDialog::removeTool);
+    connect(m_copy, &QPushButton::clicked, this, &ToolLibraryDialog::copyTool);
+    connect(m_filterSet, &QPushButton::clicked, this, &ToolLibraryDialog::filterDialog);
+    connect(m_filterUse, &QPushButton::toggled, this, &ToolLibraryDialog::refresh);
+    connect(m_inchBtn, &QPushButton::toggled, this, [this](bool on) {
+        m_inch = on;
+        QSettings().setValue(QStringLiteral("toolLibrary/inch"), on);
+        refresh();
+    });
+    connect(print, &QPushButton::clicked, this, &ToolLibraryDialog::printList);
+    connect(m_select, &QPushButton::clicked, this, &ToolLibraryDialog::choose);
+    connect(m_cancel, &QPushButton::clicked, this, &QDialog::reject);
+    connect(helpB, &QPushButton::clicked, this, &ToolLibraryDialog::help);
+
+    rebuildFilterButtons();
+    refresh();
+    if (preselect > 0) selectNumber(preselect);
+    updateButtons();
+}
+
+void ToolLibraryDialog::markModified() {
+    m_modified = true;
+    if (m_path.isEmpty()) return;
+    QString err;
+    if (!m_lib.save(m_path, &err)) QMessageBox::warning(this, QStringLiteral("Hata"), err);
+}
+
+void ToolLibraryDialog::setReadOnly(bool ro) {
+    m_readOnly = ro;
+    updateButtons();
+}
+
+void ToolLibraryDialog::setMachine(MaterialGroup material, int maxRpm, int atcSize) {
+    m_material = material;
+    m_maxRpm = maxRpm;
+    m_atcSize = atcSize;
     refresh();
 }
 
-void ToolLibraryDialog::refresh() {
-    std::sort(m_lib.tools.begin(), m_lib.tools.end(), [](const Tool &a, const Tool &b) { return a.number < b.number; });
-    const QStringList types = toolTypeNames();
-    m_table->setRowCount(static_cast<int>(m_lib.tools.size()));
-    for (int r = 0; r < static_cast<int>(m_lib.tools.size()); ++r) {
-        const Tool &t = m_lib.tools[static_cast<size_t>(r)];
-        const QStringList cells = {QString::number(t.number),
-                                   t.name,
-                                   types.value(static_cast<int>(t.type)),
-                                   QString::number(t.diameter, 'g', 6),
-                                   QString::number(t.cornerRadius, 'g', 6),
-                                   QString::number(t.shankDiameter, 'g', 6),
-                                   QString::number(t.fluteLength, 'g', 6),
-                                   QString::number(t.stickout, 'g', 6),
-                                   t.holder.name};
-        for (int c = 0; c < cells.size(); ++c) m_table->setItem(r, c, new QTableWidgetItem(cells[c]));
-    }
-    m_table->resizeColumnsToContents();
+void ToolLibraryDialog::setStoragePath(const QString &p) {
+    m_path = p;
+    setWindowTitle(QStringLiteral("FurCAM - Takım Deposu (%1)").arg(QDir::toNativeSeparators(p)));
 }
 
-bool ToolLibraryDialog::editDialog(Tool &t, const QString &title) {
-    QDialog d(this);
-    d.setWindowTitle(title);
-    auto *form = new QFormLayout;
+ToolCategory ToolLibraryDialog::category() const { return static_cast<ToolCategory>(std::max(0, m_tabs->currentIndex())); }
 
-    auto spin = [](double v, double lo, double hi, int dec = 3) {
-        auto *s = new QDoubleSpinBox;
-        s->setRange(lo, hi);
-        s->setDecimals(dec);
-        s->setValue(v);
-        s->setSuffix(QStringLiteral(" mm"));
-        return s;
+std::vector<ToolLibraryDialog::Col> ToolLibraryDialog::columnsFor(ToolCategory c) const {
+    switch (c) {
+    case ToolCategory::Milling:
+        return {CName, CMaxCut, CDia, CAngle, CFlute, CSmall, CCornerR, CThreadAngle, CFlutes, CNumber, CPocket, CMount, CDesc};
+    case ToolCategory::Hole: return {CName, CMaxCut, CDia, CAngle, CFlute, CSmall, CPitch, CThreadAngle, CFlutes, CNumber, CPocket, CMount, CDesc};
+    case ToolCategory::Probe: return {CName, CMaxCut, CDia, CFlute, CNumber, CPocket, CMount, CDesc};
+    case ToolCategory::Additive: return {CName, CMaxCut, CDia, CSmall, CNumber, CPocket, CDesc};
+    }
+    return {};
+}
+
+void ToolLibraryDialog::rebuildFilterButtons() {
+    for (QAbstractButton *b : m_typeButtons->buttons()) {
+        m_typeButtons->removeButton(b);
+        delete b;
+    }
+    for (ToolType t : toolTypesIn(category())) {
+        auto *b = new QToolButton;
+        b->setIcon(toolTypeIcon(t, 30));
+        b->setIconSize(QSize(30, 30));
+        b->setCheckable(true);
+        b->setAutoRaise(false);
+        b->setFixedSize(36, 36);
+        b->setToolTip(QStringLiteral("%1: yalnız bu tipteki takımları göster (birden fazla seçilebilir)").arg(toolTypeName(t)));
+        m_typeButtons->addButton(b, static_cast<int>(t));
+        m_filterRow->addWidget(b);
+        connect(b, &QToolButton::toggled, this, &ToolLibraryDialog::refresh);
+    }
+}
+
+bool ToolLibraryDialog::passesFilter(const Tool &t) const {
+    if (t.category() != category()) return false;
+    bool any = false, hit = false;
+    for (QAbstractButton *b : m_typeButtons->buttons())
+        if (b->isChecked()) {
+            any = true;
+            if (m_typeButtons->id(b) == static_cast<int>(t.type)) hit = true;
+        }
+    if (any && !hit) return false;
+    if (m_filterUse->isChecked()) {
+        if (!m_fText.isEmpty() && !t.name.contains(m_fText, Qt::CaseInsensitive) && !t.description.contains(m_fText, Qt::CaseInsensitive))
+            return false;
+        if (m_fMin > 0 && t.diameter < m_fMin - 1e-9) return false;
+        if (m_fMax > 0 && t.diameter > m_fMax + 1e-9) return false;
+    }
+    return true;
+}
+
+void ToolLibraryDialog::refresh() {
+    const int keep = m_table->currentRow() >= 0 ? m_selected : m_selected;
+    const auto cols = columnsFor(category());
+    const QLocale loc(QLocale::Turkish, QLocale::Turkey);
+    const double k = m_inch ? 1.0 / 25.4 : 1.0;
+    auto num = [&](double v, bool length, bool show) -> QTableWidgetItem * {
+        if (!show) return new NumItem(QString(), -1);
+        const double d = length ? v * k : v;
+        return new NumItem(loc.toString(d, 'g', m_inch && length ? 4 : 6), d);
     };
-    auto *num = new QSpinBox;
-    num->setRange(1, 999);
-    num->setValue(t.number);
-    auto *name = new QLineEdit(t.name);
-    auto *type = new QComboBox;
-    type->addItems(toolTypeNames());
-    type->setCurrentIndex(static_cast<int>(t.type));
-    auto *dia = spin(t.diameter, 0.01, 200);
-    auto *rad = spin(t.cornerRadius, 0, 100);
-    auto *shank = spin(t.shankDiameter, 0.5, 50);
-    auto *flute = spin(t.fluteLength, 0.1, 300);
-    auto *stick = spin(t.stickout, 1, 400);
-    auto *angle = new QDoubleSpinBox;
-    angle->setRange(0, 180);
-    angle->setValue(t.pointAngle);
-    angle->setSuffix(QStringLiteral("°"));
-    auto *pitch = spin(t.pitch, 0, 10);
-    auto *flutes = new QSpinBox;
-    flutes->setRange(1, 20);
-    flutes->setValue(t.flutes);
+    m_table->setSortingEnabled(false);
+    m_table->clear();
+    m_table->setColumnCount(static_cast<int>(cols.size()));
+    QStringList hdr;
+    for (Col c : cols) hdr << QString::fromUtf8(kColNames[c]);
+    m_table->setHorizontalHeaderLabels(hdr);
+    std::vector<int> rows;
+    for (int i = 0; i < static_cast<int>(m_lib.tools.size()); ++i)
+        if (passesFilter(m_lib.tools[static_cast<size_t>(i)])) rows.push_back(i);
+    m_table->setRowCount(static_cast<int>(rows.size()));
+    for (int r = 0; r < static_cast<int>(rows.size()); ++r) {
+        const Tool &t = m_lib.tools[static_cast<size_t>(rows[static_cast<size_t>(r)])];
+        for (int ci = 0; ci < static_cast<int>(cols.size()); ++ci) {
+            QTableWidgetItem *it = nullptr;
+            switch (cols[static_cast<size_t>(ci)]) {
+            case CName:
+                it = new QTableWidgetItem(toolTypeIcon(t.type, 16), t.name);
+                it->setData(kRoleIndex, rows[static_cast<size_t>(r)]);
+                it->setToolTip(QStringLiteral("%1 — %2").arg(toolTypeName(t.type), t.description));
+                break;
+            case CMaxCut: it = num(t.stickout, true, true); break;
+            case CDia: it = num(t.diameter, true, true); break;
+            case CAngle: it = num(t.pointAngle, false, hasAngle(t.type)); break;
+            case CFlute: it = num(t.fluteLength, true, t.type != ToolType::Probe); break;
+            case CSmall: it = num(t.smallDiameter, true, t.smallDiameter > 1e-9); break;
+            case CCornerR: it = num(t.cornerRadius, true, t.cornerRadius > 1e-9); break;
+            case CThreadAngle: it = num(t.threadAngle, false, t.type == ToolType::ThreadMill || t.type == ToolType::Tap); break;
+            case CPitch: it = num(t.pitch, true, t.pitch > 1e-9); break;
+            case CFlutes: it = num(t.flutes, false, t.type != ToolType::Probe && t.type != ToolType::Nozzle); break;
+            case CNumber: it = num(t.number, false, true); break;
+            case CPocket: {
+                it = num(t.atcPocket(), false, true);
+                if (t.atcPocket() > m_atcSize) {
+                    it->setForeground(QColor(200, 0, 0));
+                    it->setToolTip(QStringLiteral("Makinede %1 cep var: bu takım elle takılmalı.").arg(m_atcSize));
+                }
+                break;
+            }
+            case CMount: it = new QTableWidgetItem(t.mountName.isEmpty() ? t.holder.name : t.mountName); break;
+            case CDesc: it = new QTableWidgetItem(t.description); break;
+            default: it = new QTableWidgetItem; break;
+            }
+            m_table->setItem(r, ci, it);
+        }
+    }
+    m_table->setSortingEnabled(true);
+    m_table->resizeColumnsToContents();
+    for (int ci = 0; ci < static_cast<int>(cols.size()); ++ci) {
+        m_table->setColumnHidden(ci, m_hidden[static_cast<size_t>(cols[static_cast<size_t>(ci)])]);
+        m_table->setColumnWidth(ci, std::max(m_table->columnWidth(ci) + 14, ci == 0 ? 230 : 60));
+    }
+    if (keep > 0) selectNumber(keep);
+    updateButtons();
+}
 
-    // Küre uçlu seçilince köşe radyusunu otomatik çapın yarısı yap
-    auto syncBall = [=] {
-        if (type->currentIndex() == static_cast<int>(ToolType::BallEndMill)) rad->setValue(dia->value() / 2.0);
-    };
-    QObject::connect(type, &QComboBox::currentIndexChanged, &d, syncBall);
-    QObject::connect(dia, &QDoubleSpinBox::valueChanged, &d, syncBall);
-
-    form->addRow(QStringLiteral("T numarası"), num);
-    form->addRow(QStringLiteral("Ad"), name);
-    form->addRow(QStringLiteral("Tip"), type);
-    form->addRow(QStringLiteral("Kesici çap"), dia);
-    form->addRow(QStringLiteral("Köşe radyusu"), rad);
-    form->addRow(QStringLiteral("Sap çapı"), shank);
-    form->addRow(QStringLiteral("Kesme boyu"), flute);
-    form->addRow(QStringLiteral("Pensten taşma"), stick);
-    form->addRow(QStringLiteral("Uç / pah açısı"), angle);
-    form->addRow(QStringLiteral("Kılavuz adımı"), pitch);
-    form->addRow(QStringLiteral("Ağız sayısı"), flutes);
-    form->addRow(QStringLiteral("Tutucu"), new QLabel(t.holder.name + QStringLiteral(" (sap en fazla %1 mm)").arg(t.holder.maxShankDiameter)));
-
-    auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    bb->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Tamam"));
-    bb->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("İptal"));
-    auto *lay = new QVBoxLayout(&d);
-    lay->addLayout(form);
-    lay->addWidget(bb);
-
-    QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
-    QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] {
-        Tool c = t;
-        c.number = num->value();
-        c.name = name->text().trimmed();
-        c.type = static_cast<ToolType>(type->currentIndex());
-        c.diameter = dia->value();
-        c.cornerRadius = rad->value();
-        c.shankDiameter = shank->value();
-        c.fluteLength = flute->value();
-        c.stickout = stick->value();
-        c.pointAngle = angle->value();
-        c.pitch = pitch->value();
-        c.flutes = flutes->value();
-        QStringList errs = c.validate();
-        for (const auto &o : m_lib.tools)
-            if (&o != &t && o.number == c.number) errs << QStringLiteral("T%1 numarası başka bir takımda kullanılıyor.").arg(c.number);
-        if (!errs.isEmpty()) {
-            QMessageBox::warning(&d, QStringLiteral("Geçersiz takım"), errs.join('\n'));
+void ToolLibraryDialog::selectNumber(int number) {
+    for (int r = 0; r < m_table->rowCount(); ++r) {
+        const QTableWidgetItem *it = m_table->item(r, 0);
+        if (!it) continue;
+        const int idx = it->data(kRoleIndex).toInt();
+        if (idx >= 0 && idx < static_cast<int>(m_lib.tools.size()) && m_lib.tools[static_cast<size_t>(idx)].number == number) {
+            m_table->selectRow(r);
+            m_table->scrollToItem(m_table->item(r, 0));
             return;
         }
-        t = c;
-        d.accept();
-    });
-    return d.exec() == QDialog::Accepted;
+    }
+    // Başka sekmedeyse o sekmeye geç
+    if (const Tool *t = m_lib.find(number))
+        if (t->category() != category()) {
+            m_selected = number;
+            m_tabs->setCurrentIndex(static_cast<int>(t->category()));
+        }
 }
 
-void ToolLibraryDialog::addTool() {
+int ToolLibraryDialog::currentIndex() const {
+    const int r = m_table->currentRow();
+    if (r < 0 || !m_table->item(r, 0) || m_table->selectedItems().isEmpty()) return -1;
+    const int idx = m_table->item(r, 0)->data(kRoleIndex).toInt();
+    return idx >= 0 && idx < static_cast<int>(m_lib.tools.size()) ? idx : -1;
+}
+
+void ToolLibraryDialog::updateButtons() {
+    const int idx = currentIndex();
+    if (idx >= 0) m_selected = m_lib.tools[static_cast<size_t>(idx)].number;
+    m_create->setEnabled(!m_readOnly);
+    m_edit->setEnabled(!m_readOnly && idx >= 0);
+    m_delete->setEnabled(!m_readOnly && idx >= 0);
+    m_copy->setEnabled(!m_readOnly && idx >= 0);
+    m_select->setEnabled(m_mode == Mode::Select && idx >= 0);
+}
+
+bool ToolLibraryDialog::runEditor(Tool &t, bool isNew) {
+    ToolEditDialog dlg(t, &m_lib, this, m_material, m_maxRpm, m_atcSize);
+    const int oldNumber = isNew ? -1 : t.number;
+    dlg.setExtraCheck([this, oldNumber](const Tool &c) {
+        QStringList e;
+        for (const Tool &o : m_lib.tools)
+            if (o.number == c.number && o.number != oldNumber)
+                e << QStringLiteral("Takım No %1 başka bir takımda kullanılıyor (%2).").arg(c.number).arg(o.name);
+        return e;
+    });
+    if (dlg.exec() != QDialog::Accepted) return false;
+    t = dlg.tool();
+    return true;
+}
+
+void ToolLibraryDialog::createTool() {
     Tool t;
     t.number = m_lib.nextFreeNumber();
-    t.name = QStringLiteral("Yeni takım");
+    const auto types = toolTypesIn(category());
+    t.type = types.front();
+    // Altta tek bir tip seçiliyse o tiple başla
+    for (QAbstractButton *b : m_typeButtons->buttons())
+        if (b->isChecked()) {
+            t.type = static_cast<ToolType>(m_typeButtons->id(b));
+            break;
+        }
+    if (t.type == ToolType::BallEndMill || t.type == ToolType::Lollipop) t.cornerRadius = t.diameter / 2;
+    if (t.type == ToolType::Chamfer) t.pointAngle = 90;
+    if (t.type == ToolType::Probe) {
+        t.diameter = 4;
+        t.shankDiameter = 16;
+        t.fluteLength = 25;
+        t.stickout = 50;
+        t.coolant = Coolant::None;
+    }
+    t.mountName = t.holder.name;
+    t.name = QStringLiteral("Yeni %1").arg(toolTypeName(t.type).toLower());
+    if (!runEditor(t, true)) return;
     m_lib.tools.push_back(t);
-    if (!editDialog(m_lib.tools.back(), QStringLiteral("Takım ekle"))) m_lib.tools.pop_back();
+    markModified();
+    m_selected = t.number;
     refresh();
 }
 
 void ToolLibraryDialog::editTool() {
-    const int r = m_table->currentRow();
-    if (r < 0 || r >= static_cast<int>(m_lib.tools.size())) return;
-    editDialog(m_lib.tools[static_cast<size_t>(r)], QStringLiteral("Takımı düzenle"));
+    const int idx = currentIndex();
+    if (idx < 0) return;
+    Tool t = m_lib.tools[static_cast<size_t>(idx)];
+    if (!runEditor(t, false)) return;
+    m_lib.tools[static_cast<size_t>(idx)] = t;
+    markModified();
+    m_selected = t.number;
+    if (t.category() != category()) m_tabs->setCurrentIndex(static_cast<int>(t.category()));
+    refresh();
+}
+
+void ToolLibraryDialog::copyTool() {
+    const int idx = currentIndex();
+    if (idx < 0) return;
+    Tool t = m_lib.tools[static_cast<size_t>(idx)];
+    t.number = m_lib.nextFreeNumber();
+    t.offset = 0;
+    t.pocket = 0;
+    t.name += QStringLiteral(" (kopya)");
+    if (!runEditor(t, true)) return;
+    m_lib.tools.push_back(t);
+    markModified();
+    m_selected = t.number;
     refresh();
 }
 
 void ToolLibraryDialog::removeTool() {
-    const int r = m_table->currentRow();
-    if (r < 0 || r >= static_cast<int>(m_lib.tools.size())) return;
-    if (QMessageBox::question(this, QStringLiteral("Takımı sil"),
-                              QStringLiteral("T%1 silinsin mi?").arg(m_lib.tools[static_cast<size_t>(r)].number)) != QMessageBox::Yes)
+    const int idx = currentIndex();
+    if (idx < 0) return;
+    const Tool &t = m_lib.tools[static_cast<size_t>(idx)];
+    if (QMessageBox::question(this, QStringLiteral("Takımı sil"), QStringLiteral("T%1 %2 silinsin mi?").arg(t.number).arg(t.name)) != QMessageBox::Yes)
         return;
-    m_lib.tools.erase(m_lib.tools.begin() + r);
+    m_lib.tools.erase(m_lib.tools.begin() + idx);
+    markModified();
+    m_selected = 0;
     refresh();
+}
+
+void ToolLibraryDialog::chooseColumns() {
+    QMenu menu(this);
+    for (Col c : columnsFor(category())) {
+        if (c == CName) continue;
+        QAction *a = menu.addAction(QString::fromUtf8(kColNames[c]));
+        a->setCheckable(true);
+        a->setChecked(!m_hidden[static_cast<size_t>(c)]);
+        a->setData(static_cast<int>(c));
+    }
+    QAction *a = menu.exec(m_view->mapToGlobal(QPoint(0, m_view->height())));
+    if (!a) return;
+    m_hidden[static_cast<size_t>(a->data().toInt())] = !a->isChecked();
+    QStringList hid;
+    for (int i = 0; i < CCount; ++i)
+        if (m_hidden[static_cast<size_t>(i)]) hid << QString::number(i);
+    QSettings().setValue(QStringLiteral("toolLibrary/hiddenColumns"), hid);
+    refresh();
+}
+
+void ToolLibraryDialog::filterDialog() {
+    QDialog d(this);
+    d.setWindowTitle(QStringLiteral("Takım filtresi"));
+    auto *f = new QFormLayout(&d);
+    auto *text = new QLineEdit(m_fText);
+    text->setPlaceholderText(QStringLiteral("ad veya açıklamada geçen metin"));
+    auto *mn = new QDoubleSpinBox;
+    auto *mx = new QDoubleSpinBox;
+    for (QDoubleSpinBox *s : {mn, mx}) {
+        s->setRange(0, 500);
+        s->setDecimals(3);
+        s->setSuffix(QStringLiteral(" mm"));
+        s->setSpecialValueText(QStringLiteral("—"));
+    }
+    mn->setValue(m_fMin);
+    mx->setValue(m_fMax);
+    f->addRow(QStringLiteral("Metin"), text);
+    f->addRow(QStringLiteral("Çap en az"), mn);
+    f->addRow(QStringLiteral("Çap en çok"), mx);
+    auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    bb->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Tamam"));
+    bb->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("İptal"));
+    f->addRow(bb);
+    connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
+    connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+    if (d.exec() != QDialog::Accepted) return;
+    m_fText = text->text().trimmed();
+    m_fMin = mn->value();
+    m_fMax = mx->value();
+    if (!m_filterUse->isChecked()) m_filterUse->setChecked(true);  // refresh tetikler
+    else refresh();
 }
 
 void ToolLibraryDialog::loadFile() {
@@ -212,13 +534,94 @@ void ToolLibraryDialog::loadFile() {
         return;
     }
     m_lib = lib;
+    markModified();
     refresh();
 }
 
 void ToolLibraryDialog::saveFile() {
-    const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("Takım kütüphanesini kaydet"),
-                                                      QStringLiteral("takimlar.json"), QStringLiteral("Takım kütüphanesi (*.json)"));
+    const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("Takım kütüphanesini kaydet"), QStringLiteral("takimlar.json"),
+                                                      QStringLiteral("Takım kütüphanesi (*.json)"));
     if (path.isEmpty()) return;
     QString err;
     if (!m_lib.save(path, &err)) QMessageBox::warning(this, QStringLiteral("Hata"), err);
+}
+
+void ToolLibraryDialog::addDefaults() {
+    int added = 0;
+    for (Tool t : ToolLibrary::defaults().tools) {
+        bool exists = false;
+        for (const Tool &o : m_lib.tools)
+            if (o.name == t.name) exists = true;
+        if (exists) continue;
+        if (m_lib.find(t.number)) t.number = m_lib.nextFreeNumber();
+        m_lib.tools.push_back(t);
+        ++added;
+    }
+    if (added) markModified();
+    refresh();
+    QMessageBox::information(this, QStringLiteral("Örnek takımlar"), QStringLiteral("%1 takım eklendi.").arg(added));
+}
+
+void ToolLibraryDialog::printList() {
+    const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("Takım listesini PDF olarak kaydet"),
+                                                      QStringLiteral("takim-listesi.pdf"), QStringLiteral("PDF (*.pdf)"));
+    if (path.isEmpty()) return;
+    QPdfWriter pdf(path);
+    pdf.setPageSize(QPageSize(QPageSize::A4));
+    pdf.setPageOrientation(QPageLayout::Landscape);
+    pdf.setResolution(150);
+    QPainter p(&pdf);
+    const int W = pdf.width();
+    QFont f = p.font();
+    f.setPointSizeF(13);
+    f.setBold(true);
+    p.setFont(f);
+    int y = 40;
+    p.drawText(0, y, QStringLiteral("FurCAM takım listesi — %1").arg(toolCategoryName(category())));
+    y += 30;
+    f.setPointSizeF(8.5);
+    p.setFont(f);
+    std::vector<int> visCols;
+    for (int c = 0; c < m_table->columnCount(); ++c)
+        if (!m_table->isColumnHidden(c)) visCols.push_back(c);
+    if (visCols.empty()) return;
+    const int first = W * 28 / 100;
+    const int other = visCols.size() > 1 ? (W - first) / static_cast<int>(visCols.size() - 1) : 0;
+    auto colX = [&](size_t i) { return i == 0 ? 0 : first + static_cast<int>(i - 1) * other; };
+    for (size_t i = 0; i < visCols.size(); ++i) p.drawText(colX(i), y, m_table->horizontalHeaderItem(visCols[i])->text());
+    f.setBold(false);
+    p.setFont(f);
+    y += 8;
+    p.drawLine(0, y, W, y);
+    y += 22;
+    for (int r = 0; r < m_table->rowCount(); ++r) {
+        if (y > pdf.height() - 30) {
+            pdf.newPage();
+            y = 40;
+        }
+        for (size_t i = 0; i < visCols.size(); ++i)
+            if (const QTableWidgetItem *it = m_table->item(r, visCols[i])) p.drawText(colX(i), y, it->text());
+        y += 20;
+    }
+}
+
+void ToolLibraryDialog::help() {
+    QMessageBox::information(
+        this, QStringLiteral("Takım deposu"),
+        QStringLiteral("<b>Sekmeler</b>: Freze, Delik, Prob, Eklemeli takımlar ayrı listelenir.<br>"
+                       "<b>Sıralama</b>: sütun başlığına tıklayın.<br>"
+                       "<b>Alttaki simgeler</b>: yalnız seçili takım tiplerini gösterir (birden fazla seçilebilir).<br>"
+                       "<b>Oluştur / Düzenle / Kopyala</b>: takım penceresini açar. Çift tık da düzenler%1.<br>"
+                       "<b>Filtre</b>: Takımlar… ile ad / çap aralığı girin, Filtre Kullan ile açıp kapatın.<br>"
+                       "<b>İnç / Milimetre</b>: yalnız gösterim birimi.<br>"
+                       "Değişiklikler kütüphane dosyasına hemen kaydedilir: %2")
+            .arg(m_mode == Mode::Select ? QStringLiteral(" (seçim modunda çift tık takımı seçer)") : QString())
+            .arg(m_path.isEmpty() ? QStringLiteral("takimlar.json") : QDir::toNativeSeparators(m_path)));
+}
+
+void ToolLibraryDialog::choose() {
+    const int idx = currentIndex();
+    if (idx < 0) return;
+    m_selected = m_lib.tools[static_cast<size_t>(idx)].number;
+    accept();
 }

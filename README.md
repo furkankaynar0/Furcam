@@ -19,7 +19,7 @@ Windows SmartScreen "tanınmayan uygulama" uyarısı verirse "Ek bilgi > Yine de
 
 Gereksinim: Windows 10/11 64 bit, OpenGL 3.3 destekli ekran kartı sürücüsü.
 
-## Özellikler (v0.6)
+## Özellikler (v0.7)
 
 **Kurulum**
 - STL modeli açma (ASCII ve binary), DXF çizim içe aktarma (LINE, ARC, CIRCLE, LWPOLYLINE, POLYLINE)
@@ -27,7 +27,14 @@ Gereksinim: Windows 10/11 64 bit, OpenGL 3.3 destekli ekran kartı sürücüsü.
 - 3D görünüm: döndür (sol tuş), kaydır (orta / sağ tuş), yakınlaştır (tekerlek), hazır görünümler (0 izometrik, 1 üst, 2 ön, 3 sağ, F sığdır)
 - Ham parça payları, G54 sıfırı (üst merkez, köşeler, alt merkez), makine stroğu kontrolü
 - Malzeme seçimi (kalıp çeliği, sertleştirilmiş çelik, paslanmaz, dökme demir, alüminyum, bakır, grafit, plastik) ve buna göre devir / ilerleme önerisi; iş mili devir sınırı
-- Takım kütüphanesi (BT40 ER32, sap en fazla 20 mm kontrolü), `%APPDATA%\FurCAM\FurCAM\takimlar.json`
+- Takım deposu (BT40 ER32, sap en fazla 20 mm kontrolü, 24 cepli magazin), `%APPDATA%\FurCAM\FurCAM\takimlar.json`
+
+**v0.7 yenilikleri: takım deposu (EdgeCAM düzeni)**
+- **Takım deposu penceresi** (Takımlar > Takım kütüphanesi): Freze / Delik / Prob / Eklemeli sekmeleri, başlığa tıklayınca sıralanan tablo (Takım Tanımı, Max Kesme Boyu, Çap, Uç Açısı, Takım Kesme Boyu, Küçük Çap, Köşe Radyusu, Diş Açısı, Ağız, Takım No, Cep…), altta takım tipi filtre simgeleri, Araçlar (Görünüm / Oluştur / Düzenle / Sil / Kopyala), Filtre (ad, çap aralığı), İnç / Milimetre gösterimi, PDF takım listesi. Değişiklikler hemen `takimlar.json`'a yazılır
+- **Takım penceresi:** Genel / Diğer / Yükleme / TakımDeposu / Spindle / Açılı Kafa sekmeleri; TakımDeposu adı + Bul…, Bağlama Tanımı, Açıklama, Takım No, Ofset (H), Grup Kodu, Kod No, Takım Tipi, Tip, Çap, Uç Radyusu, Açı, Diş Açısı, Küçük Çap, Küre Takım, Birimler, İlerleme Tipi. Sağdaki resim tıklanan ölçüyü kırmızı gösterir; Takım No'da 24 cepli magazin resmi
+- 20 takım tipi: parmak, küre, köşe radyuslu, kanal, alın, pah, gravür, konik, kırlangıç, T-kanal, lolipop, diş frezesi; matkap, punta, rayba, kılavuz, havşa, bara; prob; nozul
+- Takıma özel devir / ilerleme (mm/dk veya mm/dev), dönüş yönü (M3/M4) ve soğutma: işlem eklerken öneri yerine bunlar kullanılır. Post, G43 H için Ofset alanını kullanır
+- İşlem penceresinde takım listesi simgeli; **Kütüphane…** düğmesiyle depodan takım seçilir, yeni takım oluşturulur
 
 **v0.6 yenilikleri**
 - **Ayar paneli (EdgeCAM düzeni):** Sıfırlama (XY 3×3 ızgara, Z üst/orta/alt, Kütük veya Parça referansı, "Nokta seç"), Taşı (parça ve/veya kütük, adım ve ok düğmeleri), Döndür (X/Y/Z ekseni, açı, dönme merkezi seçimi); hepsinde açıklayıcı resimler
