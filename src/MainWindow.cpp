@@ -863,6 +863,25 @@ int MainWindow::selfTest() {
         QCoreApplication::processEvents();
         step(QStringLiteral("bitti: %1 işlem").arg(m_ops.size()));
     }
+    // İşlem penceresi: her strateji için açılır, tüm sayfa / sekmeler gezilir, sonuç okunur
+    {
+        const MachiningContext ctx = context();
+        const int nTypes = static_cast<int>(opTypeNames().size());
+        for (int ti = 0; ti < nTypes; ++ti) {
+            step(QStringLiteral("işlem penceresi: %1").arg(opTypeNames().value(ti)));
+            Operation o;
+            o.type = static_cast<OpType>(ti);
+            o.p = defaultParams(o.type, ctx);
+            OperationDialog dlg(o, ctx, m_material, m_maxRpm, this);
+            for (int pg = 0; pg < dlg.pageCount(); ++pg)
+                for (int tb = 0; tb < (pg == 0 ? dlg.tabCount() : 1); ++tb) {
+                    dlg.showPage(pg, pg == 0 ? tb : -1);
+                    QCoreApplication::processEvents();
+                }
+            const Operation r = dlg.result();
+            if (r.name.isEmpty()) ++failures;
+        }
+    }
     // Takım pencereleri: her sekme ve her takım tipi resmiyle açılıp kapanır
     {
         step(QStringLiteral("takım deposu penceresi"));

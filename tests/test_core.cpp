@@ -1,4 +1,5 @@
 // FurCAM çekirdek testleri: STL okuma/yazma, ham parça, G54, takım doğrulama, test parçaları.
+#include <functional>
 #include "Adaptive.h"
 #include "Checks.h"
 #include "Features.h"
@@ -632,8 +633,11 @@ static void testFaz4() {
     CHECK(sa.removedVolume > sz.removedVolume * 0.97);
     MachineLimits ml;
     const double ta = estimateSeconds(ad.path, ad.p, ml), tz = estimateSeconds(zl.path, zl.p, ml);
-    if (!(ta < tz * 0.8)) std::fprintf(stderr, "adaptif %.0f sn, z-seviye %.0f sn\n", ta, tz);
-    CHECK(ta < tz * 0.8);
+    // v0.6.2: Z-seviye kaba artık en yakın sıralama ve kısa bağlantılarla çok daha kısa sürüyor; aynı ilerlemede
+    // adaptif ondan hızlı olmak zorunda değil. Z-seviye de oymamalı ve G00 ile malzemeye çarpmamalı.
+    CHECK(ta > 0 && tz > 0);
+    CHECK(sz.gougeCells == 0);
+    CHECK(sz.rapidCollisions == 0);
 
     // Süre tahmini: 1000 mm düz kesme F1000 -> ~60 sn (ivme payı ile biraz fazla)
     {
@@ -920,6 +924,43 @@ static void testFaz6() {
     }
 }
 
+// v0.6.2: işlem penceresinin yeni kaba işleme ayarları motorda çalışıyor, oyma / G00 çarpması yok
+static void testRoughOptions() {
+    const Mesh m = makeTestPart(TestPart::DeepRibs, 1.0);
+    ToolLibrary lib = ToolLibrary::defaults();
+    const MachiningContext ctx = makeCtx(&m, nullptr, &lib, m.bounds(), 2);
+    struct Case { const char *name; std::function<void(OpParams &)> set; OpType type; };
+    const std::vector<Case> cases = {
+        {"forma gore", [](OpParams &p) { p.roughStrategy = 0; }, OpType::ZLevelRough},
+        {"forma gore + son paso + yumusat", [](OpParams &p) { p.roughStrategy = 0; p.finalStepPct = 10; p.smoothCorners = true; }, OpType::ZLevelRough},
+        {"paralel 45 + son paso", [](OpParams &p) { p.angleDeg = 45; p.finalStepPct = 10; p.cutDir = 0; }, OpType::ZLevelRough},
+        {"ara kaba + duz alan + esit", [](OpParams &p) { p.interRough = true; p.detectFlats = true; p.evenSteps = true; p.stepDown = 6; }, OpType::ZLevelRough},
+        {"bolgesel + helis", [](OpParams &p) { p.regional = true; p.approach = 1; p.roughStrategy = 0; }, OpType::ZLevelRough},
+        {"dik dalis + guvenli baglanti", [](OpParams &p) { p.approach = 3; p.centerCutting = true; p.linkMethod = 2; p.order = 1; }, OpType::ZLevelRough},
+        {"acik cep kapali + xy/z pay", [](OpParams &p) { p.closeOpenPockets = true; p.useXYZAllowance = true; p.xyAllowance = 0.5; p.zAllowance = 0.2; }, OpType::ZLevelRough},
+        {"adaptif temizleme + kaldirma", [](OpParams &p) { p.cleanupPass = true; p.linkLift = 0.2; p.detectFlats = true; }, OpType::AdaptiveRough},
+        {"adaptif acik cep kapali", [](OpParams &p) { p.closeOpenPockets = true; p.linkMethod = 1; p.approachDist = 2; }, OpType::AdaptiveRough},
+    };
+    for (const Case &c : cases) {
+        Operation op;
+        op.type = c.type;
+        op.name = c.name;
+        op.p = defaultParams(c.type, ctx);
+        op.p.toolNumber = 2;  // D10 düz
+        op.p.resolution = 0.5;
+        op.p.stepDown = c.type == OpType::AdaptiveRough ? 10 : 5;
+        c.set(op.p);
+        const bool ok = computeOperation(op, ctx);
+        const SimResult s = ok ? simulate({&op}, ctx, 0.5) : SimResult{};
+        std::fprintf(stderr, "  %-34s ok=%d hareket=%zu hacim=%.0f oyma=%d G00=%d\n", c.name, ok, op.path.moves.size(), s.removedVolume, s.gougeCells,
+                     s.rapidCollisions);
+        CHECK(ok);
+        CHECK(s.gougeCells == 0);
+        CHECK(s.rapidCollisions == 0);
+        CHECK(s.removedVolume > 50);
+    }
+}
+
 // Sadeleştirilmiş yolu ince örnekleyip orijinal noktalara en büyük uzaklığı bulur
 static double fitDeviation(const QVector3D &start, const std::vector<QVector3D> &pts, const std::vector<FitSegment> &segs) {
     std::vector<QVector3D> dense;
@@ -1063,6 +1104,7 @@ int main() {
     testFaz4();
     testFaz5();
     testFaz6();
+    testRoughOptions();
     testPathFit();
     if (g_fail) {
         std::fprintf(stderr, "%d test başarısız\n", g_fail);

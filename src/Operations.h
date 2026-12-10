@@ -139,6 +139,50 @@ struct OpParams {
     // Seçilen unsurlar (MachiningContext::features indeksleri). Boş değilse işlem yalnızca bu unsurlarda yapılır.
     std::vector<int> features;
     bool zFromFeatures = true;  // 2D işlemlerde üst / alt Z unsurdan alınır
+
+    // ---- İşlem penceresi sekmeleri (Genel / Derinlik / Kontrol / Yaklaşma) ----
+    // Genel
+    int roughStrategy = 1;        // Z-seviye kaba: 0 forma göre (ofset halkaları), 1 paralel (tarama)
+    int cutDir = 2;               // Tarama yönü: 0 aynı yönlü, 1 ters yönlü, 2 karışık (zikzak)
+    bool useXYZAllowance = false; // true: XY ve Z payı ayrı
+    double xyAllowance = 0.3, zAllowance = 0.3;
+    double finalStepPct = 0;      // Son paso yana kayma (% çap). >0: duvarda ayrı son kontur pasosu
+    bool interRough = false;      // Ara kaba: basamaklarda kalan malzemeyi ara seviyelerde al
+    double interStep = 0;         // Ara kaba paso (0 = paso derinliğinin yarısı)
+    double stockOffset = 0;       // Ham parça ofseti (üst ve yanlar büyür)
+    QString comment;              // Açıklama
+    // Derinlik
+    int endRetract = 0;           // İşlem sonunda: 0 güvenli yüksekliğe çık, 1 yerinde kal
+    bool detectFlats = false;     // Düzlemsel alanları algıla: düz tabanlara ayrıca seviye ekle
+    double flatMinWidth = 0;      // Algılanacak düz alanın en küçük genişliği (0 = takım çapı)
+    bool flatsFirst = true;       // Ek kesimleri öncele: düz alan seviyeleri sıraya katılır (değilse sona)
+    bool useStockTop = true;      // 3D: başlangıç derinliği ham parça üstü (değilse topZ)
+    bool limitBottom = false;     // 3D: kesme derinliği bottomZ ile sınırlı (değilse model tabanı)
+    bool evenSteps = false;       // Pasoları eşit dağıt
+    // Kontrol
+    int order = 0;                // Sırala: 0 en yakın, 1 sıralı (satır/halka sırası)
+    bool smoothCorners = false;   // Köşeleri yumuşat (ofset halkalarında dış köşeleri yuvarla)
+    double minRadius = 0;         // Köşe yumuşatma yarıçapı (0 = takım yarıçapının %20'si)
+    bool regional = false;        // Bölgesel işle: her bölgeyi tabanına kadar bitirip diğerine geç
+    bool closeOpenPockets = false;// Açık cepleri kapa: takım ham parça dışına çıkmaz, içeriden girer
+    int boundaryCtrl = 0;         // Sınır (unsur) kontrolü: 0 merkezde, 1 içinde, 2 dışında
+    double boundaryOffset = 0;    // Sınır ofseti (+ dışa)
+    double linkLift = 0;          // Dalgaformu: geçişlerde kaldırma yüksekliği
+    bool cleanupPass = false;     // Dalgaformu: her seviyede duvar temizleme pasosu
+    bool autoStart = true;        // Otomatik başlangıç noktası
+    double startX = 0, startY = 0;
+    // Yaklaşma
+    int approach = 0;             // 0 otomatik, 1 helis, 2 rampa, 3 dik dalış
+    double maxPlunge = 0.5;       // Bu derinliğe kadar malzemeye dik dalınır (rampa/helis gerekmez)
+    bool centerCutting = false;   // Takım merkezden keser (dik dalışa izin)
+    double minHelixPct = 10, maxHelixPct = 50;  // Helis çapı, takım çapının %'si
+    bool approachFromSafety = true;  // Emniyet mesafesinden yaklaş (değilse güvenli yükseklikten)
+    int linkMethod = 0;           // Bağlantı: 0 otomatik, 1 emniyet mesafesinden geç, 2 her zaman güvenli yüksekliğe
+    double approachDist = 1.0;    // Güvenlik (yaklaşma) mesafesi: malzeme üstü
+    bool plungeAtFeed = true;     // İlerleme hızıyla dal (değilse emniyet mesafesine kadar hızlı)
+
+    double effXY() const { return useXYZAllowance ? xyAllowance : allowance; }
+    double effZ() const { return useXYZAllowance ? zAllowance : allowance; }
 };
 
 struct Operation {
