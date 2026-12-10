@@ -4,6 +4,7 @@
 #include "Adaptive.h"
 #include "Checks.h"
 #include "HeightMap.h"
+#include "Roughing.h"
 
 #include <clipper2/clipper.h>
 
@@ -385,238 +386,6 @@ struct Region {
     double x0, y0, x1, y1;
     bool contains(double x, double y) const { return x >= x0 - 1e-9 && x <= x1 + 1e-9 && y >= y0 - 1e-9 && y <= y1 + 1e-9; }
 };
-
-bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &tool, const Tool *ref = nullptr) {
-    const OpParams &p = op.p;
-    if (!ctx.mesh || ctx.mesh->empty()) {
-        op.warnings << QStringLiteral("Z-seviye kaba işleme için 3D model gerekli.");
-        return false;
-    }
-    const double R = tool.diameter / 2.0;
-    const double extra = std::max({double(ctx.model.min.x() - ctx.stock.min.x()), double(ctx.model.min.y() - ctx.stock.min.y()),
-                                   double(ctx.stock.max.x() - ctx.model.max.x()), double(ctx.stock.max.y() - ctx.model.max.y()), 0.0});
-    const double res = std::clamp(p.resolution, 0.05, 2.0);
-    const HeightMap hm = HeightMap::fromMesh(*ctx.mesh, res, extra + R + 2 * res + 1, ctx.model.min.z());
-    const HeightMap cl = computeClMap(hm, tool, p.allowance);
-    // Artık işleme: önceki takımın ulaşabildiği seviyeler
-    HeightMap clRef;
-    if (ref) {
-        if (ref->diameter <= tool.diameter + 1e-6) op.warnings << QStringLiteral("Artık işlemede takım, önceki takımdan küçük olmalı.");
-        clRef = computeClMap(hm, *ref, p.refAllowance);
-    }
-    std::vector<unsigned char> restMask;  // o seviyede kesilecek hücreler (artık işleme)
-    const int dil = std::max(1, static_cast<int>(std::ceil(0.3 * R / res)));  // önceki yüzeyle hafif bindirme
-    auto buildRestMask = [&](double z) {
-        const int nx = cl.nx, ny = cl.ny;
-        std::vector<unsigned char> a(static_cast<size_t>(nx) * ny, 0), b(a.size(), 0);
-        for (int j = 0; j < ny; ++j)
-            for (int i = 0; i < nx; ++i) a[static_cast<size_t>(j) * nx + i] = clRef.at(i, j) > z + 0.05 ? 1 : 0;
-        // Ayrılabilir kare genişletme: önceki takımın bıraktığı bölgeyi bu takımın yarıçapının bir kısmı kadar büyüt
-        for (int j = 0; j < ny; ++j) {
-            int run = -100000;
-            for (int i = 0; i < nx; ++i) {
-                if (a[static_cast<size_t>(j) * nx + i]) run = i;
-                if (i - run <= dil) b[static_cast<size_t>(j) * nx + i] = 1;
-            }
-            run = 100000;
-            for (int i = nx - 1; i >= 0; --i) {
-                if (a[static_cast<size_t>(j) * nx + i]) run = i;
-                if (run - i <= dil) b[static_cast<size_t>(j) * nx + i] = 1;
-            }
-        }
-        std::fill(a.begin(), a.end(), 0);
-        for (int i = 0; i < nx; ++i) {
-            int run = -100000;
-            for (int j = 0; j < ny; ++j) {
-                if (b[static_cast<size_t>(j) * nx + i]) run = j;
-                if (j - run <= dil) a[static_cast<size_t>(j) * nx + i] = 1;
-            }
-            run = 100000;
-            for (int j = ny - 1; j >= 0; --j) {
-                if (b[static_cast<size_t>(j) * nx + i]) run = j;
-                if (run - j <= dil) a[static_cast<size_t>(j) * nx + i] = 1;
-            }
-        }
-        restMask = std::move(a);
-    };
-
-    // Takım merkezi ham parça kenarından 0.9R dışarı taşabilir: kenarlar temiz açılır
-    const Region reg{ctx.stock.min.x() - 0.9 * R, ctx.stock.min.y() - 0.9 * R, ctx.stock.max.x() + 0.9 * R, ctx.stock.max.y() + 0.9 * R};
-    // Takımın bu seviyeye oymadan inebildiği hücreler (bağlantı hareketleri için)
-    auto reachable = [&](int i, int j, double z) {
-        return cl.inside(i, j) && reg.contains(cl.xAt(i), cl.yAt(j)) && cl.at(i, j) <= z + 1e-6;
-    };
-    // Bu seviyede kesilecek hücreler
-    // Seçili unsurlar: takım merkezi yalnız bu bölgede keser
-    std::vector<unsigned char> regionMask;
-    if (ctx.region) regionMask = rasterizeRegion(*ctx.region, cl.x0, cl.y0, res, cl.nx, cl.ny);
-    auto cuttable = [&](int i, int j, double z) {
-        if (!reachable(i, j, z)) return false;
-        if (!regionMask.empty() && !regionMask[static_cast<size_t>(j) * cl.nx + i]) return false;
-        return !ref || restMask[static_cast<size_t>(j) * cl.nx + i] != 0;
-    };
-    // İki nokta arasındaki düz çizgi z seviyesinde serbest mi?
-    auto lineFree = [&](QPointF a, QPointF c, double z) {
-        const double L = hyp(a, c);
-        const int n = std::max(1, static_cast<int>(std::ceil(L / (res * 0.5))));
-        for (int k = 0; k <= n; ++k) {
-            const QPointF q = a + (c - a) * (double(k) / n);
-            const int i = static_cast<int>(std::lround((q.x() - cl.x0) / res)), j = static_cast<int>(std::lround((q.y() - cl.y0) / res));
-            if (!reachable(i, j, z)) return false;
-        }
-        return true;
-    };
-
-    double minCl = 1e30;
-    for (int j = 0; j < cl.ny; ++j)
-        for (int i = 0; i < cl.nx; ++i)
-            if (reg.contains(cl.xAt(i), cl.yAt(j))) minCl = std::min<double>(minCl, cl.at(i, j));
-    const double top = ctx.stock.max.z();
-    const double bottom = std::max(minCl, double(ctx.model.min.z()));
-    std::vector<double> zs;
-    for (double z = top - p.stepDown; z > bottom + 1e-6; z -= p.stepDown) zs.push_back(z);
-    zs.push_back(bottom);
-
-    PathBuilder b{op.path, top + p.safeZ};
-    const int rowStep = std::max(1, static_cast<int>(std::lround(tool.diameter * p.stepOverPct / 100.0 / res)));
-
-    // Yerel ham parça üst yüzeyi (hızlı geçiş yüksekliği için). Kaba işlemede ham parça üstünden başlar;
-    // artık işlemede önceki takımın bırakabileceği en yüksek malzeme tahmin edilir (pasolar arası basamak payıyla).
-    std::vector<float> stockTop(static_cast<size_t>(cl.nx) * cl.ny, static_cast<float>(top));
-    if (ref) {
-        const double margin = std::max(3.0, ref->cornerRadius + 2.5);
-        for (int j = 0; j < cl.ny; ++j)
-            for (int i = 0; i < cl.nx; ++i) {
-                const size_t id = static_cast<size_t>(j) * cl.nx + i;
-                stockTop[id] = static_cast<float>(std::min(top, std::max<double>(clRef.at(i, j) + margin, hm.at(i, j))));
-            }
-    }
-    const int rCells = static_cast<int>(std::ceil((R + res) / res));
-    const double bottomRise = tool.type == ToolType::BallEndMill ? R : tool.cornerRadius;  // takım ucunun bıraktığı en yüksek iz
-    // Kesme hareketinden sonra takımın süpürdüğü hücreleri indir
-    auto stamp = [&](QPointF a, QPointF c, double z) {
-        const double zr = z + bottomRise;
-        const int i0 = std::max(0, static_cast<int>(std::floor((std::min(a.x(), c.x()) - R - cl.x0) / res)));
-        const int i1 = std::min(cl.nx - 1, static_cast<int>(std::ceil((std::max(a.x(), c.x()) + R - cl.x0) / res)));
-        const int j0 = std::max(0, static_cast<int>(std::floor((std::min(a.y(), c.y()) - R - cl.y0) / res)));
-        const int j1 = std::min(cl.ny - 1, static_cast<int>(std::ceil((std::max(a.y(), c.y()) + R - cl.y0) / res)));
-        const QPointF d = c - a;
-        const double dd = d.x() * d.x() + d.y() * d.y();
-        for (int j = j0; j <= j1; ++j)
-            for (int i = i0; i <= i1; ++i) {
-                const QPointF q(cl.xAt(i), cl.yAt(j));
-                double t = dd > 1e-12 ? ((q.x() - a.x()) * d.x() + (q.y() - a.y()) * d.y()) / dd : 0.0;
-                t = std::clamp(t, 0.0, 1.0);
-                if (hyp(q, a + d * t) > R - res) continue;  // kenar hücrelerinde emniyetli taraf
-                float &st = stockTop[static_cast<size_t>(j) * cl.nx + i];
-                st = std::min(st, static_cast<float>(std::max<double>(zr, hm.at(i, j))));  // model yüzeyinin altına inmez
-            }
-    };
-    // Bir doğru boyunca takım yarıçapı içindeki en yüksek ham parça noktası
-    auto stockMaxAlong = [&](QPointF a, QPointF c) {
-        const double L = hyp(a, c);
-        const int n = std::max(1, static_cast<int>(std::ceil(L / res)));
-        double mx = -1e30;
-        for (int k = 0; k <= n; ++k) {
-            const QPointF q = a + (c - a) * (double(k) / n);
-            const int ic = static_cast<int>(std::lround((q.x() - cl.x0) / res)), jc = static_cast<int>(std::lround((q.y() - cl.y0) / res));
-            for (int j = std::max(0, jc - rCells); j <= std::min(cl.ny - 1, jc + rCells); ++j)
-                for (int i = std::max(0, ic - rCells); i <= std::min(cl.nx - 1, ic + rCells); ++i) {
-                    if ((i - ic) * (i - ic) + (j - jc) * (j - jc) > rCells * rCells) continue;
-                    mx = std::max<double>(mx, stockTop[static_cast<size_t>(j) * cl.nx + i]);
-                }
-        }
-        return mx;
-    };
-    const double maxLink = 2.0 * tool.diameter;  // daha uzun bağlantılar havada kesme yerine hızlı geçilir
-    for (size_t li = 0; li < zs.size(); ++li) {
-        const double z = zs[li];
-        if (ctx.progress && !ctx.progress(double(li) / zs.size())) {
-            op.path = Toolpath{};
-            op.warnings << QStringLiteral("Hesap iptal edildi.");
-            return false;
-        }
-        if (ref) buildRestMask(z);
-        struct Seg { QPointF a, c; };
-        std::vector<Seg> segs;
-        bool dir = true;
-        for (int j = 0; j < cl.ny; j += rowStep) {
-            std::vector<Seg> row;
-            int i = 0;
-            while (i < cl.nx) {
-                while (i < cl.nx && !cuttable(i, j, z)) ++i;
-                if (i >= cl.nx) break;
-                const int s = i;
-                while (i < cl.nx && cuttable(i, j, z)) ++i;
-                const int e = i - 1;
-                if (e > s) row.push_back({QPointF(cl.xAt(s), cl.yAt(j)), QPointF(cl.xAt(e), cl.yAt(j))});
-            }
-            if (!dir) {
-                std::reverse(row.begin(), row.end());
-                for (auto &sg : row) std::swap(sg.a, sg.c);
-            }
-            segs.insert(segs.end(), row.begin(), row.end());
-            dir = !dir;
-        }
-        bool atLevel = false;
-        for (const Seg &sg : segs) {
-            const QPointF here(b.cur.x(), b.cur.y());
-            if (atLevel && hyp(here, sg.a) <= maxLink && lineFree(here, sg.a, z) &&
-                (hyp(here, sg.a) <= 1.5 * rowStep * res + res || stockMaxAlong(here, sg.a) <= z + bottomRise + 0.05)) {
-                // Kısa yan adım (sıra atlama) veya temizlenmiş bölge: seviyede kesmeye devam
-                b.feed(sg.a.x(), sg.a.y(), z);
-                stamp(here, sg.a, z);
-            } else {
-                // Yol boyunca ham parçanın üstünden geç; çok yüksekse güvenli yüksekliğe çık
-                const double startTop = stockMaxAlong(sg.a, sg.a);
-                // Takım merkezinin çevresi (0.25R) doluysa rampa gerekir
-                double coreTop = -1e30;
-                {
-                    const int ic = static_cast<int>(std::lround((sg.a.x() - cl.x0) / res)), jc = static_cast<int>(std::lround((sg.a.y() - cl.y0) / res));
-                    const int rc = std::max(1, static_cast<int>(std::ceil(0.25 * R / res)));
-                    for (int j = std::max(0, jc - rc); j <= std::min(cl.ny - 1, jc + rc); ++j)
-                        for (int i = std::max(0, ic - rc); i <= std::min(cl.nx - 1, ic + rc); ++i)
-                        {
-                            double v = stockTop[static_cast<size_t>(j) * cl.nx + i];
-                            // Artık işlemede önceki takımın ulaştığı yer, o takımın seviyesine kadar boş kabul edilir
-                            if (ref) v = std::min(v, std::max<double>(clRef.at(i, j), hm.at(i, j)));
-                            coreTop = std::max(coreTop, v);
-                        }
-                }
-                double hop = std::max(z, startTop) + 0.5;
-                if (b.hasCur && atLevel) {
-                    const double pass = std::max(stockMaxAlong(here, sg.a), z) + 0.5;
-                    if (pass < top + p.safeZ - 1e-6) {
-                        hop = std::max(hop, pass);
-                        b.rapid(here.x(), here.y(), hop);
-                        b.rapid(sg.a.x(), sg.a.y(), hop);
-                    } else {
-                        b.rapidAbove(sg.a.x(), sg.a.y());
-                        b.rapid(sg.a.x(), sg.a.y(), hop);
-                    }
-                } else {
-                    b.rapidAbove(sg.a.x(), sg.a.y());
-                    b.rapid(sg.a.x(), sg.a.y(), hop);
-                }
-                if (coreTop > z + bottomRise + 0.05) {
-                    // Malzeme var: çekirdeğin hemen üstüne kadar dik in, oradan rampayla gir
-                    const double rampTop = std::min(hop, coreTop + 0.5);
-                    if (rampTop < hop - 1e-6) b.plunge(sg.a.x(), sg.a.y(), rampTop);
-                    rampOnSegment(b, sg.a, sg.c, rampTop, z, p.rampAngle);
-                }
-                else
-                    b.plunge(sg.a.x(), sg.a.y(), z);                    // burası zaten boş: doğrudan in
-            }
-            b.feed(sg.c.x(), sg.c.y(), z);
-            stamp(sg.a, sg.c, z);
-            atLevel = true;
-        }
-    }
-    b.retract();
-    if (op.path.empty())
-        op.warnings << (ref ? QStringLiteral("Önceki takımın bıraktığı artık malzeme bulunamadı.") : QStringLiteral("Kaldırılacak malzeme bulunamadı."));
-    return !op.path.empty();
-}
 
 bool computeParallelFinish(Operation &op, const MachiningContext &ctx, const Tool &tool) {
     const OpParams &p = op.p;
@@ -1171,6 +940,24 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
             return false;
         }
         region = featureRegion(*ctx.features, op.p.features);
+        // Sınır kontrolü: takım merkezde / sınırın içinde / dışında, artı ofset
+        const double bd = (op.p.boundaryCtrl == 1 ? -tool->diameter / 2.0 : op.p.boundaryCtrl == 2 ? tool->diameter / 2.0 : 0.0) + op.p.boundaryOffset;
+        if (std::abs(bd) > 1e-6 && !region.empty()) {
+            PathsD rp;
+            for (const auto &pl : region) rp.push_back(toPath(pl));
+            rp = Union(rp, FillRule::EvenOdd, 4);
+            rp = InflatePaths(rp, bd, JoinType::Round, EndType::Polygon, 2.0, 4);
+            region.clear();
+            for (const PathD &q : rp) {
+                std::vector<QPointF> pl;
+                for (const PointD &pt : q) pl.emplace_back(pt.x, pt.y);
+                region.push_back(std::move(pl));
+            }
+            if (region.empty()) {
+                op.warnings << QStringLiteral("Sınır kontrolü (takım içinde / ofset) sonrası işlenecek alan kalmadı.");
+                return false;
+            }
+        }
         c2.region = &region;
         if (is2D) {
             work.p.geometry.clear();

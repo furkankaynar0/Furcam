@@ -43,6 +43,8 @@ add_library(furcamcore STATIC
   src/Checks.cpp
   src/Features.cpp
   src/Strategies.cpp
+  src/Roughing.cpp
+  src/Roughing.h
   src/Strategies.h
   src/Mesh.h
   src/Stock.h
@@ -66,6 +68,8 @@ add_executable(FurCAM WIN32
   src/Viewer.cpp
   src/ToolLibraryDialog.cpp
   src/OperationDialog.cpp
+  src/OpPictures.cpp
+  src/OpPictures.h
   src/MainWindow.h
   src/Viewer.h
   src/ToolLibraryDialog.h
