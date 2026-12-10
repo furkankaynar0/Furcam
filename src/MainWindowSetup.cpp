@@ -14,7 +14,9 @@
 #include <QLabel>
 #include <QMatrix4x4>
 #include <QPushButton>
+#include <QLineEdit>
 #include <QRadioButton>
+#include <QSettings>
 #include <QSpinBox>
 #include <QStatusBar>
 #include <QVBoxLayout>
@@ -31,14 +33,63 @@ QWidget *MainWindow::buildAyarWidget() {
     m_materialCombo->addItems(materialNames());
     connect(m_materialCombo, &QComboBox::currentIndexChanged, this, [this](int i) { m_material = static_cast<MaterialGroup>(i); });
     top->addRow(QStringLiteral("Malzeme"), m_materialCombo);
+    m_maxRpm = QSettings().value(QStringLiteral("machine/maxRpm"), m_maxRpm).toInt();
     m_maxRpmSpin = new QSpinBox;
     m_maxRpmSpin->setRange(1000, 30000);
     m_maxRpmSpin->setSingleStep(500);
     m_maxRpmSpin->setValue(m_maxRpm);
     m_maxRpmSpin->setSuffix(QStringLiteral(" dev/dk"));
     m_maxRpmSpin->setToolTip(QStringLiteral("Wellon VMC 1160 iş mili en yüksek devri. Makinenizin etiketine göre düzeltin."));
-    connect(m_maxRpmSpin, &QSpinBox::valueChanged, this, [this](int v) { m_maxRpm = v; });
+    connect(m_maxRpmSpin, &QSpinBox::valueChanged, this, [this](int v) {
+        m_maxRpm = v;
+        QSettings().setValue(QStringLiteral("machine/maxRpm"), v);
+    });
     top->addRow(QStringLiteral("İş mili sınırı"), m_maxRpmSpin);
+    // G-code (post) ayarları kalıcıdır
+    {
+        QSettings st;
+        m_postTolerance = st.value(QStringLiteral("post/tolerance"), m_postTolerance).toDouble();
+        m_postArcs = st.value(QStringLiteral("post/arcs"), m_postArcs).toBool();
+        m_shopName = st.value(QStringLiteral("post/shopName"), m_shopName).toString();
+        m_postHighSpeed = st.value(QStringLiteral("post/highSpeed"), m_postHighSpeed).toBool();
+    }
+    auto *tolSpin = new QDoubleSpinBox;
+    tolSpin->setDecimals(3);
+    tolSpin->setRange(0, 0.1);
+    tolSpin->setSingleStep(0.005);
+    tolSpin->setValue(m_postTolerance);
+    tolSpin->setSuffix(QStringLiteral(" mm"));
+    tolSpin->setSpecialValueText(QStringLiteral("Kapalı (her nokta)"));
+    tolSpin->setToolTip(QStringLiteral("G-code çıkışında aynı doğrudaki noktalar tek G1'de birleşir, yaya oturanlar G2/G3 olur.\n"
+                                       "Yol, hesaplanan noktalardan en fazla bu kadar sapar. EdgeCAM postunda da 0.01 mm."));
+    connect(tolSpin, &QDoubleSpinBox::valueChanged, this, [this](double v) {
+        m_postTolerance = v;
+        QSettings().setValue(QStringLiteral("post/tolerance"), v);
+    });
+    top->addRow(QStringLiteral("G-code toleransı"), tolSpin);
+    auto *arcChk = new QCheckBox(QStringLiteral("Yayları G2/G3 olarak yaz"));
+    arcChk->setChecked(m_postArcs);
+    connect(arcChk, &QCheckBox::toggled, this, [this](bool on) {
+        m_postArcs = on;
+        QSettings().setValue(QStringLiteral("post/arcs"), on);
+    });
+    top->addRow(QString(), arcChk);
+    auto *hsChk = new QCheckBox(QStringLiteral("Yüksek hız modu (G5 P10000)"));
+    hsChk->setChecked(m_postHighSpeed);
+    hsChk->setToolTip(QStringLiteral("Mitsubishi M80 yüksek hızlı yüksek hassasiyet kontrolü. Takım değişiminden sonra açılır, değişimden önce G5 P0 ile kapanır.\n"
+                                     "Makinenizde bu opsiyon yoksa alarm verir; emin değilseniz kapalı bırakın."));
+    connect(hsChk, &QCheckBox::toggled, this, [this](bool on) {
+        m_postHighSpeed = on;
+        QSettings().setValue(QStringLiteral("post/highSpeed"), on);
+    });
+    top->addRow(QString(), hsChk);
+    auto *shopEdit = new QLineEdit(m_shopName);
+    shopEdit->setPlaceholderText(QStringLiteral("Program başlığına yazılır (boş bırakılabilir)"));
+    connect(shopEdit, &QLineEdit::textChanged, this, [this](const QString &t) {
+        m_shopName = t;
+        QSettings().setValue(QStringLiteral("post/shopName"), t);
+    });
+    top->addRow(QStringLiteral("Firma adı"), shopEdit);
     lay->addLayout(top);
 
     // ---- Sıfırlama ----
