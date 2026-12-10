@@ -23,6 +23,10 @@ class QCheckBox;
 class QProgressDialog;
 class QTreeWidget;
 class QTreeWidgetItem;
+class QDockWidget;
+class QPlainTextEdit;
+class QAbstractButton;
+class Ribbon;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -39,6 +43,8 @@ public:
     void addFeatureDemo();
     // Kendi kendine sınama (komut satırı --selftest): kullanıcı akışını (kaba işlem ekle, düzenle, otomatik delik) arayüzsüz çalıştırır; 0 = başarılı
     int selfTest();
+    // Şerit sekmesini seç (0 DOSYA, 1 AYAR, 2 UNSURLAR, 3 İŞLEME, 4 NC KOD); ekran görüntüsü ve testler için
+    void showRibbonPage(int page);
 
 private slots:
     void onOpen();
@@ -60,10 +66,26 @@ private slots:
     void onFindFeatures();
 
 private:
-    void buildMenus();
+    void buildMenus();                          // Şeritli üst menü (MainWindowRibbon.cpp)
     void populateStrategyMenu(QMenu *menu, QToolBar *tb);
-    void buildSetupPanel();
-    QWidget *buildAyarWidget();                 // Ayar: tezgah tipi, malzeme, sıfırlama, taşı, döndür
+    void buildSetupPanel();                     // Sol paneller: Ayar, Unsurlar, İşlem, NC Kod
+    QWidget *buildAyarWidget();                 // Ayar: oturum, sıfırlama, taşı, döndür, kütük, bileşenler
+    void refreshComponents();
+    void refreshFeatureTree();
+    void showFeatureMenu(const QPoint &globalPos);
+    void selectFeatureTypes(std::initializer_list<int> types);  // Feature::Type listesi
+    void onFeatureTreeSelection();
+    void onRibbonPage(int page);
+    void setActiveTool(int number);             // 0 = otomatik takım seçimi
+    void fillToolMenu(QMenu *menu);
+    // G kodu üretir (dosyaya yazmadan); işlem yoksa false
+    bool generateGcode(QString &code, QStringList &warnings, const QString &programName);
+    void onGcodePreview();
+    void onPostSettings();
+    void onJobReport();
+    void onCheckResults();
+    void applyTheme(int index);                 // Theme.h listesindeki tema; seçim kalıcı
+    QMenu *makeThemeMenu();
     void syncOriginFromUi();
     void moveSetup(const QVector3D &d, bool part, bool stock);
     void rotateSetup(int axis, double degrees, bool part, bool stock);
@@ -114,8 +136,8 @@ private:
     QDoubleSpinBox *m_dxfThickness = nullptr;
     QComboBox *m_materialCombo = nullptr;
     QSpinBox *m_maxRpmSpin = nullptr;
-    std::vector<class QRadioButton *> m_gridXY;  // 9 düğme, satır satır (üst satır = Y max)
-    std::vector<class QRadioButton *> m_gridZ;   // 3 düğme: üst, orta, alt
+    std::vector<QAbstractButton *> m_gridXY;  // 9 düğme, satır satır (üst satır = Y max)
+    std::vector<QAbstractButton *> m_gridZ;   // 3 düğme: üst, orta, alt
     class QRadioButton *m_refStock = nullptr;
     class QRadioButton *m_refPartBtn = nullptr;
     QCheckBox *m_movePart = nullptr, *m_moveStock = nullptr, *m_rotPart = nullptr, *m_rotStock = nullptr;
@@ -125,4 +147,16 @@ private:
     QVector3D m_rotCenter;
     QCheckBox *m_showStock = nullptr;
     QLabel *m_info = nullptr;
+
+    // Şerit ve sol paneller
+    Ribbon *m_ribbon = nullptr;
+    QDockWidget *m_setupDock = nullptr, *m_featDock = nullptr, *m_opsDock = nullptr, *m_ncDock = nullptr;
+    QWidget *m_stockSection = nullptr;
+    QTreeWidget *m_featTree = nullptr;
+    QTreeWidget *m_compTree = nullptr;
+    QPlainTextEdit *m_ncView = nullptr;
+    QLabel *m_ncInfo = nullptr;
+    class QSyntaxHighlighter *m_ncHighlighter = nullptr;
+    int m_theme = 0;
+    int m_activeTool = 0;  // İŞLEME: seçili takım; yeni işlemler bu takımla eklenir (0 = otomatik)
 };

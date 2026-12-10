@@ -60,6 +60,13 @@ add_executable(FurCAM WIN32
   src/CrashGuard.h
   src/MainWindow.cpp
   src/MainWindowSetup.cpp
+  src/MainWindowRibbon.cpp
+  src/Ribbon.cpp
+  src/Ribbon.h
+  src/RibbonIcons.cpp
+  src/RibbonIcons.h
+  src/Theme.cpp
+  src/Theme.h
   src/FeatureDialogs.cpp
   src/FeatureDialogs.h
   src/Pictograms.cpp

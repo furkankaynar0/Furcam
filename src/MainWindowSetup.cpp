@@ -1,6 +1,8 @@
-// Ayar paneli: tezgah tipi, malzeme, sıfırlama (G54), taşı, döndür
+// Ayar paneli (EdgeCAM düzeni): Oturum (ortam, tezgah tipi, malzeme), Ayar (parça; sıfırlama, taşı, döndür),
+// Kütük payları ve en altta bileşen listesi. Resimler programın kendi çizimidir (RibbonIcons, Pictograms).
 #include "MainWindow.h"
 #include "Pictograms.h"
+#include "RibbonIcons.h"
 #include "Viewer.h"
 
 #include <QButtonGroup>
@@ -9,30 +11,141 @@
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QGridLayout>
-#include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMatrix4x4>
 #include <QPushButton>
-#include <QLineEdit>
 #include <QRadioButton>
 #include <QSettings>
 #include <QSpinBox>
 #include <QStatusBar>
+#include <QToolButton>
+#include <QTreeWidget>
 #include <QVBoxLayout>
 
 #include <cmath>
 
-QWidget *MainWindow::buildAyarWidget() {
-    auto *box = new QGroupBox(QStringLiteral("Ayar"));
-    auto *lay = new QVBoxLayout(box);
+namespace {
+// Koyu gri başlık çubuğu: açılır/kapanır ok + simge + büyük başlık. Gövdeyi gizleyip gösterir.
+QWidget *section(Cmd icon, const QString &title, QWidget *body) {
+    auto *w = new QWidget;
+    auto *v = new QVBoxLayout(w);
+    v->setContentsMargins(0, 0, 0, 6);
+    v->setSpacing(0);
+    auto *head = new QToolButton;
+    head->setCheckable(true);
+    head->setChecked(true);
+    head->setText(QStringLiteral("  ") + title);
+    head->setIcon(cmdIcon(icon));
+    head->setIconSize(QSize(30, 30));
+    head->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    head->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    head->setStyleSheet(QStringLiteral(
+        "QToolButton { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #8a8f98, stop:1 #6b7079); color: white;"
+        " font-size: 20px; font-weight: 600; border: 1px solid #5a5f68; padding: 4px 8px; text-align: left; }"
+        "QToolButton:hover { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #969ba4, stop:1 #767b84); }"));
+    auto *arrow = new QLabel(QStringLiteral("▼"));
+    arrow->setStyleSheet(QStringLiteral("color: white; font-size: 12px; background: transparent;"));
+    arrow->setAttribute(Qt::WA_TransparentForMouseEvents);
+    auto *hl = new QHBoxLayout(head);
+    hl->setContentsMargins(6, 0, 0, 0);
+    hl->addWidget(arrow);
+    hl->addStretch(1);
+    head->setMinimumHeight(40);
+    // Ok ile simge çakışmasın diye sol boşluk
+    head->setStyleSheet(head->styleSheet() + QStringLiteral("QToolButton { padding-left: 22px; }"));
+    body->setObjectName(QStringLiteral("sectionBody"));
+    body->setStyleSheet(QStringLiteral("#sectionBody { background: palette(base); border: 1px solid palette(mid); border-top: none; }"));
+    QObject::connect(head, &QToolButton::toggled, body, [body, arrow](bool on) {
+        body->setVisible(on);
+        arrow->setText(on ? QStringLiteral("▼") : QStringLiteral("▶"));
+    });
+    v->addWidget(head);
+    v->addWidget(body);
+    return w;
+}
 
-    auto *top = new QFormLayout;
-    top->addRow(QStringLiteral("Tezgah tipi"), new QLabel(QStringLiteral("Frezeleme (3 eksen dikey işleme merkezi)")));
+// Mavi "?" yardım simgesi: üzerine gelince açıklama
+QLabel *helpMark(const QString &tip) {
+    auto *l = new QLabel;
+    l->setPixmap(cmdIcon(Cmd::Help).pixmap(16, 16));
+    l->setToolTip(tip);
+    return l;
+}
+
+QLabel *bold(const QString &t) {
+    auto *l = new QLabel(t);
+    l->setStyleSheet(QStringLiteral("font-weight: 600;"));
+    return l;
+}
+
+// Büyük yuvarlak simgeli düğme + yanında yazı (Nokta Seç, Dönme Merkezini Seç)
+QToolButton *roundAction(Cmd icon, const QString &text) {
+    auto *b = new QToolButton;
+    b->setIcon(cmdIcon(icon));
+    b->setIconSize(QSize(28, 28));
+    b->setText(QStringLiteral(" ") + text);
+    b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    b->setAutoRaise(true);
+    return b;
+}
+
+QLabel *picture(const QPixmap &pm, const QString &tip) {
+    auto *l = new QLabel;
+    l->setPixmap(pm);
+    l->setToolTip(tip);
+    l->setAlignment(Qt::AlignCenter);
+    return l;
+}
+
+QFrame *hline() {
+    auto *f = new QFrame;
+    f->setFrameShape(QFrame::HLine);
+    f->setStyleSheet(QStringLiteral("color: palette(mid);"));
+    return f;
+}
+}  // namespace
+
+QWidget *MainWindow::buildAyarWidget() {
+    auto *panel = new QWidget;
+    panel->setStyleSheet(QStringLiteral("QWidget#ayarPanel { background: palette(window); }"));
+    panel->setObjectName(QStringLiteral("ayarPanel"));
+    auto *lay = new QVBoxLayout(panel);
+    lay->setContentsMargins(4, 4, 4, 4);
+    lay->setSpacing(4);
+
+    // ================= Oturum =================
+    auto *ses = new QWidget;
+    auto *sf = new QFormLayout(ses);
+    sf->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    sf->setContentsMargins(14, 10, 14, 10);
+    sf->setVerticalSpacing(10);
+    {
+        auto *env = new QWidget;
+        auto *el = new QVBoxLayout(env);
+        el->setContentsMargins(0, 0, 0, 0);
+        el->setSpacing(2);
+        auto *mill = new QRadioButton(QStringLiteral("Frezeleme"));
+        auto *turn = new QRadioButton(QStringLiteral("Tornalama"));
+        mill->setChecked(true);
+        turn->setEnabled(false);
+        turn->setToolTip(QStringLiteral("Tornalama bu sürümde yok"));
+        el->addWidget(mill);
+        el->addWidget(turn);
+        sf->addRow(bold(QStringLiteral("Ortam")), env);
+    }
+    {
+        auto *mt = new QLabel(QStringLiteral("Frezeleme · 3 eksen dikey işleme merkezi"));
+        mt->setWordWrap(true);
+        sf->addRow(bold(QStringLiteral("Tezgah Tipi")), mt);
+    }
     m_materialCombo = new QComboBox;
     m_materialCombo->addItems(materialNames());
+    m_materialCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_materialCombo->setMinimumContentsLength(12);
+    m_materialCombo->setCurrentIndex(static_cast<int>(m_material));
     connect(m_materialCombo, &QComboBox::currentIndexChanged, this, [this](int i) { m_material = static_cast<MaterialGroup>(i); });
-    top->addRow(QStringLiteral("Malzeme"), m_materialCombo);
+    sf->addRow(bold(QStringLiteral("Malzeme")), m_materialCombo);
     m_maxRpm = QSettings().value(QStringLiteral("machine/maxRpm"), m_maxRpm).toInt();
     m_maxRpmSpin = new QSpinBox;
     m_maxRpmSpin->setRange(1000, 30000);
@@ -44,179 +157,261 @@ QWidget *MainWindow::buildAyarWidget() {
         m_maxRpm = v;
         QSettings().setValue(QStringLiteral("machine/maxRpm"), v);
     });
-    top->addRow(QStringLiteral("İş mili sınırı"), m_maxRpmSpin);
-    // G-code (post) ayarları kalıcıdır
+    sf->addRow(bold(QStringLiteral("İş Mili Sınırı")), m_maxRpmSpin);
+    lay->addWidget(section(Cmd::Session, QStringLiteral("Oturum"), ses));
+
+    // ================= Ayar =================
+    auto *ayar = new QWidget;
+    auto *al = new QVBoxLayout(ayar);
+    al->setContentsMargins(0, 0, 0, 6);
+    al->setSpacing(4);
     {
-        QSettings st;
-        m_postTolerance = st.value(QStringLiteral("post/tolerance"), m_postTolerance).toDouble();
-        m_postArcs = st.value(QStringLiteral("post/arcs"), m_postArcs).toBool();
-        m_shopName = st.value(QStringLiteral("post/shopName"), m_shopName).toString();
-        m_postHighSpeed = st.value(QStringLiteral("post/highSpeed"), m_postHighSpeed).toBool();
+        // "Parça" satırı: mavi başlık + sağda kısayollar
+        auto *row = new QWidget;
+        row->setStyleSheet(QStringLiteral("background: palette(alternate-base);"));
+        auto *rl = new QHBoxLayout(row);
+        rl->setContentsMargins(8, 3, 6, 3);
+        auto *ic = new QLabel;
+        ic->setPixmap(cmdIcon(Cmd::Part).pixmap(18, 18));
+        rl->addWidget(ic);
+        auto *t = new QLabel(QStringLiteral("Parça"));
+        t->setStyleSheet(QStringLiteral("color: palette(link); font-weight: 600;"));
+        rl->addWidget(t, 1);
+        rl->addWidget(helpMark(QStringLiteral("Parça ve kütük konumu: sıfır noktası (G54), taşıma ve döndürme")));
+        al->addWidget(row);
     }
-    auto *tolSpin = new QDoubleSpinBox;
-    tolSpin->setDecimals(3);
-    tolSpin->setRange(0, 0.1);
-    tolSpin->setSingleStep(0.005);
-    tolSpin->setValue(m_postTolerance);
-    tolSpin->setSuffix(QStringLiteral(" mm"));
-    tolSpin->setSpecialValueText(QStringLiteral("Kapalı (her nokta)"));
-    tolSpin->setToolTip(QStringLiteral("G-code çıkışında aynı doğrudaki noktalar tek G1'de birleşir, yaya oturanlar G2/G3 olur.\n"
-                                       "Yol, hesaplanan noktalardan en fazla bu kadar sapar. EdgeCAM postunda da 0.01 mm."));
-    connect(tolSpin, &QDoubleSpinBox::valueChanged, this, [this](double v) {
-        m_postTolerance = v;
-        QSettings().setValue(QStringLiteral("post/tolerance"), v);
-    });
-    top->addRow(QStringLiteral("G-code toleransı"), tolSpin);
-    auto *arcChk = new QCheckBox(QStringLiteral("Yayları G2/G3 olarak yaz"));
-    arcChk->setChecked(m_postArcs);
-    connect(arcChk, &QCheckBox::toggled, this, [this](bool on) {
-        m_postArcs = on;
-        QSettings().setValue(QStringLiteral("post/arcs"), on);
-    });
-    top->addRow(QString(), arcChk);
-    auto *hsChk = new QCheckBox(QStringLiteral("Yüksek hız modu (G5 P10000)"));
-    hsChk->setChecked(m_postHighSpeed);
-    hsChk->setToolTip(QStringLiteral("Mitsubishi M80 yüksek hızlı yüksek hassasiyet kontrolü. Takım değişiminden sonra açılır, değişimden önce G5 P0 ile kapanır.\n"
-                                     "Makinenizde bu opsiyon yoksa alarm verir; emin değilseniz kapalı bırakın."));
-    connect(hsChk, &QCheckBox::toggled, this, [this](bool on) {
-        m_postHighSpeed = on;
-        QSettings().setValue(QStringLiteral("post/highSpeed"), on);
-    });
-    top->addRow(QString(), hsChk);
-    auto *shopEdit = new QLineEdit(m_shopName);
-    shopEdit->setPlaceholderText(QStringLiteral("Program başlığına yazılır (boş bırakılabilir)"));
-    connect(shopEdit, &QLineEdit::textChanged, this, [this](const QString &t) {
-        m_shopName = t;
-        QSettings().setValue(QStringLiteral("post/shopName"), t);
-    });
-    top->addRow(QStringLiteral("Firma adı"), shopEdit);
-    lay->addLayout(top);
 
     // ---- Sıfırlama ----
-    auto *zero = new QGroupBox(QStringLiteral("Sıfırlama (G54)"));
-    auto *zl = new QHBoxLayout(zero);
-    auto *xyGrid = new QGridLayout;
-    auto *xyGroup = new QButtonGroup(this);
-    for (int row = 0; row < 3; ++row)
-        for (int col = 0; col < 3; ++col) {
-            auto *rb = new QRadioButton;
-            rb->setToolTip(QStringLiteral("X %1, Y %2").arg(col == 0 ? "min" : col == 1 ? "orta" : "maks", row == 0 ? "maks" : row == 1 ? "orta" : "min"));
-            xyGroup->addButton(rb);
-            xyGrid->addWidget(rb, row, col);
-            m_gridXY.push_back(rb);
+    {
+        auto *head = new QHBoxLayout;
+        head->setContentsMargins(10, 6, 10, 0);
+        head->addWidget(bold(QStringLiteral("Sıfırlama")));
+        head->addWidget(helpMark(QStringLiteral("G54 iş sıfırı. XY ızgarasında kütüğün / parçanın köşesini veya ortasını, Z sütununda üst / orta / alt seviyeyi seçin.\n"
+                                                "Seçili düğmede sıfır işareti görünür.")));
+        head->addStretch(1);
+        auto *pl = new QLabel;
+        pl->setPixmap(cmdIcon(Cmd::Origin).pixmap(22, 22));
+        head->addWidget(pl);
+        al->addLayout(head);
+    }
+    {
+        auto *g = new QGridLayout;
+        g->setContentsMargins(18, 0, 10, 0);
+        g->setHorizontalSpacing(4);
+        g->setVerticalSpacing(2);
+        g->addWidget(new QLabel(QStringLiteral("XY")), 0, 0, 1, 3, Qt::AlignCenter);
+        g->addWidget(new QLabel(QStringLiteral("Z")), 0, 4, Qt::AlignCenter);
+        g->addWidget(new QLabel(QStringLiteral("Sıfırlama")), 0, 6);
+        const QIcon oi = originRadioIcon();
+        auto mk = [&](const QString &tip) {
+            auto *b = new QToolButton;
+            b->setCheckable(true);
+            b->setAutoRaise(true);
+            b->setIcon(oi);
+            b->setIconSize(QSize(20, 20));
+            b->setToolTip(tip);
+            b->setStyleSheet(QStringLiteral("QToolButton { border: none; padding: 1px; } QToolButton:hover { background: #dbe8f8; border-radius: 10px; }"));
+            return b;
+        };
+        auto *xyGroup = new QButtonGroup(this);
+        const char *xs[3] = {"sol (X min)", "orta", "sağ (X maks)"}, *ys[3] = {"arka (Y maks)", "orta", "ön (Y min)"};
+        for (int row = 0; row < 3; ++row)
+            for (int col = 0; col < 3; ++col) {
+                auto *b = mk(QStringLiteral("X %1 · Y %2").arg(QString::fromUtf8(xs[col]), QString::fromUtf8(ys[row])));
+                xyGroup->addButton(b);
+                g->addWidget(b, 1 + row, col);
+                m_gridXY.push_back(b);
+            }
+        g->setColumnMinimumWidth(3, 14);
+        auto *zGroup = new QButtonGroup(this);
+        const char *zNames[3] = {"Z üst", "Z orta", "Z alt"};
+        for (int k = 0; k < 3; ++k) {
+            auto *b = mk(QString::fromUtf8(zNames[k]));
+            zGroup->addButton(b);
+            g->addWidget(b, 1 + k, 4);
+            m_gridZ.push_back(b);
         }
-    m_gridXY[4]->setChecked(true);  // orta
+        g->setColumnMinimumWidth(5, 14);
+        m_refStock = new QRadioButton(QStringLiteral("Kütük"));
+        m_refPartBtn = new QRadioButton(QStringLiteral("Parça"));
+        m_refStock->setChecked(true);
+        m_refStock->setToolTip(QStringLiteral("Sıfır, ham parçanın (kütüğün) köşe/yüzeyine göre"));
+        m_refPartBtn->setToolTip(QStringLiteral("Sıfır, modelin (parçanın) köşe/yüzeyine göre"));
+        g->addWidget(m_refStock, 1, 6);
+        g->addWidget(m_refPartBtn, 2, 6);
+        g->setColumnStretch(7, 1);
+        al->addLayout(g);
+        m_gridXY[4]->setChecked(true);  // orta
+        m_gridZ[0]->setChecked(true);   // üst
+        for (auto *b : m_gridXY) connect(b, &QAbstractButton::toggled, this, [this](bool on) { if (on) { m_stock.useCustom = false; onStockChanged(); } });
+        for (auto *b : m_gridZ) connect(b, &QAbstractButton::toggled, this, [this](bool on) { if (on) { m_stock.useCustom = false; onStockChanged(); } });
+        connect(m_refPartBtn, &QRadioButton::toggled, this, [this](bool) { m_stock.useCustom = false; onStockChanged(); });
+    }
     {
-        auto *pl = new QLabel;
-        pl->setPixmap(pictoZero(96, 72));
-        pl->setToolTip(QStringLiteral("G54 sıfır noktası: 3×3 ızgaradan kütük/parça üzerindeki konumu seçin"));
-        zl->addWidget(pl);
+        auto *pickZero = roundAction(Cmd::PickPoint, QStringLiteral("Nokta Seç"));
+        pickZero->setToolTip(QStringLiteral("Sıfır noktasını 3D modelde tıklayarak seçin"));
+        connect(pickZero, &QToolButton::clicked, this, [this] {
+            m_pickMode = 1;
+            statusBar()->showMessage(QStringLiteral("Sıfır noktası için 3D modelde bir noktaya tıklayın."));
+        });
+        auto *h = new QHBoxLayout;
+        h->setContentsMargins(12, 2, 0, 2);
+        h->addWidget(pickZero);
+        h->addStretch(1);
+        al->addLayout(h);
     }
-    zl->addWidget(new QLabel(QStringLiteral("XY")));
-    zl->addLayout(xyGrid);
-    auto *zCol = new QVBoxLayout;
-    auto *zGroup = new QButtonGroup(this);
-    const char *zNames[3] = {"Z üst", "Z orta", "Z alt"};
-    for (int k = 0; k < 3; ++k) {
-        auto *rb = new QRadioButton(QString::fromUtf8(zNames[k]));
-        zGroup->addButton(rb);
-        zCol->addWidget(rb);
-        m_gridZ.push_back(rb);
-    }
-    m_gridZ[0]->setChecked(true);
-    zl->addLayout(zCol);
-    auto *refCol = new QVBoxLayout;
-    m_refStock = new QRadioButton(QStringLiteral("Kütük"));
-    m_refPartBtn = new QRadioButton(QStringLiteral("Parça"));
-    m_refStock->setChecked(true);
-    m_refStock->setToolTip(QStringLiteral("Sıfır, ham parçanın (kütüğün) köşe/yüzeyine göre"));
-    m_refPartBtn->setToolTip(QStringLiteral("Sıfır, modelin (parçanın) köşe/yüzeyine göre"));
-    refCol->addWidget(m_refStock);
-    refCol->addWidget(m_refPartBtn);
-    zl->addLayout(refCol);
-    lay->addWidget(zero);
-    for (auto *rb : m_gridXY) connect(rb, &QRadioButton::toggled, this, [this](bool on) { if (on) { m_stock.useCustom = false; onStockChanged(); } });
-    for (auto *rb : m_gridZ) connect(rb, &QRadioButton::toggled, this, [this](bool on) { if (on) { m_stock.useCustom = false; onStockChanged(); } });
-    connect(m_refPartBtn, &QRadioButton::toggled, this, [this](bool) { m_stock.useCustom = false; onStockChanged(); });
-    auto *pickZero = new QPushButton(QStringLiteral("Nokta seç (modelde tıklayın)"));
-    connect(pickZero, &QPushButton::clicked, this, [this] {
-        m_pickMode = 1;
-        statusBar()->showMessage(QStringLiteral("Sıfır noktası için 3D modelde bir noktaya tıklayın."));
-    });
-    lay->addWidget(pickZero);
+    al->addWidget(hline());
 
-    // ---- Taşı ----
-    auto *mv = new QGroupBox(QStringLiteral("Taşı"));
-    auto *ml = new QGridLayout(mv);
-    {
-        auto *pl = new QLabel;
-        pl->setPixmap(pictoMove(96, 56));
-        pl->setToolTip(QStringLiteral("Parçayı veya kütüğü eksenler boyunca kaydırır"));
-        ml->addWidget(pl, 5, 0, 1, 3);
-    }
-    m_movePart = new QCheckBox(QStringLiteral("Parça"));
-    m_moveStock = new QCheckBox(QStringLiteral("Kütük"));
-    m_movePart->setChecked(true);
-    m_moveStock->setChecked(true);
-    m_moveStep = new QDoubleSpinBox;
-    m_moveStep->setRange(0.001, 5000);
-    m_moveStep->setDecimals(3);
-    m_moveStep->setValue(1);
-    m_moveStep->setSuffix(QStringLiteral(" mm"));
-    ml->addWidget(m_movePart, 0, 0);
-    ml->addWidget(m_moveStock, 0, 1);
-    ml->addWidget(m_moveStep, 0, 2, 1, 2);
+    // ---- Taşı / Döndür: solda büyük resim, sağda seçenekler, altta eksen düğmeleri ----
     const char *axisNames[3] = {"X", "Y", "Z"};
-    for (int a = 0; a < 3; ++a)
-        for (int sgn : {-1, 1}) {
-            auto *b = new QPushButton(QString::fromUtf8(axisNames[a]) + (sgn < 0 ? QStringLiteral("−") : QStringLiteral("+")));
-            connect(b, &QPushButton::clicked, this, [this, a, sgn] {
-                QVector3D d;
-                d[a] = float(sgn * m_moveStep->value());
-                moveSetup(d, m_movePart->isChecked(), m_moveStock->isChecked());
-            });
-            ml->addWidget(b, 1 + a, sgn < 0 ? 0 : 1);
+    auto transformBlock = [&](const QString &title, const QString &help, Cmd icon, QCheckBox *&part, QCheckBox *&stock,
+                              QDoubleSpinBox *&val, bool rotate) {
+        auto *head = new QHBoxLayout;
+        head->setContentsMargins(10, 4, 10, 0);
+        head->addWidget(bold(title));
+        head->addWidget(helpMark(help));
+        head->addStretch(1);
+        al->addLayout(head);
+        auto *g = new QGridLayout;
+        g->setContentsMargins(10, 0, 10, 0);
+        g->addWidget(picture(cmdIcon(icon).pixmap(64, 64), help), 0, 0, 4, 1);
+        g->addWidget(new QLabel(QStringLiteral("Taşı")), 0, 1);
+        part = new QCheckBox(QStringLiteral("Parça"));
+        stock = new QCheckBox(QStringLiteral("Kütük"));
+        auto *fix = new QCheckBox(QStringLiteral("Fikstür"));
+        fix->setEnabled(false);
+        fix->setToolTip(QStringLiteral("Fikstür bu sürümde yok"));
+        part->setChecked(true);
+        stock->setChecked(true);
+        g->addWidget(part, 1, 1);
+        g->addWidget(stock, 2, 1);
+        g->addWidget(fix, 3, 1);
+        val = new QDoubleSpinBox;
+        if (rotate) {
+            val->setRange(0.01, 360);
+            val->setValue(90);
+            val->setSuffix(QStringLiteral(" derece"));
+        } else {
+            val->setRange(0.001, 5000);
+            val->setDecimals(3);
+            val->setValue(1);
+            val->setSuffix(QStringLiteral(" mm"));
         }
-    lay->addWidget(mv);
-
-    // ---- Döndür ----
-    auto *rt = new QGroupBox(QStringLiteral("Döndür"));
-    auto *rl = new QGridLayout(rt);
+        g->addWidget(val, 1, 2);
+        g->setColumnStretch(3, 1);
+        al->addLayout(g);
+        auto *axes = new QGridLayout;
+        axes->setContentsMargins(10, 2, 10, 2);
+        axes->setSpacing(3);
+        for (int a = 0; a < 3; ++a)
+            for (int k = 0; k < 2; ++k) {
+                const int sgn = rotate ? (k == 0 ? 1 : -1) : (k == 0 ? -1 : 1);
+                const QString name = QString::fromUtf8(axisNames[a]);
+                auto *b = new QPushButton(rotate ? name + (sgn > 0 ? QStringLiteral(" ⟲") : QStringLiteral(" ⟳"))
+                                                 : name + (sgn < 0 ? QStringLiteral("−") : QStringLiteral("+")));
+                const QColor axisCol = a == 0 ? QColor(206, 52, 46) : a == 1 ? QColor(58, 150, 70) : QColor(31, 95, 168);
+                b->setStyleSheet(QStringLiteral("QPushButton { color: %1; font-weight: 700; padding: 3px; }").arg(axisCol.name()));
+                b->setMinimumWidth(36);
+                b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+                if (rotate) {
+                    b->setToolTip(QStringLiteral("%1 ekseni etrafında döndür").arg(name));
+                    connect(b, &QPushButton::clicked, this, [this, a, sgn] {
+                        rotateSetup(a, sgn * m_rotAngle->value(), m_rotPart->isChecked(), m_rotStock->isChecked());
+                    });
+                } else {
+                    b->setToolTip(QStringLiteral("%1 yönünde %2").arg(name, sgn < 0 ? QStringLiteral("eksi") : QStringLiteral("artı")));
+                    connect(b, &QPushButton::clicked, this, [this, a, sgn] {
+                        QVector3D d;
+                        d[a] = float(sgn * m_moveStep->value());
+                        moveSetup(d, m_movePart->isChecked(), m_moveStock->isChecked());
+                    });
+                }
+                axes->addWidget(b, k, a);
+            }
+        al->addLayout(axes);
+    };
+    transformBlock(QStringLiteral("Taşı"), QStringLiteral("Parçayı ve/veya kütüğü eksenler boyunca kaydırır"), Cmd::Move, m_movePart,
+                   m_moveStock, m_moveStep, false);
+    transformBlock(QStringLiteral("Döndür"), QStringLiteral("Parçayı ve/veya kütüğü seçili eksen etrafında döndürür"), Cmd::Rotate, m_rotPart,
+                   m_rotStock, m_rotAngle, true);
     {
-        auto *pl = new QLabel;
-        pl->setPixmap(pictoRotate(96, 56));
-        pl->setToolTip(QStringLiteral("Parçayı veya kütüğü seçili eksen etrafında döndürür"));
-        rl->addWidget(pl, 5, 0, 1, 3);
+        auto *pickC = roundAction(Cmd::RotCenter, QStringLiteral("Dönme Merkezini Seç"));
+        pickC->setToolTip(QStringLiteral("Varsayılan dönme merkezi parçanın ortasıdır"));
+        connect(pickC, &QToolButton::clicked, this, [this] {
+            m_pickMode = 2;
+            statusBar()->showMessage(QStringLiteral("Dönme merkezi için 3D modelde bir noktaya tıklayın (varsayılan: parça merkezi)."));
+        });
+        auto *h = new QHBoxLayout;
+        h->setContentsMargins(12, 2, 0, 2);
+        h->addWidget(pickC);
+        h->addStretch(1);
+        al->addLayout(h);
     }
-    m_rotPart = new QCheckBox(QStringLiteral("Parça"));
-    m_rotStock = new QCheckBox(QStringLiteral("Kütük"));
-    m_rotPart->setChecked(true);
-    m_rotStock->setChecked(true);
-    m_rotAngle = new QDoubleSpinBox;
-    m_rotAngle->setRange(0.01, 360);
-    m_rotAngle->setValue(90);
-    m_rotAngle->setSuffix(QStringLiteral(" derece"));
-    rl->addWidget(m_rotPart, 0, 0);
-    rl->addWidget(m_rotStock, 0, 1);
-    rl->addWidget(m_rotAngle, 0, 2, 1, 2);
-    for (int a = 0; a < 3; ++a)
-        for (int sgn : {1, -1}) {
-            auto *b = new QPushButton(QString::fromUtf8(axisNames[a]) + (sgn > 0 ? QStringLiteral(" ⟲") : QStringLiteral(" ⟳")));
-            b->setToolTip(QStringLiteral("%1 ekseni etrafında döndür").arg(QString::fromUtf8(axisNames[a])));
-            connect(b, &QPushButton::clicked, this, [this, a, sgn] {
-                rotateSetup(a, sgn * m_rotAngle->value(), m_rotPart->isChecked(), m_rotStock->isChecked());
-            });
-            rl->addWidget(b, 1 + a, sgn > 0 ? 0 : 1);
-        }
-    auto *pickC = new QPushButton(QStringLiteral("Dönme merkezini seç"));
-    connect(pickC, &QPushButton::clicked, this, [this] {
-        m_pickMode = 2;
-        statusBar()->showMessage(QStringLiteral("Dönme merkezi için 3D modelde bir noktaya tıklayın (varsayılan: parça merkezi)."));
-    });
-    rl->addWidget(pickC, 4, 0, 1, 4);
-    lay->addWidget(rt);
-    return box;
+    lay->addWidget(section(Cmd::Setup, QStringLiteral("Ayar"), ayar));
+
+    // ================= Kütük =================
+    auto *stockW = new QWidget;
+    auto *form = new QFormLayout(stockW);
+    form->setContentsMargins(14, 8, 14, 8);
+    form->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    auto spin = [this](double v) {
+        auto *s = new QDoubleSpinBox;
+        s->setRange(0, 500);
+        s->setDecimals(2);
+        s->setSingleStep(0.5);
+        s->setSuffix(QStringLiteral(" mm"));
+        s->setValue(v);
+        connect(s, &QDoubleSpinBox::valueChanged, this, &MainWindow::onStockOffsetEdited);
+        return s;
+    };
+    m_offXY = spin(m_stock.offsetXY);
+    m_offTop = spin(m_stock.offsetTop);
+    m_offBottom = spin(m_stock.offsetBottom);
+    m_dxfThickness = spin(20);
+    m_dxfThickness->setToolTip(QStringLiteral("3D model yokken DXF çizimi için parça kalınlığı. Çizim Z = kalınlık seviyesine yerleşir."));
+    form->addRow(picture(cmdIcon(Cmd::Stock).pixmap(48, 48), QStringLiteral("Kütük = parça + paylar")),
+                 new QLabel(QStringLiteral("Kütük, parçanın etrafına\nverilen paylarla oluşur.")));
+    form->addRow(bold(QStringLiteral("X/Y payı (her yana)")), m_offXY);
+    form->addRow(bold(QStringLiteral("Üst pay")), m_offTop);
+    form->addRow(bold(QStringLiteral("Alt pay")), m_offBottom);
+    form->addRow(bold(QStringLiteral("Kalınlık (yalnız DXF)")), m_dxfThickness);
+    m_showStock = new QCheckBox(QStringLiteral("Kütüğü göster"));
+    m_showStock->setChecked(true);
+    connect(m_showStock, &QCheckBox::toggled, m_viewer, &Viewer::setStockVisible);
+    form->addRow(QString(), m_showStock);
+    m_stockSection = section(Cmd::StockSetup, QStringLiteral("Kütük"), stockW);
+    lay->addWidget(m_stockSection);
+
+    // ================= Bileşenler =================
+    m_compTree = new QTreeWidget;
+    m_compTree->setHeaderHidden(true);
+    m_compTree->setRootIsDecorated(false);
+    m_compTree->setIconSize(QSize(18, 18));
+    m_compTree->setMinimumHeight(90);
+    m_compTree->setStyleSheet(QStringLiteral("QTreeWidget { border: 1px solid palette(mid); color: palette(link); }"));
+    lay->addWidget(m_compTree);
+    lay->addStretch(1);
+    return panel;
 }
+
+void MainWindow::refreshComponents() {
+    if (!m_compTree) return;
+    m_compTree->clear();
+    auto add = [this](Cmd ic, const QString &t) {
+        auto *it = new QTreeWidgetItem(m_compTree, {t});
+        it->setIcon(0, cmdIcon(ic));
+    };
+    const Bounds mb = modelBounds();
+    add(Cmd::Origin, QStringLiteral("G54 sıfırı: %1").arg(originDescription()));
+    if (!m_mesh.empty()) add(Cmd::Part, QStringLiteral("Parça: %1").arg(m_mesh.name));
+    if (!m_drawing.empty()) add(Cmd::ImportDxf, QStringLiteral("Çizim: %1").arg(m_drawing.name));
+    if (mb.valid) {
+        const QVector3D s = m_stock.box(mb).size();
+        add(Cmd::Stock, QStringLiteral("Kütük: %1 × %2 × %3 mm").arg(s.x(), 0, 'f', 1).arg(s.y(), 0, 'f', 1).arg(s.z(), 0, 'f', 1));
+    }
+    add(Cmd::Machine, QStringLiteral("Tezgah: %1").arg(m_machine.name));
+}
+
 
 void MainWindow::syncOriginFromUi() {
     if (m_gridXY.size() != 9 || m_gridZ.size() != 3) return;
