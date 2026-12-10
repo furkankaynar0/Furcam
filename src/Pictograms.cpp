@@ -356,7 +356,7 @@ QIcon strategyIcon(Pic kind, int size) {
     case Pic::ProjFlow:
         pline({{3, 8}, {16, 4}, {29, 8}}, false);
         pline({{3, 26}, {16, 28}, {29, 26}}, false);
-        for (int k = 1; k < 4; ++k) pline({{3, 8 + k * 4.5}, {16, 4 + k * 6}, {29, 8 + k * 4.5}}, true);
+        for (int k = 1; k < 4; ++k) pline({{3.0, 8 + k * 4.5}, {16.0, 4.0 + k * 6}, {29.0, 8 + k * 4.5}}, true);
         break;
     case Pic::ProjCircular:
         circ(16, 16, 12);
@@ -364,7 +364,7 @@ QIcon strategyIcon(Pic kind, int size) {
         break;
     case Pic::IsoLines:
         pline({{3, 22}, {10, 22}, {16, 8}, {22, 22}, {29, 22}}, false);
-        for (int k = 0; k < 4; ++k) pline({{4 + k * 7, 26}, {7 + k * 7, 4}}, true);
+        for (int k = 0; k < 4; ++k) pline({{4.0 + k * 7, 26.0}, {7.0 + k * 7, 4.0}}, true);
         break;
     case Pic::FiveAxis:
         circ(16, 16, 11);
