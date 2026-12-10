@@ -8,6 +8,7 @@
 #include "Material.h"
 #include "Mesh.h"
 #include "Operations.h"
+#include "PathFit.h"
 #include "PostM80.h"
 #include "Simulation.h"
 #include "Stock.h"
@@ -15,8 +16,10 @@
 #include "Tool.h"
 
 #include <QDir>
+#include <QJsonObject>
 #include <QFile>
 #include <QTemporaryDir>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -149,7 +152,49 @@ static void testTools(const QString &dir) {
     CHECK(r.tools.size() == lib.tools.size());
     CHECK(r.tools[2].type == lib.tools[2].type && near(r.tools[2].cornerRadius, lib.tools[2].cornerRadius));
     CHECK(r.tools[0].holder.name == QStringLiteral("BT40 ER32"));
-    CHECK(lib.nextFreeNumber() == 12);
+    CHECK(lib.nextFreeNumber() == 18);
+
+    // v0.7 alanları: kaydet / yükle
+    Tool x = lib.tools[0];
+    x.type = ToolType::ThreadMill;
+    x.offset = 31;
+    x.groupCode = QStringLiteral("G1");
+    x.codeNo = QStringLiteral("K-77");
+    x.smallDiameter = 4.5;
+    x.threadAngle = 55;
+    x.pocket = 12;
+    x.spindleCCW = true;
+    x.defaultRpm = 9000;
+    x.defaultFeed = 0.05;
+    x.feedMode = FeedMode::PerRev;
+    x.coolant = Coolant::Air;
+    x.inchUnits = true;
+    const Tool y = Tool::fromJson(x.toJson());
+    CHECK(y.type == ToolType::ThreadMill && y.offset == 31 && y.groupCode == QStringLiteral("G1") && y.codeNo == QStringLiteral("K-77"));
+    CHECK(near(y.smallDiameter, 4.5) && near(y.threadAngle, 55) && y.pocket == 12 && y.spindleCCW && y.defaultRpm == 9000);
+    CHECK(y.feedMode == FeedMode::PerRev && y.coolant == Coolant::Air && y.inchUnits);
+    CHECK(y.hOffset() == 31 && y.atcPocket() == 12);
+    // Eski (v0.6) kayıt: yeni alanlar varsayılan
+    const Tool old = Tool::fromJson(QJsonObject{{"number", 5}, {"name", "eski"}, {"type", 1}, {"diameter", 6.0}, {"cornerRadius", 3.0}});
+    CHECK(old.offset == 0 && old.hOffset() == 5 && old.atcPocket() == 5 && old.coolant == Coolant::Flood && old.mountName == QStringLiteral("BT40 ER32"));
+    // Kategoriler
+    CHECK(toolCategory(ToolType::Reamer) == ToolCategory::Hole && toolCategory(ToolType::Probe) == ToolCategory::Probe);
+    CHECK(toolCategory(ToolType::ThreadMill) == ToolCategory::Milling && toolCategory(ToolType::Nozzle) == ToolCategory::Additive);
+    size_t total = 0;
+    for (ToolCategory c : {ToolCategory::Milling, ToolCategory::Hole, ToolCategory::Probe, ToolCategory::Additive}) total += toolTypesIn(c).size();
+    CHECK(total == static_cast<size_t>(ToolType::Count));
+    CHECK(toolTypeNames().size() == static_cast<int>(ToolType::Count));
+    // ATC uyarısı
+    Tool far = lib.tools[0];
+    far.number = 30;
+    CHECK(!far.warnings(24, 12000).isEmpty());
+    // Takıma özel kesme verisi öneriyi geçer, devir sınırı uygulanır
+    Tool own = lib.tools[1];
+    own.defaultRpm = 15000;
+    own.defaultFeed = 0.1;
+    own.feedMode = FeedMode::PerRev;
+    const CuttingData cd = suggestCutting(own, MaterialGroup::Aluminium, 12000);
+    CHECK(cd.rpm == 12000 && near(cd.feed, 1200));
 }
 
 static Tool ballTool(int n, double d) {
@@ -312,7 +357,14 @@ static void testPocketContourDrill() {
     CHECK(g.startsWith("%\nO0001"));
     CHECK(g.contains("T2 M06"));
     CHECK(g.contains("T6 M06"));
-    CHECK(g.contains("G43 H2"));
+    CHECK(g.contains("G43 Z") && g.contains(" H2"));
+    // EdgeCAM Mitsubishi 3 eksen postu düzeni
+    CHECK(g.contains("G28 G91 Z0 H0\nG28 X0 Y0\nG90 G94\nT2 M06"));
+    CHECK(g.contains("G54\nT6\n"));  // sıradaki takım hazırlığı
+    CHECK(g.contains("G49\nS"));
+    CHECK(g.contains("M9\nM5\nG28 G91 Z0\nG28 G91 Y0\nM30\n%"));
+    CHECK(!g.contains("G5 P10000"));
+    if (qEnvironmentVariableIsSet("FURCAM_DUMP")) std::printf("%s", qPrintable(g));
     CHECK(g.contains("G98 G83 X0. Y0."));  // delik G54 merkezinde (50,30)
     CHECK(g.contains("M30"));
     // T2 iki işlemde ardışık: yalnızca bir kez takım değişimi
@@ -909,6 +961,131 @@ static void testRoughOptions() {
     }
 }
 
+// Sadeleştirilmiş yolu ince örnekleyip orijinal noktalara en büyük uzaklığı bulur
+static double fitDeviation(const QVector3D &start, const std::vector<QVector3D> &pts, const std::vector<FitSegment> &segs) {
+    std::vector<QVector3D> dense;
+    QVector3D cur = start;
+    dense.push_back(cur);
+    for (const FitSegment &s : segs) {
+        if (s.kind == FitSegment::Line) {
+            for (int k = 1; k <= 200; ++k) dense.push_back(cur + (s.end - cur) * (k / 200.0f));
+        } else {
+            const double a0 = std::atan2(cur.y() - s.center.y(), cur.x() - s.center.x());
+            double a1 = std::atan2(s.end.y() - s.center.y(), s.end.x() - s.center.x());
+            const double r = std::hypot(cur.x() - s.center.x(), cur.y() - s.center.y());
+            if (s.kind == FitSegment::ArcCCW) { while (a1 <= a0) a1 += 2 * M_PI; }
+            else { while (a1 >= a0) a1 -= 2 * M_PI; }
+            for (int k = 1; k <= 400; ++k) {
+                const double t = k / 400.0, a = a0 + (a1 - a0) * t;
+                dense.emplace_back(s.center.x() + r * std::cos(a), s.center.y() + r * std::sin(a), cur.z() + (s.end.z() - cur.z()) * t);
+            }
+        }
+        cur = s.end;
+    }
+    double worst = 0;
+    for (const QVector3D &p : pts) {
+        double best = 1e9;
+        for (size_t k = 1; k < dense.size(); ++k) {
+            const QVector3D a = dense[k - 1], d = dense[k] - a;
+            const float L2 = QVector3D::dotProduct(d, d);
+            const float t = L2 > 0 ? std::clamp(QVector3D::dotProduct(p - a, d) / L2, 0.0f, 1.0f) : 0.0f;
+            best = std::min<double>(best, (p - (a + d * t)).length());
+        }
+        worst = std::max(worst, best);
+    }
+    // Son nokta tam olmalı
+    worst = std::max<double>(worst, (cur - pts.back()).length());
+    return worst;
+}
+
+static void testPathFit() {
+    FitOptions fo;
+    fo.tolerance = 0.01;
+    // 1) X boyunca her 0.1 mm nokta (ekran görüntüsündeki durum) → tek G1
+    {
+        std::vector<QVector3D> pts;
+        for (int k = 1; k <= 50; ++k) pts.emplace_back(14.0f - 0.1f * k, -35.0f, -2.0f);
+        const auto segs = fitPath(QVector3D(14, -35, -2), pts, fo);
+        CHECK(segs.size() == 1 && segs[0].kind == FitSegment::Line);
+        CHECK(near(segs[0].end.x(), 9.0));
+    }
+    // 2) Köşe korunur: L şekli → iki G1
+    {
+        std::vector<QVector3D> pts;
+        for (int k = 1; k <= 100; ++k) pts.emplace_back(0.1f * k, 0, 0);
+        for (int k = 1; k <= 100; ++k) pts.emplace_back(10, 0.1f * k, 0);
+        const auto segs = fitPath(QVector3D(0, 0, 0), pts, fo);
+        CHECK(segs.size() == 2);
+        CHECK(fitDeviation(QVector3D(0, 0, 0), pts, segs) <= 0.0101);
+    }
+    // 3) R20 çeyrek daire, 0.1 mm adım → tek G3 yay
+    {
+        std::vector<QVector3D> pts;
+        const double r = 20;
+        const int n = 314;
+        for (int k = 1; k <= n; ++k) {
+            const double a = (M_PI / 2) * k / n;
+            pts.emplace_back(r * std::cos(a), r * std::sin(a), -1);
+        }
+        const auto segs = fitPath(QVector3D(r, 0, -1), pts, fo);
+        CHECK(segs.size() == 1 && segs[0].kind == FitSegment::ArcCCW);
+        CHECK(near(segs[0].center.x(), 0, 0.01) && near(segs[0].center.y(), 0, 0.01));
+        CHECK(fitDeviation(QVector3D(r, 0, -1), pts, segs) <= 0.0101);
+        // Ters yön → G2
+        std::vector<QVector3D> rev(pts.rbegin() + 1, pts.rend());
+        rev.emplace_back(r, 0, -1);
+        const auto segs2 = fitPath(pts.back(), rev, fo);
+        CHECK(segs2.size() == 1 && segs2[0].kind == FitSegment::ArcCW);
+        // Yay kapalıyken çok sayıda kısa G1 olur ama tolerans yine tutar
+        FitOptions noArc = fo;
+        noArc.arcs = false;
+        const auto segs3 = fitPath(QVector3D(r, 0, -1), pts, noArc);
+        CHECK(segs3.size() > 5 && segs3.size() < 100);
+        CHECK(fitDeviation(QVector3D(r, 0, -1), pts, segs3) <= 0.0101);
+    }
+    // 4) Rastgele 3D eğri (yüzey bitirme benzeri): sapma toleransı aşmamalı
+    {
+        std::vector<QVector3D> pts;
+        for (int k = 1; k <= 1500; ++k) {
+            const double x = 0.1 * k;
+            pts.emplace_back(x, 3 * std::sin(x / 7), 2 * std::cos(x / 3) + 0.5 * std::sin(x));
+        }
+        const QVector3D st(0, 0, 2);
+        const auto segs = fitPath(st, pts, fo);
+        CHECK(segs.size() < pts.size() / 2);
+        CHECK(fitDeviation(st, pts, segs) <= 0.0101);
+    }
+
+    // 5) Post: düz hat tek blok, yay G2/G3 I J
+    {
+        ToolLibrary lib = ToolLibrary::defaults();
+        Operation op;
+        op.name = "Deneme";
+        op.type = OpType::Contour2D;
+        op.p.toolNumber = lib.tools.front().number;
+        op.p.feed = 1000;
+        op.p.plungeFeed = 300;
+        op.path.moves.push_back({Move::Rapid, QVector3D(20, 0, 5)});
+        op.path.moves.push_back({Move::Plunge, QVector3D(20, 0, -1)});
+        for (int k = 1; k <= 314; ++k) {
+            const double a = (M_PI / 2) * k / 314;
+            op.path.moves.push_back({Move::Feed, QVector3D(20 * std::cos(a), 20 * std::sin(a), -1)});
+        }
+        for (int k = 1; k <= 200; ++k) op.path.moves.push_back({Move::Feed, QVector3D(-0.1f * k, 20, -1)});
+        op.path.moves.push_back({Move::Rapid, QVector3D(-20, 20, 5)});
+        PostOptions po;
+        const QString g = postMitsubishiM80({&op}, lib, po);
+        // Çeyrek daire tek G03 (teğet doğrunun ilk birkaç noktası tolerans içinde yaya katılabilir)
+        CHECK(g.count("G3 ") == 1 && g.contains(" I-20.0") && !g.contains("G2 "));
+        CHECK(g.count("G1 ") == 2);  // dalma + yay sonrası düz hat
+        CHECK(g.contains("G1 X-20."));
+        CHECK(!g.contains("X-0.1\n"));
+        po.tolerance = 0;  // eski davranış: her nokta
+        const QString g0 = postMitsubishiM80({&op}, lib, po);
+        CHECK(g0.count('\n') > g.count('\n') + 400);
+    }
+}
+
 int main() {
     QTemporaryDir tmp;
     if (!tmp.isValid()) return 2;
@@ -928,6 +1105,7 @@ int main() {
     testFaz5();
     testFaz6();
     testRoughOptions();
+    testPathFit();
     if (g_fail) {
         std::fprintf(stderr, "%d test başarısız\n", g_fail);
         return 1;

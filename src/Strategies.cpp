@@ -482,7 +482,7 @@ bool computeScallop(Operation &op, const MachiningContext &ctx, const Tool &tool
 // Çürüterek kaba işleme: takım ızgara noktalarında dik dalarak malzemeyi kaldırır (derin ve dar kaba işlemede)
 bool computePlungeRough(Operation &op, const MachiningContext &ctx, const Tool &tool) {
     const OpParams &p = op.p;
-    if (tool.type == ToolType::BallEndMill || tool.type == ToolType::Drill)
+    if (tool.type == ToolType::BallEndMill || isHoleTool(tool.type))
         op.warnings << QStringLiteral("Çürüterek kaba işleme için düz veya köşe radyuslu parmak freze (merkez kesen) kullanın.");
     Grid g;
     if (!prepareGrid(op, ctx, tool, 0.1, 2.0, g, true)) return false;
@@ -544,7 +544,7 @@ bool computeThreadMill(Operation &op, const MachiningContext &ctx, const Tool &t
         op.warnings << QStringLiteral("Takım (Ø%1), Ø%2 diş için çok büyük.").arg(tool.diameter).arg(p.threadDia);
         return false;
     }
-    if (tool.type != ToolType::FlatEndMill && tool.type != ToolType::BullNose)
+    if (tool.type != ToolType::ThreadMill && tool.type != ToolType::FlatEndMill && tool.type != ToolType::BullNose)
         op.warnings << QStringLiteral("Diş frezesi veya düz parmak freze seçin.");
     const double zb = p.bottomZ, zt = p.topZ;
     if (zt <= zb) {

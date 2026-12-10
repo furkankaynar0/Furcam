@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.6.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.8.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -38,6 +38,7 @@ add_library(furcamcore STATIC
   src/Material.cpp
   src/Operations.cpp
   src/PostM80.cpp
+  src/PathFit.cpp
   src/Simulation.cpp
   src/Adaptive.cpp
   src/Checks.cpp
@@ -67,6 +68,10 @@ add_executable(FurCAM WIN32
   src/Pictograms.h
   src/Viewer.cpp
   src/ToolLibraryDialog.cpp
+  src/ToolEditDialog.cpp
+  src/ToolEditDialog.h
+  src/ToolPictures.cpp
+  src/ToolPictures.h
   src/OperationDialog.cpp
   src/OpPictures.cpp
   src/OpPictures.h

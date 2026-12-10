@@ -1,5 +1,7 @@
 #include "OperationDialog.h"
 #include "OpPictures.h"
+#include "ToolLibraryDialog.h"
+#include "ToolPictures.h"
 
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -17,6 +19,7 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QScrollArea>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QStandardItemModel>
@@ -245,15 +248,8 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     m_stockOffset->setToolTip(QStringLiteral("Ham parça kutusunu üstte ve yanlarda bu kadar büyüt."));
     gg.pair(QStringLiteral("Kütük Tipi"), m_stockType, QStringLiteral("Kütük Ofseti"), m_stockOffset);
     m_refTool = new QComboBox;
-    {
-        int rsel = 0;
-        if (ctx.tools)
-            for (const Tool &tl : ctx.tools->tools) {
-                if (tl.number == p.refToolNumber) rsel = m_refTool->count();
-                m_refTool->addItem(QStringLiteral("T%1  %2").arg(tl.number).arg(tl.name), tl.number);
-            }
-        m_refTool->setCurrentIndex(rsel);
-    }
+    m_refTool->setIconSize(QSize(20, 20));
+    fillToolCombo(m_refTool, p.refToolNumber);
     m_refAllow = dspin(p.refAllowance, 0, 10, mm);
     gg.pair(QStringLiteral("Kaba İşlemeyi Seç"), m_refTool, QStringLiteral("Önceki Pay"), m_refAllow);
 
@@ -504,14 +500,12 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     {
         Grid gt(toolPage);
         m_tool = new QComboBox;
-        int sel = 0;
-        if (ctx.tools)
-            for (const Tool &tl : ctx.tools->tools) {
-                if (tl.number == p.toolNumber) sel = m_tool->count();
-                m_tool->addItem(QStringLiteral("T%1  %2").arg(tl.number).arg(tl.name), tl.number);
-            }
-        m_tool->setCurrentIndex(sel);
-        gt.pair(QStringLiteral("Takım"), m_tool);
+        m_tool->setIconSize(QSize(20, 20));
+        fillToolCombo(m_tool, p.toolNumber);
+        auto *libBtn = new QPushButton(QStringLiteral("Kütüphane…"));
+        libBtn->setToolTip(QStringLiteral("Takım deposunu aç: takım seç, yeni takım oluştur veya düzenle."));
+        connect(libBtn, &QPushButton::clicked, this, &OperationDialog::openLibrary);
+        gt.pair(QStringLiteral("Takım"), m_tool, QString(), libBtn);
         m_toolInfo = new QLabel;
         m_toolInfo->setWordWrap(true);
         gt.wide(m_toolInfo);
@@ -763,6 +757,58 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     updateState();
 }
 
+void OperationDialog::fillToolCombo(QComboBox *c, int selectNumber) {
+    const QSignalBlocker b(c);
+    c->clear();
+    int sel = 0;
+    if (m_ctx.tools) {
+        std::vector<const Tool *> list;
+        for (const Tool &tl : m_ctx.tools->tools) list.push_back(&tl);
+        std::sort(list.begin(), list.end(), [](const Tool *a, const Tool *b) { return a->number < b->number; });
+        for (const Tool *tl : list) {
+            if (tl->number == selectNumber) sel = c->count();
+            c->addItem(toolTypeIcon(tl->type, 20), QStringLiteral("T%1  %2").arg(tl->number).arg(tl->name), tl->number);
+            c->setItemData(c->count() - 1, QStringLiteral("%1, Ø%2 mm, kesme boyu %3 mm, taşma %4 mm")
+                                                   .arg(toolTypeName(tl->type))
+                                                   .arg(tl->diameter)
+                                                   .arg(tl->fluteLength)
+                                                   .arg(tl->stickout),
+                           Qt::ToolTipRole);
+        }
+    }
+    c->setCurrentIndex(sel);
+}
+
+void OperationDialog::openLibrary() {
+    if (!m_ctx.tools) return;
+    const bool hole = m_op.type == OpType::Drilling || m_op.type == OpType::GunDrill;
+    int cur = m_tool->currentData().toInt();
+    ToolCategory cat = hole ? ToolCategory::Hole : ToolCategory::Milling;
+    if (const Tool *t = m_ctx.tools->find(cur)) cat = t->category();
+    ToolLibraryDialog dlg(*m_ctx.tools, this, ToolLibraryDialog::Mode::Select, cat, cur);
+    dlg.setMachine(m_material, m_maxRpm, 24);
+    if (!m_editLib) dlg.setReadOnly(true);
+    const bool ok = dlg.exec() == QDialog::Accepted;
+    if (m_editLib && dlg.modified()) {
+        *m_editLib = dlg.library();
+        m_ctx.tools = m_editLib;
+        m_libChanged = true;
+        const int ref = m_refTool ? m_refTool->currentData().toInt() : 0;
+        fillToolCombo(m_tool, cur);
+        if (m_refTool) fillToolCombo(m_refTool, ref);
+    }
+    if (ok && dlg.selectedNumber() > 0) {
+        const int i = m_tool->findData(dlg.selectedNumber());
+        if (i >= 0) {
+            if (i == m_tool->currentIndex()) suggest();
+            m_tool->setCurrentIndex(i);
+        }
+    } else if (m_libChanged) {
+        suggest();
+    }
+    updateState();
+}
+
 int OperationDialog::pageCount() const { return m_stack->count(); }
 int OperationDialog::tabCount() const { return m_tabs->count(); }
 void OperationDialog::showPage(int page, int tab) {
@@ -847,10 +893,8 @@ void OperationDialog::updateState() {
         const int num = m_tool->currentData().toInt();
         for (const Tool &tl : m_ctx.tools->tools)
             if (tl.number == num) {
-                static const char *types[] = {"Düz parmak freze", "Küre uçlu freze", "Köşe radyuslu freze", "Matkap", "Kılavuz", "Pah / punta"};
-                const int ti = static_cast<int>(tl.type);
                 m_toolInfo->setText(QStringLiteral("%1\nÇap %2 mm, köşe R%3, kesme boyu %4 mm, taşma %5 mm, %6 ağız")
-                                        .arg(ti >= 0 && ti < 6 ? QString::fromUtf8(types[ti]) : QStringLiteral("Takım"))
+                                        .arg(toolTypeName(tl.type))
                                         .arg(tl.diameter)
                                         .arg(tl.cornerRadius)
                                         .arg(tl.fluteLength)

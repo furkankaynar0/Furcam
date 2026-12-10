@@ -668,7 +668,7 @@ bool computeChamfer(Operation &op, const MachiningContext &ctx, const Tool &tool
         op.warnings << QStringLiteral("Pah için çizimden kontur veya modelden unsur seçin.");
         return false;
     }
-    if (tool.type != ToolType::Chamfer) op.warnings << QStringLiteral("Pah için pah frezesi tipinde takım seçin.");
+    if (tool.type != ToolType::Chamfer && tool.type != ToolType::Engraver && tool.type != ToolType::Countersink) op.warnings << QStringLiteral("Pah için pah frezesi tipinde takım seçin.");
     const double half = std::clamp(tool.pointAngle, 10.0, 170.0) / 2.0 * kPi / 180.0;
     const double D = p.chamferWidth + p.chamferTipClear;     // takım ucunun üst yüzeyden derinliği
     const double offset = D * std::tan(half) - p.chamferWidth; // takım ekseninin kenardan uzaklığı

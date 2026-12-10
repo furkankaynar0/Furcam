@@ -33,14 +33,17 @@ CuttingData suggestCutting(const Tool &t, MaterialGroup m, int maxRpm) {
     CuttingData c;
     const double d = std::max(t.diameter, 0.5);
     double vc = p.vc;
-    if (t.type == ToolType::Drill) vc *= 0.6;
+    const bool drillLike = t.type == ToolType::Drill || t.type == ToolType::CenterDrill || t.type == ToolType::Countersink;
+    if (drillLike) vc *= 0.6;
+    if (t.type == ToolType::Reamer) vc *= 0.35;
+    if (t.type == ToolType::Boring) vc *= 0.8;
     if (t.type == ToolType::Tap) vc *= 0.15;
     c.rpm = static_cast<int>(std::lround(std::min<double>(maxRpm, vc * 1000.0 / (3.14159265358979 * d))));
     c.rpm = std::max(c.rpm, 100);
     if (t.type == ToolType::Tap) {
         c.feed = c.rpm * t.pitch;  // Kılavuzda ilerleme = devir × adım
         c.plungeFeed = c.feed;
-    } else if (t.type == ToolType::Drill) {
+    } else if (drillLike || t.type == ToolType::Reamer) {
         c.feed = c.rpm * std::min(0.02 * d, 0.3) * (p.fzPerD / 0.005);
         c.plungeFeed = c.feed;
     } else {
@@ -50,5 +53,11 @@ CuttingData suggestCutting(const Tool &t, MaterialGroup m, int maxRpm) {
     }
     c.feed = std::round(c.feed / 10.0) * 10.0;
     c.plungeFeed = std::max(10.0, std::round(c.plungeFeed / 10.0) * 10.0);
+    // Takım kütüphanesinde (Spindle sekmesi) kendi kesme verisi girilmişse o kullanılır
+    if (t.defaultRpm > 0) c.rpm = std::min(t.defaultRpm, maxRpm);
+    if (t.defaultFeed > 0) c.feed = t.feedMode == FeedMode::PerRev ? std::round(t.defaultFeed * c.rpm) : t.defaultFeed;
+    if (t.type == ToolType::Tap && t.defaultRpm > 0 && t.defaultFeed <= 0) c.feed = c.rpm * t.pitch;
+    if (t.defaultPlunge > 0) c.plungeFeed = t.defaultPlunge;
+    else if (t.type == ToolType::Tap || drillLike) c.plungeFeed = c.feed;
     return c;
 }
