@@ -1,4 +1,5 @@
 #include "FacingDialog.h"
+#include "TopDepth.h"
 #include "OpPictures.h"
 
 #include <QButtonGroup>
@@ -79,8 +80,8 @@ FacingDialog::FacingDialog(const Operation &op, const MachiningContext &ctx, Mat
     m_safe->setToolTip(QStringLiteral("Hızlı hareket yüksekliği: ham parça üstünden yukarı."));
     field(d, 0, QStringLiteral("Emniyet Mesafesi"), m_safe);
     next(d);
-    m_top = num(p.useStockTop && ctx.stock.valid ? ctx.stock.max.z() : p.topZ, -2000, 2000, 3);
-    m_top->setToolTip(QStringLiteral("İlk pasonun üstü (Z, model koordinatı). Genelde ham parça üstü."));
+    m_top = num(topdepth::toUi(p, ctx), -2000, 2000, 3);
+    m_top->setToolTip(QStringLiteral("İlk pasonun üstü. ") + QString::fromUtf8(topdepth::tip()));
     field(d, 0, QStringLiteral("Başlangıç Derinliği"), m_top);
     next(d);
     m_bottom = num(p.bottomZ, -2000, 2000, 3);
@@ -221,7 +222,7 @@ void FacingDialog::applyParams(OpParams &p) const {
     p.noLiftCut = m_noLift->isChecked();
     p.safeZ = m_safe->value();
     p.useStockTop = false;
-    p.topZ = m_top->value();
+    topdepth::fromUi(p, topdepth::ref(m_ctx), m_top->value());
     p.bottomZ = m_bottom->value();
     p.limitBottom = true;
     p.stepDown = m_step->value();

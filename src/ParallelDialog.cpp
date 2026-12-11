@@ -1,4 +1,5 @@
 #include "ParallelDialog.h"
+#include "TopDepth.h"
 #include "EcSub.h"
 #include "OpPictures.h"
 
@@ -61,8 +62,8 @@ ParallelDialog::ParallelDialog(const Operation &op, const MachiningContext &ctx,
     m_safe = num(p.safeZ, 0.5, 500, 2);
     field(d, 0, QStringLiteral("Emniyet Mesafesi"), m_safe);
     next(d);
-    m_top = num(p.useStockTop ? -2001 : p.topZ, -2001, 2000, 3, QStringLiteral("Kütük üstü"));
-    m_top->setToolTip(QStringLiteral("Bu yükseklikten yukarısı işlenmez."));
+    m_top = num(topdepth::toUi(p, ctx), -2000, 2000, 3);
+    m_top->setToolTip(QStringLiteral("Bu yükseklikten yukarısı işlenmez. ") + QString::fromUtf8(topdepth::tip()));
     field(d, 0, QStringLiteral("Başlangıç Derinliği"), m_top);
     next(d);
     m_bottom = num(p.limitBottom ? p.bottomZ : -2000, -2000, 2000, 3, QStringLiteral("Model tabanı"));
@@ -330,8 +331,7 @@ void ParallelDialog::applyParams(OpParams &p) const {
     p.resolution = m_tol->value();
     p.comment = m_comment->text();
     p.safeZ = m_safe->value();
-    p.useStockTop = m_top->value() <= m_top->minimum() + 1e-9;
-    if (!p.useStockTop) p.topZ = m_top->value();
+    topdepth::fromUi(p, topdepth::ref(m_ctx), m_top->value());
     p.limitBottom = m_bottom->value() > m_bottom->minimum() + 1e-9;
     if (p.limitBottom) p.bottomZ = m_bottom->value();
     p.stepDown = m_step->value();

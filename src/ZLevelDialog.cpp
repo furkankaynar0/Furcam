@@ -1,4 +1,5 @@
 #include "ZLevelDialog.h"
+#include "TopDepth.h"
 #include "EcSub.h"
 #include "Geometry2D.h"
 #include "OpPictures.h"
@@ -112,8 +113,8 @@ ZLevelDialog::ZLevelDialog(const Operation &op, const MachiningContext &ctx, Mat
     m_retract->setToolTip(QStringLiteral("Kesim sonunda bağlantıdan önce bu kadar ilerlemeyle (G01) kalkılır."));
     field(d, 0, QStringLiteral("Geri Çekilme"), m_retract);
     next(d);
-    m_top = num(p.useStockTop ? -2001 : p.topZ, -2001, 2000, 3, QStringLiteral("Kütük üstü"));
-    m_top->setToolTip(QStringLiteral("İlk seviyenin üstü (Z). En küçük değer: ham parça üstü."));
+    m_top = num(topdepth::toUi(p, ctx), -2000, 2000, 3);
+    m_top->setToolTip(QStringLiteral("İlk seviyenin üstü (Z). ") + QString::fromUtf8(topdepth::tip()));
     field(d, 0, QStringLiteral("Başlangıç Derinliği"), m_top);
     next(d);
     m_bottom = num(p.limitBottom ? p.bottomZ : -2000, -2000, 2000, 3, QStringLiteral("Model tabanı"));
@@ -604,8 +605,7 @@ void ZLevelDialog::applyParams(OpParams &p) const {
     p.bottomUp = m_bottomUp->isChecked();
     p.safeZ = m_safe->value();
     p.retractDist = m_retract->value();
-    p.useStockTop = m_top->value() <= m_top->minimum() + 1e-9;
-    if (!p.useStockTop) p.topZ = m_top->value();
+    topdepth::fromUi(p, topdepth::ref(m_ctx), m_top->value());
     p.limitBottom = m_bottom->value() > m_bottom->minimum() + 1e-9;
     if (p.limitBottom) p.bottomZ = m_bottom->value();
     p.zStep = m_step->value();

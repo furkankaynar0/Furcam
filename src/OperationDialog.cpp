@@ -1,4 +1,5 @@
 #include "OperationDialog.h"
+#include "TopDepth.h"
 #include "OpPictures.h"
 #include "ToolLibraryDialog.h"
 #include "ToolPictures.h"
@@ -359,12 +360,14 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     m_safeZ = dspin(p.safeZ, 1, 200, mm, 2);
     m_safeZ->setToolTip(QStringLiteral("Hızlı hareket (G00) yüksekliği: ham parça üstünden yukarı."));
     gd.pair(QStringLiteral("Emniyet Mesafesi"), m_safeZ);
-    const double stockTopZ = ctx.stock.valid ? ctx.stock.max.z() : 0.0, modelBottom = ctx.model.valid ? ctx.model.min.z() : 0.0;
-    m_topZ = dspin(p.useStockTop ? stockTopZ : p.topZ, -1000, 1000, mm);
+    const double modelBottom = ctx.model.valid ? ctx.model.min.z() : 0.0;
+    m_topRef = topdepth::ref(ctx);
+    m_topZ = dspin(topdepth::toUi(p, ctx), -1000, 1000, mm);
+    m_topZ->setToolTip(QString::fromUtf8(topdepth::tip()));
     m_useStockTop = new QCheckBox(QStringLiteral("Kütük Seviyesini Kullan"));
     m_useStockTop->setChecked(p.useStockTop);
-    connect(m_useStockTop, &QCheckBox::toggled, this, [this, stockTopZ](bool on) {
-        if (on) m_topZ->setValue(stockTopZ);
+    connect(m_useStockTop, &QCheckBox::toggled, this, [this](bool on) {
+        if (on) m_topZ->setValue(0.0);
     });
     gd.pair(QStringLiteral("Başlangıç Derinliği (Z)"), m_topZ, QString(), m_useStockTop);
     m_bottomZ = dspin(!p.limitBottom ? modelBottom : p.bottomZ, -1000, 1000, mm);
@@ -746,7 +749,9 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     follow(m_minRadius, m_smooth, true);
     follow(m_interStep, m_interRough, true);
     follow(m_flatMinW, m_detectFlats, true);
-    follow(m_topZ, m_useStockTop, false);
+    connect(m_topZ, &QDoubleSpinBox::valueChanged, this, [this](double v) {  // 0 = kütük üstü
+        if (m_topZ->hasFocus()) m_useStockTop->setChecked(std::abs(v) < 5e-4);
+    });
     follow(m_bottomZ, m_toModelBottom, false);
     follow(m_startX, m_autoStart, false);
     follow(m_startY, m_autoStart, false);
@@ -976,9 +981,8 @@ Operation OperationDialog::result() const {
     p.flatMinWidth = m_flatMinW->value();
     p.flatsFirst = m_flatsFirst->isChecked();
     p.safeZ = m_safeZ->value();
-    p.topZ = m_topZ->value();
     p.bottomZ = m_bottomZ->value();
-    p.useStockTop = m_useStockTop->isChecked();
+    topdepth::fromUi(p, m_topRef, m_topZ->value());
     p.limitBottom = !m_toModelBottom->isChecked();
     p.stepDown = m_stepDown->value();
     p.evenSteps = m_evenSteps->isChecked();

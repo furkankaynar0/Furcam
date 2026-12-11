@@ -96,6 +96,7 @@ private:
     QDoubleSpinBox *m_safeZ = nullptr;
     QDoubleSpinBox *m_topZ = nullptr, *m_bottomZ = nullptr;
     QCheckBox *m_useStockTop = nullptr, *m_toModelBottom = nullptr;
+    double m_topRef = 0;  // başlangıç derinliği 0 noktası (kütük üstü)
     QDoubleSpinBox *m_stepDown = nullptr;
     QCheckBox *m_evenSteps = nullptr;
     QDoubleSpinBox *m_interStep = nullptr;
