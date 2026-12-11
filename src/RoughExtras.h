@@ -1,0 +1,16 @@
+#pragma once
+#include "Operations.h"
+
+// Kaba işleme (EdgeCAM düzeni) için motor sonrası ortak ayarlar: kavramaya göre ilerleme, tam genişlikte kesimde
+// trokoidal / açılı kesim / talaş ilerlemesi, yaklaşma ilerleme ve devir yüzdeleri, ön delik, işlem sonu güvenlik
+// mesafesi, terskesim notu. Z-seviye, artık ve dalgaformu (adaptif) kaba işlemede kullanılır.
+namespace roughx {
+
+// Fikstür kutuları modele eklenmiş kopya (fikstür kontrolü açıksa); takım fikstürleri model gibi atlar
+Mesh withFixtures(const Mesh &mesh, const OpParams &p);
+// En yüksek fikstür üstü (yoksa -1e30)
+double fixtureTop(const OpParams &p);
+
+void apply(Operation &op, const MachiningContext &ctx, const Tool &tool);
+
+}  // namespace roughx

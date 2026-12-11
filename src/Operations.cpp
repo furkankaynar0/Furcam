@@ -7,6 +7,7 @@
 #include "Roughing.h"
 #include "PathOptions.h"
 #include "Facing.h"
+#include "RoughExtras.h"
 
 #include <clipper2/clipper.h>
 
@@ -1342,7 +1343,7 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
 
     // Model tipi Çizgi (3D işlemde): seçili kapalı çizimler işleme sınırı olur
     const bool proj = op.type == OpType::ProjectCurve || op.type == OpType::ProjectBoundary || op.type == OpType::ProjectFlow || op.type == OpType::ProjectCircular;
-    if (fam == pathopt::Family::Surface3D && !proj && op.p.modelType == 1 && feats.empty()) {
+    if ((fam == pathopt::Family::Surface3D || fam == pathopt::Family::Rough) && !proj && op.p.modelType == 1 && feats.empty()) {
         if (ctx.drawing)
             for (int gi : op.p.geometry)
                 if (gi >= 0 && gi < static_cast<int>(ctx.drawing->items.size()) && ctx.drawing->items[static_cast<size_t>(gi)].closed)
@@ -1358,8 +1359,49 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
             c2.region = &region;
         }
     }
+    // Kaba işleme: kısmi işleme kutusu sınırla kesişir, fikstürler modele eklenir
+    Mesh fixtureMesh;
+    if (fam == pathopt::Family::Rough) {
+        if (op.p.partial) {
+            const double x0 = std::min(op.p.partX0, op.p.partX1), x1 = std::max(op.p.partX0, op.p.partX1);
+            const double y0 = std::min(op.p.partY0, op.p.partY1), y1 = std::max(op.p.partY0, op.p.partY1);
+            if (x1 - x0 < 1e-3 || y1 - y0 < 1e-3) {
+                op.warnings << QStringLiteral("Kısmi işleme kutusu boş; Düzenle... ile X / Y sınırlarını girin.");
+                return false;
+            }
+            const PathD box{{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
+            PathsD rp;
+            if (c2.region) {
+                for (const auto &pl : region) rp.push_back(toPath(pl));
+                rp = Intersect(rp, PathsD{box}, FillRule::EvenOdd, 4);
+            } else {
+                rp.push_back(box);
+            }
+            region.clear();
+            for (const PathD &q : rp) {
+                std::vector<QPointF> pl;
+                for (const PointD &pt : q) pl.emplace_back(pt.x, pt.y);
+                region.push_back(std::move(pl));
+            }
+            if (region.empty()) {
+                op.warnings << QStringLiteral("Kısmi işleme kutusu işleme sınırının dışında.");
+                return false;
+            }
+            c2.region = &region;
+        }
+        if (op.p.fixtureCheck && !op.p.fixtures.empty() && ctx.mesh) {
+            fixtureMesh = roughx::withFixtures(*ctx.mesh, op.p);
+            c2.mesh = &fixtureMesh;
+        }
+    }
     // Motor parametreleri: XY / Z payı, 2D derinlik onay kutuları
     const OpParams before = op.p;
+    // Fikstür ham parçadan yüksekse güvenli yükseklik fikstürü aşar
+    if (fam == pathopt::Family::Rough) {
+        const double ft = roughx::fixtureTop(op.p);
+        const double st = ctx.stock.max.z() + std::max(0.0, op.p.stockOffset);
+        if (ft > st) op.p.safeZ = std::max(op.p.safeZ, ft - st + std::max(2.0, op.p.approachDist));
+    }
     double allowUsed = op.p.allowance;
     auto tune = [&](OpParams &q) {
         if (fam == pathopt::Family::Surface3D || fam == pathopt::Family::Mill2D) q.allowance = op.p.effXY();
@@ -1512,6 +1554,7 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
     }
     // Motor için değiştirilen parametreleri geri al (kullanıcı ayarı korunur)
     op.p.allowance = before.allowance;
+    op.p.safeZ = before.safeZ;
     if ((fam == pathopt::Family::Mill2D || fam == pathopt::Family::Drill) && !(!feats.empty() && op.p.zFromFeatures)) {
         op.p.topZ = before.topZ;
         op.p.bottomZ = before.bottomZ;
@@ -1523,6 +1566,8 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
                 while (op.path.moves.size() > 1 && op.path.moves.back().type == Move::Rapid &&
                        op.path.moves.back().p.z() > op.path.moves[op.path.moves.size() - 2].p.z())
                     op.path.moves.pop_back();
+        } else if (fam == pathopt::Family::Rough) {
+            roughx::apply(op, c2, *tool);
         } else if (op.type != OpType::Facing) {  // yüzey temizleme ayarları kendi motorunda uygular
             pathopt::apply(op, c2, *tool, allowUsed);
         }

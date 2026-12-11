@@ -23,6 +23,21 @@ std::vector<double> levels(double top, double bottom, const OpParams &p, const s
     std::vector<double> zs;
     if (bottom >= top - 1e-6) return zs;
     const double step = std::max(0.05, p.stepDown);
+    if (p.prismatic) {
+        // Prizmatik: her düz taban tam bir seviye; aradaki derinlik paso miktarını aşmadan eşit bölünür
+        std::vector<double> br{top};
+        std::vector<double> fs = flats;
+        std::sort(fs.begin(), fs.end(), std::greater<double>());
+        for (double f : fs)
+            if (f < br.back() - 0.05 && f > bottom + 0.05) br.push_back(f);
+        br.push_back(bottom);
+        for (size_t k = 0; k + 1 < br.size(); ++k) {
+            const double h = br[k] - br[k + 1];
+            const int n = std::max(1, static_cast<int>(std::ceil(h / step - 1e-9)));
+            for (int q = 1; q <= n; ++q) zs.push_back(br[k] - h * q / n);
+        }
+        return zs;
+    }
     if (p.evenSteps) {
         const int n = std::max(1, static_cast<int>(std::ceil((top - bottom) / step - 1e-9)));
         for (int k = 1; k <= n; ++k) zs.push_back(top - (top - bottom) * k / n);
@@ -95,6 +110,36 @@ PathsD maskToPaths(const std::vector<unsigned char> &mask, int nx, int ny, doubl
     for (auto &pth : u)
         if (pth.size() >= 3 && std::abs(Area(pth)) > res * res) out.push_back(std::move(pth));
     return out;
+}
+
+void applyIslandOffset(std::vector<unsigned char> &cut, int nx, int ny, double res, double off) {
+    if (off <= 1e-9) return;
+    std::vector<unsigned char> notCut(cut.size());
+    for (size_t q = 0; q < cut.size(); ++q) notCut[q] = cut[q] ? 0 : 1;
+    std::vector<int> lab;
+    const int n = labelComponents(notCut, nx, ny, lab);
+    if (n == 0) return;
+    // Kenara değen bileşen ada değildir (ham parça dışı / açık kenar)
+    std::vector<char> border(static_cast<size_t>(n), 0);
+    for (int i = 0; i < nx; ++i) {
+        if (lab[static_cast<size_t>(i)] >= 0) border[static_cast<size_t>(lab[static_cast<size_t>(i)])] = 1;
+        const size_t t = static_cast<size_t>(ny - 1) * nx + i;
+        if (lab[t] >= 0) border[static_cast<size_t>(lab[t])] = 1;
+    }
+    for (int j = 0; j < ny; ++j) {
+        const size_t l = static_cast<size_t>(j) * nx, r = l + nx - 1;
+        if (lab[l] >= 0) border[static_cast<size_t>(lab[l])] = 1;
+        if (lab[r] >= 0) border[static_cast<size_t>(lab[r])] = 1;
+    }
+    std::vector<unsigned char> isl(cut.size(), 0);
+    bool any = false;
+    for (size_t q = 0; q < cut.size(); ++q)
+        if (lab[q] >= 0 && !border[static_cast<size_t>(lab[q])]) isl[q] = 1, any = true;
+    if (!any) return;
+    const std::vector<float> d2 = distanceTransformSq(isl, nx, ny);
+    const double lim = (off / res) * (off / res);
+    for (size_t q = 0; q < cut.size(); ++q)
+        if (cut[q] && d2[q] <= lim) cut[q] = 0;
 }
 
 int labelComponents(const std::vector<unsigned char> &mask, int nx, int ny, std::vector<int> &labels) {
@@ -345,14 +390,14 @@ bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &
         return false;
     }
     std::vector<double> flats;
-    if (p.detectFlats) {
+    if (p.detectFlats || p.prismatic) {
         std::vector<unsigned char> in(N, 0);
         for (int j = 0; j < ny; ++j)
             for (int i = 0; i < nx; ++i) {
                 const size_t id = static_cast<size_t>(j) * nx + i;
                 in[id] = inReg(i, j) && (regionMask.empty() || regionMask[id]);
             }
-        const double w = p.flatMinWidth > 0 ? p.flatMinWidth : D;
+        const double w = p.flatMinWidth > 0 ? p.flatMinWidth : (p.detectFlats ? D : 0.5 * R);
         flats = rough::findFlats(cl, in, std::max(4.0, 0.785 * (w / res) * (w / res)), top, bottom);
     }
     const std::vector<double> zs = rough::levels(top, bottom, p, flats);
@@ -364,6 +409,8 @@ bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &
     const double finalW = D * std::max(0.0, p.finalStepPct) / 100.0;
 
     std::vector<float> stockTop(N, static_cast<float>(top));
+    // Fikstür gibi ham parça üstüne taşan model parçaları bağlantı yüksekliğine katılır
+    for (size_t q = 0; q < N; ++q) stockTop[q] = std::max(stockTop[q], hm.z[q]);
     if (ref) {
         const double mg = std::max(3.0, ref->cornerRadius + 2.5);
         for (int j = 0; j < ny; ++j)
@@ -434,12 +481,38 @@ bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &
                 out.push_back(std::move(ps));
             }
     };
+    std::function<void(const std::vector<unsigned char> &, std::vector<Pass> &)> scanPasses;
     auto genPasses = [&](const std::vector<unsigned char> &cut, std::vector<Pass> &out) {
         if (p.roughStrategy == 0) {
-            const PathsD base = rough::maskToPaths(cut, nx, ny, cl.x0, cl.y0, res);
+            std::vector<unsigned char> wide = cut, narrow;
+            if (p.zigzagWidth > 2 * res) {
+                // Zigzag genişliği: bundan dar bölgeler (en geniş iç çember çapı) ofset yerine zikzakla
+                std::vector<unsigned char> notCut(N);
+                for (size_t q = 0; q < N; ++q) notCut[q] = cut[q] ? 0 : 1;
+                const std::vector<float> d2 = distanceTransformSq(notCut, nx, ny);
+                std::vector<int> lab;
+                const int nc = rough::labelComponents(cut, nx, ny, lab);
+                std::vector<float> mx(static_cast<size_t>(nc), 0.f);
+                for (size_t q = 0; q < N; ++q)
+                    if (lab[q] >= 0) mx[static_cast<size_t>(lab[q])] = std::max(mx[static_cast<size_t>(lab[q])], d2[q]);
+                narrow.assign(N, 0);
+                bool anyN = false;
+                for (size_t q = 0; q < N; ++q)
+                    if (lab[q] >= 0 && 2.0 * std::sqrt(double(mx[static_cast<size_t>(lab[q])])) * res < p.zigzagWidth) {
+                        narrow[q] = 1;
+                        wide[q] = 0;
+                        anyN = true;
+                    }
+                if (!anyN) narrow.clear();
+            }
+            const PathsD base = rough::maskToPaths(wide, nx, ny, cl.x0, cl.y0, res);
             if (!base.empty()) ringPasses(base, finalW > 0 ? finalW : step, out, false);
+            if (!narrow.empty()) scanPasses(narrow, out);
             return;
         }
+        scanPasses(cut, out);
+    };
+    scanPasses = [&](const std::vector<unsigned char> &cut, std::vector<Pass> &out) {
         std::vector<unsigned char> inner = cut;
         if (finalW > 0) {
             std::vector<unsigned char> notCut(N);
@@ -516,6 +589,7 @@ bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &
                 const size_t id = static_cast<size_t>(j) * nx + i;
                 cut[id] = reachable(i, j, z) && (regionMask.empty() || regionMask[id]) && (!ref || rest[id]);
             }
+        rough::applyIslandOffset(cut, nx, ny, res, p.islandOffset);
         Level L;
         L.z = z;
         genPasses(cut, L.passes);
@@ -564,23 +638,38 @@ bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &
         cellOf(q, i, j);
         return reachable(i, j, z) && (regionMask.empty() || regionMask[static_cast<size_t>(j) * nx + i]);
     };
-    auto emitPass = [&](const Pass &ps, double z) {
-        const QPointF a = ps.pts.front();
+    const double pa = p.passApproach >= 0 ? std::max(0.05, p.passApproach) : ad;
+    auto emitPass = [&](const Pass &ps0, double z) {
+        Pass ps = ps0;
+        QPointF a = ps.pts.front();
         const QPointF here(b.cur.x(), b.cur.y());
         bool linked = false;
-        if (atLevel && p.linkMethod == 0 && b.hasCur && std::abs(b.cur.z() - z) < 1e-6) {
+        if (atLevel && (p.linkMethod == 0 || p.linkMethod == 3) && b.hasCur && std::abs(b.cur.z() - z) < 1e-6) {
             const double L = hyp(here, a);
-            if (L <= maxLink && lineFree(here, a, z) && (L <= 1.5 * step + res || stockMaxAlong(here, a) <= z + bottomRise + 0.05)) {
+            // Dipte kal: uzunluk sınırı yok; otomatik: en fazla 2 x çap
+            if ((p.linkMethod == 3 || L <= maxLink) && lineFree(here, a, z) && (L <= 1.5 * step + res || stockMaxAlong(here, a) <= z + bottomRise + 0.05)) {
                 b.feed(a.x(), a.y(), z);
                 stamp(here, a, z);
                 linked = true;
+            }
+        }
+        if (!linked && !ps.closed && p.xyApproach > 1e-6 && ps.pts.size() > 1) {
+            // XY yaklaşma: açık pasoya geriden, kesme yönünde girilir
+            QPointF dv = ps.pts[1] - a;
+            const double dl = std::hypot(dv.x(), dv.y());
+            if (dl > 1e-9) {
+                const QPointF a0 = a - dv / dl * p.xyApproach;
+                if (cutOK(a0, z) && lineFree(a0, a, z)) {
+                    ps.pts.insert(ps.pts.begin(), a0);
+                    a = a0;
+                }
             }
         }
         if (!linked) {
             const double startTop = stockMaxAlong(a, a);
             const double coreTop = coreTopAt(a);
             double hop = std::max(z, startTop) + ad;
-            if (p.linkMethod == 2 || !b.hasCur || !atLevel) {
+            if (p.linkMethod == 2 || !b.hasCur || !atLevel || (p.linkMethod != 1 && p.linkTip == 0)) {
                 b.rapidAbove(a.x(), a.y());
             } else {
                 const double pass = std::max(stockMaxAlong(here, a), z) + ad;
@@ -592,18 +681,18 @@ bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &
                     b.rapidAbove(a.x(), a.y());
                 }
             }
-            const double rapidTo = p.approachFromSafety ? std::min(hop, safeTop) : safeTop;
+            const double rapidTo = p.approachFromSafety ? std::min(std::max(z, startTop) + pa, safeTop) : safeTop;
             if (b.cur.z() > rapidTo + 1e-6) b.rapid(a.x(), a.y(), rapidTo);
             const double need = coreTop - (z + bottomRise);
             if (need > 0.05 && need > p.maxPlunge) {
-                const double rampTop = std::min(double(b.cur.z()), coreTop + ad);
+                const double rampTop = std::min(double(b.cur.z()), coreTop + pa);
                 if (rampTop < b.cur.z() - 1e-6) b.plunge(a.x(), a.y(), rampTop);
                 bool done = false;
                 if (p.approach == 3) {
                     b.plunge(a.x(), a.y(), z);
                     if (!p.centerCutting) ++plungeNoCenter;
                     done = true;
-                } else if (p.approach == 1) {
+                } else if (p.approach == 1 && !p.noHelixRound) {
                     // Helis: çember, takımın gireceği noktadan geçer ve tamamen kesilebilir bölgede kalır
                     QPointF dir0 = ps.pts.size() > 1 ? ps.pts[1] - a : QPointF(1, 0);
                     const double dl = std::hypot(dir0.x(), dir0.y());
@@ -637,7 +726,7 @@ bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &
                 }
             } else {
                 if (!p.plungeAtFeed) {
-                    const double fast = std::max(z, startTop) + ad;
+                    const double fast = std::max(z, startTop) + pa;
                     if (b.cur.z() > fast + 1e-6) b.rapid(a.x(), a.y(), fast);
                 }
                 b.plunge(a.x(), a.y(), z);
@@ -727,6 +816,7 @@ bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &
                 op.warnings << QStringLiteral("Hesap iptal edildi.");
                 return false;
             }
+            op.path.levelStarts.push_back(op.path.moves.size());
             emitSet(lv[li].passes, lv[li].z);
         }
     }

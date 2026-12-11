@@ -19,6 +19,7 @@ struct Move {
     Type type = Feed;
     QVector3D p;
     float feedPct = 100.f;  // İlerleme yüzdesi (giriş / çıkış / bağlantı hareketleri için); G-kodda F buna göre ölçeklenir
+    float rpmPct = 100.f;   // Devir yüzdesi (yaklaşma hareketleri); G-kodda S buna göre değişir
 };
 
 struct DrillCycle {
@@ -36,6 +37,9 @@ struct DrillCycle {
 struct Toolpath {
     std::vector<Move> moves;
     std::vector<DrillCycle> cycles;  // Delik işlemlerinde moves yerine kullanılır
+    std::vector<size_t> levelStarts;  // Kaba işlemde her Z seviyesinin ilk hareketi (altprogram için)
+    QStringList notes;                // G-koda işlem başında yorum olarak yazılan notlar
+    std::vector<QVector3D> preDrill;  // Ön delik noktaları (dalış yerleri: X, Y, dip Z)
     bool empty() const { return moves.empty() && cycles.empty(); }
     double feedLength() const;
     double rapidLength() const;
@@ -156,7 +160,7 @@ struct OpParams {
     int stockType = 0;            // Kaba dışı işlemler: 0 ham parça, 1 önceki takımın bıraktığı (yalnız artık bölge)
     int modelType = -1;           // Model tipi: -1 stratejiye göre, 0 yüzey (3D model / unsurlar), 1 çizgi (2D çizim)
     // Derinlik
-    int endRetract = 0;           // İşlem sonunda: 0 güvenli yüksekliğe çık, 1 yerinde kal
+    int endRetract = 0;           // İşlem sonunda: 0 güvenli yüksekliğe çık, 1 yerinde kal, 2 güvenlik mesafesine (malzeme üstü)
     bool detectFlats = false;     // Düzlemsel alanları algıla: düz tabanlara ayrıca seviye ekle
     double flatMinWidth = 0;      // Algılanacak düz alanın en küçük genişliği (0 = takım çapı)
     bool flatsFirst = true;       // Ek kesimleri öncele: düz alan seviyeleri sıraya katılır (değilse sona)
@@ -181,7 +185,7 @@ struct OpParams {
     bool centerCutting = false;   // Takım merkezden keser (dik dalışa izin)
     double minHelixPct = 10, maxHelixPct = 50;  // Helis çapı, takım çapının %'si
     bool approachFromSafety = true;  // Emniyet mesafesinden yaklaş (değilse güvenli yükseklikten)
-    int linkMethod = 0;           // Bağlantı: 0 otomatik, 1 emniyet mesafesinden geç, 2 her zaman güvenli yüksekliğe
+    int linkMethod = 0;           // Bağlantı: 0 otomatik, 1 emniyet mesafesinden geç, 2 her zaman güvenli yüksekliğe, 3 dipte kal
     double approachDist = 1.0;    // Güvenlik (yaklaşma) mesafesi: malzeme üstü
     bool plungeAtFeed = true;     // İlerleme hızıyla dal (değilse emniyet mesafesine kadar hızlı)
 
@@ -206,6 +210,41 @@ struct OpParams {
     int shortLink = 0;            // Kısa bağlantı: 0 düz, 1 basamak, 2 yumuşak
     double shortLinkDist = 5;     // Bu mesafeden kısa geçişler kısa bağlantı sayılır
     double linkFeedPct = 100;     // Kısa bağlantı ilerleme yüzdesi
+
+    // ---- Kaba işleme (EdgeCAM düzeni) ----
+    double islandOffset = 0;      // Ada ofseti: model adalarının çevresinde ek pay (mm)
+    bool findUndercut = false;    // Terskesim bul: modeldeki ters açılı (alttan görünen) yüzeyleri bildir
+    bool useSubprogram = false;   // Altprogram kullan: aynı tekrar eden seviyeler M98 H yerel altprogramla
+    bool prismatic = false;       // Prizmatik geometri: düz tabanlar algılanır, seviyeler tabanlar arasında eşit dağıtılır
+    double zigzagWidth = 0;       // Forma göre: bundan dar bölgeler ofset yerine zikzakla işlenir (mm)
+    int ncOutput = 0;             // NC çıktı tipi: 0 post ayarı, 1 doğrusal (G1), 2 yay (G2/G3)
+    bool linkHighFeed = false;    // Dalgaformu: geçişte yüksek ilerleme
+    bool avoidSlot = false;       // Talaş önle: tam genişlikte kesimler trokoidal yapılır
+    double slotFeedPct = 100;     // Talaş (tam genişlik) ilerlemesi yüzdesi
+    bool slotNoRound = false;     // Talaş yuvarlamasını önle: trokoidal döngüler köşeli (yaysız)
+    double smoothRadius = 0;      // Dalgaformu: yol köşelerini yumuşatma yarıçapı
+    double slotWidth2 = 0;        // Talaş genişliği: trokoidal döngü genişliği (0 = çapın %20'si)
+    bool trochoidal = false;      // Tam genişlikte kesim: trokoidal
+    double trochStepPct = 10;     // Trokoidal ilerleme adımı (% çap)
+    bool adaptFeed = false;       // İlerlemeyi uyarla (kavramaya göre)
+    double adaptMinPct = 50, adaptMaxPct = 150;
+    bool fixtureCheck = false;    // Fikstür kontrolü
+    struct Fixture { double x0 = 0, y0 = 0, x1 = 0, y1 = 0, top = 0; };
+    std::vector<Fixture> fixtures;
+    double fixtureClear = 2;      // Fikstürden uzak durma payı
+    bool angledCut = false;       // Açılı kesim: tam genişlikte kesimler eğimle (rampa) yapılır
+    double angledDeg = 3;
+    bool preDrillCreate = false;  // Ön delik çizgileri oluştur
+    QString preDrillGroup = QStringLiteral("ON DELIK"), preDrillLayer = QStringLiteral("0");
+    double plungeFeedPct = 100;   // Dalma ilerlemesi yüzdesi (dik dalışlar)
+    bool noHelixRound = false;    // Yuvarlamayı önle: helis yerine düz rampa
+    double approachFeedPct = 100; // Yaklaşma (rampa / helis) ilerleme yüzdesi
+    double approachRpmPct = 100;  // Yaklaşma devir yüzdesi
+    int linkTip = 1;              // Bağlantı tipi: 0 emniyet mesafesine (güvenli yükseklik), 1 güvenlik mesafesine (malzeme üstü)
+    double passApproach = -1;     // Pasoya yaklaşma: girişte hızlı inişin malzeme üstünde durduğu mesafe (<0: güvenlik mesafesi)
+    double xyApproach = 0;        // XY yaklaşma: açık pasoya yandan bu mesafeden girilir
+    bool partial = false;         // Kısmi işleme: yalnız bu XY kutusu
+    double partX0 = 0, partY0 = 0, partX1 = 0, partY1 = 0;
 
     double effXY() const { return useXYZAllowance ? xyAllowance : allowance; }
     double effZ() const { return useXYZAllowance ? zAllowance : allowance; }

@@ -23,6 +23,9 @@ std::vector<double> findFlats(const HeightMap &cl, const std::vector<unsigned ch
 Clipper2Lib::PathsD maskToPaths(const std::vector<unsigned char> &mask, int nx, int ny, double x0, double y0, double res);
 
 // 4-komşulu bağlı bölgeleri etiketle; etiket -1: maske dışı. Bölge sayısını döndürür.
+// Ada ofseti: kesilebilir bölgenin içinde kalan (kenara değmeyen) adaların çevresinden off mm uzak dur
+void applyIslandOffset(std::vector<unsigned char> &cut, int nx, int ny, double res, double off);
+
 int labelComponents(const std::vector<unsigned char> &mask, int nx, int ny, std::vector<int> &labels);
 
 }  // namespace rough
