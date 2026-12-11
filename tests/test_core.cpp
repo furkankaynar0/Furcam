@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <set>
 #include <cstdio>
 #include <cstdlib>
 
@@ -1657,6 +1658,162 @@ static Mesh boxMesh(QVector3D lo, QVector3D hi) {
 }
 
 
+// Paralel işleme (EdgeCAM penceresi): açı, talaş yüksekliği, yön, temas açısı, derinlik, yukarı / aşağı, çapraz pasolar, köşeler
+static void testParallelEc() {
+    const Mesh m = makeTestPart(TestPart::HemisphereCavity, 1.0);
+    ToolLibrary lib = ToolLibrary::defaults();
+    const MachiningContext ctx = makeCtx(&m, nullptr, &lib, m.bounds(), 0);
+    PostOptions po;
+    int runNo = 0;
+    auto make = [&](const std::function<void(OpParams &)> &f, bool simCheck = true) {
+        ++runNo;
+        Operation o;
+        o.type = OpType::ParallelFinish;
+        o.name = "paralel";
+        o.p = defaultParams(OpType::ParallelFinish, ctx);
+        o.p.toolNumber = 4;  // D6 küre
+        o.p.stepOverPct = 20;
+        o.p.stepDown = 0;
+        o.p.resolution = 0.01;
+        o.p.leadType = 0;
+        o.p.ecLinks = true;
+        f(o.p);
+        const bool ok = computeOperation(o, ctx);
+        CHECK(ok);
+        if (!ok) for (const QString &w : o.warnings) std::fprintf(stderr, "  paralel #%d: %s\n", runNo, qPrintable(w));
+        if (!simCheck) return o;
+        const SimResult r = simulate({&o}, ctx, 0.5);
+        if (r.maxGouge >= 0.1 || r.rapidCollisions != 0) std::fprintf(stderr, "  paralel #%d: oyma %.3f mm, G00 carpma %d\n", runNo, r.maxGouge, r.rapidCollisions);
+        CHECK(r.maxGouge < 0.1);
+        CHECK(r.rapidCollisions == 0);
+        return o;
+    };
+    auto dirStats = [](const Operation &o) {  // kesim hareketlerinin baskın doğrultusu (derece) ve +X / -X sayıları
+        double sx = 0, sy = 0;
+        int pos = 0, neg = 0;
+        for (size_t k = 1; k < o.path.moves.size(); ++k) {
+            const Move &a = o.path.moves[k - 1], &b = o.path.moves[k];
+            if (b.type != Move::Feed) continue;
+            const double dx = b.p.x() - a.p.x(), dy = b.p.y() - a.p.y();
+            sx += std::abs(dx), sy += std::abs(dy);
+            if (dx > 0.5) ++pos;
+            if (dx < -0.5) ++neg;
+        }
+        return std::make_tuple(sx, sy, pos, neg);
+    };
+    const Operation base = make([](OpParams &) {});
+    {
+        auto [sx, sy, pos, neg] = dirStats(base);
+        CHECK(sx > sy * 5);  // açı 0: X yönünde
+        CHECK(pos > 5 && neg > 5);  // karışık (zikzak) varsayılan
+    }
+    {
+        auto [sx, sy, pos, neg] = dirStats(make([](OpParams &q) { q.angleDeg = 90; }));
+        CHECK(sy > sx * 5);
+    }
+    {
+        auto [sx, sy, pos, neg] = dirStats(make([](OpParams &q) { q.angleDeg = 45; }));
+        CHECK(sx > sy * 0.6 && sy > sx * 0.6);
+    }
+    {
+        auto [sx, sy, pos, neg] = dirStats(make([](OpParams &q) { q.cutDir = 0; }));
+        CHECK(pos > 5 && neg == 0);
+        auto [sx2, sy2, pos2, neg2] = dirStats(make([](OpParams &q) { q.cutDir = 1; }));
+        CHECK(neg2 > 5 && pos2 == 0);
+    }
+    // Talaş yüksekliği: küçük -> sık paso (uzun yol)
+    CHECK(feedLen(make([](OpParams &q) { q.scallopHeight = 0.005; })) > feedLen(base) * 1.5);
+    // Frezeleme tipi sağ: ilk kesim Y'nin büyük tarafında
+    {
+        const Operation l = make([](OpParams &q) { q.millStart = 0; });
+        const Operation r = make([](OpParams &q) { q.millStart = 1; });
+        auto firstY = [](const Operation &o) {
+            for (const Move &mv : o.path.moves)
+                if (mv.type == Move::Feed) return double(mv.p.y());
+            return 0.0;
+        };
+        CHECK(firstY(r) > firstY(l) + 5);
+    }
+    // Temas açısı: yalnız dik (>= 30°) -> düz taban yok, daha kısa
+    const Operation steep = make([](OpParams &q) { q.contactMin = 30; });
+    CHECK(feedLen(steep) < feedLen(base) * 0.7);
+    const Operation shallow = make([](OpParams &q) { q.contactMax = 30; });
+    CHECK(feedLen(shallow) < feedLen(base));
+    // Düzlemsel alanlar hariç
+    CHECK(feedLen(make([](OpParams &q) { q.excludeFlat = true; })) < feedLen(base) * 0.9);
+    // Derinlik sınırı: kesme derinliği -> en alçak nokta sınırda
+    {
+        const double mid = (m.bounds().min.z() + m.bounds().max.z()) / 2;
+        const Operation lim = make([mid](OpParams &q) { q.limitBottom = true; q.bottomZ = mid; });
+        double zmin = 1e9;
+        for (const Move &mv : lim.path.moves) if (mv.type == Move::Feed) zmin = std::min<double>(zmin, mv.p.z());
+        CHECK(zmin >= mid - 0.01);
+    }
+    // Paso miktarı: yukarıdan inen pasolar -> daha uzun yol
+    CHECK(feedLen(make([](OpParams &q) { q.stepDown = 3; })) > feedLen(base) * 1.2);
+    // Yukarı / aşağı kesim: yalnız biri -> daha kısa; yalnız yukarıda hiçbir kesim alçalmaz
+    {
+        const Operation up = make([](OpParams &q) { q.upDown = 1; });
+        int down = 0;
+        for (size_t k = 1; k < up.path.moves.size(); ++k)
+            if (up.path.moves[k].type == Move::Feed && up.path.moves[k].p.z() < up.path.moves[k - 1].p.z() - 0.05f &&
+                std::hypot(up.path.moves[k].p.x() - up.path.moves[k - 1].p.x(), up.path.moves[k].p.y() - up.path.moves[k - 1].p.y()) > 0.01)
+                ++down;
+        CHECK(down < 5);
+    }
+    // Çapraz pasolar ekler
+    CHECK(feedLen(make([](OpParams &q) { q.steepCross = true; q.steepAngle = 40; })) > feedLen(base) * 1.05);
+    // Dış kenarları yoksay: daha dar alan
+    CHECK(feedLen(make([](OpParams &q) { q.ignoreOuter = true; })) < feedLen(base));
+    // 3D dikey ofset: pay ile farklı yol
+    {
+        const Operation a = make([](OpParams &q) { q.allowance = 0.5; });
+        const Operation b = make([](OpParams &q) { q.allowance = 0.5; q.offset3D = true; });
+        CHECK(std::abs(feedLen(a) - feedLen(b)) > 0.5);
+    }
+    // Köşede yavaşla: bazı hareketlerde ilerleme düşer
+    {
+        const Operation c = make([](OpParams &q) { q.cornerSlow = true; q.cornerAngle = 170; q.cornerFeedPct = 40; });
+        int slow = 0;
+        for (const Move &mv : c.path.moves) if (std::abs(mv.feedPct - 40.f) < 0.01f) ++slow;
+        CHECK(slow > 0);
+    }
+    // Nokta dağılımı: en büyük aralık 1 mm -> daha çok nokta
+    CHECK(make([](OpParams &q) { q.maxPointDist = 1; }).path.moves.size() > base.path.moves.size() * 1.3);
+    // Tolerans: kaba toleransta daha az nokta
+    CHECK(make([](OpParams &q) { q.resolution = 0.2; }).path.moves.size() < base.path.moves.size());
+    // Uzatma
+    {
+        // Uzatma iç yolu değiştirmez (aynısı benzetimle denetlendi); eklenen hareketler kesin CL altına inmez.
+        // Benzetim ızgarası uzayan yolla kaydığından dik duvar örneklemesi değişir, bu yüzden burada kesin denetim yapılır.
+        const Operation ex = make([](OpParams &q) { q.startExt = 2; q.endExt = 2; }, false);
+        CHECK(feedLen(ex) >= feedLen(base) + 10);
+        const HeightMap hh = HeightMap::fromMesh(m, 0.1, 8, 0);
+        std::set<std::tuple<int, int, int>> bs;
+        auto key = [](const Move &mv) { return std::make_tuple(int(std::lround(mv.p.x() * 100)), int(std::lround(mv.p.y() * 100)), int(std::lround(mv.p.z() * 100))); };
+        for (const Move &mv : base.path.moves) bs.insert(key(mv));
+        double worst = 0;
+        int added = 0;
+        for (size_t k = 1; k < ex.path.moves.size(); ++k) {
+            const Move &a = ex.path.moves[k - 1], &b = ex.path.moves[k];
+            if (bs.count(key(a)) && bs.count(key(b))) continue;
+            ++added;
+            const int n = std::max(1, int((b.p - a.p).length() / 0.2f));
+            for (int t = 0; t <= n; ++t) {
+                const QVector3D q = a.p + (b.p - a.p) * (float(t) / n);
+                worst = std::max(worst, clAtPoint(hh, lib.tools[3], 0.0, q.x(), q.y()) - q.z());
+            }
+        }
+        CHECK(added > 20);
+        CHECK(worst < 0.05);
+    }
+    // Çıkıntıyı kırp (model dışı)
+    CHECK(feedLen(make([](OpParams &q) { q.clipOverhang = true; q.closeOpenPockets = false; })) <= feedLen(make([](OpParams &q) { q.closeOpenPockets = false; })));
+    // Yaklaşma: dikey giriş
+    CHECK(make([](OpParams &q) { q.leadType = 3; q.leadInRadius = q.leadOutRadius = 2; }).path.moves.size() > base.path.moves.size());
+    std::printf("  paralel: %d durum, taban %.0f mm\n", runNo, feedLen(base));
+}
+
 // Gravür / yazı (EdgeCAM penceresi): stratejiler, telkafes / yansıtma, derinlik, ofsetler, çıkıntıyı kırp, yazı tipi
 static void testEngraveEc() {
     Drawing2D dr;
@@ -2920,6 +3077,7 @@ int main() {
     testSlotEc();
     testChamferEc();
     testEngraveEc();
+    testParallelEc();
     if (g_fail) {
         std::fprintf(stderr, "%d test başarısız\n", g_fail);
         return 1;

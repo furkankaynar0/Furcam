@@ -320,6 +320,15 @@ struct OpParams {
     double engraveDepth = 0;      // Gravür derinliği (>0: kesme derinliği = başlangıç - bu)
     bool clipOverhang = false;    // Çıkıntıyı kırp: modelin / ham parçanın dışına taşan kısımlar atılır
     bool textBold = false, textItalic = false;
+    // ---- Paralel işleme (EdgeCAM penceresi; ecLinks ile) ----
+    int millStart = 0;            // Frezeleme tipi: 0 sol (pasolar soldan / küçük taraftan başlar), 1 sağ
+    double contactMin = 0, contactMax = 90;  // Minimum / maksimum temas açısı (yüzey eğimi, derece)
+    bool excludeFlat = false;     // Düzlemsel alanlar hariç
+    bool ignoreOuter = false;     // Dış kenarları yoksay: takım model kenarından yarıçapı kadar içeride kalır
+    int upDown = 0;               // Yukarı / aşağı kesim: 0 ikisi, 1 yalnız yukarı, 2 yalnız aşağı
+    bool steepCross = false;      // Dikey: dik alanlarda çapraz (90°) ek pasolar
+    double steepAngle = 60;
+    double maxPointDist = 0;      // Nokta dağılımı: en büyük nokta aralığı (0: sınırsız)
     // ---- Kanal işleme (EdgeCAM penceresi) ----
     bool slot3D = false;          // Strateji 3D: kanal model yüzeyini izler, derinlik yüzeyden
     int slotDir = 0;              // İşleme yönü: 0 tek yön, 1 zigzag (açık çizgide seviyeler gidiş-dönüş), 2 ters yön
