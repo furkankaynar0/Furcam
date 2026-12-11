@@ -46,6 +46,8 @@ add_library(furcamcore STATIC
   src/Strategies.cpp
   src/Roughing.cpp
   src/PathOptions.cpp
+  src/ImageRelief.cpp
+  src/ImageRelief.h
   src/LeadLink.cpp
   src/RoughExtras.cpp
   src/Facing.cpp
@@ -83,6 +85,9 @@ add_executable(FurCAM WIN32
   src/MainWindow.cpp
   src/MainWindowSetup.cpp
   src/MainWindowRibbon.cpp
+  src/MainWindowRelief.cpp
+  src/PhotoReliefDialog.cpp
+  src/PhotoReliefDialog.h
   src/Ribbon.cpp
   src/Ribbon.h
   src/RibbonIcons.cpp

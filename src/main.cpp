@@ -54,6 +54,11 @@ int main(int argc, char *argv[]) {
         // Unsur tanıtımı: kalıp plakası, cebe adaptif kaba + deliklere otomatik delik programı
         w.loadTestPart(3);
         w.addFeatureDemo();
+    } else if (args.size() >= 3 && args[1] == QLatin1String("--relief")) {
+        // Fotoğraftan kabartma: --relief foto.jpg (pencereyi açar)  veya  --relief-auto foto.jpg (varsayılanlarla)
+        w.openPhotoRelief(args[2], true);
+    } else if (args.size() >= 3 && args[1] == QLatin1String("--relief-auto")) {
+        w.openPhotoRelief(args[2], false);
     } else if (args.size() >= 2 && args[1].endsWith(QLatin1String(".dxf"), Qt::CaseInsensitive))
         w.openDxf(args[1]);
     else if (args.size() >= 2)

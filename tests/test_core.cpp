@@ -7,6 +7,7 @@
 #include "Features.h"
 #include "Geometry2D.h"
 #include "HeightMap.h"
+#include "ImageRelief.h"
 #include "Material.h"
 #include "Mesh.h"
 #include "Operations.h"
@@ -18,6 +19,7 @@
 #include "Tool.h"
 
 #include <QDir>
+#include <QImage>
 #include <QJsonObject>
 #include <QFile>
 #include <QTemporaryDir>
@@ -1369,6 +1371,124 @@ static void testCommonOptions() {
     CHECK(second > 0 && g2.indexOf("G0 Z", second) > 0 && g2.indexOf("G0 Z", second) < g2.indexOf("G0 X", second));
 }
 
+// Fotoğraftan kabartma: gri ton -> yükseklik, kapalı model, V uç CL profili ve gravür yolu
+static void testPhotoRelief() {
+    // Soldan sağa siyahtan beyaza geçen resim
+    QImage img(200, 100, QImage::Format_RGB32);
+    for (int y = 0; y < 100; ++y)
+        for (int x = 0; x < 200; ++x) {
+            const int g = x * 255 / 199;
+            img.setPixel(x, y, qRgb(g, g, g));
+        }
+    ReliefParams rp;
+    rp.widthMm = 100;
+    rp.heightMm = 50;
+    rp.depthMm = 3;
+    rp.baseMm = 2;
+    rp.smoothMm = 0;
+    rp.resolution = 0.5;
+    QString err;
+    const Mesh m = makeReliefMesh(img, rp, &err);
+    CHECK(!m.empty());
+    const Bounds b = m.bounds();
+    CHECK(near(b.min.x(), 0) && near(b.max.x(), 100) && near(b.min.y(), 0) && near(b.max.y(), 50));
+    CHECK(near(b.max.z(), 0, 0.05) && near(b.min.z(), -5));
+    // Kapalı model: tüm normaller dışa bakıyorsa işaretli hacim pozitif ve kutu hacmine yakın
+    double vol = 0;
+    for (const Triangle &t : m.triangles) vol += QVector3D::dotProduct(t.v[0], QVector3D::crossProduct(t.v[1], t.v[2])) / 6.0;
+    // Doğrusal rampa: ortalama derinlik 1.5 -> hacim = 100*50*(5-1.5)
+    CHECK(near(vol, 100.0 * 50.0 * 3.5, 100.0 * 50.0 * 0.1));
+    const HeightMap hm = HeightMap::fromMesh(m, 0.5, 0, b.min.z());
+    CHECK(near(hm.sample(1, 25), -3, 0.15));   // koyu: derin
+    CHECK(near(hm.sample(99, 25), 0, 0.15));   // açık: yüksek
+    CHECK(near(hm.sample(50, 25), -1.5, 0.15));
+    rp.invert = true;
+    const HeightMap hi = HeightMap::fromMesh(makeReliefMesh(img, rp), 0.5, 0, -10);
+    CHECK(near(hi.sample(1, 25), 0, 0.15) && near(hi.sample(99, 25), -3, 0.15));
+    rp.invert = false;
+    // Çerçeve: model yalnız iç alanı kapsar (çerçeve kütük payı olarak kalır)
+    rp.frameMm = 5;
+    const Mesh fm = makeReliefMesh(img, rp);
+    CHECK(near(fm.bounds().min.x(), 5) && near(fm.bounds().max.x(), 95) && near(fm.bounds().min.y(), 5) && near(fm.bounds().max.y(), 45));
+    const HeightMap hf = HeightMap::fromMesh(fm, 0.5, 0, -10);
+    CHECK(near(hf.sample(5.5, 25), -3, 0.2) && near(hf.sample(94.5, 25), 0, 0.2));
+    rp.frameMm = 0;
+    // Hücre sınırı: dev boyutta çözünürlük büyütülür
+    ReliefParams big = rp;
+    big.widthMm = big.heightMm = 2000;
+    big.resolution = 0.05;
+    int nx = 0, ny = 0;
+    CHECK(reliefGridSize(big, nx, ny) > 0.05 && static_cast<long long>(nx) * ny <= 700000);
+
+    // V uç profili: 60° gravür, uç çapı 0.2. Merkezden 1 mm uzaktaki tek yüksek nokta takımı (1-0.1)*cot30 kaldırır
+    ToolLibrary lib = ToolLibrary::defaults();
+    const Tool *v = lib.find(17);
+    CHECK(v && v->type == ToolType::Engraver);
+    HeightMap pk;
+    pk.res = 0.1;
+    pk.nx = pk.ny = 81;
+    pk.x0 = pk.y0 = -4;
+    pk.floorZ = -10;
+    pk.z.assign(81 * 81, -10.0f);
+    pk.at(50, 40) = 0;  // x = 1, y = 0
+    CHECK(near(clAtPoint(pk, *v, 0, 0, 0), -0.9 * std::sqrt(3.0), 1e-3));
+    const HeightMap pkc = computeClMap(pk, *v, 0);
+    CHECK(near(pkc.at(40, 40), -0.9 * std::sqrt(3.0), 1e-3));
+
+    // Gravür yolu: V uç kabartma yüzeyini izler; koyu tarafta ~3 mm derin, açık tarafta yüzeyde
+    const MachiningContext ctx = makeCtx(&m, nullptr, &lib, b, 0);
+    Operation op;
+    op.type = OpType::ParallelFinish;
+    op.p = defaultParams(op.type, ctx);
+    op.p.toolNumber = 17;
+    op.p.allowance = 0;
+    op.p.stepOverPct = 1.0 / 6.0 * 100.0;  // 1 mm çizgi aralığı
+    op.p.resolution = 0.25;
+    CHECK(computeOperation(op, ctx));
+    double zmin = 1e9, zLeft = 1e9, zRight = -1e9;
+    for (const Move &mv : op.path.moves) {
+        if (mv.type == Move::Rapid) continue;
+        zmin = std::min<double>(zmin, mv.p.z());
+        if (mv.p.x() < 2 && mv.p.y() > 10 && mv.p.y() < 40) zLeft = std::min<double>(zLeft, mv.p.z());
+        if (mv.p.x() > 98 && mv.p.y() > 10 && mv.p.y() < 40) zRight = std::max<double>(zRight, mv.p.z());
+    }
+    CHECK(zmin > -3.1);
+    CHECK(near(zLeft, -3, 0.2));
+    CHECK(zRight > -0.2);
+
+    // Videodaki foto gravür: en az derinlik + çerçeve; resim alanı sınır (Model tipi Çizgi) olunca takım çerçeveye değmez
+    ReliefParams g = rp;
+    g.frameMm = 4;
+    g.minDepthMm = 0.1;
+    g.depthMm = 1.2;
+    const Mesh gm = makeReliefMesh(img, g);
+    const HeightMap gh = HeightMap::fromMesh(gm, 0.5, 0, -10);
+    CHECK(near(gh.sample(95, 25), -0.1, 0.06));                          // en açık ton: en az derinlik
+    CHECK(near(gh.sample(5, 25), -1.2, 0.1));                            // en koyu ton
+    MachiningContext gctx = makeCtx(&gm, nullptr, &lib, gm.bounds(), 4);
+    Operation gop;
+    gop.type = OpType::ParallelFinish;
+    gop.p = defaultParams(gop.type, gctx);
+    gop.p.toolNumber = 17;
+    gop.p.allowance = 0;
+    gop.p.stepOverPct = 1.0 / 6.0 * 100.0;
+    gop.p.resolution = 0.25;
+    gop.p.linkMethod = 1;     // satırlar arasında emniyet mesafesine kalk (videodaki gibi ayrı oluklar)
+    gop.p.shortLinkDist = 0;
+    CHECK(computeOperation(gop, gctx));
+    bool inside = true, allCut = true;
+    int rows = 0;
+    for (size_t k = 1; k < gop.path.moves.size(); ++k) {
+        const Move &mv = gop.path.moves[k];
+        if (mv.type != Move::Feed) continue;
+        if (mv.p.x() < 3.99 || mv.p.x() > 96.01 || mv.p.y() < 3.99 || mv.p.y() > 46.01) inside = false;  // çerçeve içinde
+        if (mv.p.z() > -0.09 && mv.p.z() < 0.5) allCut = false;  // yüzeye sürtünme yok: kesme en az derinlikte, geçişler havada
+        if (gop.path.moves[k - 1].type == Move::Plunge) ++rows;
+    }
+    CHECK(inside);
+    CHECK(allCut);
+    CHECK(rows >= 42);  // 1 mm aralıkla 42 mm yükseklikte 43 çizgi, her biri ayrı oluk
+}
 
 // Yüzey temizleme (EdgeCAM penceresi): her ayar yola / G-koda yansır
 static void testFacingEc() {
@@ -2214,6 +2334,7 @@ int main() {
     testRoughOptions();
     testPathFit();
     testCommonOptions();
+    testPhotoRelief();
     testFacingEc();
     testRoughEc();
     testZLevelEc();
