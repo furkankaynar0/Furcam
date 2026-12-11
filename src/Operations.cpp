@@ -1200,6 +1200,7 @@ OpParams defaultParams(OpType type, const MachiningContext &ctx) {
         p.topZ = modelTop;
         p.side = ContourSide::Outside;
         p.chamferWidth = 0.5;
+        p.resolution = 0.01;  // tolerans (kenar sadeleştirme)
         break;
     case OpType::AdaptiveRough:
         // Düşük yan paso (%10) ile derin paso: takım boyunca eşit aşınma, sabit yük
@@ -1593,7 +1594,7 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
         switch (op.type) {
         case OpType::Contour2D: ok = computeContour(work, c2, *tool); break;
         case OpType::Pocket2D: ok = computePocket(work, c2, *tool); break;
-        case OpType::Chamfer2D: ok = computeChamfer(work, c2, *tool); break;
+        case OpType::Chamfer2D: ok = op.p.ecLinks ? computeChamferEc(work, c2, *tool) : computeChamfer(work, c2, *tool); break;
         case OpType::TrochoidalSlot: ok = computeTrochoidalSlot(work, c2, *tool); break;
         case OpType::ThreadMill: ok = computeThreadMill(work, c2, *tool); break;
         case OpType::Engrave: work.p.side = ContourSide::On; ok = computeContour(work, c2, *tool); break;
@@ -1643,7 +1644,7 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
         ok = computeZLevelRough(op, c2, *tool, ref);
         break;
     }
-    case OpType::Chamfer2D: ok = computeChamfer(op, c2, *tool); break;
+    case OpType::Chamfer2D: ok = op.p.ecLinks ? computeChamferEc(op, c2, *tool) : computeChamfer(op, c2, *tool); break;
     case OpType::AdaptiveRough: ok = computeAdaptiveRough(op, c2, *tool); break;
     case OpType::TrochoidalSlot: ok = computeTrochoidalSlot(op, c2, *tool); break;
     case OpType::GunDrill: ok = computeDrilling(op, c2, *tool); break;
@@ -1722,7 +1723,7 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
                     op.path.moves.pop_back();
         } else if (fam == pathopt::Family::Rough) {
             roughx::apply(op, c2, *tool);
-        } else if (op.type != OpType::Facing && op.type != OpType::Slot && !(op.type == OpType::FloorFinish && op.p.ecLinks)) {  // yüzey temizleme / taban finish kendi motorunda
+        } else if (op.type != OpType::Facing && op.type != OpType::Slot && !((op.type == OpType::FloorFinish || op.type == OpType::Chamfer2D) && op.p.ecLinks)) {  // yüzey temizleme / taban finish kendi motorunda
             pathopt::apply(op, c2, *tool, allowUsed);
         }
         if (op.path.empty()) {

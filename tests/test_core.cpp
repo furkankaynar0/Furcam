@@ -1655,6 +1655,193 @@ static Mesh boxMesh(QVector3D lo, QVector3D hi) {
 }
 
 
+// Pah (EdgeCAM penceresi): eksen uzaklığı / uç derinliği, temas noktası, pah tipi, pasolar, köşe, başlangıç / bitiş, telafi
+static void testChamferEc() {
+    Drawing2D dr;
+    Polyline2D sq;
+    sq.closed = true;
+    sq.pts = {{0, 0}, {100, 0}, {100, 60}, {0, 60}};
+    dr.items.push_back(sq);
+    Polyline2D hole;
+    hole.isCircle = true;
+    hole.closed = true;
+    hole.center = {50, 30};
+    hole.diameter = 8.5;
+    appendArc(hole.pts, hole.center, 4.25, 0, 6.283185307, true, 0.01);
+    hole.pts.pop_back();
+    dr.items.push_back(hole);
+    Polyline2D in;  // iç kare (cep kenarı)
+    in.closed = true;
+    in.pts = {{10, 10}, {30, 10}, {30, 30}, {10, 30}};
+    dr.items.push_back(in);
+    Polyline2D open;  // açık kenar
+    open.pts = {{0, -20}, {50, -20}};
+    dr.items.push_back(open);
+    Bounds model;
+    model.expand({-10, -30, 0});
+    model.expand({110, 70, 20});
+    ToolLibrary lib = ToolLibrary::defaults();
+    const MachiningContext ctx = makeCtx(nullptr, &dr, &lib, model, 0);
+    PostOptions po;
+    int runNo = 0;
+    auto make = [&](const std::function<void(OpParams &)> &f) {
+        ++runNo;
+        Operation o;
+        o.type = OpType::Chamfer2D;
+        o.name = "pah";
+        o.p = defaultParams(OpType::Chamfer2D, ctx);
+        o.p.toolNumber = 8;  // 90°, uç çapı 1
+        o.p.geometry = {0};
+        o.p.modelType = 1;
+        o.p.topZ = 20;
+        o.p.resolution = 0.01;
+        o.p.leadType = 0;
+        o.p.ecLinks = true;
+        f(o.p);
+        const bool ok = computeOperation(o, ctx);
+        CHECK(ok);
+        if (!ok) for (const QString &w : o.warnings) std::fprintf(stderr, "  pah #%d: %s\n", runNo, qPrintable(w));
+        return o;
+    };
+    auto cuts = [](const Operation &o, double z) {  // z seviyesindeki ilerleme noktaları
+        std::vector<QVector3D> v;
+        for (const Move &m : o.path.moves)
+            if (m.type == Move::Feed && std::abs(m.p.z() - z) < 1e-3) v.push_back(m.p);
+        return v;
+    };
+    auto rectDist = [](const QVector3D &q) {  // kareye (dışarıdan) uzaklık
+        const double dx = std::max({0.0 - q.x(), 0.0, double(q.x()) - 100}), dy = std::max({0.0 - q.y(), 0.0, double(q.y()) - 60});
+        return std::hypot(dx, dy);
+    };
+    auto allAt = [&](const Operation &o, double z, double dist) {
+        const auto v = cuts(o, z);
+        if (v.size() < 4) return false;
+        for (const QVector3D &q : v)
+            if (std::abs(rectDist(q) - dist) > 0.02) return false;
+        return true;
+    };
+    // Uç ofseti 0.3, pah 0.5: uç 0.8 derinde, eksen kenardan 0.5 + 0.3 = 0.8
+    const Operation base = make([](OpParams &q) { q.chamferWidth = 0.5; q.chamferTipClear = 0.3; });
+    CHECK(allAt(base, 19.2, 0.8));
+    // Temas noktası çapı 3: uç 0.25 + 1 = 1.25 derinde, eksen 1.5 - 0.25 = 1.25
+    CHECK(allAt(make([](OpParams &q) { q.chamferWidth = 0.5; q.chamferContact = 3; }), 18.75, 1.25));
+    // Pah var: çizgi pahın üst kenarı -> eksen 0.8 - 0.5 = 0.3
+    CHECK(allAt(make([](OpParams &q) { q.chamferWidth = 0.5; q.chamferTipClear = 0.3; q.chamferType = 1; }), 19.2, 0.3));
+    // Z ofseti
+    CHECK(allAt(make([](OpParams &q) { q.chamferWidth = 0.5; q.chamferTipClear = 0.3; q.zOffset = 0.1; }), 19.3, 0.8));
+    // Kesme pasoları 0.2: 3 seviye
+    {
+        const Operation st = make([](OpParams &q) { q.chamferWidth = 0.5; q.chamferTipClear = 0.3; q.chamferStep = 0.2; });
+        CHECK(!cuts(st, 19.2).empty() && !cuts(st, 19.4).empty() && !cuts(st, 19.6).empty());
+    }
+    // Zigzag genişliği 0.2: 4 yana paso (0.8, 1.0, 1.2, 1.3), yönler değişir
+    {
+        const Operation zz = make([](OpParams &q) { q.chamferWidth = 0.5; q.chamferTipClear = 0.3; q.chamferZigzag = 0.2; });
+        CHECK(feedLen(zz) > feedLen(base) * 3.5);
+    }
+    // İç delik: içe 0.8 -> yarıçap 3.45
+    {
+        const Operation h = make([](OpParams &q) { q.geometry = {1}; q.chamferWidth = 0.5; q.chamferTipClear = 0.3; });
+        bool ok = true;
+        for (const QVector3D &q : cuts(h, 19.2))
+            if (std::abs(std::hypot(q.x() - 50, q.y() - 30) - 3.45) > 0.02) ok = false;
+        CHECK(ok && cuts(h, 19.2).size() > 10);
+    }
+    // Köşe stratejisi keskin: (-0.8,-0.8) köşesi var; yuvarlakta yok
+    auto hasCorner = [&](const Operation &o) {
+        for (const QVector3D &q : cuts(o, 19.2))
+            if (std::abs(q.x() + 0.8) < 0.01 && std::abs(q.y() + 0.8) < 0.01) return true;
+        return false;
+    };
+    CHECK(!hasCorner(base));
+    CHECK(hasCorner(make([](OpParams &q) { q.chamferWidth = 0.5; q.chamferTipClear = 0.3; q.cornerStrategy = 1; })));
+    // Minimum yarıçap: iç karenin köşeleri yuvarlanır (iç kare içe 0.8 -> köşe (10.8,10.8))
+    auto innerCorner = [&](const Operation &o) {
+        for (const QVector3D &q : cuts(o, 19.2))
+            if (std::abs(q.x() - 10.8) < 0.01 && std::abs(q.y() - 10.8) < 0.01) return true;
+        return false;
+    };
+    CHECK(innerCorner(make([](OpParams &q) { q.geometry = {2}; })));
+    CHECK(!innerCorner(make([](OpParams &q) { q.geometry = {2}; q.minRadius = 3; })));
+    // İşleme yönü: ters yönlü -> dönüş yönü değişir
+    auto signedArea = [&](const Operation &o) {
+        const auto v = cuts(o, 19.2);
+        double a = 0;
+        for (size_t k = 0; k + 1 < v.size(); ++k) a += v[k].x() * v[k + 1].y() - v[k + 1].x() * v[k].y();
+        return a;
+    };
+    CHECK(signedArea(base) * signedArea(make([](OpParams &q) { q.cutDir = 1; })) < 0);
+    CHECK(signedArea(make([](OpParams &q) { q.closedDir = 2; })) > 0);  // saat yönü tersi
+    CHECK(signedArea(make([](OpParams &q) { q.closedDir = 1; })) < 0);
+    // Başlangıç: +X en uç -> ilk kesim noktası x ≈ 100.8
+    {
+        const Operation mm = make([](OpParams &q) { q.startMode = 1; q.minMaxAxis = 0; });
+        const auto v = cuts(mm, 19.2);
+        CHECK(!v.empty() && v.front().x() > 100.5);
+    }
+    // XY yaklaşma: ilk kesim noktası yandan 5 mm dışarıda
+    {
+        const Operation xa = make([](OpParams &q) { q.xyApproach = 5; });
+        bool side = false;
+        for (const Move &m : xa.path.moves)
+            if (m.type != Move::Rapid && std::abs(m.p.z() - 19.2) < 1e-3 && rectDist(m.p) > 4.9) side = true;
+        CHECK(side);
+    }
+    // Taşma
+    CHECK(feedLen(make([](OpParams &q) { q.overlap = 10; })) > feedLen(base) + 9);
+    // Fikstür: kenarın bir kısmı fikstür altında -> daha kısa
+    {
+        const Operation fx = make([](OpParams &q) {
+            q.fixtureCheck = true;
+            q.fixtures = {OpParams::Fixture{40, -10, 60, 10, 25}};
+        });
+        CHECK(feedLen(fx) < feedLen(base) - 15);
+        double top = 0;
+        for (const Move &m : fx.path.moves) top = std::max<double>(top, m.p.z());
+        CHECK(top >= 26);
+    }
+    // Çarpma kontrol boşluğu: iki kenar arası bağlantı daha yüksek
+    {
+        const Operation g0 = make([](OpParams &q) { q.geometry = {0, 1}; q.longLink = 0; });
+        const Operation g5 = make([](OpParams &q) { q.geometry = {0, 1}; q.longLink = 0; q.collisionGap = 5; });
+        auto maxLink = [](const Operation &o) {
+            double z = 0;
+            for (size_t k = 1; k + 1 < o.path.moves.size(); ++k) z = std::max<double>(z, o.path.moves[k].p.z());
+            return z;
+        };
+        CHECK(maxLink(g5) > maxLink(g0) + 2);
+    }
+    // Açık kenar: takım sola (y = -20 + 0.8) kayar
+    {
+        const Operation op = make([](OpParams &q) { q.geometry = {3}; });
+        const auto v = cuts(op, 19.2);
+        bool ok = !v.empty();
+        for (const QVector3D &q : v)
+            if (std::abs(q.y() - (-19.2)) > 0.02) ok = false;
+        CHECK(ok);
+    }
+    // İşlem sonunda
+    CHECK(near(make([](OpParams &q) { q.endRetract = 1; }).path.moves.back().p.z(), 19.2));
+    {
+        const Operation r = make([](OpParams &q) { q.endRetract = 2; q.approachDist = 3; });
+        CHECK(near(r.path.moves.back().p.z(), 23) && r.path.moves.back().type == Move::Feed);
+    }
+    // Telafi ve kayıt
+    {
+        const Operation c = make([](OpParams &q) { q.radiusComp = 1; q.compRegister = 58; });
+        const QString nc = postMitsubishiM80({&c}, lib, po);
+        CHECK(nc.contains("G41 D58"));
+    }
+    // NC çıktı tipi: çizgi yay -> deliğin çevresi G2/G3
+    {
+        const Operation a0 = make([](OpParams &q) { q.geometry = {1}; q.ncOutput = 1; });
+        const Operation a2 = make([](OpParams &q) { q.geometry = {1}; q.ncOutput = 2; });
+        const QString n0 = postMitsubishiM80({&a0}, lib, po), n2 = postMitsubishiM80({&a2}, lib, po);
+        CHECK(!n0.contains("G03") && !n0.contains("G02") && (n2.contains("G03") || n2.contains("G02") || n2.contains("G2") || n2.contains("G3")));
+    }
+    std::printf("  pah: taban %zu hareket, %.0f mm\n", base.path.moves.size(), feedLen(base));
+}
+
 // Kanal işleme (EdgeCAM penceresi): 2D / 3D, yön, derinlik pasoları, son paso, rampa, uzatma, işlem sonu, bağlantılar
 static void testSlotEc() {
     Drawing2D dr;
@@ -2559,6 +2746,7 @@ int main() {
     testDrillEc();
     testFloorEc();
     testSlotEc();
+    testChamferEc();
     if (g_fail) {
         std::fprintf(stderr, "%d test başarısız\n", g_fail);
         return 1;

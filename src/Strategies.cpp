@@ -834,6 +834,361 @@ bool computeSlotEc(Operation &op, const MachiningContext &ctx, const Tool &tool)
 }
 
 // ---------------------------------------------------------------------------------------------
+// Pah (EdgeCAM penceresi): pah / V takımı seçili kenarlar boyunca. Takım ekseninin kenara uzaklığı ve uç derinliği takım
+// açısından, pah derinliğinden ve uç ofsetinden (veya takım temas noktası çapından) hesaplanır.
+bool computeChamferEc(Operation &op, const MachiningContext &ctx, const Tool &tool) {
+    const OpParams &p = op.p;
+    if (!ctx.drawing || p.geometry.empty()) {
+        op.warnings << QStringLiteral("Pah için çizimden kenar (çizgi) veya modelden unsur seçin.");
+        return false;
+    }
+    if (tool.type != ToolType::Chamfer && tool.type != ToolType::Engraver && tool.type != ToolType::Countersink)
+        op.warnings << QStringLiteral("Pah için pah frezesi / V uç tipinde takım seçin.");
+    const double ta = std::tan(std::clamp(tool.pointAngle, 10.0, 170.0) / 2.0 * kPi / 180.0);
+    const double r0 = std::max(0.0, tool.smallDiameter / 2.0);
+    const double d = std::max(0.0, p.chamferWidth);      // pah derinliği
+    const double w = d * ta;                              // pah yatay genişliği (takım açısıyla)
+    double axis = 0, tipDepth = 0;                        // eksenin kenardan (duvardan) uzaklığı, ucun üst yüzeyden derinliği
+    if (p.chamferContact > 1e-9) {
+        const double h = (p.chamferContact / 2.0 - r0) / ta;  // temas çapının uçtan yüksekliği
+        if (h < 0) op.warnings << QStringLiteral("Takım temas noktası çapı takım ucundan küçük.");
+        tipDepth = d / 2.0 + std::max(0.0, h);
+        axis = p.chamferContact / 2.0 - w / 2.0;
+    } else {
+        tipDepth = d + std::max(0.0, p.chamferTipClear);
+        axis = r0 + std::max(0.0, p.chamferTipClear) * ta;
+    }
+    if (r0 + tipDepth * ta > tool.diameter / 2.0 + 1e-6) op.warnings << QStringLiteral("Pah takımın çapına göre çok geniş (koni boyu yetmiyor).");
+    if (p.chamferType == 1) axis -= w;  // pah var: çizgi pahın üst iç kenarı -> duvar w dışarıda
+    const double topZ = p.topZ;
+    const double tipZ = topZ - tipDepth + p.zOffset;
+    const double tol = std::clamp(p.resolution, 0.001, 1.0);
+    const JoinType jt = p.cornerStrategy == 1 ? JoinType::Miter : p.cornerStrategy == 2 ? JoinType::Square : JoinType::Round;
+    // Derinlik pasoları ve yana (zigzag) pasolar
+    std::vector<double> zs;
+    {
+        const int n = p.chamferStep > 1e-9 ? std::max(1, static_cast<int>(std::ceil(std::min(d, tipDepth) / p.chamferStep - 1e-9))) : 1;
+        for (int k = n - 1; k >= 0; --k) zs.push_back(tipZ + k * p.chamferStep);
+    }
+    std::vector<double> lat{0.0};  // eksene eklenen yana kayma (dıştan içe)
+    if (p.chamferZigzag > 1e-9 && w > 1e-9) {
+        lat.clear();
+        const int m = std::max(1, static_cast<int>(std::ceil(w / p.chamferZigzag - 1e-9)));
+        for (int k = m; k >= 0; --k) lat.push_back(std::min(w, k * p.chamferZigzag));
+    }
+    // Kapalı çizgilerde iç / dış: daire veya başka seçili kapalı çizginin içinde kalan -> iç (delik); diğerleri dış
+    struct Src {
+        PathD path;
+        bool closed = false, inside = false;
+    };
+    std::vector<Src> srcs;
+    for (int gi : p.geometry) {
+        if (gi < 0 || gi >= static_cast<int>(ctx.drawing->items.size())) continue;
+        const Polyline2D &pl = ctx.drawing->items[static_cast<size_t>(gi)];
+        if (pl.pts.size() < 2) continue;
+        Src sr;
+        for (const QPointF &q : pl.pts) sr.path.emplace_back(q.x(), q.y());
+        sr.closed = pl.closed;
+        sr.path = SimplifyPath(sr.path, tol, sr.closed);
+        if (sr.path.size() < 2) continue;
+        if (sr.closed) {
+            if (Area(sr.path) < 0) std::reverse(sr.path.begin(), sr.path.end());
+            sr.inside = pl.isCircle || p.side == ContourSide::Inside;
+            if (!sr.inside)
+                for (int gj = 0; gj < static_cast<int>(ctx.drawing->items.size()); ++gj) {
+                    const Polyline2D &o = ctx.drawing->items[static_cast<size_t>(gj)];
+                    if (gj == gi || !o.closed || o.pts.size() < 3) continue;
+                    PathD op2;
+                    for (const QPointF &q : o.pts) op2.emplace_back(q.x(), q.y());
+                    if (std::abs(Area(op2)) <= std::abs(Area(sr.path))) continue;
+                    if (PointInPolygon(sr.path.front(), op2) == PointInPolygonResult::IsInside) {
+                        sr.inside = true;
+                        break;
+                    }
+                }
+        }
+        srcs.push_back(std::move(sr));
+    }
+    struct Ring {
+        std::vector<QPointF> pts;
+        bool closed = true;
+        int away = 1;
+    };
+    // Her kaynak için yana pasolar (dıştan içe) -> halkalar
+    std::vector<std::vector<Ring>> jobs;
+    const double rmin = std::max(0.0, p.minRadius);
+    for (const Src &sr : srcs) {
+        std::vector<Ring> rings;
+        for (size_t li = 0; li < lat.size(); ++li) {
+            const double a = axis + lat[li];
+            if (sr.closed) {
+                const double sgn = sr.inside ? -1.0 : 1.0;
+                PathsD off = std::abs(a) > 1e-9 ? InflatePaths(PathsD{sr.path}, sgn * a, jt, EndType::Polygon, 4.0, 3) : PathsD{sr.path};
+                if (rmin > 1e-6) {  // minimum yarıçap: iç köşeler en az bu yarıçapla
+                    const double s2 = sr.inside ? -1.0 : 1.0;
+                    PathsD o1 = InflatePaths(off, s2 * rmin, JoinType::Round, EndType::Polygon, 2.0, 3);
+                    PathsD o2 = InflatePaths(o1, -s2 * rmin, JoinType::Round, EndType::Polygon, 2.0, 3);
+                    if (!o2.empty()) off = o2;
+                }
+                if (off.empty()) op.warnings << QStringLiteral("Kenar pah takımı için çok küçük.");
+                for (const PathD &o : off) {
+                    Ring r;
+                    for (const PointD &q : o) r.pts.emplace_back(q.x, q.y);
+                    // Aynı yönlü (tırmanma, M3): dış kenar saat yönünde, iç kenar saat yönünün tersinde
+                    const bool wantCcw = sr.inside == (p.cutDir != 1);
+                    if ((Area(o) > 0) != wantCcw) std::reverse(r.pts.begin(), r.pts.end());
+                    PathD chk;
+                    for (const QPointF &q : r.pts) chk.emplace_back(q.x(), q.y());
+                    if ((p.closedDir == 1 && Area(chk) > 0) || (p.closedDir == 2 && Area(chk) < 0)) {  // varsayılan yön
+                        std::reverse(r.pts.begin(), r.pts.end());
+                        std::reverse(chk.begin(), chk.end());
+                    }
+                    // malzemesiz taraf: dış kenarda halkanın dışı, içte içi; yönden sola / sağa
+                    const bool ccw = Area(chk) > 0;
+                    r.away = sr.inside ? (ccw ? 1 : -1) : (ccw ? -1 : 1);
+                    rings.push_back(std::move(r));
+                }
+            } else {
+                // Açık kenar: malzeme yolun sağında (aynı yönlü), takım sola kaydırılır
+                PathD path = sr.path;
+                if (p.cutDir == 1) std::reverse(path.begin(), path.end());
+                Ring r;
+                r.closed = false;
+                r.away = 1;
+                for (size_t k = 0; k < path.size(); ++k) {
+                    const PointD &pa = path[k > 0 ? k - 1 : 0], &pb = path[k + 1 < path.size() ? k + 1 : k];
+                    double tx = pb.x - pa.x, ty = pb.y - pa.y;
+                    const double L = std::hypot(tx, ty);
+                    if (L < 1e-12) continue;
+                    tx /= L, ty /= L;
+                    r.pts.emplace_back(path[k].x - ty * a, path[k].y + tx * a);
+                }
+                if (r.pts.size() >= 2) rings.push_back(std::move(r));
+            }
+        }
+        if (!rings.empty()) jobs.push_back(std::move(rings));
+    }
+    if (jobs.empty()) {
+        op.warnings << QStringLiteral("Seçili kenarlardan pah yolu çıkmadı.");
+        return false;
+    }
+    // Sırala: en yakına / sıralı
+    QPointF pos = p.entryMode == 1 ? QPointF(p.entryX, p.entryY) : jobs.front().front().pts.front();
+    if (p.order == 0) {
+        std::vector<std::vector<Ring>> out;
+        std::vector<char> used(jobs.size(), 0);
+        for (size_t n = 0; n < jobs.size(); ++n) {
+            size_t bi = 0;
+            double bd = 1e300;
+            for (size_t k = 0; k < jobs.size(); ++k) {
+                if (used[k]) continue;
+                double dd = 1e300;
+                for (const QPointF &q : jobs[k].front().pts) dd = std::min(dd, hyp(pos, q));
+                if (dd < bd) bd = dd, bi = k;
+            }
+            used[bi] = 1;
+            out.push_back(jobs[bi]);
+            pos = out.back().back().pts.back();
+        }
+        jobs = std::move(out);
+    }
+    // Başlangıç noktası (kapalı): seç (en yakın / giriş noktası) / min-max / en uzun kenar / keskin köşe / giriş noktasına yakın
+    auto startIndex = [&](std::vector<QPointF> &r, QPointF near) -> size_t {
+        const size_t n = r.size();
+        auto nearestTo = [&](QPointF q) {
+            size_t b = 0;
+            double bd = 1e300;
+            for (size_t k = 0; k < n; ++k)
+                if (hyp(r[k], q) < bd) bd = hyp(r[k], q), b = k;
+            return b;
+        };
+        switch (p.startMode) {
+        case 1: {
+            size_t si = 0;
+            double bv = -1e300;
+            for (size_t k = 0; k < n; ++k) {
+                const double v = p.minMaxAxis == 0 ? r[k].x() : p.minMaxAxis == 1 ? -r[k].x() : p.minMaxAxis == 2 ? r[k].y() : -r[k].y();
+                if (v > bv + 1e-9) bv = v, si = k;
+            }
+            return si;
+        }
+        case 2: {
+            double bl = -1;
+            size_t bi = 0;
+            for (size_t k = 0; k < n; ++k)
+                if (hyp(r[(k + 1) % n], r[k]) > bl) bl = hyp(r[(k + 1) % n], r[k]), bi = k;
+            if (p.longEdgePos == 1) return bi;
+            if (p.longEdgePos == 2) return (bi + 1) % n;
+            const double t = std::clamp(p.edgeRatio, 0.0, 1.0);
+            if (t <= 1e-6) return bi;
+            if (t >= 1 - 1e-6) return (bi + 1) % n;
+            r.insert(r.begin() + static_cast<long>(bi + 1), r[bi] + (r[(bi + 1) % n] - r[bi]) * t);
+            return bi + 1;
+        }
+        case 3: {
+            double bt = -1;
+            size_t si = 0;
+            for (size_t k = 0; k < n; ++k) {
+                const QPointF u = r[k] - r[(k + n - 1) % n], v = r[(k + 1) % n] - r[k];
+                const double lu = std::hypot(u.x(), u.y()), lv = std::hypot(v.x(), v.y());
+                if (lu < 1e-9 || lv < 1e-9) continue;
+                const double t = std::acos(std::clamp((u.x() * v.x() + u.y() * v.y()) / (lu * lv), -1.0, 1.0));
+                if (t > bt) bt = t, si = k;
+            }
+            return si;
+        }
+        case 4: return nearestTo(QPointF(p.entryX, p.entryY));
+        default: return nearestTo(near);
+        }
+    };
+    std::vector<leadlink::Cut> all;
+    int group = 0;
+    bool fwd = true;
+    pos = p.entryMode == 1 ? QPointF(p.entryX, p.entryY) : jobs.front().front().pts.front();
+    for (auto &job : jobs) {
+        for (double z : zs) {
+            for (Ring &rg : job) {
+                std::vector<QPointF> xy = rg.pts;
+                std::vector<QPointF> full;
+                if (rg.closed) {
+                    const size_t si = startIndex(xy, pos);
+                    std::rotate(xy.begin(), xy.begin() + static_cast<long>(si), xy.end());
+                    if (!fwd) std::reverse(xy.begin() + 1, xy.end());
+                    // başlangıç uzatması (geriden), tam tur, taşma + bitiş uzatması, çıkış noktası
+                    std::vector<QPointF> back = walkAlong(xy, p.startExt, false);
+                    for (size_t k = back.size(); k-- > 0;) full.push_back(back[k]);
+                    full.insert(full.end(), xy.begin(), xy.end());
+                    full.push_back(xy.front());
+                    if (p.exitMode == 1) {
+                        size_t ei = 0;
+                        double bd = 1e300;
+                        for (size_t k = 0; k < xy.size(); ++k)
+                            if (hyp(xy[k], QPointF(p.exitX, p.exitY)) < bd) bd = hyp(xy[k], QPointF(p.exitX, p.exitY)), ei = k;
+                        for (size_t k = 1; k <= ei; ++k) full.push_back(xy[k]);
+                    }
+                    const std::vector<QPointF> fw = walkAlong(xy, p.overlap + p.endExt, true);
+                    full.insert(full.end(), fw.begin(), fw.end());
+                } else {
+                    if (!fwd) std::reverse(xy.begin(), xy.end());
+                    auto ext = [](QPointF a, QPointF b, double L) {
+                        const double dd = hyp(a, b);
+                        return dd < 1e-9 ? a : a + (a - b) * (L / dd);
+                    };
+                    if (p.startExt > 1e-9) full.push_back(ext(xy.front(), xy[1], p.startExt));
+                    full.insert(full.end(), xy.begin(), xy.end());
+                    if (p.endExt > 1e-9) full.push_back(ext(xy.back(), xy[xy.size() - 2], p.endExt));
+                }
+                // XY yaklaşma: malzemesiz taraftan yandan gir
+                leadlink::Cut c;
+                if (p.xyApproach > 1e-9 && full.size() >= 2) {
+                    const QPointF t0 = full[1] - full[0];
+                    const double L = std::hypot(t0.x(), t0.y());
+                    if (L > 1e-9) {
+                        const int awaySide = fwd ? rg.away : -rg.away;
+                        const QPointF nrm = QPointF(-t0.y(), t0.x()) / L * double(awaySide);
+                        full.insert(full.begin(), full.front() + nrm * p.xyApproach);
+                    }
+                }
+                for (const QPointF &q : full) c.pts.push_back(QVector3D(float(q.x()), float(q.y()), float(z)));
+                c.away = fwd ? rg.away : -rg.away;
+                c.topZ = topZ;
+                c.group = group;
+                c.outsideStart = p.xyApproach > 1e-9;
+                all.push_back(std::move(c));
+                pos = full.back();
+                if (p.chamferZigzag > 1e-9 && job.size() > 1) fwd = !fwd;  // zigzag: yana pasolar gidiş-dönüş
+            }
+        }
+        ++group;
+        fwd = true;
+    }
+    // Fikstür kontrolü: fikstür (pay dahil) üstündeki kesim noktaları atılır, kesim bölünür
+    if (p.fixtureCheck && !p.fixtures.empty()) {
+        auto inFix = [&](const QVector3D &q) {
+            for (const OpParams::Fixture &f : p.fixtures) {
+                const double c = std::max(0.0, p.fixtureClear) + tool.diameter / 2.0;
+                if (q.x() >= std::min(f.x0, f.x1) - c && q.x() <= std::max(f.x0, f.x1) + c && q.y() >= std::min(f.y0, f.y1) - c &&
+                    q.y() <= std::max(f.y0, f.y1) + c && q.z() < f.top + std::max(0.0, p.fixtureClear))
+                    return true;
+            }
+            return false;
+        };
+        std::vector<leadlink::Cut> out;
+        int dropped = 0;
+        for (const leadlink::Cut &c : all) {
+            leadlink::Cut cur = c;
+            cur.pts.clear();
+            cur.pct.clear();
+            std::vector<QVector3D> dense;  // uzun kenarlar fikstürü atlamasın diye sıklaştırılır
+            for (size_t k = 0; k < c.pts.size(); ++k) {
+                if (k > 0) {
+                    const QVector3D a = c.pts[k - 1], b = c.pts[k];
+                    const int n = std::max(1, static_cast<int>(std::ceil((b - a).length() / 1.0f)));
+                    for (int j = 1; j < n; ++j) dense.push_back(a + (b - a) * (float(j) / n));
+                }
+                dense.push_back(c.pts[k]);
+            }
+            for (const QVector3D &q : dense) {
+                if (inFix(q)) {
+                    ++dropped;
+                    if (cur.pts.size() >= 2) out.push_back(cur);
+                    cur.pts.clear();
+                    continue;
+                }
+                cur.pts.push_back(q);
+            }
+            if (cur.pts.size() >= 2) out.push_back(cur);
+        }
+        all = std::move(out);
+        if (dropped > 0) op.warnings << QStringLiteral("Fikstür kontrolü: %1 nokta fikstüre yakın olduğu için işlenmedi.").arg(dropped);
+    }
+    if (all.empty()) {
+        op.warnings << QStringLiteral("Pah yolu kalmadı.");
+        return false;
+    }
+    const double stockTop = std::max<double>(ctx.stock.valid ? ctx.stock.max.z() : topZ, topZ);
+    double safeTop = stockTop + p.safeZ;
+    if (p.fixtureCheck)
+        for (const OpParams::Fixture &f : p.fixtures) safeTop = std::max(safeTop, f.top + std::max(0.0, p.fixtureClear) + std::max(1.0, p.approachDist));
+    leadlink::Env e;
+    e.safeTop = safeTop;
+    e.clearance = std::max(0.05, p.approachDist);
+    e.res = std::max(0.02, std::min(0.2, tol * 10));
+    e.passApproach = p.passApproach;
+    e.stockTop = stockTop;
+    const double gap = std::max(0.0, p.collisionGap);
+    const bool haveMesh = ctx.mesh && !ctx.mesh->empty();
+    Grid g;
+    if (haveMesh) {
+        Operation tmp = op;
+        tmp.p.resolution = 0.3;
+        tmp.p.allowance = 0;
+        if (!prepareGrid(tmp, ctx, tool, 0.1, 0.5, g, true)) return false;
+        e.linkTop = [&g, gap, topZ](QPointF a, QPointF b) { return std::max(maxClAlong(g, a, b), topZ) + gap; };
+    } else {
+        e.linkTop = [gap, topZ](QPointF, QPointF) { return topZ + gap; };
+    }
+    OpParams q = p;
+    if (q.endRetract == 2) q.endRetract = 1;
+    Toolpath out;
+    leadlink::build(all, q, e, out);
+    if (p.endRetract == 2 && !out.moves.empty()) {  // geri çekil: güvenlik mesafesi kadar ilerlemeyle
+        QVector3D a = out.moves.back().p;
+        a.setZ(float(std::max<double>(a.z(), topZ) + std::max(0.05, p.approachDist)));
+        out.moves.push_back(Move{Move::Feed, a});
+    }
+    for (size_t i = 1; i < out.moves.size(); ++i) {
+        Move &m = out.moves[i];
+        if (m.type != Move::Rapid || m.p.z() >= e.stockTop + e.clearance - 1e-4) continue;
+        const QVector3D a = out.moves[i - 1].p;
+        const bool down = m.p.z() < a.z() - 1e-5f && std::abs(a.x() - m.p.x()) < 1e-4f && std::abs(a.y() - m.p.y()) < 1e-4f;
+        m.type = down ? Move::Plunge : Move::Feed;
+    }
+    op.path.moves = std::move(out.moves);
+    return !op.path.moves.empty();
+}
+
+// ---------------------------------------------------------------------------------------------
 // Köşe temizleme: küçük küre uçlu takımın iki yüzeye birden değdiği iç köşe çizgilerini (kalem yolu) izler
 bool computeCornerClean(Operation &op, const MachiningContext &ctx, const Tool &tool) {
     const OpParams &p = op.p;

@@ -314,7 +314,7 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
             auto flush = [&]() {
                 if (run.empty()) return;
                 if (comp && !compOn) {
-                    w.line(QStringLiteral("%1 D%2").arg(comp == 1 ? QStringLiteral("G41") : QStringLiteral("G42")).arg(tool->number));
+                    w.line(QStringLiteral("%1 D%2").arg(comp == 1 ? QStringLiteral("G41") : QStringLiteral("G42")).arg(op.p.compRegister > 0 ? op.p.compRegister : tool->number));
                     compOn = true;
                 }
                 if (fo.tolerance <= 0) {
