@@ -1790,8 +1790,8 @@ static void testEngraveEc() {
         for (const QVector3D &q : feedPts(pr)) zmin = std::min<double>(zmin, q.z()), zmax = std::max<double>(zmax, q.z());
         CHECK(zmax - zmin > 2);
     }
-    // Yazı: yazı tipi, kalın / italik yolu değiştirir
-    {
+    // Yazı: yazı tipi, kalın / italik yolu değiştirir (yazı tipi sistemi yoksa, örn. Windows'ta ekransız test, atlanır)
+    if (QGuiApplication::instance()) {
         auto T = [&](const std::function<void(OpParams &)> &f) {
             return make(OpType::TextEngrave, ctx, [&](OpParams &q) {
                 q.text = QStringLiteral("FUR");
