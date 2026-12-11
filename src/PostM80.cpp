@@ -150,6 +150,9 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
 
         w.line(QString());
         w.line(QStringLiteral("(%1 - %2)").arg(asciiComment(op.name), asciiComment(op.typeName())));
+        // Açıklama (işlem penceresi > Genel > Açıklama): her satır ayrı yorum
+        for (const QString &cl : op.p.comment.split(QLatin1Char('\n'), Qt::SkipEmptyParts))
+            if (!asciiComment(cl).isEmpty()) w.line(QStringLiteral("(%1)").arg(asciiComment(cl)));
         const bool toolChange = tool->number != currentTool;
         if (toolChange) {
             if (currentTool < 0) {
@@ -185,6 +188,8 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
             w.line(QStringLiteral("G49"));
             currentTool = tool->number;
         }
+        const bool hadPos = w.hasPos;
+        const QVector3D prevPos = w.pos;
         w.resetModal();
         // İlk konuma git: önce XY, sonra boy telafisiyle Z
         const Move *first = nullptr;
@@ -200,6 +205,8 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
         }
         w.line(QStringLiteral("S%1 %2").arg(rpm).arg(tool->spindleCCW && tool->type != ToolType::Tap ? QStringLiteral("M4") : QStringLiteral("M3")));
         w.line(QStringLiteral("G17"));
+        // Önceki işlem "Yerinde kal" ile bitmişse önce Z'de yüksel (XY hızlı hareketi alçakta yapılmaz)
+        if (!toolChange && hadPos && prevPos.z() < start.z() - 1e-4) w.line(QStringLiteral("G0 Z%1").arg(w.num(start.z())));
         w.line(QStringLiteral("G0 X%1 Y%2").arg(w.num(start.x()), w.num(start.y())));
         if (toolChange) {
             w.line(QStringLiteral("G43 Z%1 H%2%3").arg(w.num(start.z())).arg(tool->hOffset()).arg(op.p.coolant ? QStringLiteral(" M8") : QString()));
@@ -219,6 +226,8 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
             for (const DrillCycle &c : op.path.cycles) {
                 const double zBottom = c.depthZ - o.z();
                 const double rPlane = c.topZ + c.rPlane - o.z();
+                // İşlem sonunda: emniyet (G98, başlangıç seviyesine) / yerinde kal (G99, R düzlemine)
+                const QString g9x = c.retractToR ? QStringLiteral("G99") : QStringLiteral("G98");
                 bool firstHole = true;
                 for (const QPointF &h : c.holes) {
                     const double x = h.x() - o.x(), y = h.y() - o.y();
@@ -226,20 +235,20 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
                         QString s;
                         switch (c.kind) {
                         case DrillCycle::Spot:
-                            s = QStringLiteral("G98 G81 X%1 Y%2 Z%3 R%4").arg(w.num(x), w.num(y), w.num(zBottom), w.num(rPlane));
-                            if (c.dwell > 0) s = QStringLiteral("G98 G82 X%1 Y%2 Z%3 P%4 R%5").arg(w.num(x), w.num(y), w.num(zBottom)).arg(static_cast<int>(c.dwell * 1000)).arg(w.num(rPlane));
+                            s = QStringLiteral("%1 G81 X%2 Y%3 Z%4 R%5").arg(g9x, w.num(x), w.num(y), w.num(zBottom), w.num(rPlane));
+                            if (c.dwell > 0) s = QStringLiteral("%1 G82 X%2 Y%3 Z%4 P%5 R%6").arg(g9x, w.num(x), w.num(y), w.num(zBottom)).arg(static_cast<int>(c.dwell * 1000)).arg(w.num(rPlane));
                             s += QStringLiteral(" F%1").arg(static_cast<int>(std::lround(op.p.feed)));
                             break;
                         case DrillCycle::Peck:
-                            s = QStringLiteral("G98 G83 X%1 Y%2 Z%3 Q%4 R%5 F%6")
-                                    .arg(w.num(x), w.num(y), w.num(zBottom), w.num(c.peck), w.num(rPlane))
+                            s = QStringLiteral("%1 G83 X%2 Y%3 Z%4 Q%5 R%6 F%7")
+                                    .arg(g9x, w.num(x), w.num(y), w.num(zBottom), w.num(c.peck), w.num(rPlane))
                                     .arg(static_cast<int>(std::lround(op.p.feed)));
                             break;
                         case DrillCycle::Tap: {
                             // Kılavuz: F = adım (mm/dev değil, M80'de G94 modunda F = S x adım mm/dk)
                             const double f = rpm * tool->pitch;
-                            s = QStringLiteral("G98 G84 X%1 Y%2 Z%3 R%4 F%5")
-                                    .arg(w.num(x), w.num(y), w.num(zBottom), w.num(rPlane), w.num(f));
+                            s = QStringLiteral("%1 G84 X%2 Y%3 Z%4 R%5 F%6")
+                                    .arg(g9x, w.num(x), w.num(y), w.num(zBottom), w.num(rPlane), w.num(f));
                             if (opt.synchronousTap) s += QStringLiteral(" ,R1");
                             if (c.dwell > 0) s += QStringLiteral(" P%1").arg(static_cast<int>(c.dwell * 1000));
                             break;
@@ -252,6 +261,10 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
                     }
                 }
                 w.line(QStringLiteral("G80"));
+                if (!c.holes.empty()) {
+                    const QPointF lh = c.holes.back();
+                    w.pos = QVector3D(float(lh.x() - o.x()), float(lh.y() - o.y()), c.retractToR ? float(rPlane) : std::max(w.pos.z(), float(rPlane)));
+                }
             }
         } else {
             // Ardışık G1 noktaları aynı ilerlemeyle gruplanır ve sadeleştirilir:

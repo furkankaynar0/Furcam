@@ -700,6 +700,17 @@ int MainWindow::selfTest() {
             o.type = static_cast<OpType>(ti);
             o.p = defaultParams(o.type, ctx);
             OperationDialog dlg(o, ctx, m_material, m_maxRpm, this);
+            // Belge için ekran görüntüsü: FURCAM_DLGSHOT=klasör ise Z-sabit penceresinin dört sekmesi kaydedilir
+            const QString shotDir = qEnvironmentVariable("FURCAM_DLGSHOT");
+            if (!shotDir.isEmpty() && o.type == OpType::ZConstFinish) {
+                dlg.show();
+                for (int tb = 0; tb < dlg.tabCount(); ++tb) {
+                    dlg.showPage(0, tb);
+                    QCoreApplication::processEvents();
+                    dlg.grab().save(QStringLiteral("%1/islem-sekme%2.png").arg(shotDir).arg(tb + 1));
+                }
+                dlg.hide();
+            }
             for (int pg = 0; pg < dlg.pageCount(); ++pg)
                 for (int tb = 0; tb < (pg == 0 ? dlg.tabCount() : 1); ++tb) {
                     dlg.showPage(pg, pg == 0 ? tb : -1);

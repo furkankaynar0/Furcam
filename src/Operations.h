@@ -29,6 +29,7 @@ struct DrillCycle {
     double rPlane = 2;   // R düzlemi: topZ üzerinde
     double peck = 2;     // G83 gagalama derinliği (Q)
     double dwell = 0;    // Dipte bekleme (sn)
+    bool retractToR = false;  // true: delikler arası R düzleminde (G99), false: başlangıç seviyesine (G98)
 };
 
 struct Toolpath {
@@ -150,7 +151,9 @@ struct OpParams {
     bool interRough = false;      // Ara kaba: basamaklarda kalan malzemeyi ara seviyelerde al
     double interStep = 0;         // Ara kaba paso (0 = paso derinliğinin yarısı)
     double stockOffset = 0;       // Ham parça ofseti (üst ve yanlar büyür)
-    QString comment;              // Açıklama
+    QString comment;              // Açıklama (G-koda yorum satırı olarak yazılır)
+    int stockType = 0;            // Kaba dışı işlemler: 0 ham parça, 1 önceki takımın bıraktığı (yalnız artık bölge)
+    int modelType = -1;           // Model tipi: -1 stratejiye göre, 0 yüzey (3D model / unsurlar), 1 çizgi (2D çizim)
     // Derinlik
     int endRetract = 0;           // İşlem sonunda: 0 güvenli yüksekliğe çık, 1 yerinde kal
     bool detectFlats = false;     // Düzlemsel alanları algıla: düz tabanlara ayrıca seviye ekle
