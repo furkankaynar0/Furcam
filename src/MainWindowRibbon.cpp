@@ -2,6 +2,7 @@
 // Ayar, Unsurlar (araç çubuklu unsur ağacı), İşlem (takım > strateji ağacı), NC Kod (önizleme).
 #include "Checks.h"
 #include "MainWindow.h"
+#include "PhotoReliefDialog.h"
 #include "Pictograms.h"
 #include "Ribbon.h"
 #include "RibbonIcons.h"
@@ -199,6 +200,10 @@ void MainWindow::buildMenus() {
     QAction *aOpen = act(Cmd::Open, QStringLiteral("Model Aç"), QStringLiteral("STL modeli aç (Ctrl+O)"), &MainWindow::onOpen);
     aOpen->setShortcut(QKeySequence::Open);
     QAction *aDxf = act(Cmd::ImportDxf, QStringLiteral("DXF İçe Aktar"), QStringLiteral("2D DXF çizimi içe aktar"), &MainWindow::onImportDxf);
+    QAction *aRelief = new QAction(photoReliefIcon(32), QStringLiteral("Fotoğraftan Kabartma"), this);
+    aRelief->setToolTip(QStringLiteral("Fotoğrafı kabartma modeline çevir ve küre uç ya da V uçla işlem ekle"));
+    aRelief->setStatusTip(aRelief->toolTip());
+    connect(aRelief, &QAction::triggered, this, &MainWindow::onPhotoRelief);
     QAction *aSaveStl = act(Cmd::SaveStl, QStringLiteral("Modeli Kaydet"), QStringLiteral("Modeli STL olarak kaydet"), [this] {
         if (m_mesh.empty()) return;
         const QString p = QFileDialog::getSaveFileName(this, QStringLiteral("STL kaydet"), m_mesh.name + QStringLiteral(".stl"),
@@ -313,6 +318,7 @@ void MainWindow::buildMenus() {
         QAction *aTest = new QAction(cmdIcon(Cmd::TestPart), QStringLiteral("Test Parçası"), this);
         aTest->setToolTip(QStringLiteral("Hazır test parçası oluştur"));
         g->addLarge(aTest, QStringLiteral("Test\nParçası"), testMenu);
+        g->addLarge(aRelief, QStringLiteral("Fotoğraftan\nKabartma"));
         g->addLarge(aSaveStl, QStringLiteral("Modeli\nKaydet"));
         RibbonGroup *o = pg->addGroup(QStringLiteral("Çıktı"));
         o->addLarge(aGcode, QStringLiteral("NC Kodu\nKaydet"));
@@ -473,6 +479,7 @@ void MainWindow::buildMenus() {
         t->addLarge(aToolLib, QStringLiteral("Takım\nDeposu"));
         RibbonGroup *o = pg->addGroup(QStringLiteral("Otomatik İşleme"));
         o->addLarge(aAutoDrill, QStringLiteral("Unsur\nİşle"));
+        o->addLarge(aRelief, QStringLiteral("Foto\nKabartma"));
         o->addLarge(aRecompute, QStringLiteral("Tümünü\nHesapla"));
         o->addLarge(aSim, QStringLiteral("Simüle\nEt"), simMenu);
         RibbonGroup *f = pg->addGroup(QStringLiteral("Freze Operasyonları"));

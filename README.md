@@ -69,6 +69,7 @@ Gereksinim: Windows 10/11 64 bit, OpenGL 3.3 destekli ekran kartı sürücüsü.
 - Hesaplar arka planda yapılır: uzun hesaplarda ilerleme penceresi açılır, İptal ile durdurulabilir
 - Takım yolu önizleme (mavi kesme, kırmızı hızlı hareket, sarı dalış), süre tahmini, takım boyu uyarısı
 - **Simülasyon** (Simülasyon menüsü, Ctrl+R): malzeme kaldırma, renkli sonuç (yeşil tamam, kırmızı oyma, mavi kalan malzeme), G00 ile malzemeye çarpma, sap ve tutucu çarpma kontrolü. Hesap arka planda yapılır: ilerleme çubuğu gösterilir, İptal ile durdurulabilir.
+- **Fotoğraftan kabartma** (DOSYA > Fotoğraftan Kabartma, v0.15): JPG/PNG fotoğrafı gri tonlarına göre kabartma modeline çevirir (açık yer yüksek, koyu yer derin). Genişlik, derinlik, taban, çerçeve, gama, yumuşatma ayarlanır; önizleme anında güncellenir. İki hazır yöntem: küre uçla paralel bitirme (isteğe bağlı Z-seviye kaba ve çapraz paso) veya V uçla foto gravür (değişken derinlikte çizgiler). V uçlu gravür takımı artık 3D işlemlerde ve simülasyonda gerçek koni profiliyle hesaplanır.
 - **Mitsubishi M80 G-code** (Dosya > G-code kaydet, Ctrl+G): takım değişimi, G43 boy telafisi, M08, delik çevrimleri, G28 dönüş
 
 ## Yol haritası

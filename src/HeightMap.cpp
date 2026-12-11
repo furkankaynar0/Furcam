@@ -73,6 +73,24 @@ HeightMap HeightMap::fromMesh(const Mesh &mesh, double res, double margin, doubl
     return h;
 }
 
+namespace {
+// Gravür (V uç) takımı: uçta küçük çaplı düz bölge, dışında koni. pointAngle = koninin tepe açısı.
+struct VTip {
+    bool on = false;
+    double tipR = 0, cot = 1;
+    double up(double rho) const { return rho <= tipR ? 0.0 : (rho - tipR) * cot; }
+};
+VTip vTipOf(const Tool &t) {
+    VTip v;
+    if (t.type != ToolType::Engraver) return v;
+    const double half = std::clamp(t.pointAngle, 5.0, 175.0) / 2.0 * 3.14159265358979323846 / 180.0;
+    v.on = true;
+    v.tipR = std::clamp(t.smallDiameter / 2.0, 0.0, t.diameter / 2.0);
+    v.cot = 1.0 / std::tan(half);
+    return v;
+}
+}  // namespace
+
 HeightMap computeClMap(const HeightMap &h, const Tool &tool, double allowance) {
     // Takım profili: merkezden rho uzaklıkta, takım ucunun bu noktadan ne kadar yukarıda olduğu.
     const double R = tool.diameter / 2.0 + allowance;
@@ -80,6 +98,7 @@ HeightMap computeClMap(const HeightMap &h, const Tool &tool, double allowance) {
     if (tool.type == ToolType::BallEndMill) rc = tool.diameter / 2.0;
     if (rc > 0) rc += allowance;
     const double flat = R - rc;  // düz alt bölgenin yarıçapı
+    const VTip vt = vTipOf(tool);
 
     struct Off { int di, dj; float dz; };
     std::vector<Off> offs;
@@ -89,7 +108,8 @@ HeightMap computeClMap(const HeightMap &h, const Tool &tool, double allowance) {
             const double rho = std::hypot(di * h.res, dj * h.res);
             if (rho > R + 1e-9) continue;
             double up = 0;
-            if (rho > flat && rc > 0) {
+            if (vt.on) up = vt.up(rho);
+            else if (rho > flat && rc > 0) {
                 const double u = rho - flat;
                 up = rc - std::sqrt(std::max(0.0, rc * rc - u * u));
             }
@@ -124,6 +144,7 @@ double clAtPoint(const HeightMap &h, const Tool &tool, double allowance, double 
     if (tool.type == ToolType::BallEndMill) rc = tool.diameter / 2.0;
     if (rc > 0) rc += allowance;
     const double flat = R - rc;
+    const VTip vt = vTipOf(tool);
     const int i0 = static_cast<int>(std::floor((x - R - h.x0) / h.res)), i1 = static_cast<int>(std::ceil((x + R - h.x0) / h.res));
     const int j0 = static_cast<int>(std::floor((y - R - h.y0) / h.res)), j1 = static_cast<int>(std::ceil((y + R - h.y0) / h.res));
     double best = -1e30;
@@ -133,7 +154,8 @@ double clAtPoint(const HeightMap &h, const Tool &tool, double allowance, double 
             const double rho = std::sqrt(dx * dx + dy * dy);
             if (rho > R + 1e-9) continue;
             double up = 0;
-            if (rho > flat && rc > 0) {
+            if (vt.on) up = vt.up(rho);
+            else if (rho > flat && rc > 0) {
                 const double u = rho - flat;
                 up = rc - std::sqrt(std::max(0.0, rc * rc - u * u));
             }

@@ -27,6 +27,7 @@ class QDockWidget;
 class QPlainTextEdit;
 class QAbstractButton;
 class Ribbon;
+struct PhotoReliefSetup;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -37,6 +38,9 @@ public:
     bool openModel(const QString &path);
     bool openDxf(const QString &path);
     void loadTestPart(int index);
+    // Fotoğraftan kabartma (MainWindowRelief.cpp). showDialog false: varsayılan ayarlarla, pencere açmadan
+    bool openPhotoRelief(const QString &imagePath, bool showDialog);
+    bool applyPhotoRelief(const PhotoReliefSetup &s);
     // Tanıtım: test parçasına kaba + bitirme işlemlerini ekleyip hesaplar (komut satırı --demo)
     void addDemoOperations();
     // Unsur tanıtımı (komut satırı --demo-features): cep seçilir, adaptif kaba + otomatik delik programı eklenir
@@ -49,6 +53,7 @@ public:
 private slots:
     void onOpen();
     void onImportDxf();
+    void onPhotoRelief();
     void onStockChanged();
     void onToolLibrary();
     void toolLibraryChanged();  // işlem penceresinden kütüphane değişince: kaydet, ağacı yenile

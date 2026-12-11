@@ -10,7 +10,9 @@ struct ToolShape {
     double R = 5, rc = 0, flat = 5;
     double shankR = 5, flute = 20, stickout = 40, holderR = 25;
     // Takım ucunun bu yarıçapta ne kadar yukarıda olduğu
+    double vTipR = -1, vCot = 0;  // Gravür (V uç): vTipR >= 0 ise koni profili
     double up(double rho) const {
+        if (vTipR >= 0) return rho <= vTipR ? 0.0 : (rho - vTipR) * vCot;
         if (rho <= flat || rc <= 0) return 0;
         const double u = rho - flat;
         return rc - std::sqrt(std::max(0.0, rc * rc - u * u));
@@ -22,6 +24,10 @@ ToolShape shapeOf(const Tool &t) {
     s.R = t.diameter / 2.0;
     s.rc = t.type == ToolType::BallEndMill ? s.R : std::min(t.cornerRadius, s.R);
     s.flat = s.R - s.rc;
+    if (t.type == ToolType::Engraver) {
+        s.vTipR = std::clamp(t.smallDiameter / 2.0, 0.0, s.R);
+        s.vCot = 1.0 / std::tan(std::clamp(t.pointAngle, 5.0, 175.0) / 2.0 * 3.14159265358979323846 / 180.0);
+    }
     s.shankR = t.shankDiameter / 2.0;
     s.flute = t.fluteLength;
     s.stickout = t.stickout;
