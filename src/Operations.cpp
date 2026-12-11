@@ -1357,7 +1357,7 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
     std::vector<int> drawIdx;  // feats[k] -> featDrawing indeksi
     // Model tipi Yüzey (2D işlemde): unsur seçilmemişse modeldeki uygun unsurların tümü kullanılır
     std::vector<int> featSel = op.p.features;
-    if (op.type == OpType::ZConstFinish && !op.p.selectedOnly) featSel.clear();  // İşlenecek yüzeyi seç kapalı: tüm model
+    if ((op.type == OpType::ZConstFinish || (op.type == OpType::ParallelFinish && op.p.ecLinks)) && !op.p.selectedOnly) featSel.clear();  // İşlenecek yüzeyi seç kapalı: tüm model
     if ((op.type == OpType::Drilling || op.type == OpType::GunDrill) && op.p.modelType == 1) featSel.clear();  // Model tipi Çizgi: çizimdeki daireler
     if (is2D && op.p.modelType == 0 && featSel.empty() && op.type != OpType::Facing && op.type != OpType::TextEngrave) {
         if (!ctx.features || ctx.features->empty()) {
@@ -1502,7 +1502,7 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
         c2.mesh = &fixtureMesh;
     }
     // Kontrol yüzeyleri (Z seviye): seçili kapalı çizimlerin içine takım girmez (pay + takım yarıçapı)
-    if (op.type == OpType::ZConstFinish && !op.p.checkGeom.empty() && ctx.drawing) {
+    if ((op.type == OpType::ZConstFinish || op.type == OpType::ParallelFinish) && !op.p.checkGeom.empty() && ctx.drawing) {
         PathsD avoid;
         for (int gi : op.p.checkGeom)
             if (gi >= 0 && gi < static_cast<int>(ctx.drawing->items.size()) && ctx.drawing->items[static_cast<size_t>(gi)].closed)
@@ -1617,6 +1617,10 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
     case OpType::ZLevelRough: ok = computeZLevelRough(op, c2, *tool); break;
     case OpType::ParallelFinish:
     case OpType::ZConstFinish:
+        if (op.type == OpType::ParallelFinish && op.p.ecLinks) {
+            ok = computeParallelEc(op, c2, *tool);
+            break;  // bölge, bağlantılar motor içinde
+        }
         ok = op.type == OpType::ParallelFinish ? computeParallelFinish(op, c2, *tool) : computeZConstFinish(op, c2, *tool);
         if (op.type == OpType::ZConstFinish && op.p.shallowMode == 2) {
             // Sığ alanlar paralel pasolarla
@@ -1732,7 +1736,7 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
                     op.path.moves.pop_back();
         } else if (fam == pathopt::Family::Rough) {
             roughx::apply(op, c2, *tool);
-        } else if (op.type != OpType::Facing && op.type != OpType::Slot && !((op.type == OpType::FloorFinish || op.type == OpType::Chamfer2D || op.type == OpType::Engrave || op.type == OpType::TextEngrave) && op.p.ecLinks)) {  // yüzey temizleme / taban finish kendi motorunda
+        } else if (op.type != OpType::Facing && op.type != OpType::Slot && !((op.type == OpType::FloorFinish || op.type == OpType::Chamfer2D || op.type == OpType::Engrave || op.type == OpType::TextEngrave || op.type == OpType::ParallelFinish) && op.p.ecLinks)) {  // yüzey temizleme / taban finish kendi motorunda
             pathopt::apply(op, c2, *tool, allowUsed);
         }
         if (op.path.empty()) {

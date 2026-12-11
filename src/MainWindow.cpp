@@ -731,12 +731,12 @@ int MainWindow::selfTest() {
             OpDialogBase &dlg = *dp;
             // Belge için ekran görüntüsü: FURCAM_DLGSHOT=klasör ise Z-sabit penceresinin dört sekmesi kaydedilir
             const QString shotDir = qEnvironmentVariable("FURCAM_DLGSHOT");
-            if (!shotDir.isEmpty() && (o.type == OpType::ZConstFinish || o.type == OpType::Facing || o.type == OpType::ZLevelRough || o.type == OpType::Drilling || o.type == OpType::FloorFinish || o.type == OpType::Slot || o.type == OpType::Chamfer2D || o.type == OpType::Engrave || o.type == OpType::TextEngrave)) {
+            if (!shotDir.isEmpty() && (o.type == OpType::ZConstFinish || o.type == OpType::Facing || o.type == OpType::ZLevelRough || o.type == OpType::Drilling || o.type == OpType::FloorFinish || o.type == OpType::Slot || o.type == OpType::Chamfer2D || o.type == OpType::Engrave || o.type == OpType::TextEngrave || o.type == OpType::ParallelFinish)) {
                 dlg.show();
                 for (int tb = 0; tb < dlg.tabCount(); ++tb) {
                     dlg.showPage(0, tb);
                     QCoreApplication::processEvents();
-                    dlg.grab().save(QStringLiteral("%1/%2-sekme%3.png").arg(shotDir, o.type == OpType::Facing ? QStringLiteral("yuzey") : o.type == OpType::ZLevelRough ? QStringLiteral("kaba") : o.type == OpType::Drilling ? QStringLiteral("delik") : o.type == OpType::FloorFinish ? QStringLiteral("taban") : o.type == OpType::Slot ? QStringLiteral("kanal") : o.type == OpType::Chamfer2D ? QStringLiteral("pah") : o.type == OpType::Engrave ? QStringLiteral("gravur") : o.type == OpType::TextEngrave ? QStringLiteral("yazi") : QStringLiteral("islem")).arg(tb + 1));
+                    dlg.grab().save(QStringLiteral("%1/%2-sekme%3.png").arg(shotDir, o.type == OpType::Facing ? QStringLiteral("yuzey") : o.type == OpType::ZLevelRough ? QStringLiteral("kaba") : o.type == OpType::Drilling ? QStringLiteral("delik") : o.type == OpType::FloorFinish ? QStringLiteral("taban") : o.type == OpType::Slot ? QStringLiteral("kanal") : o.type == OpType::Chamfer2D ? QStringLiteral("pah") : o.type == OpType::Engrave ? QStringLiteral("gravur") : o.type == OpType::TextEngrave ? QStringLiteral("yazi") : o.type == OpType::ParallelFinish ? QStringLiteral("paralel") : QStringLiteral("islem")).arg(tb + 1));
                 }
                 dlg.hide();
             }
