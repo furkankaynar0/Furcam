@@ -724,20 +724,36 @@ void MainWindow::buildSetupPanel() {
     m_setupDock->raise();
 }
 
-// ---- İşlem ağacı: Operasyon > Ayar > Takım değiştir (T..) > stratejiler ----
+// ---- İşlem ağacı (EdgeCAM düzeni): Talimatlar > Operasyon 1: post: süre > numaralı düz liste ----
+// Takım satırı (T.. Freze Takımları : ..), ikinci takımdan itibaren önce "Takımdeğiştir", işlemler açılır okla
+// (altında süre / uzunluk / uyarılar). Takım deposu bu panelde gösterilmez.
+static QString clockDuration(double s) {
+    const double t = std::max(0.0, s);
+    const long cs = std::lround(t * 100.0);
+    const long h = cs / 360000, mi = (cs / 6000) % 60, se = (cs / 100) % 60, c = cs % 100;
+    return QStringLiteral("%1:%2:%3.%4").arg(h, 2, 10, QLatin1Char('0')).arg(mi, 2, 10, QLatin1Char('0')).arg(se, 2, 10, QLatin1Char('0')).arg(c, 2, 10, QLatin1Char('0'));
+}
+
+static QString toolInstruction(const ToolLibrary &lib, int number) {
+    for (const Tool &t : lib.tools)
+        if (t.number == number) {
+            const QString cat = isHoleTool(t.type) ? QStringLiteral("Delik Takımları") : t.type == ToolType::Engraver ? QStringLiteral("Gravür Takımları") : QStringLiteral("Freze Takımları");
+            const QString d = QStringLiteral("%1 MM ÇAP %2").arg(t.diameter, 0, 'f', 1).arg(toolTypeName(t.type).toUpper());
+            return QStringLiteral("T%1 %2 : %3").arg(t.number).arg(cat, d);
+        }
+    return QStringLiteral("T%1 (kütüphanede yok)").arg(number);
+}
+
 void MainWindow::refreshTree() {
     {
         const QSignalBlocker block(m_tree);
         m_tree->clear();
         std::vector<const Operation *> list;
         for (const auto &o : m_ops) list.push_back(&o);
-        QString head = QStringLiteral("Operasyon 1: Mitsubishi M80 · %1").arg(m_machine.name);
-        if (!m_ops.empty()) head += QStringLiteral(" · %1").arg(formatDuration(estimateProgramSeconds(list, m_machine)));
+        const QString head = QStringLiteral("Operasyon 1: Mitsubishi M80 3 eksen: %1").arg(clockDuration(m_ops.empty() ? 0.0 : estimateProgramSeconds(list, m_machine)));
         auto *root = new QTreeWidgetItem(m_tree, {head});
         root->setIcon(0, cmdIcon(Cmd::SaveGcode));
-        QFont bf = root->font(0);
-        bf.setBold(true);
-        root->setFont(0, bf);
+        root->setToolTip(0, QStringLiteral("Post: Mitsubishi M80 · Tezgah: %1 · Toplam tahmini süre").arg(m_machine.name));
         int n = 1;
         auto *setup = new QTreeWidgetItem(root, {QStringLiteral("%1 Ayar · G54: %2").arg(n++).arg(originDescription())});
         setup->setIcon(0, cmdIcon(Cmd::Origin));
@@ -745,17 +761,20 @@ void MainWindow::refreshTree() {
             auto *dr = new QTreeWidgetItem(root, {QStringLiteral("%1 Çizim: %2 (%3 eleman)").arg(n++).arg(m_drawing.name).arg(m_drawing.items.size())});
             dr->setIcon(0, cmdIcon(Cmd::ImportDxf));
         }
-        QTreeWidgetItem *group = nullptr;
         int groupTool = -1;
+        int toolCount = 0;
         auto toolNode = [&](int number, bool pending) {
-            auto *g = new QTreeWidgetItem(root, {QStringLiteral("%1 Takım değiştir: %2%3")
-                                                     .arg(n++)
-                                                     .arg(toolLabel(m_tools, number), pending ? QStringLiteral("  (strateji ekleyin)") : QString())});
+            if (toolCount++ > 0) {  // ikinci takımdan itibaren takım değiştirme talimatı
+                auto *tc = new QTreeWidgetItem(root, {QStringLiteral("%1 Takımdeğiştir").arg(n++)});
+                tc->setIcon(0, cmdIcon(Cmd::ToolLib));
+                tc->setData(0, kRoleTool, number);
+            }
+            auto *g = new QTreeWidgetItem(root, {QStringLiteral("%1 %2%3").arg(n++).arg(toolInstruction(m_tools, number), pending ? QStringLiteral("  (strateji ekleyin)") : QString())});
             g->setIcon(0, cmdIcon(Cmd::ToolLib));
             for (const Tool &tl : m_tools.tools)
                 if (tl.number == number) g->setIcon(0, toolTypeIcon(tl.type, 20));
             g->setData(0, kRoleTool, number);
-            g->setToolTip(0, QStringLiteral("Tıklayın: bu takımı seçer; yeni stratejiler bunun altına eklenir"));
+            g->setToolTip(0, toolLabel(m_tools, number) + QStringLiteral("\nTıklayın: bu takımı seçer; yeni stratejiler bunun altına eklenir"));
             if (number == m_activeTool) {
                 QFont f = g->font(0);
                 f.setBold(true);
@@ -763,23 +782,33 @@ void MainWindow::refreshTree() {
                 g->setForeground(0, QColor(31, 95, 168));
             }
             if (pending) g->setForeground(0, QColor(120, 128, 140));
-            return g;
         };
         for (int i = 0; i < static_cast<int>(m_ops.size()); ++i) {
             const Operation &op = m_ops[static_cast<size_t>(i)];
-            if (!group || op.p.toolNumber != groupTool) {
-                group = toolNode(op.p.toolNumber, false);
+            if (op.p.toolNumber != groupTool) {
+                toolNode(op.p.toolNumber, false);
                 groupTool = op.p.toolNumber;
             }
             QString label = QStringLiteral("%1 %2").arg(n++).arg(op.name);
             if (op.dirty) label += QStringLiteral("  (hesaplanmadı)");
             else if (!op.warnings.isEmpty()) label += QStringLiteral("  (uyarı var)");
-            auto *it = new QTreeWidgetItem(group, {label});
+            auto *it = new QTreeWidgetItem(root, {label});
             it->setIcon(0, strategyIcon(opPic(op.type), 32));
             it->setData(0, kRoleOp, i);
             it->setToolTip(0, op.warnings.join('\n'));
             if (!op.warnings.isEmpty()) it->setForeground(0, QColor(190, 100, 0));
             if (i == m_selectedOp) it->setSelected(true);
+            // Açılır ayrıntı: süre, kesme uzunluğu, hareket sayısı, uyarılar
+            auto detail = [&](const QString &t, QColor c = QColor()) {
+                auto *d = new QTreeWidgetItem(it, {t});
+                d->setData(0, kRoleOp, i);
+                if (c.isValid()) d->setForeground(0, c);
+            };
+            if (!op.dirty && !op.path.moves.empty()) {
+                detail(QStringLiteral("Süre: %1").arg(clockDuration(estimateSeconds(op.path, op.p, m_machine))));
+                detail(QStringLiteral("Kesme uzunluğu: %1 mm · %2 hareket").arg(op.path.feedLength(), 0, 'f', 0).arg(op.path.moves.size()));
+            }
+            for (const QString &w : op.warnings) detail(w, QColor(190, 100, 0));
         }
         // Seçilmiş ama henüz işlemi olmayan takım: sonda bekler
         bool activeUsed = false;
@@ -789,18 +818,7 @@ void MainWindow::refreshTree() {
             auto *hint = new QTreeWidgetItem(root, {QStringLiteral("İŞLEME sekmesinde önce Takım Seç, sonra strateji ekleyin")});
             hint->setForeground(0, QColor(120, 128, 140));
         }
-        auto *tools = new QTreeWidgetItem(m_tree, {QStringLiteral("Takım deposu (%1)").arg(m_tools.tools.size())});
-        tools->setIcon(0, cmdIcon(Cmd::StockDb));
-        std::vector<const Tool *> sorted;
-        for (const Tool &t : m_tools.tools) sorted.push_back(&t);
-        std::sort(sorted.begin(), sorted.end(), [](const Tool *a, const Tool *b) { return a->number < b->number; });
-        for (const Tool *t : sorted) {
-            auto *ti = new QTreeWidgetItem(tools, {toolLabel(m_tools, t->number)});
-            ti->setIcon(0, toolTypeIcon(t->type, 20));
-            ti->setData(0, kRoleTool, t->number);
-        }
-        m_tree->expandAll();
-        tools->setExpanded(false);
+        root->setExpanded(true);  // işlemler kapalı: ok ile açılır
     }
     refreshFeatureTree();
     refreshComponents();
