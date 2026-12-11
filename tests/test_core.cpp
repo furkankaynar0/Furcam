@@ -3039,6 +3039,121 @@ static void testRoughEc() {
     CHECK(high);
 }
 
+// Sabit aralıklı (EdgeCAM penceresi): 3D eş uzaklık halkaları, yön, işleme yönü, paso adedi, temas açısı, derinlik
+static constexpr double kPiT = 3.14159265358979323846;
+static void testScallopEc() {
+    const Mesh m = makeTestPart(TestPart::HemisphereCavity, 1.0);
+    ToolLibrary lib = ToolLibrary::defaults();
+    const MachiningContext ctx = makeCtx(&m, nullptr, &lib, m.bounds(), 0);
+    int runNo = 0;
+    auto make = [&](const std::function<void(OpParams &)> &f) {
+        ++runNo;
+        Operation o;
+        o.type = OpType::Scallop;
+        o.name = "sabit";
+        o.p = defaultParams(OpType::Scallop, ctx);
+        o.p.toolNumber = 4;  // D6 küre
+        o.p.stepOverPct = 20;
+        o.p.resolution = 0.01;
+        o.p.leadType = 0;
+        o.p.ecLinks = true;
+        f(o.p);
+        const bool ok = computeOperation(o, ctx);
+        CHECK(ok);
+        if (!ok) for (const QString &w : o.warnings) std::fprintf(stderr, "  sabit #%d: %s\n", runNo, qPrintable(w));
+        const SimResult r = simulate({&o}, ctx, 0.5);
+        if (r.maxGouge >= 0.1 || r.rapidCollisions != 0) std::fprintf(stderr, "  sabit #%d: oyma %.3f mm, G00 carpma %d\n", runNo, r.maxGouge, r.rapidCollisions);
+        CHECK(r.maxGouge < 0.1);
+        CHECK(r.rapidCollisions == 0);
+        return o;
+    };
+    // Merkez çevresinde dönülen toplam açı (tur): aynı yönlü halkalar +, ters yönlü -
+    auto turns = [&m](const Operation &o) {
+        const QVector3D c0 = (m.bounds().min + m.bounds().max) / 2;
+        double a = 0;
+        for (size_t k = 1; k < o.path.moves.size(); ++k) {
+            const Move &p0 = o.path.moves[k - 1], &p1 = o.path.moves[k];
+            if (p1.type != Move::Feed) continue;
+            const double a0 = std::atan2(p0.p.y() - c0.y(), p0.p.x() - c0.x()), a1 = std::atan2(p1.p.y() - c0.y(), p1.p.x() - c0.x());
+            double d = a1 - a0;
+            while (d > kPiT) d -= 2 * kPiT;
+            while (d < -kPiT) d += 2 * kPiT;
+            a += d;
+        }
+        return a / (2 * kPiT);
+    };
+    auto firstFeed = [](const Operation &o) {
+        for (const Move &mv : o.path.moves)
+            if (mv.type == Move::Feed) return mv.p;
+        return QVector3D();
+    };
+    const Operation base = make([](OpParams &) {});
+    const QVector3D c = (m.bounds().min + m.bounds().max) / 2;
+    std::fprintf(stderr, "  sabit: %zu hareket, %.0f mm\n", base.path.moves.size(), feedLen(base));
+    // 3D sabit aralık: dik duvarlı oyukta halkalar XY'de duvarda sık, tabanda seyrek olmalı -> düz paralelden uzun yol
+    CHECK(feedLen(base) > 500);
+    // Yön: dışarıdan içeri (varsayılan) ilk kesim kenarda, içeriden dışarı ilk kesim ortaya yakın
+    {
+        const Operation in = make([](OpParams &q) { q.insideOut = true; });
+        const QVector3D a = firstFeed(base), b = firstFeed(in);
+        CHECK(std::hypot(b.x() - c.x(), b.y() - c.y()) + 10 < std::hypot(a.x() - c.x(), a.y() - c.y()));
+    }
+    // İşleme yönü: aynı yönlü saat yönünün tersi (+), ters yönlü saat yönü (-)
+    const double tb = turns(base), tr = turns(make([](OpParams &q) { q.cutDir = 1; })), tm = turns(make([](OpParams &q) { q.cutDir = 2; }));
+    std::fprintf(stderr, "  sabit: tur %.1f / %.1f / %.1f\n", tb, tr, tm);
+    CHECK(tb > 5);
+    CHECK(tr < -5);
+    CHECK(std::abs(tm) < tb * 0.3);
+    // Yana kayma / talaş yüksekliği
+    CHECK(feedLen(make([](OpParams &q) { q.stepOverPct = 10; })) > feedLen(base) * 1.6);
+    CHECK(feedLen(make([](OpParams &q) { q.scallopHeight = 0.005; })) > feedLen(base) * 1.5);
+    // Paso adedi: yalnız sınırdan 3 halka
+    CHECK(feedLen(make([](OpParams &q) { q.passes = 3; })) < feedLen(base) * 0.5);
+    // Temas açısı: yalnız dik yüzeyler -> daha kısa
+    CHECK(feedLen(make([](OpParams &q) { q.contactMin = 30; })) < feedLen(base) * 0.8);
+    // Kesme derinliği: en alçak kesim sınırda
+    {
+        const double mid = (m.bounds().min.z() + m.bounds().max.z()) / 2;
+        const Operation lim = make([mid](OpParams &q) { q.limitBottom = true; q.bottomZ = mid; });
+        double zmin = 1e9;
+        for (const Move &mv : lim.path.moves) if (mv.type == Move::Feed) zmin = std::min<double>(zmin, mv.p.z());
+        CHECK(zmin >= mid - 0.01);
+    }
+    // Başlangıç derinliği: üst kısım işlenmez
+    {
+        const double hi = m.bounds().max.z() - 5;
+        const Operation top = make([hi](OpParams &q) { q.useStockTop = false; q.topZ = hi; });
+        double zmax = -1e9;
+        for (const Move &mv : top.path.moves) if (mv.type == Move::Feed) zmax = std::max<double>(zmax, mv.p.z());
+        CHECK(zmax <= hi + 0.05);
+    }
+    // Ofset ve 3D dikey ofset
+    {
+        const Operation a = make([](OpParams &q) { q.allowance = 0.5; });
+        const Operation b = make([](OpParams &q) { q.allowance = 0.5; q.offset3D = true; });
+        CHECK(minCutZ(a) > minCutZ(base) + 0.4);
+        CHECK(std::abs(feedLen(a) - feedLen(b)) > 0.5);
+    }
+    // Tolerans: kaba toleransta daha az nokta
+    CHECK(make([](OpParams &q) { q.resolution = 0.2; }).path.moves.size() < base.path.moves.size());
+    // Çıkıntıyı kırp
+    CHECK(feedLen(make([](OpParams &q) { q.clipOverhang = true; })) <= feedLen(base) + 1);
+    // Yaklaşma ve bağlantılar
+    CHECK(make([](OpParams &q) { q.leadType = 1; q.leadInRadius = q.leadOutRadius = 2; }).path.moves.size() > base.path.moves.size());
+    make([](OpParams &q) { q.longLink = 1; q.shortLink = 2; });
+    // Spline çıktısı: sıkı toleransla yaylara oturtulur (düz çizgi çıktısından farklı)
+    {
+        Operation sp = make([](OpParams &q) { q.ncOutput = 3; });
+        Operation ln = base;
+        ln.p.ncOutput = 1;
+        PostOptions po;
+        const int a = int(postMitsubishiM80({&sp}, lib, po).count(QLatin1Char('\n'))), b = int(postMitsubishiM80({&ln}, lib, po).count(QLatin1Char('\n')));
+        std::fprintf(stderr, "  sabit: spline %d / dogru %d satir\n", a, b);
+        CHECK(a != b);
+    }
+    std::fprintf(stderr, "  sabit: %d durum\n", runNo);
+}
+
 int main() {
 #ifndef _WIN32
     // Yazı tipi sistemi (yazı gravürü testleri) için ekransız Qt uygulaması
@@ -3078,6 +3193,7 @@ int main() {
     testChamferEc();
     testEngraveEc();
     testParallelEc();
+    testScallopEc();
     if (g_fail) {
         std::fprintf(stderr, "%d test başarısız\n", g_fail);
         return 1;
