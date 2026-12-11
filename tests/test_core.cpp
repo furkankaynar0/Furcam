@@ -1654,6 +1654,99 @@ static Mesh boxMesh(QVector3D lo, QVector3D hi) {
     return m;
 }
 
+// Taban finish penceresi (EdgeCAM): stratejiler, son paso, duvar ofseti, ara pasolar, açılı kesim, uzatma, bağlantılar; hepsi güvenli
+static void testFloorEc() {
+    const Mesh m = makeTestPart(TestPart::MoldPlate, 1.0);
+    ToolLibrary lib = ToolLibrary::defaults();
+    const MachiningContext ctx = makeCtx(&m, nullptr, &lib, m.bounds(), 0);
+    PostOptions po;
+    Operation rough;
+    rough.type = OpType::ZLevelRough;
+    rough.name = "kaba";
+    rough.p = defaultParams(OpType::ZLevelRough, ctx);
+    rough.p.toolNumber = 2;
+    rough.p.stepDown = 3;
+    rough.p.resolution = 0.5;
+    CHECK(computeOperation(rough, ctx));
+    int runNo = 0;
+    auto make = [&](const std::function<void(OpParams &)> &f) {
+        ++runNo;
+        Operation o;
+        o.type = OpType::FloorFinish;
+        o.name = "taban";
+        o.p = defaultParams(OpType::FloorFinish, ctx);
+        o.p.toolNumber = 2;
+        o.p.resolution = 0.5;
+        o.p.stepOverPct = 50;
+        o.p.ecLinks = true;
+        f(o.p);
+        const bool ok = computeOperation(o, ctx);
+        CHECK(ok);
+        if (!ok) for (const QString &w : o.warnings) std::fprintf(stderr, "  taban-ec #%d: %s\n", runNo, qPrintable(w));
+        const SimResult r = simulate({&rough, &o}, ctx, 0.5);
+        if (r.maxGouge >= 0.1 || r.rapidCollisions != 0) std::fprintf(stderr, "  taban-ec #%d: oyma %.3f mm, G00 carpma %d\n", runNo, r.maxGouge, r.rapidCollisions);
+        CHECK(r.maxGouge < 0.1);
+        CHECK(r.rapidCollisions == 0);
+        return o;
+    };
+    auto flatZs = [](const Operation &o) {
+        std::vector<double> zs;
+        for (size_t k = 1; k < o.path.moves.size(); ++k) {
+            const Move &a = o.path.moves[k - 1], &b = o.path.moves[k];
+            if (b.type == Move::Feed && std::abs(a.p.z() - b.p.z()) < 1e-4 && (a.p - b.p).length() > 0.05f) {
+                const double z = std::round(b.p.z() * 1000) / 1000;
+                if (std::find(zs.begin(), zs.end(), z) == zs.end()) zs.push_back(z);
+            }
+        }
+        std::sort(zs.begin(), zs.end());
+        return zs;
+    };
+    const Operation forma = make([](OpParams &q) { q.floorStrategy = 0; });
+    const Operation par = make([](OpParams &q) { q.floorStrategy = 1; q.angleDeg = 30; });
+    const Operation wall = make([](OpParams &q) { q.floorStrategy = 2; });
+    CHECK(feedLen(wall) < feedLen(forma) * 0.7);
+    CHECK(feedLen(par) > feedLen(wall));
+    // Son paso yok: duvar dibi halkası tek kez
+    const Operation noFinal = make([](OpParams &q) { q.floorFinalPass = false; });
+    CHECK(feedLen(noFinal) < feedLen(forma));
+    // Duvar ofseti: takım duvardan uzak (kısa yol)
+    const Operation wo = make([](OpParams &q) { q.floorStrategy = 2; q.wallOffset = 1; });
+    CHECK(feedLen(wo) < feedLen(wall));
+    // Ara taban finish: 3 paso -> 3 kat seviye
+    const Operation ip = make([](OpParams &q) { q.floorStrategy = 2; q.floorPasses = 3; q.floorPassStep = 0.3; });
+    CHECK(flatZs(ip).size() >= flatZs(wall).size() * 2);
+    // Minimum genişlik: çok büyük -> hiçbir taban yok
+    {
+        Operation o;
+        o.type = OpType::FloorFinish;
+        o.p = defaultParams(OpType::FloorFinish, ctx);
+        o.p.toolNumber = 2;
+        o.p.resolution = 0.5;
+        o.p.ecLinks = true;
+        o.p.floorMinWidth = 5000;
+        CHECK(!computeOperation(o, ctx));
+    }
+    // Açılı kesim, uzatma / taşma, yuvarlamayı önle, karışık yön, ters yön, açık cepler
+    make([](OpParams &q) { q.angledCut = true; q.angledDeg = 5; });
+    const Operation ov = make([](OpParams &q) { q.floorStrategy = 2; q.overlap = 3; q.startExt = 1; q.endExt = 1; });
+    CHECK(feedLen(ov) > feedLen(wall));
+    make([](OpParams &q) { q.floorNoRound = true; q.cutDir = 2; });
+    make([](OpParams &q) { q.cutDir = 1; q.floorStrategy = 1; });
+    make([](OpParams &q) { q.closeOpenPockets = false; });
+    make([](OpParams &q) { q.floorIslands = false; });
+    // Giriş / çıkış ve bağlantılar
+    for (int t = 0; t <= 4; ++t) make([t](OpParams &q) { q.leadType = t; q.leadApply = 1; q.leadInRadius = 2; q.leadInAngle = 90; });
+    make([](OpParams &q) { q.longLink = 0; q.shortLink = 2; q.shortLinkDist = 15; });
+    const Operation er = make([](OpParams &q) { q.endRetract = 1; });
+    CHECK(er.path.moves.back().p.z() < ctx.stock.max.z());
+    // NC çıktı tipi: çizgi yay -> G2/G3, spline -> sıkı toleransla yay
+    Operation arcs = forma;
+    arcs.p.ncOutput = 2;
+    CHECK(postMitsubishiM80({&arcs}, lib, po).contains("G3") || postMitsubishiM80({&arcs}, lib, po).contains("G2"));
+    arcs.p.ncOutput = 3;
+    CHECK(postMitsubishiM80({&arcs}, lib, po).contains("G3") || postMitsubishiM80({&arcs}, lib, po).contains("G2"));
+}
+
 // Delik penceresi (EdgeCAM): strateji çevrimleri, kılavuz, sıralama, R referansı, derinlik, altprogram, çevrimsiz, filtre, helisel, derin delik
 static void testDrillEc() {
     Drawing2D dr;
@@ -2246,6 +2339,7 @@ int main() {
     testRoughEc();
     testZLevelEc();
     testDrillEc();
+    testFloorEc();
     if (g_fail) {
         std::fprintf(stderr, "%d test başarısız\n", g_fail);
         return 1;

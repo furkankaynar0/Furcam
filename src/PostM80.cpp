@@ -298,8 +298,9 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
             // doğrusal noktalar tek G1, yaya oturanlar G2/G3 olur. NC çıktı tipi işlem başına seçilebilir.
             FitOptions fo;
             fo.tolerance = opt.tolerance;
-            fo.arcs = op.p.ncOutput == 1 ? false : op.p.ncOutput == 2 ? true : opt.arcs;
+            fo.arcs = op.p.ncOutput == 1 ? false : op.p.ncOutput >= 2 ? true : opt.arcs;
             if (op.p.ncOutput == 2 && fo.tolerance <= 0) fo.tolerance = 0.01;
+            if (op.p.ncOutput == 3) fo.tolerance = fo.tolerance > 0 ? std::min(fo.tolerance, 0.005) : 0.005;  // Spline: sıkı toleransla yay oturtma
             std::vector<QVector3D> run;
             double runFeed = -1;
             QVector3D last = w.pos;  // ham (sadeleştirilmemiş) son nokta

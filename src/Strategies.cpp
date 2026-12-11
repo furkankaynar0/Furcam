@@ -1,6 +1,8 @@
 #include "Strategies.h"
 
 #include "HeightMap.h"
+#include "LeadLink.h"
+#include "Roughing.h"
 
 #include <QFont>
 #include <QFontMetricsF>
@@ -8,11 +10,13 @@
 #include <QPainterPath>
 #include <QPolygonF>
 #include <QTransform>
+#include <QVector2D>
 
 #include <clipper2/clipper.h>
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <map>
 #include <numeric>
 
@@ -269,6 +273,308 @@ bool computeFloorFinish(Operation &op, const MachiningContext &ctx, const Tool &
         return false;
     }
     return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Taban finish (EdgeCAM penceresi): her yatay taban seviyesinde takım merkezi bölgesi; forma göre / paralel / duvar dibi,
+// son paso, ada, duvar ofseti, minimum genişlik, ara taban pasoları, açılı kesim, uzatma / taşma; giriş-çıkış ve
+// bağlantılar ortak leadlink katmanıyla.
+namespace {
+
+double polyInset(const PathsD &poly) {
+    double lo = 0, hi = 1;
+    const RectD bb = GetBounds(poly);
+    hi = std::max(bb.Width(), bb.Height());
+    for (int it = 0; it < 25; ++it) {
+        const double m = (lo + hi) / 2;
+        if (InflatePaths(poly, -m, JoinType::Miter, EndType::Polygon, 4.0, 4).empty()) hi = m;
+        else lo = m;
+    }
+    return lo;
+}
+
+std::vector<QPointF> walkAlong(const std::vector<QPointF> &ring, double d, bool forward) {
+    // Kapalı halkada başlangıçtan ileri / geri d uzunluk (başlangıç dahil değil)
+    std::vector<QPointF> out;
+    const size_t n = ring.size();
+    if (n < 2 || d <= 1e-9) return out;
+    double acc = 0;
+    size_t i = 0;
+    QPointF cur = ring[0];
+    for (size_t step = 0; step < 4 * n && acc < d - 1e-9; ++step) {
+        const size_t j = forward ? (i + 1) % n : (i + n - 1) % n;
+        const QPointF nx = ring[j];
+        const double L = hyp(cur, nx);
+        if (acc + L >= d) {
+            out.push_back(cur + (nx - cur) * ((d - acc) / std::max(1e-12, L)));
+            return out;
+        }
+        acc += L;
+        out.push_back(nx);
+        cur = nx;
+        i = j;
+    }
+    return out;
+}
+
+}  // namespace
+
+bool computeFloorFinishEc(Operation &op, const MachiningContext &ctx, const Tool &tool) {
+    const OpParams &p = op.p;
+    Grid g;
+    if (!prepareGrid(op, ctx, tool, 0.05, 1.0, g, !p.closeOpenPockets)) return false;
+    const HeightMap &hm = g.hm, &cl = g.cl;
+    const double R = g.R, res = g.res;
+    const double tanLim = std::tan(std::clamp(p.slopeLimitDeg, 0.1, 30.0) * kPi / 180.0);
+    std::map<long, std::vector<std::pair<int, int>>> byLevel;
+    for (int j = 1; j < hm.ny - 1; ++j)
+        for (int i = 1; i < hm.nx - 1; ++i) {
+            const double x = hm.xAt(i), y = hm.yAt(j);
+            if (x < ctx.model.min.x() || x > ctx.model.max.x() || y < ctx.model.min.y() || y > ctx.model.max.y()) continue;
+            if (!pointInRegion(ctx, x, y)) continue;
+            const double z = hm.at(i, j);
+            const double d = std::max({std::abs(hm.at(i + 1, j) - z), std::abs(hm.at(i - 1, j) - z), std::abs(hm.at(i, j + 1) - z), std::abs(hm.at(i, j - 1) - z)});
+            if (d / res > tanLim) continue;
+            if (cl.at(i, j) > z + p.allowance + 0.01) continue;
+            if (z <= ctx.model.min.z() + 0.01) continue;
+            byLevel[std::lround(z / 0.02)].push_back({i, j});
+        }
+    if (byLevel.empty()) {
+        op.warnings << QStringLiteral("Yatay taban bulunamadı (eğim sınırını artırmayı deneyin).");
+        return false;
+    }
+    const double stockTop = ctx.stock.max.z();
+    const double zTopLim = p.useStockTop ? 1e30 : p.topZ, zBotLim = p.limitBottom ? p.bottomZ : -1e30;
+    const double step = std::max(res, tool.diameter * std::clamp(p.stepOverPct, 1.0, 100.0) / 100.0);
+    const PathD modelRect{{ctx.model.min.x(), ctx.model.min.y()}, {ctx.model.max.x(), ctx.model.min.y()}, {ctx.model.max.x(), ctx.model.max.y()}, {ctx.model.min.x(), ctx.model.max.y()}};
+    std::vector<leadlink::Cut> all;
+    int skippedNarrow = 0, skippedIsland = 0, levelIdx = 0;
+    const JoinType jt = p.floorNoRound ? JoinType::Miter : JoinType::Round;
+    for (auto it = byLevel.rbegin(); it != byLevel.rend(); ++it, ++levelIdx) {
+        if (ctx.progress && !ctx.progress(double(levelIdx) / byLevel.size())) return false;
+        const double zl = it->first * 0.02 + p.allowance;
+        if (zl > zTopLim + 1e-6 || zl < zBotLim - 1e-6) continue;
+        std::vector<unsigned char> mask(size_t(hm.nx) * hm.ny, 0);
+        for (auto [i, j] : it->second) mask[size_t(j) * hm.nx + i] = 1;
+        PathsD reg = rough::maskToPaths(mask, hm.nx, hm.ny, hm.x0, hm.y0, res);
+        if (reg.empty()) continue;
+        // Açık cepleri kapa kapalıysa model sınırında takım dışarı taşabilir
+        if (!p.closeOpenPockets) {
+            const double m = R + 2 * res;
+            const PathD big{{ctx.model.min.x() - 2 * m, ctx.model.min.y() - 2 * m}, {ctx.model.max.x() + 2 * m, ctx.model.min.y() - 2 * m},
+                            {ctx.model.max.x() + 2 * m, ctx.model.max.y() + 2 * m}, {ctx.model.min.x() - 2 * m, ctx.model.max.y() + 2 * m}};
+            const PathsD outside = Difference(PathsD{big}, PathsD{modelRect}, FillRule::NonZero, 4);
+            const PathsD grown = InflatePaths(reg, m, JoinType::Round, EndType::Polygon, 2.0, 4);
+            reg = Union(reg, Intersect(grown, outside, FillRule::NonZero, 4), FillRule::NonZero, 4);
+        }
+        if (p.wallOffset > 1e-9) reg = InflatePaths(reg, -p.wallOffset, JoinType::Round, EndType::Polygon, 2.0, 4);
+        if (reg.empty()) continue;
+        // Bileşenler (dış sınır + delikleri)
+        PolyTreeD tree;
+        {
+            ClipperD c(4);
+            c.AddSubject(reg);
+            c.Execute(ClipType::Union, FillRule::NonZero, tree);
+        }
+        std::vector<PathsD> comps;
+        std::function<void(const PolyPathD &)> walk = [&](const PolyPathD &node) {
+            for (size_t k = 0; k < node.Count(); ++k) {
+                const PolyPathD *outer = node.Child(k);
+                PathsD cp{outer->Polygon()};
+                for (size_t h = 0; h < outer->Count(); ++h) {
+                    cp.push_back(outer->Child(h)->Polygon());
+                    walk(*outer->Child(h));
+                }
+                comps.push_back(std::move(cp));
+            }
+        };
+        walk(tree);
+        for (size_t ci = 0; ci < comps.size(); ++ci) {
+            const PathsD &comp = comps[ci];
+            if (std::abs(Area(comp)) < 0.25 * tool.diameter * tool.diameter) continue;
+            if (p.floorMinWidth > 1e-9 && 2 * polyInset(comp) + tool.diameter < p.floorMinWidth - 1e-9) {
+                ++skippedNarrow;
+                continue;
+            }
+            if (!p.floorIslands && zl < ctx.model.max.z() - 0.05) {
+                // Ada (plato) üstü: dış sınırın dışında her yer daha alçak
+                const PathsD ring = InflatePaths(PathsD{comp.front()}, R + 2 * res, JoinType::Round, EndType::Polygon, 2.0, 4);
+                int lower = 0, total = 0;
+                for (const PathD &rp : ring)
+                    for (const PointD &q : rp) {
+                        ++total;
+                        lower += hm.sample(q.x, q.y) < zl - p.allowance - 0.3 ? 1 : 0;
+                    }
+                if (total > 0 && lower > 0.9 * total) {
+                    ++skippedIsland;
+                    continue;
+                }
+            }
+            const int group = levelIdx * 1000 + static_cast<int>(ci);
+            const int nPass = std::clamp(p.floorPasses, 1, 20);
+            for (int k = nPass - 1; k >= 0; --k) {
+                const double z = zl + k * std::max(0.0, p.floorPassStep);
+                bool cw = p.cutDir == 1;  // aynı yönlü: Clipper yönü (dış saat yönü tersi, delikler saat yönü) = malzeme sağda
+                auto ringCut = [&](PathD ring) {
+                    if (ring.size() < 3) return;
+                    if (cw) std::reverse(ring.begin(), ring.end());
+                    leadlink::Cut c;
+                    for (const PointD &q : ring) c.pts.push_back(QVector3D(float(q.x), float(q.y), float(z)));
+                    c.pts.push_back(c.pts.front());
+                    c.away = cw ? -1 : 1;
+                    c.topZ = z;
+                    c.group = group;
+                    all.push_back(std::move(c));
+                    if (p.cutDir == 2) cw = !cw;
+                };
+                auto rings = [&](double o) {
+                    const PathsD rr = o > 1e-9 ? InflatePaths(comp, -o, jt, EndType::Polygon, 2.0, 4, std::max(0.005, res * 0.25)) : comp;
+                    for (const PathD &q : rr) ringCut(q);
+                    return !rr.empty();
+                };
+                if (p.floorStrategy == 2) {
+                    rings(0);
+                } else if (p.floorStrategy == 0) {
+                    const double o0 = p.floorFinalPass ? step : 0.0;
+                    for (double o = o0; o < 1e5; o += step)
+                        if (!rings(o)) break;
+                    if (p.floorFinalPass) rings(0);
+                } else {
+                    // Paralel: açı yönünde çizgiler bölgeye kırpılır
+                    const double a = p.angleDeg * kPi / 180.0, ca = std::cos(a), sa = std::sin(a);
+                    PathsD rot;
+                    for (const PathD &q : comp) {
+                        PathD r;
+                        for (const PointD &v : q) r.emplace_back(v.x * ca + v.y * sa, -v.x * sa + v.y * ca);
+                        rot.push_back(r);
+                    }
+                    const RectD bb = GetBounds(rot);
+                    PathsD lines;
+                    const int n = std::max(1, static_cast<int>(std::ceil((bb.Height() - 2 * 0.01) / step)));
+                    for (int l = 0; l <= n; ++l) {
+                        const double y = bb.top + 0.01 + (bb.Height() - 0.02) * l / n;
+                        lines.push_back(PathD{{bb.left - 1, y}, {bb.right + 1, y}});
+                    }
+                    ClipperD c(4);
+                    c.AddOpenSubject(lines);
+                    c.AddClip(rot);
+                    PathsD closedOut, openOut;
+                    c.Execute(ClipType::Intersection, FillRule::NonZero, closedOut, openOut);
+                    std::sort(openOut.begin(), openOut.end(), [](const PathD &u, const PathD &v) {
+                        const double yu = u.front().y, yv = v.front().y;
+                        if (std::abs(yu - yv) > 1e-6) return yu < yv;
+                        return std::min(u.front().x, u.back().x) < std::min(v.front().x, v.back().x);
+                    });
+                    bool plus = p.cutDir != 1;
+                    double lastY = -1e300;
+                    for (PathD &ln : openOut) {
+                        if (ln.size() < 2) continue;
+                        if (std::abs(ln.front().y - lastY) > 1e-6 && lastY > -1e299 && p.cutDir == 2) plus = !plus;
+                        lastY = ln.front().y;
+                        if ((ln.front().x < ln.back().x) != plus) std::reverse(ln.begin(), ln.end());
+                        leadlink::Cut cc;
+                        for (const PointD &v : ln) cc.pts.push_back(QVector3D(float(v.x * ca - v.y * sa), float(v.x * sa + v.y * ca), float(z)));
+                        cc.away = 1;
+                        cc.topZ = z;
+                        cc.group = group;
+                        all.push_back(std::move(cc));
+                    }
+                    if (p.floorFinalPass) rings(0);
+                }
+            }
+        }
+    }
+    if (skippedNarrow) op.warnings << QStringLiteral("Minimum genişlik: %1 taban atlandı.").arg(skippedNarrow);
+    if (skippedIsland) op.warnings << QStringLiteral("Ada kapalı: %1 ada üstü atlandı.").arg(skippedIsland);
+    if (all.empty()) {
+        op.warnings << QStringLiteral("Taban finiş için yeterince büyük yatay alan bulunamadı.");
+        return false;
+    }
+    // Uzatma / taşma ve açılı kesim (modele girmeyen kısım kadar)
+    auto okAt = [&](QPointF q, double z) { return cl.sample(q.x(), q.y()) <= z + 0.01; };
+    const double slope = std::tan(std::clamp(p.angledDeg, 0.5, 45.0) * kPi / 180.0);
+    for (leadlink::Cut &c : all) {
+        const double z = c.pts.front().z();
+        const bool closed = c.pts.size() > 3 && (c.pts.front() - c.pts.back()).length() < 1e-4f;
+        std::vector<QPointF> xy;
+        for (const QVector3D &q : c.pts) xy.emplace_back(q.x(), q.y());
+        std::vector<QPointF> pre, post;
+        if (closed) {
+            std::vector<QPointF> ring(xy.begin(), xy.end() - 1);
+            if (p.startExt > 1e-9) {
+                pre = walkAlong(ring, p.startExt, false);
+                std::reverse(pre.begin(), pre.end());
+            }
+            if (p.overlap + p.endExt > 1e-9) post = walkAlong(ring, p.overlap + p.endExt, true);
+        } else {
+            auto ext = [&](QPointF a, QPointF b, double L) {  // a'dan b yönüne değil, b->a doğrultusunda a'nın ötesine
+                std::vector<QPointF> v;
+                const double d = hyp(a, b);
+                if (d < 1e-9 || L <= 1e-9) return v;
+                const QPointF u = (a - b) / d;
+                const int n = std::max(1, static_cast<int>(std::ceil(L / std::max(0.05, res))));
+                for (int k = 1; k <= n; ++k) {
+                    const QPointF q = a + u * (L * k / n);
+                    if (!okAt(q, z)) break;
+                    v.push_back(q);
+                }
+                return v;
+            };
+            pre = ext(xy.front(), xy[1], p.startExt);
+            std::reverse(pre.begin(), pre.end());
+            post = ext(xy.back(), xy[xy.size() - 2], p.overlap + p.endExt);
+        }
+        std::vector<QPointF> full;
+        full.insert(full.end(), pre.begin(), pre.end());
+        full.insert(full.end(), xy.begin(), xy.end());
+        full.insert(full.end(), post.begin(), post.end());
+        std::vector<QVector3D> pts;
+        for (const QPointF &q : full) pts.push_back(QVector3D(float(q.x()), float(q.y()), float(z)));
+        if (p.angledCut) {
+            // Açılı kesim: başlangıçtan güvenlik mesafesi yüksekliğinden eğimle in; inilen kısım sonda / geri dönüşle tamamlanır
+            const double h = std::max(0.05, p.approachDist);
+            const double L = h / slope;
+            double s = 0;
+            std::vector<QVector3D> ramp{QVector3D(pts.front().x(), pts.front().y(), float(z + h))};
+            size_t k = 1;
+            for (; k < pts.size() && s < L; ++k) {
+                const double d = (QVector2D(pts[k].x(), pts[k].y()) - QVector2D(pts[k - 1].x(), pts[k - 1].y())).length();
+                s += d;
+                ramp.push_back(QVector3D(pts[k].x(), pts[k].y(), float(z + std::max(0.0, h - s * slope))));
+            }
+            std::vector<QVector3D> out = ramp;
+            if (closed) {
+                out.insert(out.end(), pts.begin() + static_cast<long>(k), pts.end());
+                for (size_t q = 1; q < k && q < pts.size(); ++q) out.push_back(pts[q]);  // inilen kısım düz seviyede tekrar
+            } else {
+                for (size_t q = k; q-- > 1;) out.push_back(pts[q - 1]);  // geri dön, başlangıcı da taban seviyesinde kes
+                out.insert(out.end(), pts.begin() + 1, pts.end());
+            }
+            pts = std::move(out);
+            c.topZ = z + h;
+        }
+        c.pts = std::move(pts);
+    }
+    leadlink::Env e;
+    e.safeTop = stockTop + p.safeZ;
+    e.clearance = std::max(0.05, p.approachDist);
+    e.res = std::max(0.02, res);
+    e.passApproach = p.passApproach;
+    e.stockTop = stockTop;
+    e.linkTop = [&g](QPointF a, QPointF b) { return maxClAlong(g, a, b); };
+    e.safe = [&cl](const QVector3D &q) { return cl.sample(q.x(), q.y()) <= q.z() + 0.005; };
+    Toolpath out;
+    leadlink::build(all, p, e, out);
+    // Ham parça üstü + güvenlik mesafesinin altındaki hızlı hareketler ilerlemeyle
+    for (size_t i = 1; i < out.moves.size(); ++i) {
+        Move &m = out.moves[i];
+        if (m.type != Move::Rapid || m.p.z() >= stockTop + e.clearance - 1e-4) continue;
+        const QVector3D a = out.moves[i - 1].p;
+        const bool down = m.p.z() < a.z() - 1e-5f && std::abs(a.x() - m.p.x()) < 1e-4f && std::abs(a.y() - m.p.y()) < 1e-4f;
+        m.type = down ? Move::Plunge : Move::Feed;
+    }
+    op.path.moves = std::move(out.moves);
+    return !op.path.moves.empty();
 }
 
 // ---------------------------------------------------------------------------------------------

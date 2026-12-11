@@ -1652,7 +1652,7 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
     case OpType::ProjectFlow:
     case OpType::ProjectCircular:
         switch (op.type) {
-        case OpType::FloorFinish: ok = computeFloorFinish(op, c2, *tool); break;
+        case OpType::FloorFinish: ok = op.p.ecLinks ? computeFloorFinishEc(op, c2, *tool) : computeFloorFinish(op, c2, *tool); break;
         case OpType::CornerClean: ok = computeCornerClean(op, c2, *tool); break;
         case OpType::Scallop: ok = computeScallop(op, c2, *tool); break;
         default: ok = computeProjected(op, c2, *tool); break;
@@ -1708,7 +1708,7 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
                     op.path.moves.pop_back();
         } else if (fam == pathopt::Family::Rough) {
             roughx::apply(op, c2, *tool);
-        } else if (op.type != OpType::Facing) {  // yüzey temizleme ayarları kendi motorunda uygular
+        } else if (op.type != OpType::Facing && !(op.type == OpType::FloorFinish && op.p.ecLinks)) {  // yüzey temizleme / taban finish kendi motorunda
             pathopt::apply(op, c2, *tool, allowUsed);
         }
         if (op.path.empty()) {
