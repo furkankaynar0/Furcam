@@ -62,7 +62,8 @@ bool MainWindow::applyPhotoRelief(const PhotoReliefSetup &s) {
     m_stock.useCustom = false;
     m_rotCenterSet = false;
     if (s.fitStock) {
-        m_offXY->setValue(0);
+        // Çerçeve modelde yoktur: kütük her yandan çerçeve kadar büyük (kesilmeyen kenar)
+        m_offXY->setValue(std::max(0.0, s.rp.frameMm));
         m_offTop->setValue(0);
     }
     onStockChanged();
@@ -78,6 +79,16 @@ bool MainWindow::applyPhotoRelief(const PhotoReliefSetup &s) {
                 op.p.feed = c.feed;
                 op.p.plungeFeed = c.plungeFeed;
             }
+            if (op.type == OpType::ParallelFinish) {
+                // Her satır ayrı oluk / paso: satırlar arasında emniyet mesafesine kalkılır (videodaki gibi yuvarlak uçlu ayrı çizgiler)
+                op.p.linkMethod = 1;
+                op.p.shortLinkDist = 0;
+            }
+        };
+        auto userCutting = [&](Operation &op) {
+            if (s.rpm > 0) op.p.rpm = std::min(s.rpm, m_maxRpm);
+            if (s.feed > 0) op.p.feed = s.feed;
+            if (s.plungeFeed > 0) op.p.plungeFeed = s.plungeFeed;
         };
         const Tool *ft = m_tools.find(s.finishTool);
         const QString tName = ft ? (ft->name.isEmpty() ? toolTypeName(ft->type) : ft->name) : QString();
@@ -109,6 +120,7 @@ bool MainWindow::applyPhotoRelief(const PhotoReliefSetup &s) {
             f.name = s.mode == PhotoReliefSetup::VLines ? QStringLiteral("Foto gravür %1").arg(tName)
                                                         : QStringLiteral("Foto kabartma bitirme %1%2").arg(tName, pass ? QStringLiteral(" (çapraz)") : QString());
             withCutting(f);
+            userCutting(f);
             ops.push_back(f);
         }
         for (Operation &op : ops) {

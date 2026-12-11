@@ -1406,10 +1406,12 @@ static void testPhotoRelief() {
     const HeightMap hi = HeightMap::fromMesh(makeReliefMesh(img, rp), 0.5, 0, -10);
     CHECK(near(hi.sample(1, 25), 0, 0.15) && near(hi.sample(99, 25), -3, 0.15));
     rp.invert = false;
-    // Çerçeve üst seviyede kalır
+    // Çerçeve: model yalnız iç alanı kapsar (çerçeve kütük payı olarak kalır)
     rp.frameMm = 5;
-    const HeightMap hf = HeightMap::fromMesh(makeReliefMesh(img, rp), 0.5, 0, -10);
-    CHECK(near(hf.sample(2, 25), 0, 0.05) && near(hf.sample(7, 25), -3, 0.2));
+    const Mesh fm = makeReliefMesh(img, rp);
+    CHECK(near(fm.bounds().min.x(), 5) && near(fm.bounds().max.x(), 95) && near(fm.bounds().min.y(), 5) && near(fm.bounds().max.y(), 45));
+    const HeightMap hf = HeightMap::fromMesh(fm, 0.5, 0, -10);
+    CHECK(near(hf.sample(5.5, 25), -3, 0.2) && near(hf.sample(94.5, 25), 0, 0.2));
     rp.frameMm = 0;
     // Hücre sınırı: dev boyutta çözünürlük büyütülür
     ReliefParams big = rp;
@@ -1453,6 +1455,39 @@ static void testPhotoRelief() {
     CHECK(zmin > -3.1);
     CHECK(near(zLeft, -3, 0.2));
     CHECK(zRight > -0.2);
+
+    // Videodaki foto gravür: en az derinlik + çerçeve; resim alanı sınır (Model tipi Çizgi) olunca takım çerçeveye değmez
+    ReliefParams g = rp;
+    g.frameMm = 4;
+    g.minDepthMm = 0.1;
+    g.depthMm = 1.2;
+    const Mesh gm = makeReliefMesh(img, g);
+    const HeightMap gh = HeightMap::fromMesh(gm, 0.5, 0, -10);
+    CHECK(near(gh.sample(95, 25), -0.1, 0.06));                          // en açık ton: en az derinlik
+    CHECK(near(gh.sample(5, 25), -1.2, 0.1));                            // en koyu ton
+    MachiningContext gctx = makeCtx(&gm, nullptr, &lib, gm.bounds(), 4);
+    Operation gop;
+    gop.type = OpType::ParallelFinish;
+    gop.p = defaultParams(gop.type, gctx);
+    gop.p.toolNumber = 17;
+    gop.p.allowance = 0;
+    gop.p.stepOverPct = 1.0 / 6.0 * 100.0;
+    gop.p.resolution = 0.25;
+    gop.p.linkMethod = 1;     // satırlar arasında emniyet mesafesine kalk (videodaki gibi ayrı oluklar)
+    gop.p.shortLinkDist = 0;
+    CHECK(computeOperation(gop, gctx));
+    bool inside = true, allCut = true;
+    int rows = 0;
+    for (size_t k = 1; k < gop.path.moves.size(); ++k) {
+        const Move &mv = gop.path.moves[k];
+        if (mv.type != Move::Feed) continue;
+        if (mv.p.x() < 3.99 || mv.p.x() > 96.01 || mv.p.y() < 3.99 || mv.p.y() > 46.01) inside = false;  // çerçeve içinde
+        if (mv.p.z() > -0.09 && mv.p.z() < 0.5) allCut = false;  // yüzeye sürtünme yok: kesme en az derinlikte, geçişler havada
+        if (gop.path.moves[k - 1].type == Move::Plunge) ++rows;
+    }
+    CHECK(inside);
+    CHECK(allCut);
+    CHECK(rows >= 42);  // 1 mm aralıkla 42 mm yükseklikte 43 çizgi, her biri ayrı oluk
 }
 
 // Yüzey temizleme (EdgeCAM penceresi): her ayar yola / G-koda yansır

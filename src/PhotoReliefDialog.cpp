@@ -50,7 +50,9 @@ PhotoReliefSetup defaultPhotoReliefSetup(const ToolLibrary &lib, PhotoReliefSetu
     PhotoReliefSetup s;
     s.mode = mode;
     if (mode == PhotoReliefSetup::VLines) {
-        s.rp.depthMm = 1.2;
+        s.rp.depthMm = 0.7;  // 60° uçta en koyu yerde ~1 mm genişlik: çizgiler ayrı kalır (videodaki görünüm)
+        s.rp.minDepthMm = 0.1;
+        s.rp.frameMm = 3;
         s.rp.baseMm = 3;
         s.rp.smoothMm = 0.5;
         s.rp.resolution = 0.2;
@@ -58,6 +60,8 @@ PhotoReliefSetup defaultPhotoReliefSetup(const ToolLibrary &lib, PhotoReliefSetu
         if (const Tool *t = firstOf(lib, {ToolType::Engraver}, true)) s.finishTool = t->number;
     } else {
         s.rp.depthMm = 3;
+        s.rp.minDepthMm = 0;
+        s.rp.frameMm = 0;
         s.rp.baseMm = 3;
         s.rp.smoothMm = 0.3;
         s.rp.resolution = 0.2;
@@ -120,12 +124,16 @@ PhotoReliefDialog::PhotoReliefDialog(const ToolLibrary &lib, const QString &imag
     m_keep = new QCheckBox(QStringLiteral("Fotoğraf oranını koru"));
     m_keep->setChecked(true);
     m_depth = spin(0.05, 50, m_s.rp.depthMm, 2, QStringLiteral(" mm"), 0.1);
+    m_minDepth = spin(0, 20, m_s.rp.minDepthMm, 2, QStringLiteral(" mm"), 0.05);
+    m_minDepth->setToolTip(QStringLiteral("En açık tonun derinliği. Foto gravürde 0.05-0.15 mm: beyaz yerlerde de ince çizgi kalır, çizgiler kesintisiz olur."));
     m_base = spin(0, 100, m_s.rp.baseMm, 1, QStringLiteral(" mm"));
-    m_frame = spin(0, 100, 0, 1, QStringLiteral(" mm"));
+    m_frame = spin(0, 100, m_s.rp.frameMm, 1, QStringLiteral(" mm"));
+    m_frame->setToolTip(QStringLiteral("Resmin çevresinde kesilmeyen kenar. Çerçeve varsa takım çerçevede malzemeye değmez, çizgiler kenardan içeride başlayıp biter."));
     fs->addRow(QStringLiteral("Genişlik (X)"), m_w);
     fs->addRow(QStringLiteral("Yükseklik (Y)"), m_h);
     fs->addRow(QString(), m_keep);
-    fs->addRow(QStringLiteral("Kabartma derinliği"), m_depth);
+    fs->addRow(QStringLiteral("Derinlik (en koyu)"), m_depth);
+    fs->addRow(QStringLiteral("En az derinlik (en açık)"), m_minDepth);
     fs->addRow(QStringLiteral("Taban kalınlığı"), m_base);
     fs->addRow(QStringLiteral("Düz çerçeve"), m_frame);
     right->addWidget(gSize);
@@ -162,13 +170,25 @@ PhotoReliefDialog::PhotoReliefDialog(const ToolLibrary &lib, const QString &imag
     m_cross = new QCheckBox(QStringLiteral("Çapraz bitirme (ikinci yönde de)"));
     m_rough = new QCheckBox(QStringLiteral("Önce Z-seviye kaba işlem"));
     m_roughTool = new QComboBox;
-    m_fit = new QCheckBox(QStringLiteral("Kütüğü kabartmaya eşitle (üst ve yan pay 0)"));
+    auto autoSpin = [](double hi, const QString &suffix) {
+        QDoubleSpinBox *s = spin(0, hi, 0, 0, suffix);
+        s->setSpecialValueText(QStringLiteral("Otomatik (malzemeye göre)"));
+        s->setMinimumWidth(190);
+        return s;
+    };
+    m_rpm = autoSpin(60000, QStringLiteral(" dev/dk"));
+    m_feed = autoSpin(20000, QStringLiteral(" mm/dk"));
+    m_plunge = autoSpin(20000, QStringLiteral(" mm/dk"));
+    m_fit = new QCheckBox(QStringLiteral("Kütüğü resme eşitle (üst pay 0, yan pay = çerçeve)"));
     m_fit->setChecked(true);
     m_fit->setToolTip(QStringLiteral("Kabartmanın en yüksek noktası kütük üstü (Z0) olur. Kütüğü önceden alnından düzleyin."));
     fo->addRow(QStringLiteral("Yöntem"), m_mode);
     fo->addRow(QStringLiteral("Bitirme takımı"), m_tool);
     fo->addRow(QStringLiteral("Yan paso / çizgi aralığı"), m_step);
     fo->addRow(QStringLiteral("Yön"), m_dir);
+    fo->addRow(QStringLiteral("Devir"), m_rpm);
+    fo->addRow(QStringLiteral("İlerleme"), m_feed);
+    fo->addRow(QStringLiteral("Dalma ilerlemesi"), m_plunge);
     fo->addRow(QString(), m_cross);
     fo->addRow(QString(), m_rough);
     fo->addRow(QStringLiteral("Kaba takımı"), m_roughTool);
@@ -204,13 +224,17 @@ PhotoReliefDialog::PhotoReliefDialog(const ToolLibrary &lib, const QString &imag
         heightFromWidth();
         sync();
     });
-    for (QDoubleSpinBox *s : {m_h, m_depth, m_base, m_frame, m_res, m_smooth, m_gamma, m_step})
+    for (QDoubleSpinBox *s : {m_h, m_depth, m_minDepth, m_base, m_frame, m_res, m_smooth, m_gamma, m_step, m_rpm, m_feed, m_plunge})
         connect(s, qOverload<double>(&QDoubleSpinBox::valueChanged), this, &PhotoReliefDialog::sync);
     for (QCheckBox *c : {m_invert, m_contrast, m_cross, m_rough, m_fit}) connect(c, &QCheckBox::toggled, this, &PhotoReliefDialog::sync);
     for (QComboBox *c : {m_tool, m_roughTool, m_dir}) connect(c, qOverload<int>(&QComboBox::currentIndexChanged), this, &PhotoReliefDialog::sync);
 
+    // Son kullanılan yöntem hatırlanır
+    const int lastMode = QSettings().value(QStringLiteral("relief/mode"), 0).toInt();
+    if (lastMode > 0 && lastMode < m_mode->count()) m_mode->setCurrentIndex(lastMode);
     if (!imagePath.isEmpty()) loadImage(imagePath);
     sync();
+    connect(this, &QDialog::accepted, this, [this] { QSettings().setValue(QStringLiteral("relief/mode"), m_mode->currentIndex()); });
 }
 
 void PhotoReliefDialog::browse() {
@@ -274,6 +298,8 @@ void PhotoReliefDialog::modeChanged() {
         const PhotoReliefSetup d = defaultPhotoReliefSetup(m_lib, mode);
         m_busy = true;
         m_depth->setValue(d.rp.depthMm);
+        m_minDepth->setValue(d.rp.minDepthMm);
+        m_frame->setValue(d.rp.frameMm);
         m_smooth->setValue(d.rp.smoothMm);
         m_step->setValue(d.stepMm);
         m_rough->setChecked(d.addRough);
@@ -291,6 +317,7 @@ void PhotoReliefDialog::sync() {
     m_s.rp.widthMm = m_w->value();
     m_s.rp.heightMm = m_h->value();
     m_s.rp.depthMm = m_depth->value();
+    m_s.rp.minDepthMm = std::min(m_minDepth->value(), m_depth->value());
     m_s.rp.baseMm = m_base->value();
     m_s.rp.frameMm = m_frame->value();
     m_s.rp.resolution = m_res->value();
@@ -306,10 +333,14 @@ void PhotoReliefDialog::sync() {
     m_s.crossPass = m_cross->isChecked();
     m_s.addRough = m_rough->isChecked();
     m_s.fitStock = m_fit->isChecked();
+    m_s.rpm = static_cast<int>(m_rpm->value());
+    m_s.feed = m_feed->value();
+    m_s.plungeFeed = m_plunge->value();
 
     const bool ops = m_s.mode != PhotoReliefSetup::ModelOnly;
     for (QWidget *w : {static_cast<QWidget *>(m_tool), static_cast<QWidget *>(m_step), static_cast<QWidget *>(m_dir),
-                       static_cast<QWidget *>(m_cross), static_cast<QWidget *>(m_rough)})
+                       static_cast<QWidget *>(m_cross), static_cast<QWidget *>(m_rough), static_cast<QWidget *>(m_rpm),
+                       static_cast<QWidget *>(m_feed), static_cast<QWidget *>(m_plunge)})
         w->setEnabled(ops);
     m_cross->setEnabled(ops);
     m_roughTool->setEnabled(ops && m_rough->isChecked());
@@ -332,8 +363,11 @@ void PhotoReliefDialog::updatePreview() {
         if (const Tool *t = m_lib.find(m_s.finishTool)) {
             if (t->type == ToolType::Engraver) {
                 const double w = 2.0 * m_s.rp.depthMm * std::tan(t->pointAngle / 2.0 * 3.14159265358979323846 / 180.0) + t->smallDiameter;
-                info += QStringLiteral("<br>En koyu yerde çizgi genişliği ~%1 mm (aralık %2 mm).").arg(w, 0, 'f', 2).arg(m_s.stepMm, 0, 'f', 2);
-                if (w < m_s.stepMm * 0.8) info += QStringLiteral(" Koyu alanlar tam kararmaz: derinliği artırın veya aralığı azaltın.");
+                const double w0 = 2.0 * m_s.rp.minDepthMm * std::tan(t->pointAngle / 2.0 * 3.14159265358979323846 / 180.0) + t->smallDiameter;
+                info += QStringLiteral("<br>Çizgi genişliği: en açık yerde ~%1 mm, en koyu yerde ~%2 mm (aralık %3 mm).")
+                            .arg(w0, 0, 'f', 2).arg(w, 0, 'f', 2).arg(m_s.stepMm, 0, 'f', 2);
+                if (w > m_s.stepMm * 1.05) info += QStringLiteral(" En koyu yerde çizgiler birleşir.");
+                if (w < m_s.stepMm * 0.8) info += QStringLiteral(" Koyu yerlerde de çizgiler ayrı kalır; daha koyu görünüm için derinliği artırın veya aralığı azaltın.");
             } else {
                 info += QStringLiteral("<br><b>Foto gravür için V uçlu (gravür) takım seçin.</b>");
             }

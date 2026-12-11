@@ -74,13 +74,20 @@ double reliefGridSize(const ReliefParams &p, int &nx, int &ny) {
     return res;
 }
 
+void reliefFrameCells(const ReliefParams &p, int nx, int ny, int &fx, int &fy) {
+    const double W = std::max(1.0, p.widthMm), H = std::max(1.0, p.heightMm);
+    const double frame = std::clamp(p.frameMm, 0.0, std::max(0.0, std::min(W, H) / 2.0 - 1.0));
+    fx = static_cast<int>(std::lround(frame * (nx - 1) / W));
+    fy = static_cast<int>(std::lround(frame * (ny - 1) / H));
+}
+
 std::vector<float> reliefHeights(const QImage &image, const ReliefParams &p, int nx, int ny) {
     std::vector<float> v(static_cast<size_t>(nx) * ny, 1.0f);
     if (image.isNull() || nx < 2 || ny < 2) return v;
-    const double W = std::max(1.0, p.widthMm), H = std::max(1.0, p.heightMm);
-    const double sx = (nx - 1) / W, sy = (ny - 1) / H;  // hücre / mm
-    const double frame = std::clamp(p.frameMm, 0.0, std::min(W, H) / 2.0 - 1.0);
-    const int fx = static_cast<int>(std::lround(frame * sx)), fy = static_cast<int>(std::lround(frame * sy));
+    const double W = std::max(1.0, p.widthMm);
+    const double sx = (nx - 1) / W;  // hücre / mm
+    int fx = 0, fy = 0;
+    reliefFrameCells(p, nx, ny, fx, fy);
     const int iw = std::max(2, nx - 2 * fx), ih = std::max(2, ny - 2 * fy);
 
     std::vector<float> g = grayOf(image, iw, ih);
@@ -136,19 +143,26 @@ Mesh makeReliefMesh(const QImage &image, const ReliefParams &p, QString *error) 
         if (error) *error = QStringLiteral("Genişlik, yükseklik ve derinlik sıfırdan büyük olmalı.");
         return m;
     }
+    // Çerçeve modelin parçası değildir: model yalnız resim alanını kapsar (çerçeve kadar içeride),
+    // çerçeve kütük payı olarak kalır. Böylece bitirme satırları resim alanında başlayıp biter, çerçeveye değmez.
     ReliefParams q = p;
+    const double f = std::clamp(p.frameMm, 0.0, std::max(0.0, std::min(p.widthMm, p.heightMm) / 2.0 - 1.0));
+    q.widthMm = p.widthMm - 2 * f;
+    q.heightMm = p.heightMm - 2 * f;
+    q.frameMm = 0;
     int nx = 0, ny = 0;
-    q.resolution = reliefGridSize(p, nx, ny);
+    q.resolution = reliefGridSize(q, nx, ny);
     const std::vector<float> v = reliefHeights(image, q, nx, ny);
     const double dx = q.widthMm / (nx - 1), dy = q.heightMm / (ny - 1);
     const float zBottom = static_cast<float>(-(q.depthMm + std::max(0.0, q.baseMm)));
     // Taban kalınlığı 0 olsa da alt yüzey en derin noktanın biraz altında kalır (kapalı model)
     const float zb = std::min(zBottom, static_cast<float>(-q.depthMm - 0.1));
+    const double minD = std::clamp(q.minDepthMm, 0.0, q.depthMm);
     auto P = [&](int i, int j) {
-        const float z = static_cast<float>(-q.depthMm * (1.0 - v[static_cast<size_t>(j) * nx + i]));
-        return QVector3D(static_cast<float>(i * dx), static_cast<float>(j * dy), z);
+        const float z = static_cast<float>(-(minD + (q.depthMm - minD) * (1.0 - v[static_cast<size_t>(j) * nx + i])));
+        return QVector3D(static_cast<float>(f + i * dx), static_cast<float>(f + j * dy), z);
     };
-    auto B = [&](int i, int j) { return QVector3D(static_cast<float>(i * dx), static_cast<float>(j * dy), zb); };
+    auto B = [&](int i, int j) { return QVector3D(static_cast<float>(f + i * dx), static_cast<float>(f + j * dy), zb); };
     auto tri = [&](const QVector3D &a, const QVector3D &b, const QVector3D &c) {
         Triangle t;
         t.v[0] = a;

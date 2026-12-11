@@ -27,6 +27,9 @@ struct PhotoReliefSetup {
     bool addRough = false;    // Önce Z-seviye kaba
     int roughTool = 0;
     bool fitStock = true;     // Kütük = kabartma (üst ve yan pay 0)
+    int rpm = 0;              // Bitirme devri (0 = malzemeye göre öner)
+    double feed = 0;          // İlerleme mm/dk (0 = öner)
+    double plungeFeed = 0;    // Dalma ilerlemesi mm/dk (0 = öner)
 };
 
 // Varsayılan kurulum: kütüphaneden uygun takımlar seçilir
@@ -53,6 +56,7 @@ private:
     QLabel *m_preview = nullptr, *m_info = nullptr;
     QComboBox *m_mode = nullptr, *m_tool = nullptr, *m_roughTool = nullptr, *m_dir = nullptr;
     QDoubleSpinBox *m_w = nullptr, *m_h = nullptr, *m_depth = nullptr, *m_base = nullptr, *m_frame = nullptr;
+    QDoubleSpinBox *m_minDepth = nullptr, *m_rpm = nullptr, *m_feed = nullptr, *m_plunge = nullptr;
     QDoubleSpinBox *m_res = nullptr, *m_smooth = nullptr, *m_gamma = nullptr, *m_step = nullptr;
     QCheckBox *m_keep = nullptr, *m_invert = nullptr, *m_contrast = nullptr, *m_cross = nullptr, *m_rough = nullptr, *m_fit = nullptr;
     QTimer *m_timer = nullptr;
