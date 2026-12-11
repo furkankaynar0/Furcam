@@ -17,4 +17,12 @@ QPixmap control(int order, bool regional, int w, int h);
 // Yaklaşma sekmesi: blokta cep ve giriş (0 otomatik, 1 helis, 2 rampa, 3 dik dalış)
 QPixmap approach(int type, int w, int h);
 
+// Yüzey temizleme Genel: blok üstünde alın frezesi ve yol deseni (0 dışarıdan içeriye, 1 paralel), açı (derece)
+QPixmap faceGeneral(int strategy, double angleDeg, int w, int h);
+// Yaklaşma (giriş / çıkış): kesitte hızlı yaklaşma (kırmızı kesikli) ve giriş / çıkış (mavi).
+// type: 0 yok, 1 yatay, 2 teğet, 3 dikey, 4 işleme yönüne dik
+QPixmap lead(int type, int w, int h);
+// Bağlantılar: cepte uzun bağlantı (0 optimize, 1 emniyet) ve kısa bağlantı (0 düz, 1 basamak, 2 yumuşak)
+QPixmap links(int longType, int shortType, int w, int h);
+
 }  // namespace oppic

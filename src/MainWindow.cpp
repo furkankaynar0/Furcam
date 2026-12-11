@@ -6,7 +6,10 @@
 
 #include "Checks.h"
 
+#include "OpDialogBase.h"
 #include "OperationDialog.h"
+
+#include <memory>
 #include "PostM80.h"
 #include "Simulation.h"
 #include "TestParts.h"
@@ -417,12 +420,12 @@ void MainWindow::onAddOperation(OpType type) {
                 op.p.toolNumber = t.number;
             }
     }
-    OperationDialog dlg(op, ctx, m_material, m_maxRpm, this);
-    dlg.setToolLibrary(&m_tools);
-    const bool accepted = dlg.exec() == QDialog::Accepted;
-    if (dlg.libraryChanged()) toolLibraryChanged();
+    std::unique_ptr<OpDialogBase> dlg(createOpDialog(op, ctx, m_material, m_maxRpm, this));
+    dlg->setToolLibrary(&m_tools);
+    const bool accepted = dlg->exec() == QDialog::Accepted;
+    if (dlg->libraryChanged()) toolLibraryChanged();
     if (!accepted) return;
-    Operation res = dlg.result();
+    Operation res = dlg->result();
     computeOp(res);
     // Seçili takımın son işleminin arkasına ekle (ağaçta o takımın altına düşer); yoksa sona
     size_t at = m_ops.size();
@@ -441,12 +444,12 @@ void MainWindow::onAddOperation(OpType type) {
 
 void MainWindow::onEditOperation(int index) {
     if (index < 0 || index >= static_cast<int>(m_ops.size())) return;
-    OperationDialog dlg(m_ops[static_cast<size_t>(index)], context(), m_material, m_maxRpm, this);
-    dlg.setToolLibrary(&m_tools);
-    const bool accepted = dlg.exec() == QDialog::Accepted;
-    if (dlg.libraryChanged()) toolLibraryChanged();
+    std::unique_ptr<OpDialogBase> dlg(createOpDialog(m_ops[static_cast<size_t>(index)], context(), m_material, m_maxRpm, this));
+    dlg->setToolLibrary(&m_tools);
+    const bool accepted = dlg->exec() == QDialog::Accepted;
+    if (dlg->libraryChanged()) toolLibraryChanged();
     if (!accepted) return;
-    Operation res = dlg.result();
+    Operation res = dlg->result();
     computeOp(res);
     m_ops[static_cast<size_t>(index)] = std::move(res);
     m_selectedOp = index;
@@ -699,15 +702,16 @@ int MainWindow::selfTest() {
             Operation o;
             o.type = static_cast<OpType>(ti);
             o.p = defaultParams(o.type, ctx);
-            OperationDialog dlg(o, ctx, m_material, m_maxRpm, this);
+            std::unique_ptr<OpDialogBase> dp(createOpDialog(o, ctx, m_material, m_maxRpm, this));
+            OpDialogBase &dlg = *dp;
             // Belge için ekran görüntüsü: FURCAM_DLGSHOT=klasör ise Z-sabit penceresinin dört sekmesi kaydedilir
             const QString shotDir = qEnvironmentVariable("FURCAM_DLGSHOT");
-            if (!shotDir.isEmpty() && o.type == OpType::ZConstFinish) {
+            if (!shotDir.isEmpty() && (o.type == OpType::ZConstFinish || o.type == OpType::Facing)) {
                 dlg.show();
                 for (int tb = 0; tb < dlg.tabCount(); ++tb) {
                     dlg.showPage(0, tb);
                     QCoreApplication::processEvents();
-                    dlg.grab().save(QStringLiteral("%1/islem-sekme%2.png").arg(shotDir).arg(tb + 1));
+                    dlg.grab().save(QStringLiteral("%1/%2-sekme%3.png").arg(shotDir, o.type == OpType::Facing ? QStringLiteral("yuzey") : QStringLiteral("islem")).arg(tb + 1));
                 }
                 dlg.hide();
             }
