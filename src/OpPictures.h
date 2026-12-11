@@ -30,4 +30,7 @@ QPixmap zlevelGeneral(int w, int h);
 // Z seviye Başlangıç / Bitiş: dikdörtgen kontur, başlangıç noktası (mode: 0 seç .. 4 girişe yakın), yay giriş
 QPixmap startEnd(int mode, int w, int h);
 
+// Delik: kesit, takım ve strateji (0 del .. 5 derin delik)
+QPixmap drill(int strategy, int w, int h);
+
 }  // namespace oppic

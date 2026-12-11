@@ -965,49 +965,309 @@ void zlevelFinish(std::vector<Cut> &cuts, Operation &op, const Env &e) {
     }
 }
 
-void applyDrill(Operation &op, const MachiningContext &ctx) {
+// Delik sırası (EdgeCAM Sırala): 0 yok, 1 başa dön, 2 en yakın, 3 X çift, 4 X tek, 5 Y çift, 6 Y tek, 7 ters
+std::vector<size_t> holeOrderIdx(const std::vector<QPointF> &h, int mode, int corner, double band, QPointF pos, bool havePos) {
+    std::vector<size_t> idx(h.size());
+    for (size_t i = 0; i < h.size(); ++i) idx[i] = i;
+    if (h.empty() || mode == 0 || mode == 1) return idx;
+    if (mode == 7) {
+        std::reverse(idx.begin(), idx.end());
+        return idx;
+    }
+    double x0 = 1e300, y0 = 1e300, x1 = -1e300, y1 = -1e300;
+    for (const QPointF &q : h) x0 = std::min(x0, q.x()), y0 = std::min(y0, q.y()), x1 = std::max(x1, q.x()), y1 = std::max(y1, q.y());
+    const bool right = corner == 1 || corner == 3, top = corner == 2 || corner == 3;
+    const QPointF cornerPt(right ? x1 : x0, top ? y1 : y0);
+    if (mode == 2) {
+        QPointF cur = havePos ? pos : cornerPt;
+        std::vector<char> used(h.size(), 0);
+        for (size_t k = 0; k < h.size(); ++k) {
+            size_t best = 0;
+            double bd = 1e300;
+            for (size_t i = 0; i < h.size(); ++i)
+                if (!used[i] && hyp(h[i], cur) < bd) bd = hyp(h[i], cur), best = i;
+            used[best] = 1;
+            cur = h[best];
+            idx[k] = best;
+        }
+        return idx;
+    }
+    // Satır / sütun bantları
+    const bool alongX = mode == 3 || mode == 4, zig = mode == 3 || mode == 5;
+    const double bw = std::max(1e-3, band);
+    auto rowCoord = [&](const QPointF &q) { return alongX ? (top ? y1 - q.y() : q.y() - y0) : (right ? x1 - q.x() : q.x() - x0); };
+    auto colCoord = [&](const QPointF &q) { return alongX ? (right ? x1 - q.x() : q.x() - x0) : (top ? y1 - q.y() : q.y() - y0); };
+    std::sort(idx.begin(), idx.end(), [&](size_t a, size_t c) { return rowCoord(h[a]) < rowCoord(h[c]); });
+    std::vector<std::vector<size_t>> rows;
+    double rowStart = -1e300;
+    for (size_t i : idx) {
+        if (rows.empty() || rowCoord(h[i]) > rowStart + bw) {
+            rows.push_back({});
+            rowStart = rowCoord(h[i]);
+        }
+        rows.back().push_back(i);
+    }
+    std::vector<size_t> out;
+    for (size_t r = 0; r < rows.size(); ++r) {
+        auto &row = rows[r];
+        std::sort(row.begin(), row.end(), [&](size_t a, size_t c) { return colCoord(h[a]) < colCoord(h[c]); });
+        if (zig && (r % 2 == 1)) std::reverse(row.begin(), row.end());
+        out.insert(out.end(), row.begin(), row.end());
+    }
+    return out;
+}
+
+void applyDrill(Operation &op, const MachiningContext &ctx, const Tool &tool) {
     const OpParams &p = op.p;
     const double stockTop = ctx.stock.max.z() + std::max(0.0, p.stockOffset);
     const double safeTop = stockTop + p.safeZ;
     const double ad = std::max(0.1, p.approachDist);
+    const double modelTop = ctx.model.valid ? ctx.model.max.z() : stockTop;
+    const double tipLen = (tool.type == ToolType::Drill || tool.type == ToolType::CenterDrill || tool.type == ToolType::Chamfer) && tool.pointAngle > 1
+                              ? tool.diameter / 2.0 / std::tan(tool.pointAngle / 2.0 * kPi / 180.0)
+                              : 0.0;
     QPointF pos = p.autoStart ? (op.path.cycles.empty() || op.path.cycles.front().holes.empty() ? QPointF() : op.path.cycles.front().holes.front())
                               : QPointF(p.startX, p.startY);
+    bool havePos = !p.autoStart;
+    const int mode = p.holeOrder >= 0 ? p.holeOrder : (p.order == 0 ? 2 : 0);
+    const double band = p.holeZigzag > 1e-9 ? p.holeZigzag : tool.diameter / 2.0;
     for (DrillCycle &c : op.path.cycles) {
-        c.rPlane = std::max(ad, stockTop + ad - c.topZ);  // R düzlemi: malzeme üstünden güvenlik mesafesi
-        c.retractToR = p.endRetract == 1;
-        if (p.order == 0 && !c.holes.empty()) {
-            std::vector<QPointF> ordered;
-            std::vector<char> used(c.holes.size(), 0);
-            for (size_t k = 0; k < c.holes.size(); ++k) {
-                size_t best = 0;
-                double bd = 1e300;
-                for (size_t i = 0; i < c.holes.size(); ++i)
-                    if (!used[i] && hyp(c.holes[i], pos) < bd) bd = hyp(c.holes[i], pos), best = i;
-                used[best] = 1;
-                pos = c.holes[best];
-                ordered.push_back(pos);
+        // R düzlemi referansı: unsur (delik ağzı), model üstü, mevcut kütük
+        const double ref = p.rRef == 0 ? c.topZ : p.rRef == 1 ? std::max(c.topZ, modelTop) : std::max(c.topZ, stockTop);
+        c.rPlane = std::max(ad, ref + ad - c.topZ);
+        c.retractToR = p.endRetract == 1 || p.useCurrentPlane;
+        c.sub = p.holeSub;
+        c.returnStart = p.holeOrder == 1;
+        // Derinlik: şapka (havşa çapına kadar uçla), diş (diş boyu), tam çap (uç boyu kadar derin)
+        if (p.depthMode == 1 && p.csDia > 1e-9) {
+            if (tipLen > 1e-9) c.depthZ = c.topZ - (p.csDia / 2.0) / (tool.diameter / 2.0) * tipLen;
+            else op.warnings << QStringLiteral("Şapka derinliği için uçlu (matkap / pah) takım gerekli; tam derinlik kullanıldı.");
+        } else if (p.depthMode == 2 && p.threadLen > 1e-9) {
+            c.depthZ = c.topZ - p.threadLen;
+        }
+        if (p.depthType == 1 && p.depthMode != 1) c.depthZ -= tipLen;
+        // Sıra
+        std::vector<size_t> idx = holeOrderIdx(c.holes, mode, p.holeStartPos, band, pos, havePos);
+        if (p.altSolution && mode >= 2 && mode <= 6) {
+            auto len = [&](const std::vector<size_t> &v) {
+                double L = havePos ? hyp(pos, c.holes[v.front()]) : 0;
+                for (size_t k = 1; k < v.size(); ++k) L += hyp(c.holes[v[k - 1]], c.holes[v[k]]);
+                return L;
+            };
+            for (int alt = 0; alt < 4; ++alt) {
+                const std::vector<size_t> v = holeOrderIdx(c.holes, mode, alt, band, pos, false);
+                if (len(v) < len(idx) - 1e-6) idx = v;
             }
-            c.holes = std::move(ordered);
-        } else if (!c.holes.empty()) {
+        }
+        std::vector<QPointF> nh;
+        std::vector<double> nd;
+        for (size_t i : idx) {
+            nh.push_back(c.holes[i]);
+            nd.push_back(i < c.dias.size() ? c.dias[i] : tool.diameter);
+        }
+        c.holes = std::move(nh);
+        c.dias = std::move(nd);
+        if (!c.holes.empty()) {
             pos = c.holes.back();
+            havePos = true;
         }
     }
-    // Önizleme hareketleri: G98 başlangıç seviyesine, G99 R düzlemine döner
+    const bool helix = p.holeStrategy == 4, gun = p.holeStrategy == 5;
+    bool explicitMoves = helix || gun || p.noCycle;
+    for (const DrillCycle &c : op.path.cycles)
+        if ((c.kind == DrillCycle::Peck || c.kind == DrillCycle::ChipBreak) && (p.peckClear > 1e-9 || p.peckReduce > 1e-9)) explicitMoves = true;
+    bool tapKept = false;
+    if (explicitMoves && !helix && !gun)
+        for (const DrillCycle &c : op.path.cycles) tapKept |= c.kind == DrillCycle::Tap;
+    if (tapKept) {
+        op.warnings << QStringLiteral("Kılavuz çevrimsiz yazılamaz (senkron gerekir): G84 çevrimi kullanıldı.");
+        explicitMoves = false;
+    }
+
+    op.path.codes.clear();
     Toolpath tp;
     Out b(tp);
+    auto code = [&](const QString &s) { op.path.codes.push_back({tp.moves.size(), s}); };
+    // pct: Genel > İlerleme'nin yüzdesi. Post dik inişleri dalma ilerlemesiyle yazar; delmede iniş de kesme ilerlemesidir
+    auto feedTo = [&](double x, double y, double z, double pct) {
+        const size_t n = tp.moves.size();
+        const QVector3D from = b.cur;
+        b.feed(x, y, z);
+        if (tp.moves.size() > n) {
+            if (vertDown(from, tp.moves.back().p)) pct *= p.feed / std::max(1.0, p.plungeFeed);
+            tp.moves.back().feedPct = float(pct);
+        }
+    };
+    auto pctOf = [&](double f) { return std::clamp(f / std::max(1.0, p.feed) * 100.0, 1.0, 10000.0); };
+    auto spindle = [&](int dir, double rpm) {
+        if (dir == 0) return QStringLiteral("M5");
+        return QStringLiteral("S%1 %2").arg(static_cast<int>(std::lround(rpm))).arg(dir == 2 ? QStringLiteral("M4") : QStringLiteral("M3"));
+    };
     for (const DrillCycle &c : op.path.cycles) {
         const double rz = c.topZ + c.rPlane;
         const double initial = std::max(safeTop, rz);
-        for (const QPointF &h : c.holes) {
+        for (size_t hi = 0; hi < c.holes.size(); ++hi) {
+            const QPointF h = c.holes[hi];
             if (!b.has) b.rapid(h.x(), h.y(), initial);
             else b.rapid(h.x(), h.y(), b.cur.z());
             b.rapid(h.x(), h.y(), rz);
-            b.plunge(h.x(), h.y(), c.depthZ);
+            const double top = c.topZ, bot = c.depthZ;
+            if (!explicitMoves) {
+                b.plunge(h.x(), h.y(), bot);
+            } else if (helix) {
+                // Helisel frezeleme: merkezden duvara (yaklaşma açısıyla), hatveyle helis, dipte tam tur, isteğe bağlı taban ve pah
+                const double R = tool.diameter / 2.0, Dh = hi < c.dias.size() ? c.dias[hi] : tool.diameter;
+                const double r = (Dh - tool.diameter) / 2.0 - p.helixXYOffset;
+                const double sgn = p.helixCW ? -1.0 : 1.0;
+                const double pitch = p.helixPitch > 1e-9 ? p.helixPitch : std::max(0.05, tool.diameter * 0.1);
+                const double res = std::max(0.02, std::min(0.25, std::max(0.05, r) * 0.1));
+                auto helixDown = [&](double z0, double z1, double pch, const std::function<double(double)> &radiusAt, double a0) {
+                    // z0 -> z1 arası, açı a0'dan; radiusAt(derinlik) ile yarıçap
+                    double a = a0, z = z0;
+                    const double rr0 = std::max(0.01, radiusAt(z0));
+                    const double da = std::clamp(res / rr0, 0.02, 0.2);
+                    while (z > z1 + 1e-9) {
+                        a += sgn * da;
+                        z = std::max(z1, z - pch * da / (2 * kPi));
+                        const double rr = radiusAt(z);
+                        feedTo(h.x() + rr * std::cos(a), h.y() + rr * std::sin(a), z, 100);
+                    }
+                    return a;
+                };
+                if (r < 0.02) {
+                    op.warnings << QStringLiteral("Helisel: Ø%1 delik takım çapından (Ø%2) büyük değil, dik dalındı.").arg(Dh, 0, 'f', 2).arg(tool.diameter, 0, 'f', 2);
+                    b.plunge(h.x(), h.y(), bot);
+                } else {
+                    b.plunge(h.x(), h.y(), top + std::min(ad, 0.5));
+                    // Yaklaşma: iç noktadan duvara (yaklaşma genişliği), açıyla inerek
+                    const double aw = std::clamp(p.helixApproachWidth, 0.0, r);
+                    const double rin = r - aw;
+                    if (rin > 1e-6) feedTo(h.x() + rin, h.y(), b.cur.z(), 100);
+                    double zw = top;
+                    if (p.helixApproachAngle > 1e-6) zw = std::max(bot, top - (aw > 1e-6 ? aw : r) * std::tan(std::clamp(p.helixApproachAngle, 0.0, 60.0) * kPi / 180.0));
+                    if (aw > 1e-6) {
+                        // Yay giriş: rin'den r'ye çeyrek yay
+                        const int n = 12;
+                        for (int k = 1; k <= n; ++k) {
+                            const double t = double(k) / n;
+                            const double rr = rin + (r - rin) * std::sin(t * kPi / 2);
+                            const double aa = sgn * (kPi / 2) * t;
+                            feedTo(h.x() + rr * std::cos(aa), h.y() + rr * std::sin(aa), top + (zw - top) * t, 100);
+                        }
+                    } else {
+                        feedTo(h.x() + r, h.y(), zw, 100);
+                    }
+                    double a = aw > 1e-6 ? sgn * kPi / 2 : 0.0;
+                    a = helixDown(zw, bot, pitch, [r](double) { return r; }, a);
+                    // Dipte tam tur
+                    const double a1 = a + sgn * 2 * kPi;
+                    for (double t = a; sgn > 0 ? t < a1 : t > a1; t += sgn * std::clamp(res / r, 0.02, 0.2))
+                        feedTo(h.x() + r * std::cos(t), h.y() + r * std::sin(t), bot, 100);
+                    feedTo(h.x() + r * std::cos(a1), h.y() + r * std::sin(a1), bot, 100);
+                    // Tabanı işle: içe doğru halkalar
+                    if (p.helixFloor && r > R * 0.8) {
+                        for (double rr = r - R * 0.8; rr > 1e-6; rr -= R * 0.8) {
+                            feedTo(h.x() + rr * std::cos(a1), h.y() + rr * std::sin(a1), bot, 100);
+                            for (int k = 1; k <= 72; ++k) {
+                                const double t = a1 + sgn * 2 * kPi * k / 72.0;
+                                feedTo(h.x() + rr * std::cos(t), h.y() + rr * std::sin(t), bot, 100);
+                            }
+                        }
+                    }
+                    // Geri çekilme: boşta (merkeze gel, çık) / duvarda hızlı
+                    if (p.helixRetract == 0) feedTo(h.x(), h.y(), std::min(bot + 0.2, top), 100);
+                    b.rapid(b.cur.x(), b.cur.y(), rz);
+                    // Pah: pah çapından delik çapına konik helis
+                    if (p.helixChamferDia > Dh + 1e-6) {
+                        const double half = std::clamp(p.helixChamferAngle, 10.0, 170.0) / 2.0 * kPi / 180.0;
+                        const double hc = (p.helixChamferDia - Dh) / 2.0 / std::tan(half);
+                        const double cpch = p.helixChamferPitch > 1e-9 ? p.helixChamferPitch : pitch;
+                        auto rc = [&](double z) { return std::max(r, p.helixChamferDia / 2.0 - (top - z) * std::tan(half) - R); };
+                        const double z1 = std::max(bot, top - hc);
+                        const double r0 = rc(top);
+                        b.rapid(h.x() + r0 * 0, h.y(), rz);
+                        b.rapid(h.x(), h.y(), top + std::min(ad, 0.5));
+                        feedTo(h.x() + r0, h.y(), top, 100);
+                        double aa = helixDown(top, z1, cpch, rc, 0.0);
+                        const double rr = rc(z1);
+                        for (int k = 1; k <= 72; ++k) {
+                            const double t = aa + sgn * 2 * kPi * k / 72.0;
+                            feedTo(h.x() + rr * std::cos(t), h.y() + rr * std::sin(t), z1, 100);
+                        }
+                        if (p.helixRetract == 0) feedTo(h.x(), h.y(), z1, 100);
+                        b.rapid(b.cur.x(), b.cur.y(), rz);
+                    }
+                }
+            } else if (gun) {
+                // Derin delik: yaklaşma (delik ağzına) -> ilk derinlik -> delme -> başlangıca dön
+                code(spindle(p.gunAppDir, p.gunAppRpm));
+                code(p.gunAppCool ? QStringLiteral("M8") : QStringLiteral("M9"));
+                code(p.gunAppInCool ? QStringLiteral("M88 (ICTEN SOGUTMA ACIK)") : QStringLiteral("M89 (ICTEN SOGUTMA KAPALI)"));
+                feedTo(h.x(), h.y(), top, pctOf(p.gunAppFeed));
+                const double first = p.gunFirstToolDia ? tool.diameter : p.gunFirstDepth;
+                if (first > 1e-9) {
+                    code(spindle(1, p.gunFirstRpm));
+                    code(p.gunFirstCool ? QStringLiteral("M8") : QStringLiteral("M9"));
+                    code(p.gunFirstInCool ? QStringLiteral("M88 (ICTEN SOGUTMA ACIK)") : QStringLiteral("M89 (ICTEN SOGUTMA KAPALI)"));
+                    feedTo(h.x(), h.y(), std::max(bot, top - first), pctOf(p.gunFirstFeed));
+                }
+                code(spindle(1, p.rpm));
+                code(p.coolant ? QStringLiteral("M8") : QStringLiteral("M9"));
+                feedTo(h.x(), h.y(), bot, 100);
+                code(spindle(p.gunRetDir, p.gunRetRpm));
+                code(p.gunRetCool ? QStringLiteral("M8") : QStringLiteral("M9"));
+                code(p.gunRetInCool ? QStringLiteral("M88 (ICTEN SOGUTMA ACIK)") : QStringLiteral("M89 (ICTEN SOGUTMA KAPALI)"));
+                feedTo(h.x(), h.y(), rz, pctOf(p.gunRetFeed));
+                code(spindle(1, p.rpm));
+                code(p.coolant ? QStringLiteral("M8") : QStringLiteral("M9"));
+                code(QStringLiteral("M89 (ICTEN SOGUTMA KAPALI)"));
+            } else {
+                // Çevrimsiz / gagalama ayarlı: açık G0 / G1
+                switch (c.kind) {
+                case DrillCycle::Peck:
+                case DrillCycle::ChipBreak: {
+                    const double q0 = c.peck > 1e-9 ? c.peck : top - bot;
+                    const double clr = p.peckClear > 1e-9 ? p.peckClear : (c.kind == DrillCycle::Peck ? 1.0 : 0.3);
+                    double z = top;
+                    b.plunge(h.x(), h.y(), top + std::min(ad, 0.5));
+                    int k = 0;
+                    while (z > bot + 1e-9) {
+                        const double q = std::max(q0 * 0.25, q0 - k * std::max(0.0, p.peckReduce));
+                        const double zn = std::max(bot, z - q);
+                        if (k > 0) b.rapid(h.x(), h.y(), z + clr);
+                        feedTo(h.x(), h.y(), zn, 100);
+                        z = zn;
+                        ++k;
+                        if (z > bot + 1e-9) b.rapid(h.x(), h.y(), c.kind == DrillCycle::Peck ? rz : z + clr);
+                    }
+                    if (c.dwell > 0) code(QStringLiteral("G4 P%1").arg(static_cast<int>(c.dwell * 1000)));
+                    break;
+                }
+                case DrillCycle::Ream:
+                    feedTo(h.x(), h.y(), bot, 100);
+                    if (c.dwell > 0) code(QStringLiteral("G4 P%1").arg(static_cast<int>(c.dwell * 1000)));
+                    feedTo(h.x(), h.y(), rz, 100);
+                    break;
+                case DrillCycle::Bore:
+                    feedTo(h.x(), h.y(), bot, 100);
+                    if (c.dwell > 0) code(QStringLiteral("G4 P%1").arg(static_cast<int>(c.dwell * 1000)));
+                    code(QStringLiteral("M5"));
+                    b.rapid(h.x(), h.y(), rz);
+                    code(spindle(1, p.rpm));
+                    break;
+                default:
+                    feedTo(h.x(), h.y(), bot, 100);
+                    if (c.dwell > 0) code(QStringLiteral("G4 P%1").arg(static_cast<int>(c.dwell * 1000)));
+                    break;
+                }
+            }
             b.rapid(h.x(), h.y(), c.retractToR ? rz : initial);
         }
+        if (c.returnStart && !c.holes.empty()) b.rapid(c.holes.front().x(), c.holes.front().y(), b.cur.z());
     }
     if (p.endRetract == 0 && b.has) b.rapid(b.cur.x(), b.cur.y(), safeTop);
     op.path.moves = std::move(tp.moves);
+    if (explicitMoves) op.path.cycles.clear();
 }
 
 const Tool *findToolIn(const MachiningContext &ctx, int n) {
@@ -1049,7 +1309,7 @@ void apply(Operation &op, const MachiningContext &ctx, const Tool &tool, double 
     const Family fam = familyOf(op.type);
     if (fam == Family::Rough) return;
     if (fam == Family::Drill) {
-        applyDrill(op, ctx);
+        applyDrill(op, ctx, tool);
         return;
     }
     if (op.path.moves.empty()) return;

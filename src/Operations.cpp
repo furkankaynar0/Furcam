@@ -535,6 +535,41 @@ bool computePocket(Operation &op, const MachiningContext &ctx, const Tool &tool)
     return true;
 }
 
+// Açık nokta dizisi bir çember yayına oturuyorsa merkez ve çap (en küçük kareler, Kasa yöntemi)
+static bool fitCircleArc(const std::vector<QPointF> &pts, double tol, QPointF &c, double &dia) {
+    if (pts.size() < 4) return false;
+    double sx = 0, sy = 0;
+    for (const QPointF &q : pts) sx += q.x(), sy += q.y();
+    const double mx = sx / pts.size(), my = sy / pts.size();
+    double suu = 0, svv = 0, suv = 0, suuu = 0, svvv = 0, suvv = 0, svuu = 0;
+    for (const QPointF &q : pts) {
+        const double u = q.x() - mx, v = q.y() - my;
+        suu += u * u, svv += v * v, suv += u * v;
+        suuu += u * u * u, svvv += v * v * v, suvv += u * v * v, svuu += v * u * u;
+    }
+    const double det = suu * svv - suv * suv;
+    if (std::abs(det) < 1e-12) return false;
+    const double r1 = 0.5 * (suuu + suvv), r2 = 0.5 * (svvv + svuu);
+    const double uc = (r1 * svv - r2 * suv) / det, vc = (r2 * suu - r1 * suv) / det;
+    c = QPointF(uc + mx, vc + my);
+    const double r = std::sqrt(uc * uc + vc * vc + (suu + svv) / pts.size());
+    for (const QPointF &q : pts)
+        if (std::abs(hyp(q, c) - r) > std::max(tol, 0.01)) return false;
+    // En az 60° yay
+    const double a0 = std::atan2(pts.front().y() - c.y(), pts.front().x() - c.x()), a1 = std::atan2(pts.back().y() - c.y(), pts.back().x() - c.x());
+    double sweep = 0;
+    for (size_t k = 1; k < pts.size(); ++k) {
+        double d = std::atan2(pts[k].y() - c.y(), pts[k].x() - c.x()) - std::atan2(pts[k - 1].y() - c.y(), pts[k - 1].x() - c.x());
+        while (d > kPi) d -= 2 * kPi;
+        while (d < -kPi) d += 2 * kPi;
+        sweep += d;
+    }
+    (void)a0, (void)a1;
+    if (std::abs(sweep) < kPi / 3) return false;
+    dia = 2 * r;
+    return true;
+}
+
 bool computeDrilling(Operation &op, const MachiningContext &ctx, const Tool &tool) {
     const OpParams &p = op.p;
     if (!ctx.drawing || p.geometry.empty()) {
@@ -543,22 +578,51 @@ bool computeDrilling(Operation &op, const MachiningContext &ctx, const Tool &too
     }
     DrillCycle c;
     c.kind = p.cycle;
+    // Strateji (EdgeCAM penceresi): del (gagalama varsa G73), talaşkır G83, rayba G85, bara G86; kılavuz takımında G84 / G74
+    switch (p.holeStrategy) {
+    case 0: c.kind = p.peck > 1e-9 ? DrillCycle::ChipBreak : DrillCycle::Spot; break;
+    case 1: c.kind = DrillCycle::Peck; break;
+    case 2: c.kind = DrillCycle::Ream; break;
+    case 3: c.kind = DrillCycle::Bore; break;
+    case 4:
+    case 5: c.kind = DrillCycle::Spot; break;  // helisel / derin delik: açık hareketler (PathOptions)
+    default: break;
+    }
+    if (p.holeStrategy >= 0 && p.holeStrategy <= 3 && tool.type == ToolType::Tap) c.kind = DrillCycle::Tap;
     c.topZ = p.topZ;
     c.depthZ = p.bottomZ;
     c.peck = p.peck;
     c.dwell = p.dwell;
+    c.tapLeft = p.tapLeft;
+    c.tapRigid = p.tapRigid;
+    c.tapFeedPct = p.tapFeedPct;
     c.rPlane = std::max(2.0, double(ctx.stock.max.z()) + 1.0 - p.topZ);  // R düzlemi ham parçanın üstünde
+    int filtered = 0;
     for (int gi : p.geometry) {
         if (gi < 0 || gi >= static_cast<int>(ctx.drawing->items.size())) continue;
         const Polyline2D &pl = ctx.drawing->items[static_cast<size_t>(gi)];
+        QPointF ctr = pl.center;
+        double dia = pl.diameter;
         if (!pl.isCircle) {
-            op.warnings << QStringLiteral("Daire olmayan eleman atlandı: %1").arg(pl.describe());
+            // Tamamlanmamış yay: çembere oturan açık çizim delik sayılır
+            if (!(p.filterArcs && !pl.closed && fitCircleArc(pl.pts, std::max(0.01, p.filterTol), ctr, dia))) {
+                op.warnings << QStringLiteral("Daire olmayan eleman atlandı: %1").arg(pl.describe());
+                continue;
+            }
+        }
+        // Filtre: takım çapı, en küçük / en büyük çap
+        const double ft = std::max(1e-4, p.filterTol);
+        if ((p.filterToolDia && std::abs(dia - tool.diameter) > ft) || (p.filterMinDia > 1e-9 && dia < p.filterMinDia - ft) ||
+            (p.filterMaxDia > 1e-9 && dia > p.filterMaxDia + ft)) {
+            ++filtered;
             continue;
         }
-        if (tool.type == ToolType::Drill && std::abs(pl.diameter - tool.diameter) > 0.05)
-            op.warnings << QStringLiteral("Ø%1 delik, Ø%2 matkapla delinecek.").arg(pl.diameter, 0, 'f', 2).arg(tool.diameter, 0, 'f', 2);
-        c.holes.push_back(pl.center);
+        if (p.holeStrategy != 4 && tool.type == ToolType::Drill && std::abs(dia - tool.diameter) > 0.05)
+            op.warnings << QStringLiteral("Ø%1 delik, Ø%2 matkapla delinecek.").arg(dia, 0, 'f', 2).arg(tool.diameter, 0, 'f', 2);
+        c.holes.push_back(ctr);
+        c.dias.push_back(p.holeDia > 1e-9 ? p.holeDia : dia);
     }
+    if (filtered > 0) op.warnings << QStringLiteral("Filtre: %1 delik elendi.").arg(filtered);
     if (c.holes.empty()) return false;
     // Sıra (en yakın / sıralı) ve R düzlemi ortak ayarlarla uygulanır (PathOptions)
     if (c.kind == DrillCycle::Tap && tool.type != ToolType::Tap)
@@ -1279,6 +1343,7 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
     // Model tipi Yüzey (2D işlemde): unsur seçilmemişse modeldeki uygun unsurların tümü kullanılır
     std::vector<int> featSel = op.p.features;
     if (op.type == OpType::ZConstFinish && !op.p.selectedOnly) featSel.clear();  // İşlenecek yüzeyi seç kapalı: tüm model
+    if ((op.type == OpType::Drilling || op.type == OpType::GunDrill) && op.p.modelType == 1) featSel.clear();  // Model tipi Çizgi: çizimdeki daireler
     if (is2D && op.p.modelType == 0 && featSel.empty() && op.type != OpType::Facing && op.type != OpType::TextEngrave) {
         if (!ctx.features || ctx.features->empty()) {
             op.warnings << QStringLiteral("Model tipi Yüzey: modelde unsur yok (önce Unsur bul); çizim kullanıldı.");

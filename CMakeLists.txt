@@ -72,6 +72,8 @@ add_executable(FurCAM WIN32
   src/FacingDialog.h
   src/RoughDialog.cpp
   src/EcSub.cpp
+  src/DrillDialog.cpp
+  src/DrillDialog.h
   src/EcSub.h
   src/ZLevelDialog.cpp
   src/ZLevelDialog.h
