@@ -79,7 +79,8 @@ enum class OpType {
     ProjectBoundary,// Sınır yansıtma
     ProjectFlow,    // İki eğri akışında yansıtma
     ProjectCircular,// Dairesel yansıtma
-    SurfaceForm     // Yüzey formunda işleme (dik: Z-sabit, yatık: paralel)
+    SurfaceForm,    // Yüzey formunda işleme (dik: Z-sabit, yatık: paralel)
+    Slot            // Kanal işleme (takım merkezi çizgi üzerinde, 2D sabit derinlik / 3D yüzeyi izler)
 };
 
 QStringList opTypeNames();
@@ -302,6 +303,15 @@ struct OpParams {
     double floorMinWidth = 0;     // Minimum genişlik: daha dar tabanlar atlanır
     int floorPasses = 1;          // Ara taban finish: paso sayısı
     double floorPassStep = 0.2;   // Ara taban finish: paso aralığı
+    // ---- Kanal işleme (EdgeCAM penceresi) ----
+    bool slot3D = false;          // Strateji 3D: kanal model yüzeyini izler, derinlik yüzeyden
+    int slotDir = 0;              // İşleme yönü: 0 tek yön, 1 zigzag (açık çizgide seviyeler gidiş-dönüş), 2 ters yön
+    double slotFinal = 0;         // Son paso miktarı (0: yok)
+    double slotRetract = 2;       // Geri çekilme (İşlem sonunda Geri Çekil): son kesimden ilerlemeyle bu kadar kalkılır
+    bool slotFeedApproach = false; // İlerleme hızıyla yaklaş: seviye inişleri / rampa kesme ilerlemesiyle (değilse dalma ilerlemesi)
+    bool slotRamp = false;        // Rampa: seviyeye çizgi boyunca rampAngle açısıyla inilir
+    double slotRampLen = 0;       // Rampa en fazla uzunluğu (0: açıdan)
+    bool noCollision = false;     // Çarpma kontrolünü iptal et: bağlantılar model yerine ham parça üstünden, 3D'de takım zarfı yerine nokta
     // ---- Delik (EdgeCAM penceresi) ----
     int holeStrategy = -1;        // -1 eski (cycle), 0 del, 1 talaşkır, 2 rayba, 3 bara, 4 helisel, 5 derin delik
     double holeDia = 0;           // Delik çapı (helisel; 0 = çizimdeki daire)

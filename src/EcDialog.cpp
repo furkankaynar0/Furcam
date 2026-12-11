@@ -230,14 +230,14 @@ void EcDialog::finish(bool profileList, const QString &profileTitle) {
             if (m_ctx.drawing)
                 for (int i = 0; i < static_cast<int>(m_ctx.drawing->items.size()); ++i) {
                     const Polyline2D &pl = m_ctx.drawing->items[static_cast<size_t>(i)];
-                    if (!pl.closed) continue;
+                    if (!pl.closed && !m_openCurves) continue;
                     auto *it = new QListWidgetItem(QStringLiteral("%1. %2").arg(i + 1).arg(pl.describe()), m_geom);
                     it->setData(Qt::UserRole, i);
                     it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
                     const bool on = std::find(p.geometry.begin(), p.geometry.end(), i) != p.geometry.end();
                     it->setCheckState(on ? Qt::Checked : Qt::Unchecked);
                 }
-            if (m_geom->count() == 0) gl->addWidget(new QLabel(QStringLiteral("Kapalı çizim yok. Önce Dosya > DXF içe aktar ile çizim açın.")));
+            if (m_geom->count() == 0) gl->addWidget(new QLabel(m_openCurves ? QStringLiteral("Çizim yok. Önce Dosya > DXF içe aktar ile çizim açın.") : QStringLiteral("Kapalı çizim yok. Önce Dosya > DXF içe aktar ile çizim açın.")));
             gl->addWidget(m_geom);
             auto *all = new QPushButton(QStringLiteral("Tümünü seç"));
             connect(all, &QPushButton::clicked, this, [this] {

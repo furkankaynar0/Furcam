@@ -51,7 +51,8 @@ protected:
     // Sayfaları ve düzeni kur (alt sınıf yapıcısının sonunda). profileList: Sınır sayfasında kapalı çizim listesi
     void finish(bool profileList, const QString &profileTitle);
 
-    QComboBox *toolCombo() const { return m_tool; }  // Takım sayfasındaki takım seçimi (finish sonrası)
+    QComboBox *toolCombo() const { return m_tool; }
+    bool m_openCurves = false;  // Sınır listesinde açık çizgiler de (finish öncesi ayarlanır)  // Takım sayfasındaki takım seçimi (finish sonrası)
 
     virtual void applyParams(OpParams &p) const = 0;
     virtual QString helpText(int tab) const = 0;

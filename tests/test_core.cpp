@@ -1654,6 +1654,224 @@ static Mesh boxMesh(QVector3D lo, QVector3D hi) {
     return m;
 }
 
+
+// Kanal işleme (EdgeCAM penceresi): 2D / 3D, yön, derinlik pasoları, son paso, rampa, uzatma, işlem sonu, bağlantılar
+static void testSlotEc() {
+    Drawing2D dr;
+    Polyline2D ln;  // açık çizgi
+    ln.closed = false;
+    ln.pts = {{10, 10}, {60, 10}, {60, 40}};
+    dr.items.push_back(ln);
+    Polyline2D sq;  // kapalı çizgi
+    sq.closed = true;
+    sq.pts = {{75, 10}, {95, 10}, {95, 30}, {75, 30}};
+    dr.items.push_back(sq);
+    Bounds model;
+    model.expand({0, 0, 0});
+    model.expand({100, 50, 20});
+    ToolLibrary lib = ToolLibrary::defaults();
+    const MachiningContext ctx = makeCtx(nullptr, &dr, &lib, model, 0);
+    PostOptions po;
+    int runNo = 0;
+    auto make = [&](const std::function<void(OpParams &)> &f) {
+        ++runNo;
+        Operation o;
+        o.type = OpType::Slot;
+        o.name = "kanal";
+        o.p = defaultParams(OpType::Slot, ctx);
+        o.p.toolNumber = 2;
+        o.p.geometry = {0};
+        o.p.topZ = 20;
+        o.p.bottomZ = 17;
+        o.p.stepDown = 1;
+        o.p.ecLinks = true;
+        f(o.p);
+        const bool ok = computeOperation(o, ctx);
+        CHECK(ok);
+        if (!ok) for (const QString &w : o.warnings) std::fprintf(stderr, "  kanal #%d: %s\n", runNo, qPrintable(w));
+        return o;
+    };
+    auto cutZs = [](const Operation &o) {
+        std::vector<double> zs;
+        for (size_t k = 1; k < o.path.moves.size(); ++k) {
+            const Move &a = o.path.moves[k - 1], &b = o.path.moves[k];
+            if (b.type == Move::Feed && std::abs(a.p.z() - b.p.z()) < 1e-4 && (a.p - b.p).length() > 1.0f) {
+                const double z = std::round(b.p.z() * 1000) / 1000;
+                if (std::find(zs.begin(), zs.end(), z) == zs.end()) zs.push_back(z);
+            }
+        }
+        std::sort(zs.begin(), zs.end());
+        return zs;
+    };
+    auto minZ = [](const Operation &o) {
+        double z = 1e9;
+        for (const Move &m : o.path.moves) z = std::min<double>(z, m.p.z());
+        return z;
+    };
+    auto onLine = [](const Operation &o) {  // kesim hareketleri çizgi üzerinde (takım merkezi)
+        for (const Move &m : o.path.moves) {
+            if (m.type == Move::Rapid || m.p.z() > 19.99f) continue;
+            const bool a = std::abs(m.p.y() - 10) < 0.02 && m.p.x() > 9.98 && m.p.x() < 60.02;
+            const bool b = std::abs(m.p.x() - 60) < 0.02 && m.p.y() > 9.98 && m.p.y() < 40.02;
+            if (!a && !b) return false;
+        }
+        return true;
+    };
+    const Operation base = make([](OpParams &) {});
+    CHECK(onLine(base));
+    CHECK(cutZs(base).size() == 3);  // 19, 18, 17
+    CHECK(near(minZ(base), 17));
+    // Paso yok: tek seviye
+    CHECK(cutZs(make([](OpParams &q) { q.stepDown = 0; })).size() == 1);
+    // Son paso 0.2: 17.2'ye kadar pasolar, sonra 17
+    const Operation fin = make([](OpParams &q) { q.slotFinal = 0.2; });
+    const auto fz = cutZs(fin);
+    CHECK(fz.size() == 4 && near(fz[0], 17) && near(fz[1], 17.2));
+    // Tek yön: her seviye aynı noktadan başlar (çizgi başına dönüş); zigzag: dönüş yok -> daha kısa toplam yol
+    const Operation zig = make([](OpParams &q) { q.slotDir = 1; });
+    CHECK(onLine(zig));
+    auto totalLen = [](const Operation &o) {
+        double L = 0;
+        for (size_t k = 1; k < o.path.moves.size(); ++k) L += (o.path.moves[k].p - o.path.moves[k - 1].p).length();
+        return L;
+    };
+    CHECK(totalLen(zig) < totalLen(base) - 30);
+    // Ters yön: ilk kesim (60,40)'tan başlar
+    const Operation rev = make([](OpParams &q) { q.slotDir = 2; });
+    {
+        QVector3D first;
+        for (const Move &m : rev.path.moves)
+            if (m.type != Move::Rapid && m.p.z() < 19.5f) { first = m.p; break; }
+        CHECK(std::abs(first.x() - 60) < 0.05 && std::abs(first.y() - 40) < 0.05);
+    }
+    // Rampa: dik dalış yok, eğimli inişler var
+    const Operation ramp = make([](OpParams &q) { q.slotRamp = true; q.rampAngle = 5; });
+    {
+        int sloped = 0, vertical = 0;
+        double deepest = 1e9;  // malzemeye dik dalış: o ana kadar kesilen en derin seviyenin altına dik iniş
+        for (size_t k = 1; k < ramp.path.moves.size(); ++k) {
+            const Move &a = ramp.path.moves[k - 1], &b = ramp.path.moves[k];
+            if (b.type != Move::Rapid && b.p.z() < a.p.z() - 1e-4 && b.p.z() <= 19.99f) {
+                const double xy = std::hypot(b.p.x() - a.p.x(), b.p.y() - a.p.y());
+                if (xy < 1e-3 && b.p.z() < deepest - 1e-3) ++vertical;
+                else if (xy >= 1e-3) ++sloped;
+            }
+            if (b.type != Move::Rapid) deepest = std::min<double>(deepest, b.p.z());
+        }
+        CHECK(sloped > 0);
+        CHECK(vertical == 0);
+    }
+    // İlerleme hızıyla yaklaş: iniş F değişir
+    const QString ncPl = postMitsubishiM80({&base}, lib, po);
+    const Operation fa = make([](OpParams &q) { q.slotFeedApproach = true; });
+    const QString ncFa = postMitsubishiM80({&fa}, lib, po);
+    CHECK(ncPl != ncFa);
+    // Başlangıç / bitiş uzatması: yol çizginin ötesine (x<10 ve y>40)
+    const Operation ext = make([](OpParams &q) { q.startExt = 3; q.endExt = 4; });
+    {
+        bool before = false, after = false;
+        for (const Move &m : ext.path.moves) {
+            if (m.type == Move::Rapid) continue;
+            if (m.p.x() < 7.5f && std::abs(m.p.y() - 10) < 0.02) before = true;
+            if (m.p.y() > 43.5f && std::abs(m.p.x() - 60) < 0.02) after = true;
+        }
+        CHECK(before && after);
+    }
+    // Kapalı çizgi + taşma: başlangıç noktası üst üste kesilir
+    const Operation clo = make([](OpParams &q) { q.geometry = {1}; q.stepDown = 0; });
+    const Operation ovl = make([](OpParams &q) { q.geometry = {1}; q.stepDown = 0; q.overlap = 5; });
+    CHECK(feedLen(ovl) > feedLen(clo) + 4.5);
+    // İki çizgi, en kısa / seçim sırası
+    const Operation two = make([](OpParams &q) { q.geometry = {1, 0}; q.order = 1; });
+    const Operation twoS = make([](OpParams &q) { q.geometry = {1, 0}; q.order = 0; });
+    CHECK(two.path.moves.size() > 10 && twoS.path.moves.size() > 10);
+    // İşlem sonunda: dip / geri çekil / emniyet
+    const Operation endDip = make([](OpParams &q) { q.endRetract = 1; });
+    const Operation endRet = make([](OpParams &q) { q.endRetract = 2; q.slotRetract = 2.5; });
+    const Operation endSafe = make([](OpParams &q) { q.endRetract = 0; });
+    CHECK(near(endDip.path.moves.back().p.z(), 17));
+    CHECK(near(endRet.path.moves.back().p.z(), 19.5));
+    CHECK(endRet.path.moves.back().type == Move::Feed);
+    CHECK(endSafe.path.moves.back().p.z() > 21);
+    // Tolerans: kaba toleransta çember daha az noktayla
+    {
+        Drawing2D d2;
+        Polyline2D c;
+        c.closed = true;
+        appendArc(c.pts, {50, 25}, 15, 0, 6.283185307, true, 0.001);
+        c.pts.pop_back();
+        d2.items.push_back(c);
+        const MachiningContext c2 = makeCtx(nullptr, &d2, &lib, model, 0);
+        auto run = [&](double tol) {
+            Operation o;
+            o.type = OpType::Slot;
+            o.p = defaultParams(OpType::Slot, c2);
+            o.p.toolNumber = 2;
+            o.p.geometry = {0};
+            o.p.topZ = 20;
+            o.p.bottomZ = 19;
+            o.p.stepDown = 0;
+            o.p.resolution = tol;
+            o.p.ecLinks = true;
+            CHECK(computeOperation(o, c2));
+            return o.path.moves.size();
+        };
+        CHECK(run(0.2) < run(0.001));
+    }
+    // 3D: model yüzeyini izler (yüzeyden 1 mm derinde); model yoksa uyarı
+    {
+        const Operation no3d = [&] {
+            Operation o;
+            o.type = OpType::Slot;
+            o.p = defaultParams(OpType::Slot, ctx);
+            o.p.toolNumber = 2;
+            o.p.geometry = {0};
+            o.p.slot3D = true;
+            o.p.ecLinks = true;
+            computeOperation(o, ctx);
+            return o;
+        }();
+        CHECK(no3d.path.moves.empty());
+        const Mesh m = makeTestPart(TestPart::MoldPlate, 1.0);
+        const Bounds b = m.bounds();
+        Drawing2D d3;
+        Polyline2D l3;
+        l3.pts = {{b.min.x() + 5, (b.min.y() + b.max.y()) / 2}, {b.max.x() - 5, (b.min.y() + b.max.y()) / 2}};
+        d3.items.push_back(l3);
+        const MachiningContext c3 = makeCtx(&m, &d3, &lib, b, 0);
+        Operation o;
+        o.type = OpType::Slot;
+        o.p = defaultParams(OpType::Slot, c3);
+        o.p.toolNumber = 3;
+        o.p.geometry = {0};
+        o.p.slot3D = true;
+        o.p.topZ = 10;
+        o.p.bottomZ = 9;
+        o.p.stepDown = 0;
+        o.p.resolution = 0.1;
+        o.p.ecLinks = true;
+        CHECK(computeOperation(o, c3));
+        double zmin = 1e9, zmax = -1e9;
+        for (const Move &mv : o.path.moves)
+            if (mv.type == Move::Feed) zmin = std::min<double>(zmin, mv.p.z()), zmax = std::max<double>(zmax, mv.p.z());
+        CHECK(zmax - zmin > 2);  // yüzeyi izler (düz değil)
+        // Çarpma kontrolü iptal: farklı yol
+        Operation o2 = o;
+        o2.p.noCollision = true;
+        o2.path = Toolpath{};
+        CHECK(computeOperation(o2, c3));
+        CHECK(o2.path.moves.size() != o.path.moves.size() || totalLen(o2) != totalLen(o));
+    }
+    // Yaklaşma: dikey giriş ekler
+    const Operation lead = make([](OpParams &q) { q.leadType = 3; q.leadInRadius = q.leadOutRadius = 3; q.leadInAngle = q.leadOutAngle = 90; });
+    CHECK(lead.path.moves.size() > base.path.moves.size());
+    // Bağlantılar: emniyet mesafesi uzun bağlantı daha yüksek
+    const Operation lsafe = make([](OpParams &q) { q.geometry = {0, 1}; q.longLink = 1; });
+    const Operation lopt = make([](OpParams &q) { q.geometry = {0, 1}; q.longLink = 0; });
+    CHECK(totalLen(lsafe) >= totalLen(lopt));
+    std::printf("  kanal: taban %zu hareket, zigzag %.0f / tek yön %.0f mm\n", base.path.moves.size(), totalLen(zig), totalLen(base));
+}
+
 // Taban finish penceresi (EdgeCAM): stratejiler, son paso, duvar ofseti, ara pasolar, açılı kesim, uzatma, bağlantılar; hepsi güvenli
 static void testFloorEc() {
     const Mesh m = makeTestPart(TestPart::MoldPlate, 1.0);
@@ -2340,6 +2558,7 @@ int main() {
     testZLevelEc();
     testDrillEc();
     testFloorEc();
+    testSlotEc();
     if (g_fail) {
         std::fprintf(stderr, "%d test başarısız\n", g_fail);
         return 1;

@@ -578,6 +578,262 @@ bool computeFloorFinishEc(Operation &op, const MachiningContext &ctx, const Tool
 }
 
 // ---------------------------------------------------------------------------------------------
+// Kanal işleme (EdgeCAM penceresi): takım merkezi seçili çizgilerin üzerinde. 2D: başlangıç derinliğinden kesme derinliğine
+// pasolarla sabit Z. 3D: çizgi model yüzeyine izdüşürülür, derinlik yüzeyden ölçülür (başlangıç − kesme farkı kadar).
+bool computeSlotEc(Operation &op, const MachiningContext &ctx, const Tool &tool) {
+    const OpParams &p = op.p;
+    if (!ctx.drawing || p.geometry.empty()) {
+        op.warnings << QStringLiteral("Kanal için çizimden çizgi (açık veya kapalı) seçin.");
+        return false;
+    }
+    const double stockTop = ctx.stock.valid ? ctx.stock.max.z() : p.topZ;
+    const double tol = std::clamp(p.resolution, 0.001, 1.0);
+    const bool haveMesh = ctx.mesh && !ctx.mesh->empty();
+    if (p.slot3D && !haveMesh) {
+        op.warnings << QStringLiteral("3D kanal için 3D model (STL) gerekli.");
+        return false;
+    }
+    Grid g;
+    bool grid = false;
+    if (haveMesh && (p.slot3D || !p.noCollision)) {
+        Operation tmp = op;
+        tmp.p.resolution = std::clamp(p.resolution * 10, 0.1, 0.5);
+        if (p.slot3D) tmp.p.resolution = std::clamp(p.resolution * 5, 0.05, 0.5);
+        tmp.p.allowance = 0;
+        grid = prepareGrid(tmp, ctx, tool, 0.05, 0.5, g, true);
+    }
+    // Derinlik seviyeleri (son paso miktarı ayrı)
+    const double total = p.topZ - p.bottomZ;
+    if (total <= 1e-9) {
+        op.warnings << QStringLiteral("Başlangıç derinliği kesme derinliğinden yüksek olmalı.");
+        return false;
+    }
+    std::vector<double> depths;  // başlangıçtan aşağı derinlik
+    {
+        const double fin = std::clamp(p.slotFinal, 0.0, total);
+        const double rough = total - fin;
+        if (rough > 1e-9) {
+            const int n = p.stepDown > 1e-9 ? std::max(1, static_cast<int>(std::ceil(rough / p.stepDown - 1e-9))) : 1;
+            for (int k = 1; k <= n; ++k) depths.push_back(rough * k / n);
+        }
+        if (fin > 1e-9) depths.push_back(total);
+    }
+    // Çizgiler
+    struct Crv {
+        std::vector<QPointF> pts;
+        bool closed = false;
+    };
+    std::vector<Crv> crvs;
+    for (int gi : p.geometry) {
+        if (gi < 0 || gi >= static_cast<int>(ctx.drawing->items.size())) continue;
+        const Polyline2D &pl = ctx.drawing->items[static_cast<size_t>(gi)];
+        if (pl.pts.size() < 2) continue;
+        PathD path;
+        for (const QPointF &q : pl.pts) path.emplace_back(q.x(), q.y());
+        path = SimplifyPath(path, tol, pl.closed);  // tolerans
+        Crv c;
+        c.closed = pl.closed;
+        for (const PointD &q : path) c.pts.emplace_back(q.x, q.y);
+        if (c.closed && c.pts.size() > 2 && hyp(c.pts.front(), c.pts.back()) < 1e-6) c.pts.pop_back();
+        if (c.pts.size() < 2) continue;
+        if (p.slotDir == 2) std::reverse(c.pts.begin(), c.pts.end());
+        crvs.push_back(std::move(c));
+    }
+    if (crvs.empty()) {
+        op.warnings << QStringLiteral("Seçili çizgilerden kanal yolu çıkmadı.");
+        return false;
+    }
+    // Bağlantı kontrolü: en kısa (en yakın sıradaki çizgi, kapalılar en yakın köşeden) / seçim sırası
+    if (p.order == 0) {
+        std::vector<Crv> out;
+        std::vector<char> used(crvs.size(), 0);
+        QPointF pos = crvs.front().pts.front();
+        for (size_t n = 0; n < crvs.size(); ++n) {
+            size_t bi = 0;
+            double bd = 1e300;
+            for (size_t k = 0; k < crvs.size(); ++k) {
+                if (used[k]) continue;
+                double d = hyp(pos, crvs[k].pts.front());
+                if (crvs[k].closed)
+                    for (const QPointF &q : crvs[k].pts) d = std::min(d, hyp(pos, q));
+                if (d < bd) bd = d, bi = k;
+            }
+            used[bi] = 1;
+            Crv c = crvs[bi];
+            if (c.closed) {
+                size_t best = 0;
+                double b2 = 1e300;
+                for (size_t i = 0; i < c.pts.size(); ++i)
+                    if (hyp(c.pts[i], pos) < b2) b2 = hyp(c.pts[i], pos), best = i;
+                std::rotate(c.pts.begin(), c.pts.begin() + static_cast<long>(best), c.pts.end());
+            }
+            pos = c.closed ? c.pts.front() : c.pts.back();
+            out.push_back(std::move(c));
+        }
+        crvs = std::move(out);
+    }
+    // 3D: yüzey yüksekliği (çarpma kontrolü açık: takım zarfı CL; iptal: yalnız merkez noktasındaki yüzey)
+    auto surfZ = [&](QPointF q) -> double { return p.noCollision ? g.hm.sample(q.x(), q.y()) : g.cl.sample(q.x(), q.y()); };
+    auto resample = [&](const std::vector<QPointF> &v, bool closed) {
+        std::vector<QPointF> o;
+        const double st = std::max(0.05, 0.5 * g.res);
+        const size_t n = v.size();
+        const size_t segs = closed ? n : n - 1;
+        for (size_t i = 0; i < segs; ++i) {
+            const QPointF a = v[i], b = v[(i + 1) % n];
+            const int m = std::max(1, static_cast<int>(std::ceil(hyp(a, b) / st)));
+            for (int k = 0; k < m; ++k) o.push_back(a + (b - a) * (double(k) / m));
+        }
+        o.push_back(closed ? v.front() : v.back());
+        return o;
+    };
+    const double feedRatio = p.feed > 1e-9 ? std::clamp(100.0 * p.plungeFeed / p.feed, 1.0, 100.0) : 100.0;
+    const float downPct = float(p.slotFeedApproach ? 100.0 : feedRatio);
+    const double slope = std::tan(std::clamp(p.rampAngle, 0.5, 45.0) * kPi / 180.0);
+    std::vector<leadlink::Cut> all;
+    int group = 0;
+    for (const Crv &c : crvs) {
+        // Seviye başına bir kesim; 3D'de noktalar yüzeyi izler
+        std::vector<QPointF> xy = p.slot3D ? resample(c.pts, c.closed) : c.pts;
+        if (c.closed && !p.slot3D) xy.push_back(xy.front());
+        std::vector<double> base(xy.size(), p.topZ);
+        if (p.slot3D)
+            for (size_t i = 0; i < xy.size(); ++i) base[i] = surfZ(xy[i]);
+        double prevD = 0;
+        bool fwd = true;
+        for (size_t li = 0; li < depths.size(); ++li) {
+            const double d = depths[li];
+            std::vector<QVector3D> pts;
+            std::vector<float> pct;
+            std::vector<size_t> idx(xy.size());
+            std::iota(idx.begin(), idx.end(), 0);
+            if (!fwd) std::reverse(idx.begin(), idx.end());
+            auto P = [&](size_t i, double dd) { return QVector3D(float(xy[i].x()), float(xy[i].y()), float(base[i] - dd)); };
+            if (p.slotRamp) {
+                // Rampa: önceki seviyeden (ilk seviyede başlangıç derinliğinden) çizgi boyunca açıyla inilir
+                const double h = d - prevD;
+                double L = h / slope;
+                if (p.slotRampLen > 1e-9) L = std::min(L, p.slotRampLen);
+                const double sl = h / std::max(1e-6, L);
+                double s = 0;
+                pts.push_back(P(idx[0], prevD));
+                pct.push_back(downPct);
+                size_t k = 1;
+                for (; k < idx.size() && s < L - 1e-9; ++k) {
+                    s += hyp(xy[idx[k]], xy[idx[k - 1]]);
+                    pts.push_back(P(idx[k], prevD + std::min(h, s * sl)));
+                    pct.push_back(downPct);
+                }
+                if (s < L - 1e-9) {  // çizgi kısa: geri dönerek rampaya devam
+                    for (size_t q = k - 1; q-- > 0 && s < L - 1e-9;) {
+                        s += hyp(xy[idx[q]], xy[idx[q + 1]]);
+                        pts.push_back(P(idx[q], prevD + std::min(h, s * sl)));
+                        pct.push_back(downPct);
+                    }
+                    // yön değişti: başa dönüp tam derinlikte
+                    for (size_t q = 0; q < idx.size(); ++q) {
+                        pts.push_back(P(idx[q], d));
+                        pct.push_back(100);
+                    }
+                } else if (c.closed) {
+                    for (size_t q = k; q < idx.size(); ++q) pts.push_back(P(idx[q], d)), pct.push_back(100);
+                    for (size_t q = 1; q < k && q < idx.size(); ++q) pts.push_back(P(idx[q], d)), pct.push_back(100);  // rampa kısmı tam derinlikte
+                } else {
+                    for (size_t q = k; q-- > 1;) pts.push_back(P(idx[q - 1], d)), pct.push_back(100);  // geri dön, rampayı tam derinlikte kes
+                    for (size_t q = 1; q < idx.size(); ++q) pts.push_back(P(idx[q], d)), pct.push_back(100);
+                }
+            } else {
+                if (li > 0 || p.slot3D) {
+                    pts.push_back(P(idx[0], prevD));  // seviye inişi (dalma) bu kesimin içinde
+                    pct.push_back(downPct);
+                }
+                for (size_t q = 0; q < idx.size(); ++q) {
+                    pts.push_back(P(idx[q], d));
+                    pct.push_back(q == 0 && pts.size() > 1 ? downPct : 100.f);
+                }
+            }
+            // Başlangıç / bitiş uzatması (açık çizgi doğrultusunda), kapalıda taşma
+            if (!c.closed && (p.startExt > 1e-9 || p.endExt > 1e-9)) {
+                auto extend = [&](const QVector3D &a, const QVector3D &b, double L) {
+                    const QVector2D u = QVector2D(a.x() - b.x(), a.y() - b.y()).normalized();
+                    return QVector3D(a.x() + u.x() * float(L), a.y() + u.y() * float(L), a.z());
+                };
+                if (p.startExt > 1e-9 && pts.size() >= 2) {
+                    pts.insert(pts.begin(), extend(pts.front(), pts[1], p.startExt));
+                    pct.insert(pct.begin(), pct.front());
+                }
+                if (p.endExt > 1e-9 && pts.size() >= 2) {
+                    pts.push_back(extend(pts.back(), pts[pts.size() - 2], p.endExt));
+                    pct.push_back(100);
+                }
+            }
+            if (c.closed && p.overlap > 1e-9) {
+                double s = 0;
+                for (size_t q = 1; q < idx.size() && s < p.overlap - 1e-9; ++q) {
+                    const double sl = hyp(xy[idx[q]], xy[idx[q - 1]]);
+                    QVector3D b2 = P(idx[q], d);
+                    if (s + sl > p.overlap) {
+                        const QVector3D a2 = P(idx[q - 1], d);
+                        b2 = a2 + (b2 - a2) * float((p.overlap - s) / sl);
+                    }
+                    s += sl;
+                    pts.push_back(b2);
+                    pct.push_back(100);
+                }
+            }
+            leadlink::Cut cut;
+            cut.pts = std::move(pts);
+            cut.pct = std::move(pct);
+            cut.group = group;
+            cut.away = 1;
+            double top = p.slot3D ? *std::max_element(base.begin(), base.end()) - prevD : p.topZ - prevD;
+            if (li == 0) top = std::max(top, p.slot3D ? top : std::min<double>(p.topZ, stockTop));
+            cut.topZ = top;
+            cut.outsideStart = false;
+            all.push_back(std::move(cut));
+            prevD = d;
+            if (!c.closed && p.slotDir == 1) fwd = !fwd;  // zigzag: açık çizgide seviyeler gidiş-dönüş
+        }
+        ++group;
+    }
+    // 2D: seviyeler arası iniş kesimin içinde; ilk seviye başlangıç derinliğinden
+    if (!p.slot3D && !p.slotRamp)
+        for (leadlink::Cut &c : all)
+            if (c.pts.size() >= 2 && std::abs(c.pts.front().z() - float(p.topZ)) < 1e-4f) c.topZ = std::max<double>(c.topZ, p.topZ);
+    leadlink::Env e;
+    e.safeTop = std::max(stockTop, p.topZ) + p.safeZ;
+    e.clearance = std::max(0.05, p.approachDist);
+    e.res = 0.1;
+    e.passApproach = p.passApproach;
+    e.stockTop = std::max(stockTop, p.topZ);
+    if (grid && !p.noCollision) {
+        e.linkTop = [&g](QPointF a, QPointF b) { return maxClAlong(g, a, b); };
+    } else {
+        const double flat = std::max(stockTop, p.topZ);
+        e.linkTop = [flat](QPointF, QPointF) { return flat; };
+    }
+    OpParams q = p;
+    if (q.endRetract == 2) q.endRetract = 1;  // geri çekil: dipte kal, sonra ilerlemeyle kalk
+    Toolpath out;
+    leadlink::build(all, q, e, out);
+    if (p.endRetract == 2 && !out.moves.empty()) {
+        QVector3D a = out.moves.back().p;
+        a.setZ(a.z() + float(std::max(0.01, p.slotRetract)));
+        out.moves.push_back(Move{Move::Feed, a});
+    }
+    // Ham parça üstü + güvenlik mesafesinin altındaki hızlı hareketler ilerlemeyle
+    for (size_t i = 1; i < out.moves.size(); ++i) {
+        Move &m = out.moves[i];
+        if (m.type != Move::Rapid || m.p.z() >= e.stockTop + e.clearance - 1e-4) continue;
+        const QVector3D a = out.moves[i - 1].p;
+        const bool down = m.p.z() < a.z() - 1e-5f && std::abs(a.x() - m.p.x()) < 1e-4f && std::abs(a.y() - m.p.y()) < 1e-4f;
+        m.type = down ? Move::Plunge : Move::Feed;
+    }
+    op.path.moves = std::move(out.moves);
+    return !op.path.moves.empty();
+}
+
+// ---------------------------------------------------------------------------------------------
 // Köşe temizleme: küçük küre uçlu takımın iki yüzeye birden değdiği iç köşe çizgilerini (kalem yolu) izler
 bool computeCornerClean(Operation &op, const MachiningContext &ctx, const Tool &tool) {
     const OpParams &p = op.p;

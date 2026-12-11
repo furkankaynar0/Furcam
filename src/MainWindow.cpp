@@ -389,6 +389,7 @@ void MainWindow::onAddOperation(OpType type) {
         for (const Tool &t : m_tools.tools)
             if (t.number == op.p.toolNumber) op.p.stepDown = std::max(1.0, std::floor(std::min(2.0 * t.diameter, 0.8 * t.fluteLength)));
         break;
+    case OpType::Slot: op.p.toolNumber = pick({ToolType::SlotDrill, ToolType::FlatEndMill, ToolType::BallEndMill}); break;
     case OpType::TrochoidalSlot:
         op.p.toolNumber = pick({ToolType::FlatEndMill});
         for (const Tool &t : m_tools.tools)
@@ -730,12 +731,12 @@ int MainWindow::selfTest() {
             OpDialogBase &dlg = *dp;
             // Belge için ekran görüntüsü: FURCAM_DLGSHOT=klasör ise Z-sabit penceresinin dört sekmesi kaydedilir
             const QString shotDir = qEnvironmentVariable("FURCAM_DLGSHOT");
-            if (!shotDir.isEmpty() && (o.type == OpType::ZConstFinish || o.type == OpType::Facing || o.type == OpType::ZLevelRough || o.type == OpType::Drilling || o.type == OpType::FloorFinish)) {
+            if (!shotDir.isEmpty() && (o.type == OpType::ZConstFinish || o.type == OpType::Facing || o.type == OpType::ZLevelRough || o.type == OpType::Drilling || o.type == OpType::FloorFinish || o.type == OpType::Slot)) {
                 dlg.show();
                 for (int tb = 0; tb < dlg.tabCount(); ++tb) {
                     dlg.showPage(0, tb);
                     QCoreApplication::processEvents();
-                    dlg.grab().save(QStringLiteral("%1/%2-sekme%3.png").arg(shotDir, o.type == OpType::Facing ? QStringLiteral("yuzey") : o.type == OpType::ZLevelRough ? QStringLiteral("kaba") : o.type == OpType::Drilling ? QStringLiteral("delik") : o.type == OpType::FloorFinish ? QStringLiteral("taban") : QStringLiteral("islem")).arg(tb + 1));
+                    dlg.grab().save(QStringLiteral("%1/%2-sekme%3.png").arg(shotDir, o.type == OpType::Facing ? QStringLiteral("yuzey") : o.type == OpType::ZLevelRough ? QStringLiteral("kaba") : o.type == OpType::Drilling ? QStringLiteral("delik") : o.type == OpType::FloorFinish ? QStringLiteral("taban") : o.type == OpType::Slot ? QStringLiteral("kanal") : QStringLiteral("islem")).arg(tb + 1));
                 }
                 dlg.hide();
             }
@@ -1173,6 +1174,7 @@ void MainWindow::populateStrategyMenu(QMenu *menu, QToolBar *tb) {
     add(g2, OpType::Facing, Pic::Facing, true);
     add(g2, OpType::Contour2D, Pic::Contour, true);
     add(g2, OpType::Pocket2D, Pic::Pocket, true);
+    add(g2, OpType::Slot, Pic::Slot);
     add(g2, OpType::TrochoidalSlot, Pic::Slot, true);
     add(g2, OpType::Chamfer2D, Pic::Chamfer, true);
     add(g2, OpType::Engrave, Pic::Engrave);
