@@ -1259,6 +1259,7 @@ OpParams defaultParams(OpType type, const MachiningContext &ctx) {
         p.cycle = DrillCycle::Peck;
         break;
     case OpType::Engrave:
+        p.resolution = 0.01;  // tolerans
         p.topZ = modelTop;
         p.bottomZ = modelTop - 0.3;
         p.stepDown = 0.3;
@@ -1276,6 +1277,7 @@ OpParams defaultParams(OpType type, const MachiningContext &ctx) {
         p.startExt = p.endExt = 0;
         break;
     case OpType::TextEngrave:
+        p.resolution = 0.01;  // tolerans
         p.topZ = modelTop;
         p.bottomZ = modelTop - 0.2;
         p.stepDown = 0.2;
@@ -1597,7 +1599,10 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
         case OpType::Chamfer2D: ok = op.p.ecLinks ? computeChamferEc(work, c2, *tool) : computeChamfer(work, c2, *tool); break;
         case OpType::TrochoidalSlot: ok = computeTrochoidalSlot(work, c2, *tool); break;
         case OpType::ThreadMill: ok = computeThreadMill(work, c2, *tool); break;
-        case OpType::Engrave: work.p.side = ContourSide::On; ok = computeContour(work, c2, *tool); break;
+        case OpType::Engrave:
+            if (op.p.ecLinks) ok = computeEngraveEc(work, c2, *tool);
+            else work.p.side = ContourSide::On, ok = computeContour(work, c2, *tool);
+            break;
         case OpType::Slot: ok = computeSlotEc(work, c2, *tool); break;
         default: break;
         }
@@ -1649,6 +1654,10 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
     case OpType::TrochoidalSlot: ok = computeTrochoidalSlot(op, c2, *tool); break;
     case OpType::GunDrill: ok = computeDrilling(op, c2, *tool); break;
     case OpType::Engrave: {
+        if (op.p.ecLinks) {
+            ok = computeEngraveEc(op, c2, *tool);
+            break;
+        }
         Operation e = op;
         e.p.side = ContourSide::On;
         ok = computeContour(e, c2, *tool);
@@ -1657,7 +1666,7 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
         break;
     }
     case OpType::ThreadMill: ok = computeThreadMill(op, c2, *tool); break;
-    case OpType::TextEngrave: ok = computeTextEngrave(op, c2, *tool); break;
+    case OpType::TextEngrave: ok = op.p.ecLinks ? computeEngraveEc(op, c2, *tool) : computeTextEngrave(op, c2, *tool); break;
     case OpType::Slot: ok = computeSlotEc(op, c2, *tool); break;
     case OpType::FloorFinish:
     case OpType::CornerClean:
@@ -1723,7 +1732,7 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
                     op.path.moves.pop_back();
         } else if (fam == pathopt::Family::Rough) {
             roughx::apply(op, c2, *tool);
-        } else if (op.type != OpType::Facing && op.type != OpType::Slot && !((op.type == OpType::FloorFinish || op.type == OpType::Chamfer2D) && op.p.ecLinks)) {  // yüzey temizleme / taban finish kendi motorunda
+        } else if (op.type != OpType::Facing && op.type != OpType::Slot && !((op.type == OpType::FloorFinish || op.type == OpType::Chamfer2D || op.type == OpType::Engrave || op.type == OpType::TextEngrave) && op.p.ecLinks)) {  // yüzey temizleme / taban finish kendi motorunda
             pathopt::apply(op, c2, *tool, allowUsed);
         }
         if (op.path.empty()) {

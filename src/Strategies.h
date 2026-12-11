@@ -6,6 +6,7 @@ bool computeFloorFinish(Operation &op, const MachiningContext &ctx, const Tool &
 bool computeFloorFinishEc(Operation &op, const MachiningContext &ctx, const Tool &tool); // Taban finish (EdgeCAM penceresi)
 bool computeSlotEc(Operation &op, const MachiningContext &ctx, const Tool &tool);        // Kanal işleme (EdgeCAM penceresi)
 bool computeChamferEc(Operation &op, const MachiningContext &ctx, const Tool &tool);     // Pah (EdgeCAM penceresi)
+bool computeEngraveEc(Operation &op, const MachiningContext &ctx, const Tool &tool);     // Gravür / yazı (EdgeCAM penceresi)
 bool computeCornerClean(Operation &op, const MachiningContext &ctx, const Tool &tool);   // Köşe temizleme (kalem)
 bool computeScallop(Operation &op, const MachiningContext &ctx, const Tool &tool);       // Sabit aralıklı (3D ofset)
 bool computePlungeRough(Operation &op, const MachiningContext &ctx, const Tool &tool);   // Çürüterek (dalarak) kaba

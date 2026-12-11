@@ -13,6 +13,8 @@
 #include "Operations.h"
 #include "PathFit.h"
 #include "PostM80.h"
+
+#include <QGuiApplication>
 #include "Simulation.h"
 #include "Stock.h"
 #include "TestParts.h"
@@ -1655,6 +1657,168 @@ static Mesh boxMesh(QVector3D lo, QVector3D hi) {
 }
 
 
+// Gravür / yazı (EdgeCAM penceresi): stratejiler, telkafes / yansıtma, derinlik, ofsetler, çıkıntıyı kırp, yazı tipi
+static void testEngraveEc() {
+    Drawing2D dr;
+    Polyline2D sq;  // 20x10 dikdörtgen
+    sq.closed = true;
+    sq.pts = {{10, 10}, {30, 10}, {30, 20}, {10, 20}};
+    dr.items.push_back(sq);
+    Polyline2D ln;  // açık çizgi, ham parça dışına taşar
+    ln.pts = {{40, 30}, {140, 30}};
+    dr.items.push_back(ln);
+    Bounds model;
+    model.expand({0, 0, 0});
+    model.expand({100, 50, 20});
+    ToolLibrary lib = ToolLibrary::defaults();
+    const MachiningContext ctx = makeCtx(nullptr, &dr, &lib, model, 0);
+    int runNo = 0;
+    auto make = [&](OpType t, const MachiningContext &c, const std::function<void(OpParams &)> &f) {
+        ++runNo;
+        Operation o;
+        o.type = t;
+        o.name = "gravur";
+        o.p = defaultParams(t, c);
+        o.p.toolNumber = 2;  // D10 düz
+        o.p.geometry = {0};
+        o.p.modelType = 1;
+        o.p.topZ = 20;
+        o.p.bottomZ = 19.5;
+        o.p.stepDown = 0;
+        o.p.leadType = 0;
+        o.p.resolution = 0.01;
+        o.p.ecLinks = true;
+        f(o.p);
+        const bool ok = computeOperation(o, c);
+        CHECK(ok);
+        if (!ok) for (const QString &w : o.warnings) std::fprintf(stderr, "  gravur #%d: %s\n", runNo, qPrintable(w));
+        return o;
+    };
+    auto E = [&](const std::function<void(OpParams &)> &f) { return make(OpType::Engrave, ctx, f); };
+    auto feedPts = [](const Operation &o) {
+        std::vector<QVector3D> v;
+        for (const Move &m : o.path.moves)
+            if (m.type == Move::Feed) v.push_back(m.p);
+        return v;
+    };
+    // Geometriyi izle: takım merkezi dikdörtgen üzerinde, 19.5'te
+    {
+        const Operation g = E([](OpParams &q) { q.engraveStrategy = 2; });
+        bool on = true;
+        for (const QVector3D &q : feedPts(g)) {
+            const bool edge = (std::abs(q.x() - 10) < 0.02 || std::abs(q.x() - 30) < 0.02 || std::abs(q.y() - 10) < 0.02 || std::abs(q.y() - 20) < 0.02);
+            if (!edge || std::abs(q.z() - 19.5) > 1e-3) on = false;
+        }
+        CHECK(on);
+    }
+    // Finish: sınır konturu R + ofset içeride: x 15..25, y = 15 (10 mm genişlikte tek çizgi) -> D4 takımla deneyelim
+    {
+        const Operation f = E([](OpParams &q) { q.engraveStrategy = 1; q.toolNumber = 5; });  // D4 küre
+        bool in = !feedPts(f).empty();
+        for (const QVector3D &q : feedPts(f))
+            if (q.x() < 12 - 0.02 || q.x() > 28 + 0.02 || q.y() < 12 - 0.02 || q.y() > 18 + 0.02) in = false;
+        CHECK(in);
+        // Zemin temizle: daha uzun yol (içi de boşaltılır); dış formu işle: sınır bir kez daha
+        const Operation z = E([](OpParams &q) { q.engraveStrategy = 0; q.toolNumber = 5; q.stepOverPct = 40; });
+        const Operation zo = E([](OpParams &q) { q.engraveStrategy = 0; q.toolNumber = 5; q.stepOverPct = 40; q.engraveOuter = true; });
+        CHECK(feedLen(z) > feedLen(f) * 1.5);
+        CHECK(feedLen(zo) > feedLen(z) + 30);
+        // XY ofset: halka daha içeride
+        const Operation xo = E([](OpParams &q) { q.engraveStrategy = 1; q.toolNumber = 5; q.engraveXY = 1; });
+        CHECK(feedLen(xo) < feedLen(f) - 5);
+    }
+    // Merkez çizgisi (V uç T17 60°): derinlik genişlikle sınırlı; dikdörtgenin ortasında en derin
+    {
+        const Operation c = E([](OpParams &q) { q.engraveStrategy = 3; q.toolNumber = 17; q.bottomZ = 10; q.stepOverPct = 5; });
+        double zmin = 1e9, zmax = -1e9;
+        for (const QVector3D &q : feedPts(c)) zmin = std::min<double>(zmin, q.z()), zmax = std::max<double>(zmax, q.z());
+        // yarı genişlik 5 mm, 30° yarım açı: en derin ≈ (5 - 0.2) / tan30 ≈ 8.3 mm -> z ≈ 11.7
+        CHECK(zmin > 11 && zmin < 12.5);
+        CHECK(zmax > 19.3);  // kenara yakın halkalar sığ
+    }
+    // Paso miktarı: 0.2 -> 3 seviye
+    {
+        const Operation p3 = E([](OpParams &q) { q.engraveStrategy = 2; q.stepDown = 0.2; });
+        std::vector<double> zs;
+        for (const QVector3D &q : feedPts(p3)) {
+            const double z = std::round(q.z() * 1000) / 1000;
+            if (std::find(zs.begin(), zs.end(), z) == zs.end()) zs.push_back(z);
+        }
+        CHECK(zs.size() == 3);
+    }
+    // Gravür derinliği 0.3: kesme derinliği yerine 19.7
+    {
+        const Operation gd = E([](OpParams &q) { q.engraveStrategy = 2; q.engraveDepth = 0.3; });
+        bool ok = !feedPts(gd).empty();
+        for (const QVector3D &q : feedPts(gd)) if (std::abs(q.z() - 19.7) > 1e-3) ok = false;
+        CHECK(ok);
+    }
+    // Z ofset ve ofset (pay): yukarı
+    {
+        const Operation zo = E([](OpParams &q) { q.engraveStrategy = 2; q.zOffset = 0.1; });
+        CHECK(std::abs(feedPts(zo).front().z() - 19.6) < 1e-3);
+    }
+    // Ters yön
+    {
+        const Operation a = E([](OpParams &q) { q.engraveStrategy = 2; q.geometry = {1}; });
+        const Operation b = E([](OpParams &q) { q.engraveStrategy = 2; q.geometry = {1}; q.cutDir = 1; });
+        auto firstLast = [](const Operation &o) {
+            std::vector<double> xs;
+            for (const Move &m : o.path.moves)
+                if (m.type != Move::Rapid && m.p.z() < 19.6f) xs.push_back(m.p.x());
+            return xs.empty() ? 0.0 : xs.back() - xs.front();
+        };
+        CHECK(firstLast(a) > 50 && firstLast(b) < -50);
+        // Çıkıntıyı kırp (telkafes): ham parça dışı (x>100) atılır
+        const Operation cl = E([](OpParams &q) { q.engraveStrategy = 2; q.geometry = {1}; q.clipOverhang = true; });
+        double xmax = 0;
+        for (const QVector3D &q : feedPts(cl)) xmax = std::max<double>(xmax, q.x());
+        CHECK(xmax < 101);
+        CHECK(feedLen(cl) < feedLen(a) - 30);
+    }
+    // Yansıtma: model yüzeyini izler
+    {
+        const Mesh m = makeTestPart(TestPart::MoldPlate, 1.0);
+        const Bounds b = m.bounds();
+        Drawing2D d3;
+        Polyline2D l3;
+        l3.pts = {{b.min.x() + 5, (b.min.y() + b.max.y()) / 2}, {b.max.x() - 5, (b.min.y() + b.max.y()) / 2}};
+        d3.items.push_back(l3);
+        const MachiningContext c3 = makeCtx(&m, &d3, &lib, b, 0);
+        const Operation pr = make(OpType::Engrave, c3, [](OpParams &q) { q.engraveStrategy = 2; q.engraveModel = 1; q.toolNumber = 17; q.topZ = 10; q.bottomZ = 9.8; q.resolution = 0.02; });
+        double zmin = 1e9, zmax = -1e9;
+        for (const QVector3D &q : feedPts(pr)) zmin = std::min<double>(zmin, q.z()), zmax = std::max<double>(zmax, q.z());
+        CHECK(zmax - zmin > 2);
+    }
+    // Yazı: yazı tipi, kalın / italik yolu değiştirir
+    {
+        auto T = [&](const std::function<void(OpParams &)> &f) {
+            return make(OpType::TextEngrave, ctx, [&](OpParams &q) {
+                q.text = QStringLiteral("FUR");
+                q.textHeight = 8;
+                q.textX = 5;
+                q.textY = 5;
+                q.engraveStrategy = 2;
+                q.toolNumber = 17;
+                f(q);
+            });
+        };
+        const Operation t0 = T([](OpParams &) {});
+        const Operation tb = T([](OpParams &q) { q.textBold = true; });
+        const Operation ti = T([](OpParams &q) { q.textItalic = true; });
+        CHECK(!t0.path.moves.empty());
+        CHECK(std::abs(feedLen(tb) - feedLen(t0)) > 0.5 || tb.path.moves.size() != t0.path.moves.size());
+        double ax = 0, bx = 0;
+        for (const QVector3D &q : feedPts(t0)) ax = std::max<double>(ax, q.x());
+        for (const QVector3D &q : feedPts(ti)) bx = std::max<double>(bx, q.x());
+        CHECK(std::abs(ax - bx) > 0.05 || feedLen(ti) != feedLen(t0));
+        // Zemin temizle yazıda da çalışır (D0.4 uçlu V takım, merkez çizgisi)
+        const Operation tc = T([](OpParams &q) { q.engraveStrategy = 3; q.bottomZ = 18; });
+        CHECK(!tc.path.moves.empty());
+    }
+    std::printf("  gravur: %d durum\n", runNo);
+}
+
 // Pah (EdgeCAM penceresi): eksen uzaklığı / uç derinliği, temas noktası, pah tipi, pasolar, köşe, başlangıç / bitiş, telafi
 static void testChamferEc() {
     Drawing2D dr;
@@ -2719,6 +2883,14 @@ static void testRoughEc() {
 }
 
 int main() {
+#ifndef _WIN32
+    // Yazı tipi sistemi (yazı gravürü testleri) için ekransız Qt uygulaması
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", "offscreen");
+    static int qargc = 1;
+    static char qarg0[] = "furcam_tests";
+    static char *qargv[] = {qarg0, nullptr};
+    static QGuiApplication qapp(qargc, qargv);
+#endif
     QTemporaryDir tmp;
     if (!tmp.isValid()) return 2;
     testAsciiStl(tmp.path());
@@ -2747,6 +2919,7 @@ int main() {
     testFloorEc();
     testSlotEc();
     testChamferEc();
+    testEngraveEc();
     if (g_fail) {
         std::fprintf(stderr, "%d test başarısız\n", g_fail);
         return 1;

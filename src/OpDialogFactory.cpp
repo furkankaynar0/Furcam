@@ -5,6 +5,7 @@
 #include "FloorDialog.h"
 #include "SlotDialog.h"
 #include "ChamferDialog.h"
+#include "EngraveDialog.h"
 #include "OperationDialog.h"
 #include "RoughDialog.h"
 #include "ZLevelDialog.h"
@@ -21,6 +22,8 @@ OpDialogBase *createOpDialog(const Operation &op, const MachiningContext &ctx, M
     case OpType::FloorFinish: return new FloorDialog(op, ctx, material, maxRpm, parent);
     case OpType::Slot: return new SlotDialog(op, ctx, material, maxRpm, parent);
     case OpType::Chamfer2D: return new ChamferDialog(op, ctx, material, maxRpm, parent);
+    case OpType::Engrave:
+    case OpType::TextEngrave: return new EngraveDialog(op, ctx, material, maxRpm, parent);
     default: return new OperationDialog(op, ctx, material, maxRpm, parent);
     }
 }

@@ -312,6 +312,14 @@ struct OpParams {
     int compRegister = 0;         // Radyus telafisi kaydı (D no; 0: takım no)
     double zOffset = 0;           // Z ofseti: tüm kesim yüksekliğine eklenir
     double collisionGap = 0;      // Çarpma kontrol boşluğu: bağlantılar modelin / malzemenin bu kadar üstünden
+    // ---- Gravür (EdgeCAM penceresi; ecLinks ile) ----
+    int engraveModel = 0;         // Model tipi: 0 telkafes (düz), 1 yansıtma (yüzeye izdüşüm), 2 unsurlar
+    int engraveStrategy = 2;      // Strateji: 0 zemin temizle, 1 finish (kontur), 2 geometriyi izle, 3 merkez çizgisi (V oyma)
+    bool engraveOuter = false;    // Dış formu işle: zemin temizlemede sınır konturu sonda ayrı paso
+    double engraveXY = 0;         // XY ofset (Ofset'e eklenir); Z ofset için zOffset
+    double engraveDepth = 0;      // Gravür derinliği (>0: kesme derinliği = başlangıç - bu)
+    bool clipOverhang = false;    // Çıkıntıyı kırp: modelin / ham parçanın dışına taşan kısımlar atılır
+    bool textBold = false, textItalic = false;
     // ---- Kanal işleme (EdgeCAM penceresi) ----
     bool slot3D = false;          // Strateji 3D: kanal model yüzeyini izler, derinlik yüzeyden
     int slotDir = 0;              // İşleme yönü: 0 tek yön, 1 zigzag (açık çizgide seviyeler gidiş-dönüş), 2 ters yön
