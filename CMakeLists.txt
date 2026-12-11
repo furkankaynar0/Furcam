@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.10.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.11.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -46,6 +46,8 @@ add_library(furcamcore STATIC
   src/Strategies.cpp
   src/Roughing.cpp
   src/PathOptions.cpp
+  src/ImageRelief.cpp
+  src/ImageRelief.h
   src/Roughing.h
   src/Strategies.h
   src/Mesh.h
@@ -64,6 +66,9 @@ add_executable(FurCAM WIN32
   src/MainWindow.cpp
   src/MainWindowSetup.cpp
   src/MainWindowRibbon.cpp
+  src/MainWindowRelief.cpp
+  src/PhotoReliefDialog.cpp
+  src/PhotoReliefDialog.h
   src/Ribbon.cpp
   src/Ribbon.h
   src/RibbonIcons.cpp
