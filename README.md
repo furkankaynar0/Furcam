@@ -49,11 +49,12 @@ Gereksinim: Windows 10/11 64 bit, OpenGL 3.3 destekli ekran kartı sürücüsü.
 - Sağ tık menüsü (Unsurlar): seçili unsurlara işlem ekle, tüm delikleri seç, seçimi temizle
 
 **İşlemler (İşlemler menüsü)**
-- Yüzey frezeleme (zikzak, ham parça dışından dalış)
+- Yüzey temizleme (v0.11, EdgeCAM düzeninde pencere: Genel / Derinlik / Yaklaşma / Bağlantılar): dışarıdan içeriye halkalar veya açılı paralel pasolar, frezeleme tipi (sol / sağ), son pasoyu düzenle, kütük tipi (profil / 3D model / mevcut kütük), bölgesel işle, kalkmadan kes, yatay / dikey giriş-çıkış (açı, yarıçap, uzunluk, yuvarla), uzun (optimize / emniyet) ve kısa (düz / yumuşak) bağlantılar; giriş / bağlantı ilerleme yüzdeleri G-kodda F olarak
 - 2D kontur: dış / iç / çizgi üzerinde, tırmanma veya geleneksel, iç konturda rampayla dalış
 - 2D cep: adalı cepler, içten dışa ofset, rampayla dalış
 - Delik: G81/G82 delme, G83 gagalama, G84 kılavuz (senkron, `,R1`)
 - 3D Z-seviye kaba işleme: katman katman, pay bırakma, rampayla dalış, modeli oymayan Z-map hesabı
+- **Kaba İşleme penceresi EdgeCAM düzeninde (v0.12):** Genel / Derinlik / Kontrol / Yaklaşma; strateji Forma Gör / Paralel / Dalgaformu, kütük tipi Önceki Takım (artık kaba). Ada ofseti, terskesim bul, altprogram (M98 H yerel altprogram, G91 gövde), prizmatik geometri, zigzag genişliği, NC çıktı tipi (G1 / G2-G3), talaş önle / talaş ilerlemesi (tam genişlikte kesim trokoidal), ilerlemeyi uyarla (kavramaya göre F), fikstür kontrolü, açılı kesim, ön delik çizgileri, dalma / yaklaşma ilerleme ve devir yüzdesi (S değişir), bağlantı metodu Her zaman kalk / Dipte kal / Otomatik + Tip, pasoya yaklaşma, XY yaklaşma, kısmi işleme
 - 3D paralel bitirme: X veya Y yönünde, küre / köşe radyuslu takımla; isteğe bağlı yalnızca sığ alanlar
 - 3D Z-sabit bitirme: dik duvarlarda sabit Z'de kontur, isteğe bağlı yalnızca dik alanlar (eğim sınırı ayarlanabilir)
 - **3D adaptif kaba işleme (trokoidal):** takım her adımda önündeki malzemeyi ölçer ve radyal kavramayı (ae, varsayılan %10) sabit tutar; köşelerde yük artmaz. Kapalı bölgelere helisle, açık kenarlara ham parça dışından girer, temizlenmiş bölgede seviyede bağlantı yapar. Küçük kavrama sayesinde paso derinliği kesme boyuna kadar artırılabilir; ilerleme talaş incelmesine göre otomatik yükseltilir. Test parçalarında aynı paso derinliğindeki Z-seviye kabaya göre %50–70 daha kısa süre.
@@ -66,7 +67,7 @@ Gereksinim: Windows 10/11 64 bit, OpenGL 3.3 destekli ekran kartı sürücüsü.
 - Hesaplar arka planda yapılır: uzun hesaplarda ilerleme penceresi açılır, İptal ile durdurulabilir
 - Takım yolu önizleme (mavi kesme, kırmızı hızlı hareket, sarı dalış), süre tahmini, takım boyu uyarısı
 - **Simülasyon** (Simülasyon menüsü, Ctrl+R): malzeme kaldırma, renkli sonuç (yeşil tamam, kırmızı oyma, mavi kalan malzeme), G00 ile malzemeye çarpma, sap ve tutucu çarpma kontrolü. Hesap arka planda yapılır: ilerleme çubuğu gösterilir, İptal ile durdurulabilir.
-- **Fotoğraftan kabartma** (DOSYA > Fotoğraftan Kabartma, v0.12): JPG/PNG fotoğrafı gri tonlarına göre kabartma modeline çevirir (açık yer yüksek, koyu yer derin). Genişlik, derinlik, taban, çerçeve, gama, yumuşatma ayarlanır; önizleme anında güncellenir. İki hazır yöntem: küre uçla paralel bitirme (isteğe bağlı Z-seviye kaba ve çapraz paso) veya V uçla foto gravür (değişken derinlikte çizgiler). V uçlu gravür takımı artık 3D işlemlerde ve simülasyonda gerçek koni profiliyle hesaplanır.
+- **Fotoğraftan kabartma** (DOSYA > Fotoğraftan Kabartma, v0.13): JPG/PNG fotoğrafı gri tonlarına göre kabartma modeline çevirir (açık yer yüksek, koyu yer derin). Genişlik, derinlik, taban, çerçeve, gama, yumuşatma ayarlanır; önizleme anında güncellenir. İki hazır yöntem: küre uçla paralel bitirme (isteğe bağlı Z-seviye kaba ve çapraz paso) veya V uçla foto gravür (değişken derinlikte çizgiler). V uçlu gravür takımı artık 3D işlemlerde ve simülasyonda gerçek koni profiliyle hesaplanır.
 - **Mitsubishi M80 G-code** (Dosya > G-code kaydet, Ctrl+G): takım değişimi, G43 boy telafisi, M08, delik çevrimleri, G28 dönüş
 
 ## Yol haritası

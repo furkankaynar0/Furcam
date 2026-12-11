@@ -6,7 +6,10 @@
 
 #include "Checks.h"
 
+#include "OpDialogBase.h"
 #include "OperationDialog.h"
+
+#include <memory>
 #include "PostM80.h"
 #include "Simulation.h"
 #include "TestParts.h"
@@ -316,6 +319,30 @@ bool MainWindow::computeOp(Operation &op) {
         return false;
     }
     op = std::move(work);
+    // Ön delik çizgileri: dalış yerleri çizime daire olarak eklenir (aynı yerde varsa tekrar eklenmez)
+    if (!op.path.preDrill.empty()) {
+        double dia = 10;
+        for (const Tool &tl : m_tools.tools)
+            if (tl.number == op.p.toolNumber) dia = tl.diameter;
+        int added = 0;
+        for (const QVector3D &q : op.path.preDrill) {
+            bool dup = false;
+            for (const Polyline2D &pl : m_drawing.items)
+                dup = dup || (pl.isCircle && std::hypot(pl.center.x() - q.x(), pl.center.y() - q.y()) < 0.01 && std::abs(pl.diameter - dia) < 1e-3);
+            if (dup) continue;
+            Polyline2D c;
+            c.closed = true;
+            c.isCircle = true;
+            c.center = QPointF(q.x(), q.y());
+            c.diameter = dia;
+            c.layer = op.p.preDrillGroup + QStringLiteral(" / ") + op.p.preDrillLayer;
+            for (int k = 0; k < 48; ++k)
+                c.pts.emplace_back(q.x() + dia / 2 * std::cos(2 * M_PI * k / 48), q.y() + dia / 2 * std::sin(2 * M_PI * k / 48));
+            m_drawing.items.push_back(std::move(c));
+            ++added;
+        }
+        if (added && m_drawing.name.isEmpty()) m_drawing.name = QStringLiteral("Ön delikler");
+    }
     statusBar()->showMessage(QStringLiteral("%1 hesaplandı (%2 sn)").arg(op.name).arg(t.elapsed() / 1000.0, 0, 'f', 1));
     return ok;
 }
@@ -417,12 +444,12 @@ void MainWindow::onAddOperation(OpType type) {
                 op.p.toolNumber = t.number;
             }
     }
-    OperationDialog dlg(op, ctx, m_material, m_maxRpm, this);
-    dlg.setToolLibrary(&m_tools);
-    const bool accepted = dlg.exec() == QDialog::Accepted;
-    if (dlg.libraryChanged()) toolLibraryChanged();
+    std::unique_ptr<OpDialogBase> dlg(createOpDialog(op, ctx, m_material, m_maxRpm, this));
+    dlg->setToolLibrary(&m_tools);
+    const bool accepted = dlg->exec() == QDialog::Accepted;
+    if (dlg->libraryChanged()) toolLibraryChanged();
     if (!accepted) return;
-    Operation res = dlg.result();
+    Operation res = dlg->result();
     computeOp(res);
     // Seçili takımın son işleminin arkasına ekle (ağaçta o takımın altına düşer); yoksa sona
     size_t at = m_ops.size();
@@ -441,12 +468,12 @@ void MainWindow::onAddOperation(OpType type) {
 
 void MainWindow::onEditOperation(int index) {
     if (index < 0 || index >= static_cast<int>(m_ops.size())) return;
-    OperationDialog dlg(m_ops[static_cast<size_t>(index)], context(), m_material, m_maxRpm, this);
-    dlg.setToolLibrary(&m_tools);
-    const bool accepted = dlg.exec() == QDialog::Accepted;
-    if (dlg.libraryChanged()) toolLibraryChanged();
+    std::unique_ptr<OpDialogBase> dlg(createOpDialog(m_ops[static_cast<size_t>(index)], context(), m_material, m_maxRpm, this));
+    dlg->setToolLibrary(&m_tools);
+    const bool accepted = dlg->exec() == QDialog::Accepted;
+    if (dlg->libraryChanged()) toolLibraryChanged();
     if (!accepted) return;
-    Operation res = dlg.result();
+    Operation res = dlg->result();
     computeOp(res);
     m_ops[static_cast<size_t>(index)] = std::move(res);
     m_selectedOp = index;
@@ -699,15 +726,16 @@ int MainWindow::selfTest() {
             Operation o;
             o.type = static_cast<OpType>(ti);
             o.p = defaultParams(o.type, ctx);
-            OperationDialog dlg(o, ctx, m_material, m_maxRpm, this);
+            std::unique_ptr<OpDialogBase> dp(createOpDialog(o, ctx, m_material, m_maxRpm, this));
+            OpDialogBase &dlg = *dp;
             // Belge için ekran görüntüsü: FURCAM_DLGSHOT=klasör ise Z-sabit penceresinin dört sekmesi kaydedilir
             const QString shotDir = qEnvironmentVariable("FURCAM_DLGSHOT");
-            if (!shotDir.isEmpty() && o.type == OpType::ZConstFinish) {
+            if (!shotDir.isEmpty() && (o.type == OpType::ZConstFinish || o.type == OpType::Facing || o.type == OpType::ZLevelRough)) {
                 dlg.show();
                 for (int tb = 0; tb < dlg.tabCount(); ++tb) {
                     dlg.showPage(0, tb);
                     QCoreApplication::processEvents();
-                    dlg.grab().save(QStringLiteral("%1/islem-sekme%2.png").arg(shotDir).arg(tb + 1));
+                    dlg.grab().save(QStringLiteral("%1/%2-sekme%3.png").arg(shotDir, o.type == OpType::Facing ? QStringLiteral("yuzey") : o.type == OpType::ZLevelRough ? QStringLiteral("kaba") : QStringLiteral("islem")).arg(tb + 1));
                 }
                 dlg.hide();
             }

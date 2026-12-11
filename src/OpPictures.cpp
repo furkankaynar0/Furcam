@@ -317,4 +317,160 @@ QPixmap approach(int type, int w, int h) {
     return pm;
 }
 
+QPixmap faceGeneral(int strategy, double angleDeg, int w, int h) {
+    QPixmap pm = canvas(w, h);
+    QPainter p(&pm);
+    begin(p);
+    const double s = std::min(w / 190.0, h / 150.0);
+    auto P = [&](double x, double y, double z) { return QPointF(w * 0.5 + (x - y) * 0.85 * s, h * 0.66 + (x + y) * 0.42 * s - z * s); };
+    const double L = 60, W = 45, H = 16;
+    auto face = [&](std::initializer_list<QPointF> l, QColor c) {
+        QPolygonF pg;
+        for (const QPointF &q : l) pg << q;
+        p.setBrush(c);
+        p.setPen(QPen(QColor(40, 40, 40), 1.2));
+        p.drawPolygon(pg);
+    };
+    face({P(-L, W, H), P(L, W, H), P(L, W, 0), P(-L, W, 0)}, QColor(110, 110, 110));
+    face({P(L, -W, H), P(L, W, H), P(L, W, 0), P(L, -W, 0)}, QColor(75, 75, 75));
+    face({P(-L, -W, H), P(L, -W, H), P(L, W, H), P(-L, W, H)}, QColor(200, 200, 200));
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(kPath, 1.5));
+    if (strategy == 0) {
+        for (int k = 0; k < 4; ++k) {
+            const double dx = L - 8 - k * 13, dy = W - 8 - k * 10;
+            if (dx <= 2 || dy <= 2) break;
+            QPolygonF r;
+            r << P(-dx, -dy, H) << P(dx, -dy, H) << P(dx, dy, H) << P(-dx, dy, H) << P(-dx, -dy, H);
+            p.drawPolyline(r);
+        }
+    } else {
+        const double a = angleDeg * kPi / 180.0, c = std::cos(a), sn = std::sin(a);
+        for (int k = -6; k <= 6; ++k) {
+            // Açılı çizgi, bloğun üst yüzüyle kırpılır
+            const double off = k * 9.0;
+            QPointF best0, best1;
+            bool any = false;
+            double t0 = 1e9, t1 = -1e9;
+            for (double t = -120; t <= 120; t += 0.5) {
+                const double x = t * c - off * sn, y = t * sn + off * c;
+                if (std::abs(x) <= L - 3 && std::abs(y) <= W - 3) {
+                    if (t < t0) t0 = t;
+                    if (t > t1) t1 = t;
+                    any = true;
+                }
+            }
+            if (!any) continue;
+            best0 = P(t0 * c - off * sn, t0 * sn + off * c, H);
+            best1 = P(t1 * c - off * sn, t1 * sn + off * c, H);
+            p.drawLine(best0, best1);
+        }
+    }
+    // Alın frezesi (geniş, kısa)
+    const QPointF tip = P(L * 0.35, 0, H);
+    const double d = w * 0.2;
+    QLinearGradient g(tip.x() - d / 2, 0, tip.x() + d / 2, 0);
+    g.setColorAt(0, QColor(40, 40, 40));
+    g.setColorAt(0.5, QColor(150, 150, 150));
+    g.setColorAt(1, QColor(30, 30, 30));
+    p.setPen(QPen(QColor(20, 20, 20), 1));
+    p.setBrush(g);
+    p.drawRect(QRectF(tip.x() - d * 0.35, tip.y() - h * 0.55, d * 0.7, h * 0.3));
+    p.drawRect(QRectF(tip.x() - d / 2, tip.y() - h * 0.27, d, h * 0.2));
+    QLinearGradient gg(tip.x() - d / 2, 0, tip.x() + d / 2, 0);
+    gg.setColorAt(0, kGoldDark);
+    gg.setColorAt(0.5, kGold.lighter(130));
+    gg.setColorAt(1, kGoldDark);
+    p.setBrush(gg);
+    p.drawRect(QRectF(tip.x() - d / 2, tip.y() - h * 0.07, d, h * 0.07));
+    return pm;
+}
+
+QPixmap lead(int type, int w, int h) {
+    QPixmap pm = canvas(w, h);
+    QPainter p(&pm);
+    begin(p);
+    // Pahlı blok kesiti
+    const double x0 = w * 0.22, x1 = w * 0.5, x2 = w * 0.66, yT = h * 0.38, yB = h * 0.86;
+    QPolygonF blk;
+    blk << QPointF(x0, yT) << QPointF(x1, yT) << QPointF(x2, yB) << QPointF(x0, yB);
+    p.setPen(QPen(QColor(60, 60, 60), 1.2));
+    p.setBrush(QColor(225, 225, 225));
+    p.drawPolygon(blk);
+    // Kesim yolu (kırmızı, yüzeye paralel)
+    p.setPen(QPen(QColor(220, 30, 30), 2));
+    p.drawLine(QPointF(x0, yT - 3), QPointF(x1 + 2, yT - 3));
+    p.drawLine(QPointF(x1 + 2, yT - 3), QPointF(x2 + 4, yB - 2));
+    // Hızlı yaklaşma (kesikli)
+    const double ySafe = h * 0.18, xR = w * 0.84;
+    p.setPen(QPen(QColor(220, 30, 30), 1.8, Qt::DashLine));
+    p.drawLine(QPointF(x0 - w * 0.1, yT - 3), QPointF(x0 - w * 0.1, ySafe));
+    p.drawLine(QPointF(x0 - w * 0.1, ySafe), QPointF(xR, ySafe));
+    p.drawLine(QPointF(xR, ySafe), QPointF(xR, yB - h * 0.08));
+    // Giriş / çıkış (mavi)
+    p.setPen(QPen(QColor(20, 70, 230), 2));
+    p.setBrush(Qt::NoBrush);
+    const double r = std::min(w, h) * 0.09;
+    if (type == 3) {
+        p.drawArc(QRectF(xR - 2 * r, yB - 2 - 2 * r, 2 * r, 2 * r), 270 * 16, 90 * 16);
+        p.drawArc(QRectF(x0 - w * 0.1, yT - 3 - 2 * r + 2 * r - 2 * r, 2 * r, 2 * r), 180 * 16, 90 * 16);
+    } else if (type == 1) {
+        p.drawLine(QPointF(x2 + 4, yB - 2), QPointF(xR, yB - 2));
+        p.drawLine(QPointF(x0 - w * 0.1, yT - 3), QPointF(x0, yT - 3));
+        p.setPen(QPen(QColor(20, 70, 230), 1.4, Qt::DotLine));
+        p.drawEllipse(QPointF(xR - r * 0.2, yB + 4), r, r * 0.35);
+    } else if (type == 2) {
+        p.drawLine(QPointF(x2 + 4, yB - 2), QPointF(x2 + 4 + (x2 - x1) * 0.35, yB - 2 + (yB - yT) * 0.35));
+        p.drawLine(QPointF(x0 - w * 0.1, yT - 3), QPointF(x0, yT - 3));
+    } else if (type == 4) {
+        p.drawLine(QPointF(x2 + 4, yB - 2), QPointF(x2 + 4 + w * 0.08, yB - 2 - h * 0.06));
+        p.drawLine(QPointF(x0, yT - 3 - h * 0.1), QPointF(x0, yT - 3));
+    }
+    // Takım
+    drawCutter(p, xR, ySafe - 2, w * 0.07, h * 0.12);
+    return pm;
+}
+
+QPixmap links(int longType, int shortType, int w, int h) {
+    QPixmap pm = canvas(w, h);
+    QPainter p(&pm);
+    begin(p);
+    // Cep kesiti: iki bölme ve ortada ada
+    const QRectF blk(w * 0.08, h * 0.42, w * 0.84, h * 0.5);
+    p.setPen(QPen(QColor(50, 50, 50), 1.3));
+    p.setBrush(QColor(205, 205, 205));
+    p.drawRect(blk);
+    p.setBrush(Qt::white);
+    const double yT = blk.top(), yF = blk.top() + blk.height() * 0.6;
+    QPolygonF cav;
+    cav << QPointF(w * 0.2, yT) << QPointF(w * 0.2, yF) << QPointF(w * 0.36, yF) << QPointF(w * 0.36, yF - h * 0.1) << QPointF(w * 0.64, yF - h * 0.1)
+        << QPointF(w * 0.64, yF) << QPointF(w * 0.8, yF) << QPointF(w * 0.8, yT);
+    p.drawPolygon(cav);
+    // Uzun bağlantı (kesikli kırmızı)
+    const double xa = w * 0.28, xb = w * 0.72, yc = yF - 4;
+    const double hop = longType == 0 ? yF - h * 0.18 : h * 0.16;
+    p.setPen(QPen(QColor(220, 30, 30), 1.8, Qt::DashLine));
+    p.setBrush(Qt::NoBrush);
+    p.drawLine(QPointF(xa, yc), QPointF(xa, hop));
+    p.drawLine(QPointF(xa, hop), QPointF(xb, hop));
+    p.drawLine(QPointF(xb, hop), QPointF(xb, yc));
+    // Kısa bağlantı simgesi (sağ altta, mavi)
+    p.setPen(QPen(QColor(20, 70, 230), 2));
+    const double sx = w * 0.82, sy = h * 0.2, sw = w * 0.12;
+    if (shortType == 2) {
+        QPainterPath c;
+        c.moveTo(sx, sy + 8);
+        c.cubicTo(sx + sw * 0.3, sy - 10, sx + sw * 0.7, sy - 10, sx + sw, sy + 8);
+        p.drawPath(c);
+    } else if (shortType == 1) {
+        QPolygonF st;
+        st << QPointF(sx, sy + 8) << QPointF(sx, sy - 4) << QPointF(sx + sw, sy - 4) << QPointF(sx + sw, sy + 8);
+        p.drawPolyline(st);
+    } else {
+        p.drawLine(QPointF(sx, sy + 8), QPointF(sx + sw, sy + 8));
+    }
+    drawCutter(p, xa, yc, w * 0.07, h * 0.2);
+    return pm;
+}
+
 }  // namespace oppic

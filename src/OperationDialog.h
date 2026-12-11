@@ -1,8 +1,5 @@
 #pragma once
-#include "Material.h"
-#include "Operations.h"
-
-#include <QDialog>
+#include "OpDialogBase.h"
 
 class QButtonGroup;
 class QCheckBox;
@@ -19,19 +16,19 @@ class QTabWidget;
 // İşlem ekleme / düzenleme penceresi (EdgeCAM düzeni): üstte simgeli sayfa şeridi
 // (İşlem, Takım, Sınır, Başlangıç noktası, Bilgi), İşlem sayfasında Genel / Derinlik / Kontrol / Yaklaşma sekmeleri.
 // Tüm stratejiler aynı düzeni kullanır; stratejiye uymayan alanlar soluk gösterilir.
-class OperationDialog : public QDialog {
+class OperationDialog : public OpDialogBase {
     Q_OBJECT
 public:
     OperationDialog(const Operation &op, const MachiningContext &ctx, MaterialGroup material, int maxRpm, QWidget *parent = nullptr);
-    Operation result() const;
+    Operation result() const override;
     // "Kütüphane…" düğmesi için düzenlenebilir kütüphane (MainWindow'un m_tools'u). Verilmezse yalnız seçim yapılır.
-    void setToolLibrary(ToolLibrary *lib) { m_editLib = lib; }
-    bool libraryChanged() const { return m_libChanged; }
+    void setToolLibrary(ToolLibrary *lib) override { m_editLib = lib; }
+    bool libraryChanged() const override { return m_libChanged; }
 
     // Sınama için: sayfa / sekme sayısı
-    int pageCount() const;
-    int tabCount() const;
-    void showPage(int page, int tab = -1);
+    int pageCount() const override;
+    int tabCount() const override;
+    void showPage(int page, int tab = -1) override;
 
 private slots:
     void suggest();

@@ -139,6 +139,7 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
 
     int currentTool = -1;
     bool coolantOn = false, highSpeedOn = false;
+    QString subText;  // Yerel altprogramlar (M98 H), M30'dan sonra
     for (size_t idx = 0; idx < jobs.size(); ++idx) {
         const Operation &op = *jobs[idx].first;
         const Tool *tool = jobs[idx].second;
@@ -153,6 +154,8 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
         // Açıklama (işlem penceresi > Genel > Açıklama): her satır ayrı yorum
         for (const QString &cl : op.p.comment.split(QLatin1Char('\n'), Qt::SkipEmptyParts))
             if (!asciiComment(cl).isEmpty()) w.line(QStringLiteral("(%1)").arg(asciiComment(cl)));
+        for (const QString &nt : op.path.notes)
+            if (!asciiComment(nt).isEmpty()) w.line(QStringLiteral("(%1)").arg(asciiComment(nt)));
         const bool toolChange = tool->number != currentTool;
         if (toolChange) {
             if (currentTool < 0) {
@@ -268,49 +271,180 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
             }
         } else {
             // Ardışık G1 noktaları aynı ilerlemeyle gruplanır ve sadeleştirilir:
-            // doğrusal noktalar tek G1, yaya oturanlar G2/G3 olur.
+            // doğrusal noktalar tek G1, yaya oturanlar G2/G3 olur. NC çıktı tipi işlem başına seçilebilir.
             FitOptions fo;
             fo.tolerance = opt.tolerance;
-            fo.arcs = opt.arcs;
+            fo.arcs = op.p.ncOutput == 1 ? false : op.p.ncOutput == 2 ? true : opt.arcs;
+            if (op.p.ncOutput == 2 && fo.tolerance <= 0) fo.tolerance = 0.01;
             std::vector<QVector3D> run;
             double runFeed = -1;
             QVector3D last = w.pos;  // ham (sadeleştirilmemiş) son nokta
+            int curS = rpm;
             auto flush = [&]() {
                 if (run.empty()) return;
-                if (opt.tolerance <= 0) {
+                if (fo.tolerance <= 0) {
                     for (const QVector3D &q : run) w.move(1, q, runFeed);
                 } else {
-                    for (const FitSegment &s : fitPath(w.pos, run, fo)) {
-                        if (s.kind == FitSegment::Line) w.move(1, s.end, runFeed);
-                        else w.arc(s.kind == FitSegment::ArcCCW, s.end, s.center, runFeed);
+                    for (const FitSegment &sg : fitPath(w.pos, run, fo)) {
+                        if (sg.kind == FitSegment::Line) w.move(1, sg.end, runFeed);
+                        else w.arc(sg.kind == FitSegment::ArcCCW, sg.end, sg.center, runFeed);
                     }
                 }
                 run.clear();
             };
-            for (const Move &m : op.path.moves) {
-                const QVector3D p = toWork(m.p);
-                if (m.type == Move::Rapid) {
-                    flush();
-                    w.move(0, p, 0);
-                    last = p;
-                    continue;
-                }
+            auto feedFor = [&](const Move &m, const QVector3D &p, const QVector3D &prev) {
                 double f = op.p.feed;
                 if (m.type == Move::Plunge) {
                     f = op.p.plungeFeed;
                 } else {
                     // Aşağı yönlü dik hareketler dalma ilerlemesiyle
-                    const bool down = (p.z() < last.z() - 1e-4) && std::hypot(p.x() - last.x(), p.y() - last.y()) < 1e-4;
+                    const bool down = (p.z() < prev.z() - 1e-4) && std::hypot(p.x() - prev.x(), p.y() - prev.y()) < 1e-4;
                     if (down) f = op.p.plungeFeed;
                 }
-                if (f != runFeed) {
-                    flush();
-                    runFeed = f;
+                // Hareket başına ilerleme yüzdesi (giriş / çıkış / bağlantı / kavrama)
+                if (std::abs(m.feedPct - 100.f) > 1e-3f) f = std::max(1.0, std::round(f * m.feedPct / 100.0));
+                return f;
+            };
+            auto rpmFor = [&](const Move &m) {
+                if (std::abs(m.rpmPct - 100.f) < 1e-3f) return rpm;
+                return std::clamp(static_cast<int>(std::lround(rpm * m.rpmPct / 100.0)), 1, opt.maxRpm);
+            };
+            auto emitRange = [&](size_t from, size_t to) {
+                for (size_t mi = from; mi < to; ++mi) {
+                    const Move &m = op.path.moves[mi];
+                    const QVector3D p = toWork(m.p);
+                    const int sNeed = rpmFor(m);
+                    if (sNeed != curS) {
+                        flush();
+                        w.line(QStringLiteral("S%1").arg(sNeed));
+                        curS = sNeed;
+                    }
+                    if (m.type == Move::Rapid) {
+                        flush();
+                        w.move(0, p, 0);
+                        last = p;
+                        continue;
+                    }
+                    const double f = feedFor(m, p, last);
+                    if (f != runFeed) {
+                        flush();
+                        runFeed = f;
+                    }
+                    run.push_back(p);
+                    last = p;
                 }
-                run.push_back(p);
-                last = p;
+                flush();
+            };
+            // Altprogram: aynı tekrar eden Z seviyeleri (gövdesi artımsal olarak aynı) M98 H yerel altprogramla
+            struct Blk {
+                size_t b = 0, a = 0, e = 0;
+                int label = 0;
+            };
+            std::vector<Blk> blks;
+            const auto &mvv = op.path.moves;
+            if (op.p.useSubprogram && op.path.levelStarts.size() >= 2) {
+                const auto &ls = op.path.levelStarts;
+                for (size_t k = 0; k < ls.size(); ++k) {
+                    Blk bk;
+                    bk.b = std::min(ls[k], mvv.size());
+                    bk.e = k + 1 < ls.size() ? std::min(ls[k + 1], mvv.size()) : mvv.size();
+                    bk.a = bk.b;
+                    while (bk.a < bk.e && mvv[bk.a].type == Move::Rapid) ++bk.a;
+                    if (bk.e > bk.b) blks.push_back(bk);
+                }
+                auto same = [&](const Blk &x, const Blk &y) {
+                    if (x.a == 0 || y.a == 0 || x.a >= x.e || y.a >= y.e || x.e - x.a != y.e - y.a) return false;
+                    const QVector3D px = mvv[x.a - 1].p, py = mvv[y.a - 1].p;
+                    for (size_t q = 0; q < x.e - x.a; ++q) {
+                        const Move &m1 = mvv[x.a + q], &m2 = mvv[y.a + q];
+                        if (m1.type != m2.type || std::abs(m1.feedPct - m2.feedPct) > 1e-3f || std::abs(m1.rpmPct - m2.rpmPct) > 1e-3f) return false;
+                        if (((m1.p - px) - (m2.p - py)).length() > 1e-4f) return false;
+                    }
+                    return true;
+                };
+                int nextLabel = 9001 + static_cast<int>(idx) * 10;
+                // Aynı gövdeli seviyeler (ardışık olmaları gerekmez) tek altprogramı çağırır
+                std::vector<size_t> reps;
+                std::vector<int> repOf(blks.size(), -1), count(blks.size(), 0);
+                for (size_t k = 0; k < blks.size(); ++k) {
+                    for (size_t r : reps)
+                        if (same(blks[r], blks[k])) {
+                            repOf[k] = static_cast<int>(r);
+                            break;
+                        }
+                    if (repOf[k] < 0) {
+                        repOf[k] = static_cast<int>(k);
+                        reps.push_back(k);
+                    }
+                    ++count[static_cast<size_t>(repOf[k])];
+                }
+                for (size_t r : reps) {
+                    if (count[r] < 2) continue;
+                    for (size_t q = 0; q < blks.size(); ++q)
+                        if (repOf[q] == static_cast<int>(r)) blks[q].label = nextLabel;
+                    {
+                        const Blk &bk = blks[r];
+                        // Altprogram gövdesi (G91 artımsal): program sonuna yazılır
+                        subText += QStringLiteral("N%1 (%2 ALTPROGRAM)\n").arg(nextLabel).arg(asciiComment(op.name));
+                        subText += QStringLiteral("G91\n");
+                        QVector3D prev = toWork(mvv[bk.a - 1].p);
+                        int g = -1;
+                        double lf = -1;
+                        int sCur = -1;
+                        for (size_t q = bk.a; q < bk.e; ++q) {
+                            const Move &m = mvv[q];
+                            const QVector3D p = toWork(m.p);
+                            const QVector3D d = p - prev;
+                            const int sNeed = rpmFor(m);
+                            if (sNeed != sCur && (sCur >= 0 || sNeed != rpm)) {
+                                subText += QStringLiteral("S%1\n").arg(sNeed);
+                            }
+                            sCur = sNeed;
+                            QStringList words;
+                            const int gm = m.type == Move::Rapid ? 0 : 1;
+                            if (gm != g) words << QStringLiteral("G%1").arg(gm);
+                            bool any = false;
+                            const double eps = 0.5 * std::pow(10.0, -opt.decimals);
+                            if (std::abs(d.x()) > eps) words << QLatin1Char('X') + w.num(d.x()), any = true;
+                            if (std::abs(d.y()) > eps) words << QLatin1Char('Y') + w.num(d.y()), any = true;
+                            if (std::abs(d.z()) > eps) words << QLatin1Char('Z') + w.num(d.z()), any = true;
+                            if (!any) continue;
+                            if (gm == 1) {
+                                const double f = feedFor(m, p, prev);
+                                if (std::abs(f - lf) > 1e-6) {
+                                    words << QStringLiteral("F%1").arg(static_cast<int>(std::lround(f)));
+                                    lf = f;
+                                }
+                            }
+                            g = gm;
+                            subText += words.join(QLatin1Char(' ')) + QLatin1Char('\n');
+                            // Yuvarlama birikmesin: artımlar yazılan değerden izlenir
+                            prev += QVector3D(float(w.num(d.x()).toDouble()), float(w.num(d.y()).toDouble()), float(w.num(d.z()).toDouble()));
+                        }
+                        subText += QStringLiteral("G90\nM99\n");
+                    }
+                    nextLabel++;
+                }
+                int called = 0;
+                for (const Blk &bk : blks) called += bk.label ? 1 : 0;
+                if (called == 0 && warnings)
+                    *warnings << QStringLiteral("%1: altprogram için aynı tekrar eden seviye bulunamadı, normal yazıldı.").arg(op.name);
             }
-            flush();
+            size_t cursor = 0;
+            for (const Blk &bk : blks) {
+                if (!bk.label) continue;
+                emitRange(cursor, bk.a);
+                w.line(QStringLiteral("M98 H%1").arg(bk.label));
+                // Altprogram dönüşü: konum bloğun sonu, modal durum bilinmiyor
+                w.gMotion = -1;
+                w.lastF = -1;
+                runFeed = -1;
+                w.pos = toWork(mvv[bk.e - 1].p);
+                last = w.pos;
+                for (size_t q = bk.a; q < bk.e; ++q) curS = rpmFor(mvv[q]);
+                cursor = bk.e;
+            }
+            emitRange(cursor, mvv.size());
         }
     }
 
@@ -321,6 +455,10 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
     w.line(QStringLiteral("G28 G91 Z0"));
     w.line(QStringLiteral("G28 G91 Y0"));
     w.line(QStringLiteral("M30"));
+    if (!subText.isEmpty()) {
+        w.line(QString());
+        w.text += subText;
+    }
     w.line(QStringLiteral("%"));
     return w.text;
 }

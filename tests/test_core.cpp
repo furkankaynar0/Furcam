@@ -25,6 +25,7 @@
 #include <cmath>
 #include <map>
 #include <cstdio>
+#include <cstdlib>
 
 static int g_fail = 0;
 #define CHECK(cond)                                                          \
@@ -1452,6 +1453,334 @@ static void testPhotoRelief() {
     CHECK(zRight > -0.2);
 }
 
+// Yüzey temizleme (EdgeCAM penceresi): her ayar yola / G-koda yansır
+static void testFacingEc() {
+    ToolLibrary lib = ToolLibrary::defaults();
+    Drawing2D dr;
+    Polyline2D a, b;
+    a.closed = b.closed = true;
+    a.pts = {{0, 0}, {40, 0}, {40, 30}, {0, 30}};
+    b.pts = {{60, 0}, {100, 0}, {100, 30}, {60, 30}};
+    dr.items = {a, b};
+    Bounds model;
+    model.expand({0, 0, 0});
+    model.expand({100, 60, 20});
+    const MachiningContext c = makeCtx(nullptr, &dr, &lib, model, 0);
+    const double D = lib.find(2)->diameter;
+    auto mk = [&](const std::function<void(OpParams &)> &f) {
+        Operation o;
+        o.type = OpType::Facing;
+        o.name = "yuzey";
+        o.p = defaultParams(OpType::Facing, c);
+        o.p.toolNumber = 2;
+        o.p.topZ = 21;
+        o.p.bottomZ = 20;
+        f(o.p);
+        CHECK(computeOperation(o, c));
+        return o;
+    };
+    auto cutMoves = [](const Operation &o, double z) {
+        std::vector<const Move *> v;
+        for (const Move &m : o.path.moves)
+            if (m.type == Move::Feed && std::abs(m.p.z() - z) < 1e-3 && std::abs(m.feedPct - 100) < 1e-3) v.push_back(&m);
+        return v;
+    };
+    // Varsayılan: paralel, aynı yönlü, sol -> +X; tek paso (paso miktarı boş)
+    const Operation base = mk([](OpParams &) {});
+    double zMin = 1e9;
+    for (const Move &m : base.path.moves) zMin = std::min<double>(zMin, m.p.z());
+    CHECK(near(zMin, 20));
+    // Açı 90: kesmeler Y boyunca
+    const Operation a90 = mk([](OpParams &q) { q.angleDeg = 90; });
+    bool alongY = true;
+    for (size_t k = 1; k < a90.path.moves.size(); ++k) {
+        const Move &m = a90.path.moves[k], &pm = a90.path.moves[k - 1];
+        if (m.type == Move::Feed && near(m.p.z(), 20) && near(pm.p.z(), 20) && std::abs(m.feedPct - 100) < 1e-3)
+            alongY = alongY && std::abs(m.p.x() - pm.p.x()) < 1e-3;
+    }
+    CHECK(alongY);
+    // Dışarıdan içeriye: kapalı halkalar, ilk halka ham parça kenarını taşar
+    const Operation sp = mk([](OpParams &q) { q.faceStrategy = 0; });
+    double maxX = -1e9;
+    for (const Move &m : sp.path.moves)
+        if (m.type == Move::Feed && near(m.p.z(), 20)) maxX = std::max<double>(maxX, m.p.x());
+    CHECK(maxX > c.stock.max.x());
+    CHECK(sp.path.moves.size() != base.path.moves.size());
+    // Paso miktarı: 3 seviye
+    const Operation lv = mk([](OpParams &q) {
+        q.topZ = 23;
+        q.stepDown = 1;
+    });
+    CHECK(!cutMoves(lv, 22).empty() && !cutMoves(lv, 21).empty() && !cutMoves(lv, 20).empty());
+    // Kalkmadan kes: seviyeler arasında emniyete çıkmaz
+    auto rapidsToSafe = [&](const Operation &o) {
+        int n = 0;
+        for (const Move &m : o.path.moves)
+            if (m.type == Move::Rapid && near(m.p.z(), c.stock.max.z() + o.p.safeZ)) ++n;
+        return n;
+    };
+    const Operation nl = mk([](OpParams &q) {
+        q.topZ = 23;
+        q.stepDown = 1;
+        q.cutDir = 2;
+        q.noLiftCut = true;
+    });
+    const Operation wl = mk([](OpParams &q) {
+        q.topZ = 23;
+        q.stepDown = 1;
+        q.cutDir = 2;
+    });
+    CHECK(rapidsToSafe(nl) < rapidsToSafe(wl));
+    // İşlem sonunda dip: son hareket kesme seviyesinde
+    const Operation dip = mk([](OpParams &q) { q.endRetract = 1; });
+    CHECK(dip.path.moves.back().p.z() < 20.5f);
+    CHECK(base.path.moves.back().p.z() > 21.f);
+    // Kütük tipi profil: yalnız seçili dikdörtgen (x 0..40) çevresi
+    const Operation pr = mk([](OpParams &q) {
+        q.faceStock = 0;
+        q.geometry = {0};
+    });
+    bool inProfile = true;
+    for (const Move &m : pr.path.moves)
+        if (m.type != Move::Rapid && near(m.p.z(), 20)) inProfile = inProfile && m.p.x() < 40 + D / 2 + 8;
+    CHECK(inProfile);
+    // Profil, iki bölge, bölgesel: ilk bölgenin tüm seviyeleri ikinciden önce
+    const Operation rg = mk([](OpParams &q) {
+        q.faceStock = 0;
+        q.geometry = {0, 1};
+        q.topZ = 22;
+        q.stepDown = 1;
+        q.regional = true;
+    });
+    bool seenSecond = false, okReg = true;
+    for (const Move &m : rg.path.moves) {
+        if (m.type == Move::Rapid) continue;
+        if (m.p.x() > 70) seenSecond = true;
+        if (seenSecond && m.p.x() < 30 && near(m.p.z(), 20)) okReg = false;
+    }
+    CHECK(seenSecond && okReg);
+    // Giriş / çıkış ilerleme yüzdesi G-koda yansır
+    const Operation ld = mk([](OpParams &q) {
+        q.leadType = 1;
+        q.leadInAngle = 90;
+        q.leadInRadius = 5;
+        q.leadFeedPct = 50;
+        q.feed = 1000;
+    });
+    bool half = false;
+    for (const Move &m : ld.path.moves) half = half || near(m.feedPct, 50);
+    CHECK(half);
+    PostOptions po;
+    const QString g = postMitsubishiM80({&ld}, lib, po);
+    CHECK(g.contains("F500"));
+    CHECK(g.contains("F1000"));
+    // Yumuşak kısa bağlantı: zikzak dönüşü eğri (düz bağlantıdan çok nokta)
+    const Operation sm = mk([](OpParams &q) {
+        q.cutDir = 2;
+        q.shortLink = 2;
+    });
+    const Operation st = mk([](OpParams &q) { q.cutDir = 2; });
+    CHECK(sm.path.moves.size() > st.path.moves.size() + 10);
+    // Uzun bağlantı optimize: aynı yönlü dönüşler emniyet yüksekliğine çıkmaz
+    const Operation op = mk([](OpParams &q) {
+        q.longLink = 0;
+        q.safeZ = 20;
+    });
+    const Operation em = mk([](OpParams &q) { q.safeZ = 20; });
+    CHECK(rapidsToSafe(op) < rapidsToSafe(em));
+    // Son pasoyu düzenle: son paso ilk pasoyla aynı taşar
+    const Operation ev = mk([](OpParams &q) { q.faceEvenLast = true; });
+    double yMin = 1e9, yMax = -1e9;
+    for (const auto *m : cutMoves(ev, 20)) yMin = std::min<double>(yMin, m->p.y()), yMax = std::max<double>(yMax, m->p.y());
+    CHECK(near(yMin - c.stock.min.y(), c.stock.max.y() - yMax, 0.01));
+    // Simülasyon: hızlı harekette malzemeye çarpma yok
+    for (const Operation *o : {&base, &sp, &lv, &nl, &ld, &sm, &op, &rg}) {
+        const SimResult r = simulate({o}, c, 1.0);
+        CHECK(r.rapidCollisions == 0);
+    }
+}
+
+static Mesh boxMesh(QVector3D lo, QVector3D hi) {
+    Mesh m;
+    const QVector3D p[8] = {{lo.x(), lo.y(), lo.z()}, {hi.x(), lo.y(), lo.z()}, {hi.x(), hi.y(), lo.z()}, {lo.x(), hi.y(), lo.z()},
+                            {lo.x(), lo.y(), hi.z()}, {hi.x(), lo.y(), hi.z()}, {hi.x(), hi.y(), hi.z()}, {lo.x(), hi.y(), hi.z()}};
+    const int f[6][4] = {{4, 5, 6, 7}, {3, 2, 1, 0}, {0, 1, 5, 4}, {1, 2, 6, 5}, {2, 3, 7, 6}, {3, 0, 4, 7}};
+    for (const auto &q : f)
+        for (int t = 0; t < 2; ++t) {
+            Triangle tr;
+            tr.v[0] = p[q[0]];
+            tr.v[1] = p[q[t == 0 ? 1 : 2]];
+            tr.v[2] = p[q[t == 0 ? 2 : 3]];
+            m.triangles.push_back(tr);
+        }
+    m.recomputeNormals();
+    return m;
+}
+
+static void testRoughEc() {
+    ToolLibrary lib = ToolLibrary::defaults();
+    PostOptions po;
+    int runNo = 0;
+    auto run = [&](const Mesh &mesh, double off, OpType type, const std::function<void(OpParams &)> &f, bool sim = true) {
+        ++runNo;
+        const MachiningContext ctx = makeCtx(&mesh, nullptr, &lib, mesh.bounds(), off);
+        Operation op;
+        op.type = type;
+        op.name = "kaba";
+        op.p = defaultParams(type, ctx);
+        op.p.toolNumber = 2;  // D10 düz
+        op.p.resolution = 0.5;
+        op.p.stepDown = 5;
+        f(op.p);
+        const bool ok = computeOperation(op, ctx);
+        CHECK(ok);
+        if (ok && sim) {
+            const SimResult s = simulate({&op}, ctx, 0.5);
+            CHECK(s.gougeCells == 0);
+            CHECK(s.rapidCollisions == 0);
+            if (s.gougeCells || s.rapidCollisions) std::fprintf(stderr, "  kaba-ec #%d oyma=%d G00=%d\n", runNo, s.gougeCells, s.rapidCollisions);
+        }
+        return op;
+    };
+    auto rapidsAbove = [](const Operation &o, double z) {
+        int n = 0;
+        for (const Move &m : o.path.moves) n += (m.type == Move::Rapid && m.p.z() > z) ? 1 : 0;
+        return n;
+    };
+    auto cutZs = [](const Operation &o) {
+        std::vector<double> zs;
+        for (const Move &m : o.path.moves)
+            if (m.type == Move::Feed) {
+                const double z = std::round(m.p.z() * 1000) / 1000;
+                if (std::find(zs.begin(), zs.end(), z) == zs.end()) zs.push_back(z);
+            }
+        return zs;
+    };
+    const Mesh box = boxMesh({0, 0, 0}, {100, 60, 20});
+    const double stockTop = 21;
+    // Altprogram: aynı tekrar eden seviyeler M98 H ile çağrılır, gövde program sonunda
+    const Operation sub = run(box, 10, OpType::ZLevelRough, [](OpParams &q) {
+        q.roughStrategy = 0;
+        q.evenSteps = true;
+        q.useSubprogram = true;
+    });
+    CHECK(sub.path.levelStarts.size() >= 3);
+    const QString gs = postMitsubishiM80({&sub}, lib, po);
+    CHECK(gs.count("M98 H") >= 2);
+    CHECK(gs.contains("M99"));
+    CHECK(gs.indexOf("M99") > gs.indexOf("M30"));
+    CHECK(gs.contains("G91"));
+    // İşlem sonunda güvenlik mesafesi: son nokta ham parça üstü + güvenlik mesafesi
+    const Operation er = run(box, 10, OpType::ZLevelRough, [](OpParams &q) { q.endRetract = 2; q.approachDist = 3; });
+    CHECK(near(er.path.moves.back().p.z(), stockTop + 3, 0.01));
+    // Bağlantı: her zaman kalk (emniyet) > otomatik; dipte kal en az kalkış
+    const Operation lAlways = run(box, 10, OpType::ZLevelRough, [](OpParams &q) { q.linkMethod = 2; q.roughStrategy = 1; });
+    const Operation lAuto = run(box, 10, OpType::ZLevelRough, [](OpParams &q) { q.linkMethod = 0; q.roughStrategy = 1; });
+    const Operation lStay = run(box, 10, OpType::ZLevelRough, [](OpParams &q) { q.linkMethod = 3; q.roughStrategy = 1; });
+    const Operation lTip0 = run(box, 10, OpType::ZLevelRough, [](OpParams &q) { q.linkMethod = 0; q.linkTip = 0; q.roughStrategy = 1; });
+    CHECK(rapidsAbove(lAlways, stockTop + 5) > rapidsAbove(lAuto, stockTop + 5));
+    CHECK(rapidsAbove(lTip0, stockTop + 5) > rapidsAbove(lAuto, stockTop + 5));
+    CHECK(lStay.path.rapidLength() <= lAuto.path.rapidLength() + 1e-6);
+    // Fikstür: fikstür kutusunun (pay + yarıçap) üstünde ancak fikstür üstünden geçilir
+    const Operation fx = run(box, 10, OpType::ZLevelRough, [](OpParams &q) {
+        q.fixtureCheck = true;
+        q.fixtures.push_back({-9, 10, -3, 50, 30});
+        q.fixtureClear = 1;
+    }, false);
+    bool fixOk = true;
+    for (const Move &m : fx.path.moves) {
+        const double fdx = std::max({-9.0 - m.p.x(), 0.0, m.p.x() + 3.0}), fdy = std::max({10.0 - m.p.y(), 0.0, m.p.y() - 50.0});
+        if (std::hypot(fdx, fdy) < 6 - 0.6 && m.p.z() < 31 - 1e-3) {
+            if (fixOk) std::fprintf(stderr, "  fikstur ihlali t%d %.3f %.3f %.3f\n", int(m.type), m.p.x(), m.p.y(), m.p.z());
+            fixOk = false;
+        }
+    }
+    CHECK(fixOk);
+    CHECK(postMitsubishiM80({&fx}, lib, po).contains("FIKSTUR KONTROLU"));
+    // Kısmi işleme: yalnız X <= 30
+    const Operation pt = run(box, 10, OpType::ZLevelRough, [](OpParams &q) {
+        q.partial = true;
+        q.partX0 = -50;
+        q.partX1 = 30;
+        q.partY0 = -50;
+        q.partY1 = 200;
+    });
+    bool inPart = true;
+    for (const Move &m : pt.path.moves)
+        if (m.type == Move::Feed && m.p.z() < stockTop && m.p.x() > 30.6) inPart = false;
+    CHECK(inPart);
+    // Terskesim: kutuda yok
+    const Operation uc = run(box, 10, OpType::ZLevelRough, [](OpParams &q) { q.findUndercut = true; }, false);
+    CHECK(postMitsubishiM80({&uc}, lib, po).contains("TERSKESIM YOK"));
+    // Pasoya yaklaşma: hızlı iniş malzemenin daha yukarısında durur
+    auto minRapidZ = [](const Operation &o) {
+        double z = 1e9;
+        for (size_t k = 1; k < o.path.moves.size(); ++k)
+            if (o.path.moves[k].type == Move::Rapid && o.path.moves[k].p.z() < o.path.moves[k - 1].p.z() - 1e-4) z = std::min<double>(z, o.path.moves[k].p.z());
+        return z;
+    };
+    const Operation pa = run(box, 10, OpType::ZLevelRough, [](OpParams &q) { q.passApproach = 4; q.approachDist = 1; });
+    const Operation pa0 = run(box, 10, OpType::ZLevelRough, [](OpParams &q) { q.approachDist = 1; });
+    CHECK(minRapidZ(pa) > minRapidZ(pa0) + 2);
+    // Yaklaşma yüzdeleri: dalma %50, devir %80 -> G-kodda S değişir
+    const Operation ap = run(box, 10, OpType::ZLevelRough, [](OpParams &q) {
+        q.approach = 3;
+        q.centerCutting = true;
+        q.plungeFeedPct = 50;
+        q.approachRpmPct = 80;
+        q.rpm = 5000;
+    });
+    bool halfPlunge = false;
+    for (const Move &m : ap.path.moves) halfPlunge = halfPlunge || (m.type == Move::Plunge && near(m.feedPct, 50));
+    CHECK(halfPlunge);
+    const QString ga = postMitsubishiM80({&ap}, lib, po);
+    CHECK(ga.contains("\nS4000\n"));
+    CHECK(ga.contains("\nS5000\n"));
+    // Ön delik: dalış yerleri kaydedilir, G-kodda yorum
+    const Operation pd = run(box, 10, OpType::ZLevelRough, [](OpParams &q) { q.preDrillCreate = true; q.roughStrategy = 0; });
+    CHECK(!pd.path.preDrill.empty());
+    CHECK(postMitsubishiM80({&pd}, lib, po).contains("ON DELIK"));
+    // XY yaklaşma: paralel pasolara geriden girilir
+    run(box, 10, OpType::ZLevelRough, [](OpParams &q) { q.xyApproach = 3; q.roughStrategy = 1; });
+
+    // Cep parçası: ada ofseti, zigzag genişliği, prizmatik, tam genişlik seçenekleri, NC çıktı tipi
+    const Mesh ribs = makeTestPart(TestPart::DeepRibs, 1.0);
+    const Operation r0 = run(ribs, 2, OpType::ZLevelRough, [](OpParams &q) { q.roughStrategy = 0; });
+    const Operation ri = run(ribs, 2, OpType::ZLevelRough, [](OpParams &q) { q.roughStrategy = 0; q.islandOffset = 3; });
+    CHECK(ri.path.feedLength() != r0.path.feedLength());
+    const Operation zz = run(ribs, 2, OpType::ZLevelRough, [](OpParams &q) { q.roughStrategy = 0; q.zigzagWidth = 1000; });
+    CHECK(zz.path.moves.size() != r0.path.moves.size());
+    const Mesh mold = makeTestPart(TestPart::MoldPlate, 1.0);
+    const Operation pr = run(mold, 2, OpType::ZLevelRough, [](OpParams &q) { q.prismatic = true; q.stepDown = 8; });
+    const Operation pn = run(mold, 2, OpType::ZLevelRough, [](OpParams &q) { q.stepDown = 8; });
+    CHECK(cutZs(pr) != cutZs(pn));
+    const Operation tr = run(ribs, 2, OpType::ZLevelRough, [](OpParams &q) { q.avoidSlot = true; q.roughStrategy = 1; });
+    const Operation af = run(ribs, 2, OpType::ZLevelRough, [](OpParams &q) { q.adaptFeed = true; q.slotFeedPct = 70; q.roughStrategy = 1; });
+    bool varied = false;
+    for (const Move &m : af.path.moves) varied = varied || (m.type == Move::Feed && std::abs(m.feedPct - 100) > 1);
+    CHECK(varied);
+    run(ribs, 2, OpType::ZLevelRough, [](OpParams &q) { q.angledCut = true; q.roughStrategy = 1; });
+    CHECK(tr.path.moves.size() >= r0.path.moves.size() / 4);
+    const Mesh hemi = makeTestPart(TestPart::HemisphereCavity, 1.0);
+    const Operation h1 = run(hemi, 2, OpType::ZLevelRough, [](OpParams &q) { q.roughStrategy = 0; q.ncOutput = 1; }, false);
+    const Operation h2 = run(hemi, 2, OpType::ZLevelRough, [](OpParams &q) { q.roughStrategy = 0; q.ncOutput = 2; }, false);
+    const QString g1 = postMitsubishiM80({&h1}, lib, po), g2 = postMitsubishiM80({&h2}, lib, po);
+    CHECK(!g1.contains("\nG2 ") && !g1.contains("\nG3 "));
+    CHECK(g2.contains("\nG2 ") || g2.contains("\nG3 "));
+    // Dalgaformu: geçişte yüksek ilerleme, radyus yumuşat, yuvarlamayı önle, dipte kal
+    const Operation ad = run(ribs, 2, OpType::AdaptiveRough, [](OpParams &q) {
+        q.stepDown = 10;
+        q.linkHighFeed = true;
+        q.smoothRadius = 1;
+        q.noHelixRound = true;
+        q.linkMethod = 3;
+        q.islandOffset = 1;
+    });
+    bool high = false;
+    for (const Move &m : ad.path.moves) high = high || near(m.feedPct, 300);
+    CHECK(high);
+}
+
 int main() {
     QTemporaryDir tmp;
     if (!tmp.isValid()) return 2;
@@ -1474,6 +1803,8 @@ int main() {
     testPathFit();
     testCommonOptions();
     testPhotoRelief();
+    testFacingEc();
+    testRoughEc();
     if (g_fail) {
         std::fprintf(stderr, "%d test başarısız\n", g_fail);
         return 1;

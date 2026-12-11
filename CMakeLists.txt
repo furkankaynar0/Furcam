@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.12.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.13.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -48,6 +48,9 @@ add_library(furcamcore STATIC
   src/PathOptions.cpp
   src/ImageRelief.cpp
   src/ImageRelief.h
+  src/LeadLink.cpp
+  src/RoughExtras.cpp
+  src/Facing.cpp
   src/Roughing.h
   src/Strategies.h
   src/Mesh.h
@@ -61,6 +64,14 @@ target_link_libraries(furcamcore PUBLIC Qt6::Core Qt6::Gui Clipper2)
 # Uygulama
 add_executable(FurCAM WIN32
   src/main.cpp
+  src/OpDialogBase.h
+  src/OpDialogFactory.cpp
+  src/EcDialog.cpp
+  src/EcDialog.h
+  src/FacingDialog.cpp
+  src/FacingDialog.h
+  src/RoughDialog.cpp
+  src/RoughDialog.h
   src/CrashGuard.cpp
   src/CrashGuard.h
   src/MainWindow.cpp
