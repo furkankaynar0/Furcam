@@ -1,4 +1,5 @@
 #include "SlotDialog.h"
+#include "TopDepth.h"
 #include "EcSub.h"
 #include "Features.h"
 #include "OpPictures.h"
@@ -77,8 +78,8 @@ SlotDialog::SlotDialog(const Operation &op, const MachiningContext &ctx, Materia
     m_retract = num(p.slotRetract, 0.01, 500, 2);
     field(d, 0, QStringLiteral("Geri Çekilme"), m_retract);
     next(d);
-    m_top = num(p.useStockTop ? -2001 : p.topZ, -2001, 2000, 3, QStringLiteral("Kütük üstü"));
-    m_top->setToolTip(QStringLiteral("Kanalın başladığı Z. 3D'de yalnız başlangıç ile kesme derinliği farkı kullanılır (yüzeyden derinlik)."));
+    m_top = num(topdepth::toUi(p, ctx), -2000, 2000, 3);
+    m_top->setToolTip(QStringLiteral("Kanalın başladığı Z. 3D'de yalnız başlangıç ile kesme derinliği farkı kullanılır (yüzeyden derinlik). ") + QString::fromUtf8(topdepth::tip()));
     field(d, 0, QStringLiteral("Başlangıç Derinliği"), m_top);
     next(d);
     m_bottom = num(p.limitBottom ? p.bottomZ : -2000, -2000, 2000, 3, QStringLiteral("Model tabanı"));
@@ -228,8 +229,7 @@ void SlotDialog::applyParams(OpParams &p) const {
     p.slotFeedApproach = m_feedAppr->isChecked();
     p.safeZ = m_safe->value();
     p.slotRetract = m_retract->value();
-    p.useStockTop = m_top->value() <= m_top->minimum() + 1e-9;
-    if (!p.useStockTop) p.topZ = m_top->value();
+    topdepth::fromUi(p, topdepth::ref(m_ctx), m_top->value());
     p.limitBottom = m_bottom->value() > m_bottom->minimum() + 1e-9;
     if (p.limitBottom) p.bottomZ = m_bottom->value();
     p.stepDown = m_step->value();

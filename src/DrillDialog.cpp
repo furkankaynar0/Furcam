@@ -1,4 +1,5 @@
 #include "DrillDialog.h"
+#include "TopDepth.h"
 #include "EcSub.h"
 #include "OpPictures.h"
 
@@ -94,8 +95,8 @@ DrillDialog::DrillDialog(const Operation &op, const MachiningContext &ctx, Mater
     m_retract->setToolTip(QStringLiteral("R düzlemi: seçilen referansın bu kadar üstü."));
     field(d, 0, QStringLiteral("Geri Çekilme"), m_retract);
     next(d);
-    m_top = num(p.topZ, -2000, 2000, 3);
-    m_top->setToolTip(QStringLiteral("Delik ağzı Z (Model tipi Unsur iken unsurdan)."));
+    m_top = num(topdepth::toUi(p, ctx), -2000, 2000, 3);
+    m_top->setToolTip(QStringLiteral("Delik ağzı (Model tipi Unsur iken unsurdan). ") + QString::fromUtf8(topdepth::tip()));
     field(d, 0, QStringLiteral("Başlangıç Derinliği"), m_top);
     next(d);
     m_bottom = num(p.bottomZ, -2000, 2000, 3);
@@ -338,7 +339,7 @@ void DrillDialog::applyParams(OpParams &p) const {
     p.depthType = m_depthType->checkedId();
     p.safeZ = m_safe->value();
     p.approachDist = m_retract->value();
-    p.topZ = m_top->value();
+    topdepth::fromUi(p, topdepth::ref(m_ctx), m_top->value());
     p.bottomZ = m_bottom->value();
     p.peck = m_peck->value();
     p.peckReduce = m_reduce->value();

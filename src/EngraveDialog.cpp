@@ -1,4 +1,5 @@
 #include "EngraveDialog.h"
+#include "TopDepth.h"
 #include "OpPictures.h"
 
 #include <QButtonGroup>
@@ -107,8 +108,8 @@ EngraveDialog::EngraveDialog(const Operation &op, const MachiningContext &ctx, M
     m_safe = num(p.safeZ, 0.5, 500, 2);
     field(d, 0, QStringLiteral("Emniyet Mesafesi"), m_safe);
     next(d);
-    m_top = num(p.topZ, -2000, 2000, 3);
-    m_top->setToolTip(QStringLiteral("Telkafeste gravürün başladığı Z. Yansıtmada yalnız başlangıç ile kesme farkı (yüzeyden derinlik) kullanılır."));
+    m_top = num(topdepth::toUi(p, ctx), -2000, 2000, 3);
+    m_top->setToolTip(QStringLiteral("Telkafeste gravürün başladığı yükseklik. Yansıtmada yalnız başlangıç ile kesme farkı (yüzeyden derinlik) kullanılır. ") + QString::fromUtf8(topdepth::tip()));
     field(d, 0, QStringLiteral("Başlangıç Derinliği"), m_top);
     next(d);
     m_bottom = num(p.bottomZ, -2000, 2000, 3);
@@ -240,7 +241,7 @@ void EngraveDialog::applyParams(OpParams &p) const {
     p.safeZ = m_safe->value();
     p.useStockTop = false;
     p.limitBottom = true;
-    p.topZ = m_top->value();
+    topdepth::fromUi(p, topdepth::ref(m_ctx), m_top->value());
     p.bottomZ = m_bottom->value();
     p.engraveDepth = m_depth->value();
     p.clipOverhang = m_clip->isChecked();

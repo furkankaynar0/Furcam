@@ -1,4 +1,5 @@
 #include "RoughDialog.h"
+#include "TopDepth.h"
 #include "EcSub.h"
 #include "OpPictures.h"
 
@@ -144,8 +145,8 @@ RoughDialog::RoughDialog(const Operation &op, const MachiningContext &ctx, Mater
     m_safe->setToolTip(QStringLiteral("Hızlı hareket yüksekliği: ham parça üstünden yukarı."));
     field(d, 0, QStringLiteral("Emniyet Mesafesi"), m_safe);
     next(d);
-    m_top = num(p.useStockTop && ctx.stock.valid ? ctx.stock.max.z() : p.topZ, -2000, 2000, 3);
-    m_top->setToolTip(QStringLiteral("İlk seviyenin üstü (Z). Kütük seviyesini kullan işaretliyse ham parça üstü."));
+    m_top = num(topdepth::toUi(p, ctx), -2000, 2000, 3);
+    m_top->setToolTip(QStringLiteral("İlk seviyenin üstü. ") + QString::fromUtf8(topdepth::tip()));
     field(d, 0, QStringLiteral("Başlangıç Derinliği"), m_top);
     next(d);
     m_useStockTop = check(d, 0, QStringLiteral("Kütük Seviyesini Kullan"), p.useStockTop);
@@ -167,11 +168,12 @@ RoughDialog::RoughDialog(const Operation &op, const MachiningContext &ctx, Mater
     field(d, 1, QStringLiteral("Teknoloji"), techCombo());
     next(d);
     m_picDepth = addTab(QStringLiteral("Derinlik"), d, 5);
-    connect(m_top, &QDoubleSpinBox::valueChanged, this, [this] {
-        if (m_top->hasFocus() && m_useStockTop->isChecked()) m_useStockTop->setChecked(false);
+    // 0 = kütük üstü: kutu ile alan birlikte
+    connect(m_top, &QDoubleSpinBox::valueChanged, this, [this](double v) {
+        if (m_top->hasFocus()) m_useStockTop->setChecked(std::abs(v) < 5e-4);
     });
-    connect(m_useStockTop, &QCheckBox::toggled, this, [this, ctx](bool on) {
-        if (on && ctx.stock.valid) m_top->setValue(ctx.stock.max.z() + m_stockOffset->value());
+    connect(m_useStockTop, &QCheckBox::toggled, this, [this](bool on) {
+        if (on) m_top->setValue(0.0);
     });
     connect(m_flatW, &QDoubleSpinBox::valueChanged, this, [this] {
         if (m_flatW->hasFocus() && !m_flats->isChecked()) m_flats->setChecked(true);
@@ -549,8 +551,7 @@ void RoughDialog::applyParams(OpParams &p) const {
     p.flatMinWidth = m_flatW->value();
     p.flatsFirst = m_flatsFirst->isChecked();
     p.safeZ = m_safe->value();
-    p.topZ = m_top->value();
-    p.useStockTop = m_useStockTop->isChecked();
+    topdepth::fromUi(p, topdepth::ref(m_ctx), m_top->value());
     p.limitBottom = m_bottom->value() > m_bottom->minimum() + 1e-9;
     if (p.limitBottom) p.bottomZ = m_bottom->value();
     p.stepDown = m_step->value();

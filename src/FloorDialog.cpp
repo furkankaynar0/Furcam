@@ -1,4 +1,5 @@
 #include "FloorDialog.h"
+#include "TopDepth.h"
 #include "EcSub.h"
 #include "OpPictures.h"
 
@@ -66,8 +67,8 @@ FloorDialog::FloorDialog(const Operation &op, const MachiningContext &ctx, Mater
     m_safe->setToolTip(QStringLiteral("Hızlı hareket yüksekliği: ham parça üstünden yukarı."));
     field(d, 0, QStringLiteral("Emniyet Mesafesi"), m_safe);
     next(d);
-    m_top = num(p.useStockTop ? -2001 : p.topZ, -2001, 2000, 3, QStringLiteral("Kütük üstü"));
-    m_top->setToolTip(QStringLiteral("Bu yükseklikten yukarıdaki tabanlar işlenmez. En küçük değer: sınırsız (kütük üstü)."));
+    m_top = num(topdepth::toUi(p, ctx), -2000, 2000, 3);
+    m_top->setToolTip(QStringLiteral("Bu yükseklikten yukarıdaki tabanlar işlenmez. ") + QString::fromUtf8(topdepth::tip()));
     field(d, 0, QStringLiteral("Başlangıç Derinliği"), m_top);
     next(d);
     m_bottom = num(p.limitBottom ? p.bottomZ : -2000, -2000, 2000, 3, QStringLiteral("Model tabanı"));
@@ -258,8 +259,7 @@ void FloorDialog::applyParams(OpParams &p) const {
     p.angleDeg = m_angle->value();
     p.endRetract = m_end->checkedId() == 0 ? 1 : 0;
     p.safeZ = m_safe->value();
-    p.useStockTop = m_top->value() <= m_top->minimum() + 1e-9;
-    if (!p.useStockTop) p.topZ = m_top->value();
+    topdepth::fromUi(p, topdepth::ref(m_ctx), m_top->value());
     p.limitBottom = m_bottom->value() > m_bottom->minimum() + 1e-9;
     if (p.limitBottom) p.bottomZ = m_bottom->value();
     p.closeOpenPockets = m_closeOpen->isChecked();
