@@ -293,6 +293,15 @@ struct OpParams {
     double edgeRatio = 0.5;
     int leadOutApply = -1;        // Çıkış uygula: -1 girişle aynı, 0 yalnız uzun bağlantıda, 1 tüm kesimlerde
 
+    // ---- Taban finish (EdgeCAM penceresi; ecLinks ile) ----
+    int floorStrategy = 0;        // 0 forma göre (ofset halkaları), 1 paralel, 2 sadece duvar dibi
+    bool floorFinalPass = true;   // Son paso ekle: duvar dibi konturu en sonda
+    bool floorIslands = true;     // Ada: ada (plato) üstleri de işlenir
+    bool floorNoRound = false;    // Yuvarlamayı önle: halka köşeleri keskin
+    double wallOffset = 0;        // Duvar ofseti: duvarlardan ek uzaklık
+    double floorMinWidth = 0;     // Minimum genişlik: daha dar tabanlar atlanır
+    int floorPasses = 1;          // Ara taban finish: paso sayısı
+    double floorPassStep = 0.2;   // Ara taban finish: paso aralığı
     // ---- Delik (EdgeCAM penceresi) ----
     int holeStrategy = -1;        // -1 eski (cycle), 0 del, 1 talaşkır, 2 rayba, 3 bara, 4 helisel, 5 derin delik
     double holeDia = 0;           // Delik çapı (helisel; 0 = çizimdeki daire)
