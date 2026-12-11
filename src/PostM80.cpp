@@ -303,6 +303,8 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
                     const bool down = (p.z() < last.z() - 1e-4) && std::hypot(p.x() - last.x(), p.y() - last.y()) < 1e-4;
                     if (down) f = op.p.plungeFeed;
                 }
+                // Hareket başına ilerleme yüzdesi (giriş / çıkış / bağlantı)
+                if (std::abs(m.feedPct - 100.f) > 1e-3f) f = std::max(1.0, std::round(f * m.feedPct / 100.0));
                 if (f != runFeed) {
                     flush();
                     runFeed = f;

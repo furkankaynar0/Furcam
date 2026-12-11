@@ -1366,6 +1366,154 @@ static void testCommonOptions() {
     CHECK(second > 0 && g2.indexOf("G0 Z", second) > 0 && g2.indexOf("G0 Z", second) < g2.indexOf("G0 X", second));
 }
 
+
+// Yüzey temizleme (EdgeCAM penceresi): her ayar yola / G-koda yansır
+static void testFacingEc() {
+    ToolLibrary lib = ToolLibrary::defaults();
+    Drawing2D dr;
+    Polyline2D a, b;
+    a.closed = b.closed = true;
+    a.pts = {{0, 0}, {40, 0}, {40, 30}, {0, 30}};
+    b.pts = {{60, 0}, {100, 0}, {100, 30}, {60, 30}};
+    dr.items = {a, b};
+    Bounds model;
+    model.expand({0, 0, 0});
+    model.expand({100, 60, 20});
+    const MachiningContext c = makeCtx(nullptr, &dr, &lib, model, 0);
+    const double D = lib.find(2)->diameter;
+    auto mk = [&](const std::function<void(OpParams &)> &f) {
+        Operation o;
+        o.type = OpType::Facing;
+        o.name = "yuzey";
+        o.p = defaultParams(OpType::Facing, c);
+        o.p.toolNumber = 2;
+        o.p.topZ = 21;
+        o.p.bottomZ = 20;
+        f(o.p);
+        CHECK(computeOperation(o, c));
+        return o;
+    };
+    auto cutMoves = [](const Operation &o, double z) {
+        std::vector<const Move *> v;
+        for (const Move &m : o.path.moves)
+            if (m.type == Move::Feed && std::abs(m.p.z() - z) < 1e-3 && std::abs(m.feedPct - 100) < 1e-3) v.push_back(&m);
+        return v;
+    };
+    // Varsayılan: paralel, aynı yönlü, sol -> +X; tek paso (paso miktarı boş)
+    const Operation base = mk([](OpParams &) {});
+    double zMin = 1e9;
+    for (const Move &m : base.path.moves) zMin = std::min<double>(zMin, m.p.z());
+    CHECK(near(zMin, 20));
+    // Açı 90: kesmeler Y boyunca
+    const Operation a90 = mk([](OpParams &q) { q.angleDeg = 90; });
+    bool alongY = true;
+    for (size_t k = 1; k < a90.path.moves.size(); ++k) {
+        const Move &m = a90.path.moves[k], &pm = a90.path.moves[k - 1];
+        if (m.type == Move::Feed && near(m.p.z(), 20) && near(pm.p.z(), 20) && std::abs(m.feedPct - 100) < 1e-3)
+            alongY = alongY && std::abs(m.p.x() - pm.p.x()) < 1e-3;
+    }
+    CHECK(alongY);
+    // Dışarıdan içeriye: kapalı halkalar, ilk halka ham parça kenarını taşar
+    const Operation sp = mk([](OpParams &q) { q.faceStrategy = 0; });
+    double maxX = -1e9;
+    for (const Move &m : sp.path.moves)
+        if (m.type == Move::Feed && near(m.p.z(), 20)) maxX = std::max<double>(maxX, m.p.x());
+    CHECK(maxX > c.stock.max.x());
+    CHECK(sp.path.moves.size() != base.path.moves.size());
+    // Paso miktarı: 3 seviye
+    const Operation lv = mk([](OpParams &q) {
+        q.topZ = 23;
+        q.stepDown = 1;
+    });
+    CHECK(!cutMoves(lv, 22).empty() && !cutMoves(lv, 21).empty() && !cutMoves(lv, 20).empty());
+    // Kalkmadan kes: seviyeler arasında emniyete çıkmaz
+    auto rapidsToSafe = [&](const Operation &o) {
+        int n = 0;
+        for (const Move &m : o.path.moves)
+            if (m.type == Move::Rapid && near(m.p.z(), c.stock.max.z() + o.p.safeZ)) ++n;
+        return n;
+    };
+    const Operation nl = mk([](OpParams &q) {
+        q.topZ = 23;
+        q.stepDown = 1;
+        q.cutDir = 2;
+        q.noLiftCut = true;
+    });
+    const Operation wl = mk([](OpParams &q) {
+        q.topZ = 23;
+        q.stepDown = 1;
+        q.cutDir = 2;
+    });
+    CHECK(rapidsToSafe(nl) < rapidsToSafe(wl));
+    // İşlem sonunda dip: son hareket kesme seviyesinde
+    const Operation dip = mk([](OpParams &q) { q.endRetract = 1; });
+    CHECK(dip.path.moves.back().p.z() < 20.5f);
+    CHECK(base.path.moves.back().p.z() > 21.f);
+    // Kütük tipi profil: yalnız seçili dikdörtgen (x 0..40) çevresi
+    const Operation pr = mk([](OpParams &q) {
+        q.faceStock = 0;
+        q.geometry = {0};
+    });
+    bool inProfile = true;
+    for (const Move &m : pr.path.moves)
+        if (m.type != Move::Rapid && near(m.p.z(), 20)) inProfile = inProfile && m.p.x() < 40 + D / 2 + 8;
+    CHECK(inProfile);
+    // Profil, iki bölge, bölgesel: ilk bölgenin tüm seviyeleri ikinciden önce
+    const Operation rg = mk([](OpParams &q) {
+        q.faceStock = 0;
+        q.geometry = {0, 1};
+        q.topZ = 22;
+        q.stepDown = 1;
+        q.regional = true;
+    });
+    bool seenSecond = false, okReg = true;
+    for (const Move &m : rg.path.moves) {
+        if (m.type == Move::Rapid) continue;
+        if (m.p.x() > 70) seenSecond = true;
+        if (seenSecond && m.p.x() < 30 && near(m.p.z(), 20)) okReg = false;
+    }
+    CHECK(seenSecond && okReg);
+    // Giriş / çıkış ilerleme yüzdesi G-koda yansır
+    const Operation ld = mk([](OpParams &q) {
+        q.leadType = 1;
+        q.leadInAngle = 90;
+        q.leadInRadius = 5;
+        q.leadFeedPct = 50;
+        q.feed = 1000;
+    });
+    bool half = false;
+    for (const Move &m : ld.path.moves) half = half || near(m.feedPct, 50);
+    CHECK(half);
+    PostOptions po;
+    const QString g = postMitsubishiM80({&ld}, lib, po);
+    CHECK(g.contains("F500"));
+    CHECK(g.contains("F1000"));
+    // Yumuşak kısa bağlantı: zikzak dönüşü eğri (düz bağlantıdan çok nokta)
+    const Operation sm = mk([](OpParams &q) {
+        q.cutDir = 2;
+        q.shortLink = 2;
+    });
+    const Operation st = mk([](OpParams &q) { q.cutDir = 2; });
+    CHECK(sm.path.moves.size() > st.path.moves.size() + 10);
+    // Uzun bağlantı optimize: aynı yönlü dönüşler emniyet yüksekliğine çıkmaz
+    const Operation op = mk([](OpParams &q) {
+        q.longLink = 0;
+        q.safeZ = 20;
+    });
+    const Operation em = mk([](OpParams &q) { q.safeZ = 20; });
+    CHECK(rapidsToSafe(op) < rapidsToSafe(em));
+    // Son pasoyu düzenle: son paso ilk pasoyla aynı taşar
+    const Operation ev = mk([](OpParams &q) { q.faceEvenLast = true; });
+    double yMin = 1e9, yMax = -1e9;
+    for (const auto *m : cutMoves(ev, 20)) yMin = std::min<double>(yMin, m->p.y()), yMax = std::max<double>(yMax, m->p.y());
+    CHECK(near(yMin - c.stock.min.y(), c.stock.max.y() - yMax, 0.01));
+    // Simülasyon: hızlı harekette malzemeye çarpma yok
+    for (const Operation *o : {&base, &sp, &lv, &nl, &ld, &sm, &op, &rg}) {
+        const SimResult r = simulate({o}, c, 1.0);
+        CHECK(r.rapidCollisions == 0);
+    }
+}
+
 int main() {
     QTemporaryDir tmp;
     if (!tmp.isValid()) return 2;
@@ -1387,6 +1535,7 @@ int main() {
     testRoughOptions();
     testPathFit();
     testCommonOptions();
+    testFacingEc();
     if (g_fail) {
         std::fprintf(stderr, "%d test başarısız\n", g_fail);
         return 1;

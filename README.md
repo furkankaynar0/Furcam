@@ -49,7 +49,7 @@ Gereksinim: Windows 10/11 64 bit, OpenGL 3.3 destekli ekran kartı sürücüsü.
 - Sağ tık menüsü (Unsurlar): seçili unsurlara işlem ekle, tüm delikleri seç, seçimi temizle
 
 **İşlemler (İşlemler menüsü)**
-- Yüzey frezeleme (zikzak, ham parça dışından dalış)
+- Yüzey temizleme (v0.11, EdgeCAM düzeninde pencere: Genel / Derinlik / Yaklaşma / Bağlantılar): dışarıdan içeriye halkalar veya açılı paralel pasolar, frezeleme tipi (sol / sağ), son pasoyu düzenle, kütük tipi (profil / 3D model / mevcut kütük), bölgesel işle, kalkmadan kes, yatay / dikey giriş-çıkış (açı, yarıçap, uzunluk, yuvarla), uzun (optimize / emniyet) ve kısa (düz / yumuşak) bağlantılar; giriş / bağlantı ilerleme yüzdeleri G-kodda F olarak
 - 2D kontur: dış / iç / çizgi üzerinde, tırmanma veya geleneksel, iç konturda rampayla dalış
 - 2D cep: adalı cepler, içten dışa ofset, rampayla dalış
 - Delik: G81/G82 delme, G83 gagalama, G84 kılavuz (senkron, `,R1`)

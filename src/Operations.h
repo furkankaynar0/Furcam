@@ -18,6 +18,7 @@ struct Move {
     enum Type { Rapid, Feed, Plunge };
     Type type = Feed;
     QVector3D p;
+    float feedPct = 100.f;  // İlerleme yüzdesi (giriş / çıkış / bağlantı hareketleri için); G-kodda F buna göre ölçeklenir
 };
 
 struct DrillCycle {
@@ -183,6 +184,28 @@ struct OpParams {
     int linkMethod = 0;           // Bağlantı: 0 otomatik, 1 emniyet mesafesinden geç, 2 her zaman güvenli yüksekliğe
     double approachDist = 1.0;    // Güvenlik (yaklaşma) mesafesi: malzeme üstü
     bool plungeAtFeed = true;     // İlerleme hızıyla dal (değilse emniyet mesafesine kadar hızlı)
+
+    // ---- Yüzey temizleme (EdgeCAM düzeni) ----
+    int faceStrategy = 1;         // 0 dışarıdan içeriye (halkalar), 1 paralel
+    int faceSide = 0;             // Frezeleme tipi: 0 sol, 1 sağ (ilk pasonun / başlangıcın tarafı)
+    bool faceEvenLast = true;     // Son pasoyu düzenle: yan paso eşit dağıtılır, son paso ilk pasoyla aynı taşar
+    int faceStock = 2;            // Kütük tipi: 0 profil (seçili kapalı çizim), 1 3D model sınırı, 2 mevcut kütük
+    bool noLiftCut = false;       // Kalkmadan kes: seviyeler / bölgeler arası kalkmadan, kesme seviyesinde geç
+    // ---- Giriş / çıkış (Yaklaşma sekmesi, ortak) ----
+    int leadType = 1;             // 0 yok, 1 yatay (XY yayı), 2 teğet, 3 dikey (düşey yay), 4 işleme yönüne dik
+    int leadApply = 0;            // 0 ilk ve son kesimde (yalnız uzun bağlantıda), 1 tüm kesimlerde
+    double leadFeedPct = 100;     // Giriş / çıkış ilerleme yüzdesi
+    bool leadSame = true;         // Giriş / çıkış aynı
+    double leadInAngle = 0, leadInRadius = 0, leadInLength = 5, leadInPerp = 0;
+    double leadOutAngle = 0, leadOutRadius = 0, leadOutLength = 5, leadOutPerp = 0;
+    bool leadRound = false;       // Yuvarla: kesim köşeleri yuvarlatılır
+    double leadRoundDist = 2;     // Yuvarlama mesafesi (yarıçap)
+    bool leadAngled = false;      // Açılı yaklaş: giriş güvenlik mesafesinden eğimle iner
+    // ---- Bağlantılar sekmesi (ortak) ----
+    int longLink = 1;             // Uzun bağlantı: 0 optimize (güvenlik mesafesi), 1 emniyet mesafesi
+    int shortLink = 0;            // Kısa bağlantı: 0 düz, 1 basamak, 2 yumuşak
+    double shortLinkDist = 5;     // Bu mesafeden kısa geçişler kısa bağlantı sayılır
+    double linkFeedPct = 100;     // Kısa bağlantı ilerleme yüzdesi
 
     double effXY() const { return useXYZAllowance ? xyAllowance : allowance; }
     double effZ() const { return useXYZAllowance ? zAllowance : allowance; }

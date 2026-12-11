@@ -142,7 +142,7 @@ QWidget *scrolled(QWidget *form) {
 }  // namespace
 
 OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ctx, MaterialGroup material, int maxRpm, QWidget *parent)
-    : QDialog(parent), m_op(op), m_ctx(ctx), m_material(material), m_maxRpm(maxRpm) {
+    : OpDialogBase(parent), m_op(op), m_ctx(ctx), m_material(material), m_maxRpm(maxRpm) {
     setWindowTitle(op.typeName());
     const OpParams &p = op.p;
     const OpType t = op.type;
