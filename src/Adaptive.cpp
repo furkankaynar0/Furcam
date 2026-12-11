@@ -2,6 +2,7 @@
 #include "Roughing.h"
 
 #include "HeightMap.h"
+#include "LeadLink.h"
 
 #include <algorithm>
 #include <cmath>
@@ -617,8 +618,8 @@ bool computeAdaptiveRough(Operation &op, const MachiningContext &ctx, const Tool
     double bottom = std::max(minCl, double(ctx.model.min.z()));
     if (p.limitBottom) bottom = std::max(bottom, p.bottomZ);
     std::vector<double> flats;
-    if (p.detectFlats) {
-        const double w = p.flatMinWidth > 0 ? p.flatMinWidth : tool.diameter;
+    if (p.detectFlats || p.prismatic) {
+        const double w = p.flatMinWidth > 0 ? p.flatMinWidth : (p.detectFlats ? tool.diameter : R / 2.0);
         flats = rough::findFlats(cl, {}, std::max(4.0, 0.785 * (w / resF) * (w / resF)), top, bottom);
     }
     const std::vector<double> zs = rough::levels(top, bottom, p, flats);
@@ -630,7 +631,7 @@ bool computeAdaptiveRough(Operation &op, const MachiningContext &ctx, const Tool
     const double bottomRise = tool.type == ToolType::BallEndMill ? R : std::min(tool.cornerRadius, R);
     std::vector<float> stockTop(N);
     for (int J = 0; J < g.ny; ++J)
-        for (int I = 0; I < g.nx; ++I) stockTop[g.idx(I, J)] = inStock(I, J) ? static_cast<float>(top) : hmC[g.idx(I, J)];
+        for (int I = 0; I < g.nx; ++I) stockTop[g.idx(I, J)] = inStock(I, J) ? std::max(static_cast<float>(top), hmC[g.idx(I, J)]) : hmC[g.idx(I, J)];
 
     AdaptiveSettings as;
     as.toolRadius = R;
@@ -717,6 +718,7 @@ bool computeAdaptiveRough(Operation &op, const MachiningContext &ctx, const Tool
         std::vector<unsigned char> base(N, 0);
         for (int J = 0; J < g.ny; ++J)
             for (int I = 0; I < g.nx; ++I) base[g.idx(I, J)] = (inReg(I, J) && clC[g.idx(I, J)] <= z + 1e-6) ? 1 : 0;
+        rough::applyIslandOffset(base, g.nx, g.ny, resC, p.islandOffset);
         g.allowed.assign(N, 0);
         for (int J = 1; J < g.ny - 1; ++J)
             for (int I = 1; I < g.nx - 1; ++I) {
@@ -738,27 +740,45 @@ bool computeAdaptiveRough(Operation &op, const MachiningContext &ctx, const Tool
             }
         if (matCount == 0) continue;
 
+        op.path.levelStarts.push_back(op.path.moves.size());
         auto passes = adaptiveClear(g, as, b.hasCur ? QPointF(b.cur.x(), b.cur.y()) : cur, &stats,
                                     [&] { return ctx.progress && !ctx.progress(0.1 + 0.9 * double(li) / zs.size()); });
         for (AdaptivePass &ps : passes) {
             std::vector<QPointF> pts;
             simplify(ps.pts, std::min(0.01, 0.05 * resC), pts);
             if (pts.empty()) continue;
+            if (p.smoothRadius > 1e-6 && pts.size() > 2) {
+                // Radyus yumuşat: köşeler yuvarlatılır; yuvarlatılmış yol izinli bölgeden çıkıyorsa eskisi kalır
+                std::vector<QPointF> f = leadlink::fillet(pts, p.smoothRadius, false, std::max(0.02, 0.5 * resC));
+                bool ok = true;
+                for (const QPointF &q : f) {
+                    const int I = static_cast<int>(std::lround((q.x() - g.x0) / resC)), J = static_cast<int>(std::lround((q.y() - g.y0) / resC));
+                    if (I < 0 || J < 0 || I >= g.nx || J >= g.ny || !g.allowed[g.idx(I, J)]) {
+                        ok = false;
+                        break;
+                    }
+                }
+                if (ok) pts = std::move(f);
+            }
             const QPointF e = pts.front();
             const QPointF here(b.cur.x(), b.cur.y());
-            if (ps.linkFeed && p.linkMethod == 0 && atLevel && b.hasCur && std::abs(b.cur.z() - z) < 1e-6) {
+            const size_t linkFrom = op.path.moves.size();
+            if (ps.linkFeed && (p.linkMethod == 0 || p.linkMethod == 3) && atLevel && b.hasCur && std::abs(b.cur.z() - z) < 1e-6) {
                 if (p.linkLift > 1e-6) {
                     // Geçiş yüksekliği: temiz bölgede tabana sürtmeden geç
                     b.feed(here.x(), here.y(), z + p.linkLift);
                     b.feed(e.x(), e.y(), z + p.linkLift);
                 }
                 b.feed(e.x(), e.y(), z);
+                // Geçişte yüksek ilerleme: temiz bölgedeki bağlantı hareketleri
+                if (p.linkHighFeed)
+                    for (size_t q = linkFrom; q < op.path.moves.size(); ++q) op.path.moves[q].feedPct = 300.f;
             } else {
                 // Ham parçanın üstünden geç; yol çok yüksekse güvenli yüksekliğe çık
                 // Giriş noktasında takımın altındaki en yüksek malzeme (takım diskinin içi; yandaki duvarlar sayılmaz)
                 const double startTop = ps.entry == AdaptivePass::Helix ? stockMaxInDisc(ps.helixCenter, R + ps.helixRadius, z) : stockMaxInDisc(e, R, z);
                 double hop = std::max(z, startTop) + ad;
-                if (b.hasCur && p.linkMethod != 2) {
+                if (b.hasCur && p.linkMethod != 2 && (p.linkMethod == 1 || p.linkTip != 0)) {
                     const double pass = std::max(stockMaxAlong(here, e), z) + ad;
                     if (pass < safeTop - 1e-6 && b.cur.z() <= safeTop - 1e-6) {
                         hop = std::max({hop, pass, double(b.cur.z())});
@@ -770,11 +790,12 @@ bool computeAdaptiveRough(Operation &op, const MachiningContext &ctx, const Tool
                 } else {
                     b.rapidAbove(e.x(), e.y());
                 }
-                const double approach = p.approachFromSafety ? std::min(std::max(z, startTop) + ad, safeTop) : safeTop;
+                const double pa = p.passApproach >= 0 ? std::max(0.05, p.passApproach) : ad;
+                const double approach = p.approachFromSafety ? std::min(std::max(z, startTop) + pa, safeTop) : safeTop;
                 b.rapid(e.x(), e.y(), approach);
                 // Malzeme sığsa (en fazla dalma derinliği) veya dik dalış seçiliyse helis yerine doğrudan in
                 const bool shallow = startTop - (z + bottomRise) <= p.maxPlunge;
-                if (ps.entry == AdaptivePass::Helix && !shallow && p.approach != 3) {
+                if (ps.entry == AdaptivePass::Helix && !shallow && p.approach != 3 && !p.noHelixRound) {
                     helixDown(b, ps.helixCenter, ps.helixRadius, ps.helixCcw, approach, z, p.rampAngle);
                     for (int s = 0; s < 36; ++s) {
                         const double a0 = 2 * kPi * s / 36.0, a1 = 2 * kPi * (s + 1) / 36.0;
@@ -782,11 +803,30 @@ bool computeAdaptiveRough(Operation &op, const MachiningContext &ctx, const Tool
                               ps.helixCenter + QPointF(std::cos(a1), std::sin(a1)) * ps.helixRadius, z);
                     }
                 } else {
-                    if (!p.plungeAtFeed) {
-                        const double fast = std::max(z, startTop) + ad;
-                        if (b.cur.z() > fast + 1e-6) b.rapid(e.x(), e.y(), fast);
+                    if (ps.entry == AdaptivePass::Helix && !shallow && p.approach != 3) {
+                        // Yuvarlamayı önle: helis yerine helis çapı boyunca düz rampa
+                        const QPointF hs(ps.helixCenter.x() + ps.helixRadius, ps.helixCenter.y());
+                        const QPointF he(ps.helixCenter.x() - ps.helixRadius, ps.helixCenter.y());
+                        b.rapid(hs.x(), hs.y(), approach);
+                        const double tanA = std::tan(std::clamp(p.rampAngle, 0.5, 45.0) * kPi / 180.0);
+                        const double L = 2 * ps.helixRadius;
+                        double zc = approach;
+                        bool fwd = true;
+                        while (zc > z + 1e-6) {
+                            zc = std::max(z, zc - L * tanA);
+                            const QPointF t = fwd ? he : hs;
+                            b.feed(t.x(), t.y(), zc);
+                            fwd = !fwd;
+                        }
+                        stamp(hs, he, z);
+                        b.feed(e.x(), e.y(), z);
+                    } else {
+                        if (!p.plungeAtFeed) {
+                            const double fast = std::max(z, startTop) + pa;
+                            if (b.cur.z() > fast + 1e-6) b.rapid(e.x(), e.y(), fast);
+                        }
+                        b.plunge(e.x(), e.y(), z);
                     }
-                    b.plunge(e.x(), e.y(), z);
                 }
             }
             stamp(e, e, z);
