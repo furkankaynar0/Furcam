@@ -1,6 +1,7 @@
 #include "Tool.h"
 
 #include <QFile>
+#include <tuple>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <algorithm>
@@ -250,6 +251,109 @@ ToolLibrary ToolLibrary::defaults() {
     lib.tools[15].shankDiameter = 8;
     lib.tools[16].pointAngle = 60;
     lib.tools[16].smallDiameter = 0.2;
+    return lib;
+}
+
+// Standart takım kataloğu: örnek takımlara ek olarak kalıpçılıkta yaygın ölçüler (karbür, ER32 pens; büyük saplı
+// takımlar ve alın frezesi kendi tutucusunda). Numaralar örnek takımlardan sonra sırayla verilir.
+ToolLibrary ToolLibrary::standard() {
+    ToolLibrary lib = defaults();
+    int n = 0;
+    for (const Tool &t : lib.tools) n = std::max(n, t.number);
+    auto add = [&](const QString &name, ToolType type, double d, double r, double flute, double stick, int flutes) -> Tool & {
+        Tool t = make(++n, name, type, d, r, flute, stick, flutes);
+        if (!isHoleTool(type) && d < 6) t.shankDiameter = 6;  // küçük frezeler Ø6 saplı
+        lib.tools.push_back(t);
+        return lib.tools.back();
+    };
+    auto fmt = [](double v) { return QString::number(v, 'g', 4); };
+    // Düz parmak frezeler
+    for (double d : {1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 12.0, 16.0, 20.0})
+        add(QStringLiteral("D%1 düz parmak").arg(fmt(d)), ToolType::FlatEndMill, d, 0, std::max(3.0, 2.2 * d), std::max(25.0, 3.5 * d + 15), d < 3 ? 2 : 4);
+    // Küre uçlu
+    for (double d : {1.0, 2.0, 3.0, 8.0, 12.0, 16.0})
+        add(QStringLiteral("D%1 R%2 küre").arg(fmt(d), fmt(d / 2)), ToolType::BallEndMill, d, d / 2, std::max(2.0, 2 * d), std::max(25.0, 3.5 * d + 15), 2);
+    // Köşe radyuslu
+    for (auto [d, r] : std::initializer_list<std::pair<double, double>>{{4, 0.5}, {6, 0.5}, {8, 0.5}, {10, 1}, {16, 1}, {20, 1}, {20, 2}})
+        add(QStringLiteral("D%1 R%2 köşe radyuslu").arg(fmt(d), fmt(r)), ToolType::BullNose, d, r, 2.2 * d, std::max(30.0, 3 * d + 15), 4);
+    // Kanal frezeleri
+    for (double d : {4.0, 6.0, 10.0, 12.0})
+        add(QStringLiteral("D%1 kanal frezesi").arg(fmt(d)), ToolType::SlotDrill, d, 0, 2.2 * d, std::max(30.0, 3 * d + 15), 2);
+    // Alın (yüzey) frezesi: kabuk freze bağlama
+    {
+        Tool &t = add(QStringLiteral("D50 alın frezesi"), ToolType::FaceMill, 50, 0.8, 6, 45, 5);
+        t.shankDiameter = 22;
+        t.holder.name = QStringLiteral("BT40 Kabuk frezesi");
+        t.holder.minShankDiameter = 22;
+        t.holder.maxShankDiameter = 22;
+        t.holder.noseDiameter = 48;
+        t.holder.noseLength = 60;
+        t.mountName = t.holder.name;
+    }
+    // Matkaplar (kılavuz ve boşluk delikleri)
+    for (double d : {2.5, 3.0, 3.3, 3.4, 4.0, 4.2, 4.5, 5.0, 5.5, 6.0, 8.0, 9.0, 10.0, 12.0, 14.0, 16.0}) {
+        Tool &t = add(QStringLiteral("D%1 matkap").arg(fmt(d)), ToolType::Drill, d, 0, std::max(12.0, 5 * d), std::max(40.0, 6 * d + 20), 2);
+        t.shankDiameter = d;
+        t.pointAngle = 140;
+    }
+    // Kılavuzlar: kılavuz pensli tutucu
+    for (auto [m, pch] : std::initializer_list<std::pair<double, double>>{{3, 0.5}, {4, 0.7}, {5, 0.8}, {6, 1.0}, {8, 1.25}, {12, 1.75}}) {
+        Tool &t = add(QStringLiteral("M%1 kılavuz").arg(fmt(m)), ToolType::Tap, m, 0, 2 * m, std::max(45.0, 6 * m + 20), 3);
+        t.pitch = pch;
+        t.threadAngle = 60;
+        t.shankDiameter = std::max(3.5, m * 0.8);
+        t.holder.name = QStringLiteral("BT40 Kılavuz tutucu");
+        t.holder.minShankDiameter = 2.5;
+        t.holder.maxShankDiameter = 16;
+        t.mountName = t.holder.name;
+    }
+    // Punta, havşa, pah
+    {
+        Tool &c = add(QStringLiteral("D6 punta matkabı"), ToolType::CenterDrill, 6, 0, 4, 35, 2);
+        c.pointAngle = 90;
+        c.smallDiameter = 1;
+        Tool &k = add(QStringLiteral("D12 90° havşa"), ToolType::Countersink, 12, 0, 6, 40, 3);
+        k.pointAngle = 90;
+        k.smallDiameter = 1;
+        for (double d : {6.0, 12.0, 16.0}) {
+            Tool &p = add(QStringLiteral("D%1 90° pah").arg(fmt(d)), ToolType::Chamfer, d, 0, d / 2, 40, 4);
+            p.pointAngle = 90;
+            p.smallDiameter = d < 8 ? 0.5 : 1;
+        }
+    }
+    // Raybalar
+    for (double d : {8.0, 10.0, 12.0}) {
+        Tool &t = add(QStringLiteral("D%1 H7 rayba").arg(fmt(d)), ToolType::Reamer, d, 0, 3 * d, 6 * d + 20, 6);
+        t.shankDiameter = d;
+    }
+    // Diş frezeleri
+    for (auto [m, pch, dd] : std::initializer_list<std::tuple<double, double, double>>{{6, 1.0, 4.8}, {10, 1.5, 8.0}}) {
+        Tool &t = add(QStringLiteral("M%1x%2 diş frezesi").arg(fmt(m), fmt(pch)), ToolType::ThreadMill, dd, 0, 2 * m, 40, 3);
+        t.pitch = pch;
+        t.threadAngle = 60;
+        t.smallDiameter = dd * 0.7;
+        t.shankDiameter = std::ceil(dd);
+    }
+    // Gravür (V uç)
+    for (auto [d, a] : std::initializer_list<std::pair<double, double>>{{3, 30}, {6, 90}}) {
+        Tool &t = add(QStringLiteral("D%1 %2° gravür").arg(fmt(d)).arg(fmt(a)), ToolType::Engraver, d, 0, 4, 30, 2);
+        t.pointAngle = a;
+        t.smallDiameter = 0.1;
+    }
+    // Özel frezeler
+    {
+        Tool &l = add(QStringLiteral("D6 lolipop"), ToolType::Lollipop, 6, 3, 6, 40, 4);
+        l.smallDiameter = 3.5;
+        Tool &tp = add(QStringLiteral("D4 1° konik freze"), ToolType::TaperMill, 4, 0, 20, 45, 2);
+        tp.pointAngle = 1;
+        Tool &ts = add(QStringLiteral("D20 T-kanal frezesi"), ToolType::TSlot, 20, 0, 6, 45, 6);
+        ts.smallDiameter = 9;
+        ts.shankDiameter = 16;
+        Tool &dv = add(QStringLiteral("D20 60° kırlangıç"), ToolType::Dovetail, 20, 0, 8, 45, 6);
+        dv.pointAngle = 60;
+        dv.smallDiameter = 10;
+        dv.shankDiameter = 16;
+    }
     return lib;
 }
 

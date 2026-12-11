@@ -28,6 +28,7 @@
 
 namespace {
 constexpr int kPicW = 230, kPicH = 190;
+constexpr int kPrevW = 220, kPrevH = 380;
 
 QFrame *hline() {
     auto *f = new QFrame;
@@ -149,7 +150,26 @@ ToolEditDialog::ToolEditDialog(const Tool &tool, const ToolLibrary *lib, QWidget
     auto *top = new QVBoxLayout;
     top->setContentsMargins(10, 0, 10, 6);
     top->addWidget(m_title);
-    top->addWidget(m_tabs, 1);
+    // Sağda kalıcı önizleme: takım tutucuda, her değişiklikte anında güncellenir
+    auto *pv = new QFrame;
+    pv->setFrameShape(QFrame::StyledPanel);
+    auto *pvl = new QVBoxLayout(pv);
+    pvl->setContentsMargins(6, 6, 6, 6);
+    auto *pvt = new QLabel(QStringLiteral("<b>Takım ve tutucu</b>"));
+    m_preview = new QLabel;
+    m_preview->setFixedSize(kPrevW, kPrevH);
+    m_preview->setAlignment(Qt::AlignCenter);
+    m_previewInfo = new QLabel;
+    m_previewInfo->setWordWrap(true);
+    m_previewInfo->setFixedWidth(kPrevW);
+    pvl->addWidget(pvt);
+    pvl->addWidget(m_preview);
+    pvl->addWidget(m_previewInfo);
+    pvl->addStretch();
+    auto *mid = new QHBoxLayout;
+    mid->addWidget(m_tabs, 1);
+    mid->addWidget(pv);
+    top->addLayout(mid, 1);
     lay->addLayout(top, 1);
     lay->addWidget(bar);
 
@@ -422,7 +442,7 @@ void ToolEditDialog::buildLoading(QWidget *w) {
     m_holder->setEditable(true);
     m_holder->addItems({QStringLiteral("BT40 ER32"), QStringLiteral("BT40 ER16"), QStringLiteral("BT40 ER40"), QStringLiteral("BT40 Weldon"),
                         QStringLiteral("BT40 Hidrolik"), QStringLiteral("BT40 Shrink-fit"), QStringLiteral("BT40 Matkap mandreni"),
-                        QStringLiteral("BT40 Kılavuz tutucu")});
+                        QStringLiteral("BT40 Kılavuz tutucu"), QStringLiteral("BT40 Kabuk frezesi")});
     m_holderMin = len(0.5, 60);
     m_holderMax = len(0.5, 60);
     m_noseDia = len(5, 200);
@@ -752,6 +772,16 @@ void ToolEditDialog::updatePictures() {
     const Tool t = collect();
     const int tab = m_tabs->currentIndex();
     const int pocket = t.atcPocket();
+    if (m_preview) {
+        m_preview->setPixmap(toolProfilePicture(t, m_focusDim, kPrevW, kPrevH, true));
+        m_previewInfo->setText(QStringLiteral("%1<br>Ø%2 mm · kesme boyu %3 mm<br>Taşma %4 mm · ölçme boyu %5 mm<br>Tutucu: %6")
+                                   .arg(toolTypeName(t.type).toHtmlEscaped())
+                                   .arg(t.diameter, 0, 'g', 4)
+                                   .arg(t.fluteLength, 0, 'g', 4)
+                                   .arg(t.stickout, 0, 'g', 4)
+                                   .arg(t.stickout + t.holder.noseLength, 0, 'f', 1)
+                                   .arg(t.holder.name.toHtmlEscaped()));
+    }
     if (tab == 0) {
         if (m_focusAtc)
             m_picGeneral->setPixmap(atcPicture(std::min(pocket, m_atcSize), m_atcSize, kPicW, kPicH));

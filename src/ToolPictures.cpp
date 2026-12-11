@@ -365,9 +365,9 @@ QPixmap toolProfilePicture(const Tool &tIn, ToolDim hi, int w, int h, bool withH
     pa.setRenderHint(QPainter::Antialiasing);
     const double L = t.stickout;
     const double holderLen = withHolder ? std::max(20.0, t.holder.noseLength) : 0.0;
-    const double halfW = std::max({t.diameter, t.shankDiameter, withHolder ? t.holder.noseDiameter : 0.0}) / 2.0;
+    const double halfW = std::max({t.diameter, t.shankDiameter, withHolder ? t.holder.noseDiameter * 1.25 : 0.0}) / 2.0;
     // Ölçü çizgileri için solda ve altta yer bırak
-    const double mL = 70, mR = 40, mT = 14, mB = 34;
+    const double mL = 70, mR = 40, mT = withHolder ? 22 : 14, mB = 34;
     const double s = std::min((w - mL - mR) / (2 * halfW), (h - mT - mB) / (L + holderLen));
     View v{s, mL + (w - mL - mR) / 2.0, h - mB};
     if (withHolder) {
@@ -379,12 +379,51 @@ QPixmap toolProfilePicture(const Tool &tIn, ToolDim hi, int w, int h, bool withH
         g.setColorAt(1, QColor(130, 140, 152));
         pa.setBrush(g);
         pa.setPen(QPen(QColor(50, 55, 65), 1));
-        QPolygonF nut;
-        nut << v.p(-nd * 0.8, L) << v.p(nd * 0.8, L) << v.p(nd, L + nl * 0.12) << v.p(nd, L + nl * 0.35) << v.p(-nd, L + nl * 0.35)
-            << v.p(-nd, L + nl * 0.12);
-        pa.drawPolygon(nut);
+        // Tutucu ağzı: adına göre pens somunu / Weldon / hidrolik / shrink-fit / mandren / kılavuz / kabuk freze
+        const QString hn = t.holder.name.toLower();
+        double neckTop = 0.35;  // ağız bölümünün üst sınırı (nl oranı)
+        if (hn.contains(QStringLiteral("weldon"))) {
+            QPolygonF w;
+            w << v.p(-nd * 0.62, L) << v.p(nd * 0.62, L) << v.p(nd * 0.62, L + nl * 0.5) << v.p(-nd * 0.62, L + nl * 0.5);
+            pa.drawPolygon(w);
+            pa.drawRect(QRectF(v.p(nd * 0.62, L + nl * 0.3), v.p(nd * 0.78, L + nl * 0.2)).normalized());  // yan vida
+            neckTop = 0.5;
+        } else if (hn.contains(QStringLiteral("hidrolik"))) {
+            QPolygonF w;
+            w << v.p(-nd * 0.5, L) << v.p(nd * 0.5, L) << v.p(nd * 0.58, L + nl * 0.1) << v.p(nd * 0.58, L + nl * 0.5) << v.p(-nd * 0.58, L + nl * 0.5)
+              << v.p(-nd * 0.58, L + nl * 0.1);
+            pa.drawPolygon(w);
+            pa.drawLine(v.p(-nd * 0.58, L + nl * 0.3), v.p(nd * 0.58, L + nl * 0.3));
+            neckTop = 0.5;
+        } else if (hn.contains(QStringLiteral("shrink"))) {
+            QPolygonF w;
+            const double tip = std::max(t.shankDiameter / 2.0 + 2.0, nd * 0.25);
+            w << v.p(-tip, L) << v.p(tip, L) << v.p(nd * 0.6, L + nl * 0.55) << v.p(-nd * 0.6, L + nl * 0.55);
+            pa.drawPolygon(w);
+            neckTop = 0.55;
+        } else if (hn.contains(QStringLiteral("mandren"))) {
+            QPolygonF w;
+            w << v.p(-nd * 0.35, L) << v.p(nd * 0.35, L) << v.p(nd * 0.75, L + nl * 0.12) << v.p(nd * 0.75, L + nl * 0.42) << v.p(-nd * 0.75, L + nl * 0.42)
+              << v.p(-nd * 0.75, L + nl * 0.12);
+            pa.drawPolygon(w);
+            for (int k = 1; k < 5; ++k) pa.drawLine(v.p(-nd * 0.75, L + nl * (0.12 + 0.06 * k)), v.p(nd * 0.75, L + nl * (0.12 + 0.06 * k)));
+            neckTop = 0.42;
+        } else if (hn.contains(QStringLiteral("kabuk"))) {
+            QPolygonF w;  // kısa arbor, geniş flanş üstünde takım
+            w << v.p(-nd * 0.45, L) << v.p(nd * 0.45, L) << v.p(nd * 0.45, L + nl * 0.25) << v.p(-nd * 0.45, L + nl * 0.25);
+            pa.drawPolygon(w);
+            neckTop = 0.25;
+        } else {
+            QPolygonF nut;  // ER pens somunu (kılavuz tutucuda uzun gövde)
+            const bool tap = hn.contains(QStringLiteral("kılavuz"));
+            neckTop = tap ? 0.5 : 0.35;
+            nut << v.p(-nd * 0.8, L) << v.p(nd * 0.8, L) << v.p(nd, L + nl * 0.12) << v.p(nd, L + nl * neckTop) << v.p(-nd, L + nl * neckTop)
+                << v.p(-nd, L + nl * 0.12);
+            pa.drawPolygon(nut);
+            if (tap) pa.drawLine(v.p(-nd, L + nl * 0.3), v.p(nd, L + nl * 0.3));
+        }
         QPolygonF body;
-        body << v.p(-nd * 0.75, L + nl * 0.35) << v.p(nd * 0.75, L + nl * 0.35) << v.p(nd * 0.75, L + nl * 0.62) << v.p(nd * 1.25, L + nl * 0.66)
+        body << v.p(-nd * 0.75, L + nl * neckTop) << v.p(nd * 0.75, L + nl * neckTop) << v.p(nd * 0.75, L + nl * 0.62) << v.p(nd * 1.25, L + nl * 0.66)
              << v.p(nd * 1.25, L + nl * 0.82) << v.p(nd * 0.9, L + nl * 0.86) << v.p(nd * 0.55, L + nl) << v.p(-nd * 0.55, L + nl)
              << v.p(-nd * 0.9, L + nl * 0.86) << v.p(-nd * 1.25, L + nl * 0.82) << v.p(-nd * 1.25, L + nl * 0.66) << v.p(-nd * 0.75, L + nl * 0.62);
         pa.drawPolygon(body);
@@ -392,8 +431,7 @@ QPixmap toolProfilePicture(const Tool &tIn, ToolDim hi, int w, int h, bool withH
         QFont hf = pa.font();
         hf.setPointSizeF(7);
         pa.setFont(hf);
-        const QPointF hl = v.p(nd * 1.25, L + nl * 0.74);
-        pa.drawText(QRectF(hl.x() + 4, hl.y() - 8, 90, 16), Qt::AlignLeft | Qt::AlignVCenter, t.holder.name);
+        pa.drawText(QRectF(4, 2, w - 8, 14), Qt::AlignLeft | Qt::AlignVCenter, t.holder.name);  // tutucu adı sol üstte
         pa.setFont(QFont());
     }
     paintTool(pa, t, v, true);

@@ -10,6 +10,7 @@
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QGroupBox>
+#include <QLabel>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLineEdit>
@@ -140,8 +141,19 @@ ToolLibraryDialog::ToolLibraryDialog(const ToolLibrary &lib, QWidget *parent, Mo
     m_filterUse->setCheckable(true);
     fl->addWidget(m_filterSet);
     fl->addWidget(m_filterUse);
+    auto *prevBox = new QGroupBox(QStringLiteral("Görsel"));
+    auto *pl = new QVBoxLayout(prevBox);
+    m_prev = new QLabel;
+    m_prev->setFixedSize(190, 300);
+    m_prev->setAlignment(Qt::AlignCenter);
+    m_prevInfo = new QLabel;
+    m_prevInfo->setWordWrap(true);
+    m_prevInfo->setFixedWidth(190);
+    pl->addWidget(m_prev);
+    pl->addWidget(m_prevInfo);
     auto *right = new QVBoxLayout;
     right->addWidget(tools);
+    right->addWidget(prevBox);
     right->addStretch();
     right->addWidget(filt);
 
@@ -160,7 +172,7 @@ ToolLibraryDialog::ToolLibraryDialog(const ToolLibrary &lib, QWidget *parent, Mo
     om->addAction(QStringLiteral("Dosyadan yükle…"), this, &ToolLibraryDialog::loadFile);
     om->addAction(QStringLiteral("Dosyaya kaydet…"), this, &ToolLibraryDialog::saveFile);
     om->addSeparator();
-    om->addAction(QStringLiteral("Örnek takımları ekle (eksik olanlar)"), this, &ToolLibraryDialog::addDefaults);
+    om->addAction(QStringLiteral("Standart takımları ekle (eksik olanlar)"), this, &ToolLibraryDialog::addDefaults);
     options->setMenu(om);
     auto *print = new QPushButton(QStringLiteral("Yazdır"));
     print->setToolTip(QStringLiteral("Görünen takım listesini PDF olarak kaydet."));
@@ -386,6 +398,16 @@ void ToolLibraryDialog::updateButtons() {
     m_delete->setEnabled(!m_readOnly && idx >= 0);
     m_copy->setEnabled(!m_readOnly && idx >= 0);
     m_select->setEnabled(m_mode == Mode::Select && idx >= 0);
+    if (m_prev) {
+        if (idx >= 0) {
+            const Tool &t = m_lib.tools[static_cast<size_t>(idx)];
+            m_prev->setPixmap(toolProfilePicture(t, ToolDim::None, 190, 300, true));
+            m_prevInfo->setText(QStringLiteral("<b>T%1</b> %2<br>Ø%3 mm · taşma %4 mm<br>%5").arg(t.number).arg(t.name.toHtmlEscaped()).arg(t.diameter, 0, 'g', 4).arg(t.stickout, 0, 'g', 4).arg(t.holder.name.toHtmlEscaped()));
+        } else {
+            m_prev->clear();
+            m_prevInfo->setText(QStringLiteral("Takım seçin"));
+        }
+    }
 }
 
 bool ToolLibraryDialog::runEditor(Tool &t, bool isNew) {
@@ -548,7 +570,7 @@ void ToolLibraryDialog::saveFile() {
 
 void ToolLibraryDialog::addDefaults() {
     int added = 0;
-    for (Tool t : ToolLibrary::defaults().tools) {
+    for (Tool t : ToolLibrary::standard().tools) {
         bool exists = false;
         for (const Tool &o : m_lib.tools)
             if (o.name == t.name) exists = true;
