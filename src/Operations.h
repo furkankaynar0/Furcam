@@ -303,6 +303,15 @@ struct OpParams {
     double floorMinWidth = 0;     // Minimum genişlik: daha dar tabanlar atlanır
     int floorPasses = 1;          // Ara taban finish: paso sayısı
     double floorPassStep = 0.2;   // Ara taban finish: paso aralığı
+    // ---- Pah (EdgeCAM penceresi; ecLinks ile) ----
+    int chamferType = 0;          // Pah tipi: 0 pah yok (çizgi keskin kenar), 1 pah var (çizgi modeldeki pahın üst iç kenarı)
+    double chamferContact = 0;    // Takım temas noktası: pah ortasının değdiği koni çapı (0: uç ofsetine göre)
+    double chamferStep = 0;       // Kesme pasoları: derinlik adımı (0: tek paso)
+    double chamferZigzag = 0;     // Zigzag genişliği: yana pasolar arası (0: tek paso); pasolar gidiş-dönüş
+    int cornerStrategy = 0;       // Köşe stratejisi (dış köşe): 0 yuvarlat, 1 keskin, 2 kırık (kare)
+    int compRegister = 0;         // Radyus telafisi kaydı (D no; 0: takım no)
+    double zOffset = 0;           // Z ofseti: tüm kesim yüksekliğine eklenir
+    double collisionGap = 0;      // Çarpma kontrol boşluğu: bağlantılar modelin / malzemenin bu kadar üstünden
     // ---- Kanal işleme (EdgeCAM penceresi) ----
     bool slot3D = false;          // Strateji 3D: kanal model yüzeyini izler, derinlik yüzeyden
     int slotDir = 0;              // İşleme yönü: 0 tek yön, 1 zigzag (açık çizgide seviyeler gidiş-dönüş), 2 ters yön

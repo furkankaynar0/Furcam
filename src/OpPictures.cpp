@@ -668,4 +668,36 @@ QPixmap slotDepth(bool finalPass, int w, int h) {
     drawCutter(p, w * 0.55, h * 0.22, w * 0.08, h * 0.2);
     return pm;
 }
+
+QPixmap chamfer(bool hasChamfer, int w, int h) {
+    QPixmap pm = canvas(w, h);
+    QPainter p(&pm);
+    begin(p);
+    // Parça kesiti: sağ üst köşede 45° pah
+    const double x0 = w * 0.08, x1 = w * 0.55, y0 = h * 0.45, y1 = h * 0.92, c = h * 0.2;
+    QPolygonF part;
+    part << QPointF(x0, y1) << QPointF(x0, y0) << QPointF(x1 - c, y0) << QPointF(x1, y0 + c) << QPointF(x1, y1);
+    p.setPen(QPen(kSteelDark, 1.4));
+    p.setBrush(QColor(215, 215, 215));
+    p.drawPolygon(part);
+    if (!hasChamfer) {  // keskin kenar (kesik çizgi), pah takımla açılır
+        p.setPen(QPen(kSteelDark, 1, Qt::DashLine));
+        p.drawLine(QPointF(x1 - c, y0), QPointF(x1, y0));
+        p.drawLine(QPointF(x1, y0), QPointF(x1, y0 + c));
+    }
+    p.setPen(QPen(kPath, 2.6));
+    p.drawLine(QPointF(x1 - c, y0), QPointF(x1, y0 + c));
+    // 90° pah takımı: konik yüzü pah çizgisine oturur, uç pahın altında
+    const double tipX = x1 + c * 0.35, tipY = y0 + c * 1.15, H = h * 0.24, sw = h * 0.13;
+    QPolygonF cone;
+    cone << QPointF(tipX - 2, tipY) << QPointF(tipX + 2, tipY) << QPointF(tipX + 2 + H, tipY - H) << QPointF(tipX - 2 - H, tipY - H);
+    p.setPen(QPen(QColor(150, 110, 0), 1.2));
+    p.setBrush(QColor(230, 180, 40));
+    p.drawPolygon(cone);
+    p.setBrush(QColor(170, 170, 170));
+    p.drawRect(QRectF(tipX - sw, tipY - H - h * 0.3, 2 * sw, h * 0.3));
+    p.setPen(QPen(QColor(30, 80, 220), 1.2, Qt::DashLine));
+    p.drawLine(QPointF(tipX, tipY + 6), QPointF(tipX, tipY - H - h * 0.32));
+    return pm;
+}
 }  // namespace oppic
