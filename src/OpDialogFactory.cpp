@@ -7,6 +7,7 @@
 #include "ChamferDialog.h"
 #include "EngraveDialog.h"
 #include "ParallelDialog.h"
+#include "ScallopDialog.h"
 #include "OperationDialog.h"
 #include "RoughDialog.h"
 #include "ZLevelDialog.h"
@@ -26,6 +27,7 @@ OpDialogBase *createOpDialog(const Operation &op, const MachiningContext &ctx, M
     case OpType::Engrave:
     case OpType::TextEngrave: return new EngraveDialog(op, ctx, material, maxRpm, parent);
     case OpType::ParallelFinish: return new ParallelDialog(op, ctx, material, maxRpm, parent);
+    case OpType::Scallop: return new ScallopDialog(op, ctx, material, maxRpm, parent);
     default: return new OperationDialog(op, ctx, material, maxRpm, parent);
     }
 }
