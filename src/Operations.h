@@ -196,6 +196,7 @@ struct OpParams {
     int faceStock = 2;            // Kütük tipi: 0 profil (seçili kapalı çizim), 1 3D model sınırı, 2 mevcut kütük
     bool noLiftCut = false;       // Kalkmadan kes: seviyeler / bölgeler arası kalkmadan, kesme seviyesinde geç
     // ---- Giriş / çıkış (Yaklaşma sekmesi, ortak) ----
+    bool ecLinks = false;         // Z seviye: EdgeCAM penceresinin Yaklaşma / Bağlantılar katmanı (leadlink) kullanılır
     int leadType = 1;             // 0 yok, 1 yatay (XY yayı), 2 teğet, 3 dikey (düşey yay), 4 işleme yönüne dik
     int leadApply = 0;            // 0 ilk ve son kesimde (yalnız uzun bağlantıda), 1 tüm kesimlerde
     double leadFeedPct = 100;     // Giriş / çıkış ilerleme yüzdesi
@@ -245,6 +246,45 @@ struct OpParams {
     double xyApproach = 0;        // XY yaklaşma: açık pasoya yandan bu mesafeden girilir
     bool partial = false;         // Kısmi işleme: yalnız bu XY kutusu
     double partX0 = 0, partY0 = 0, partX1 = 0, partY1 = 0;
+
+    // ---- Z seviye işleme (EdgeCAM düzeni) ----
+    bool selectedOnly = true;     // İşlenecek yüzeyi seç: işaretliyse yalnız seçili unsurlar (değilse tüm model)
+    int radiusComp = 0;           // Radyus telafisi: 0 yok, 1 sol (G41), 2 sağ (G42)
+    bool arcFeedAdjust = false;   // Yay ilerlemesini ayarla: iç yaylarda takım kenarının hızı sabit kalacak şekilde F düşer
+    int multiPassCount = 1;       // Çoklu paso: duvardan uzakta ön pasolar (1 = tek paso)
+    double multiPassStep = 0.2;   // Çoklu paso aralığı (mm)
+    bool helical = false;         // Helisel: kapalı konturlar seviyeden seviyeye rampayla, kesintisiz
+    bool noFinalHelixPass = false;// Temizleme pasosunu iptal et (helisel sondaki düz tur yapılmaz)
+    bool bottomUp = false;        // Alttan üste
+    double retractDist = 0;       // Geri çekilme: kesim sonunda bağlantıdan önce ilerlemeyle kalkma
+    double scallopHeight = 0;     // Talaş yüksekliği: sığ yerlerde ara seviye eklenir (0 = kapalı)
+    bool contactMode = false;     // Sürekli temas modu: sığ yerlerde seviye geçişleri yüzeyi izler
+    double contactAngle = 30;     // Sürekli temas açısı (bu eğimin altında)
+    bool protectSolid = true;     // Katıyı koru: giriş / çıkış / bağlantılar modele göre denetlenir
+    bool offsetToSolid = true;    // Ofseti katıya uygula: değilse Z payı uygulanmaz (yalnız duvarda pay)
+    bool deleteEmpty = false;     // Boş terskesimleri sil: takım çapından kısa konturlar atılır
+    bool offset3D = false;        // 3D dikey ofset çıktısı: pay yüzey normali doğrultusunda tek değer (XY / Z ayrımı yok)
+    int cornerMode = 0;           // Köşe stratejisi: 0 keskin, 1 yuvarlat (minimum yarıçap)
+    bool cornerSlow = false;      // Köşede yavaşla
+    double cornerAngle = 60, cornerFeedPct = 60, cornerDist = 2;
+    std::vector<int> checkGeom;   // Kontrol yüzeyleri: takımın girmeyeceği kapalı çizimler
+    double checkClear = 0.5;
+    bool angledOpen = false;      // Açılı kesim (Z seviye): açık konturlar bir üst seviyeden eğimle inerek kesilir
+    double angledOpenDeg = 10;
+    int shallowMode = 0;          // Sığ alanlar: 0 Z seviyede işle, 1 atla, 2 paralel pasolarla işle
+    double shallowAngle = 30, shallowStepPct = 10, shallowDir = 0;
+    double curveTol = 0;          // 3D eğri: konturlar bu toleransla sadeleştirilir (0 = kapalı)
+    int entryMode = 0;            // Giriş noktası: 0 otomatik, 1 seçili nokta
+    double entryX = 0, entryY = 0;
+    int exitMode = 0;             // Çıkış noktası: 0 otomatik, 1 seçili nokta (kapalı kontur bu noktaya kadar devam eder)
+    double exitX = 0, exitY = 0;
+    int closedDir = 0;            // İşleme yönü (kapalı): 0 yok, 1 saat yönü, 2 saat yönü tersi
+    double startExt = 0, endExt = 0, overlap = 0;
+    int startMode = 0;            // Başlangıç / bitiş: 0 seç, 1 min/max, 2 en uzun kenar, 3 keskin köşe, 4 giriş noktasına yakın
+    int minMaxAxis = 3;           // 0 +X, 1 -X, 2 +Y, 3 -Y
+    int longEdgePos = 0;          // 0 oran, 1 kenar başı, 2 kenar sonu
+    double edgeRatio = 0.5;
+    int leadOutApply = -1;        // Çıkış uygula: -1 girişle aynı, 0 yalnız uzun bağlantıda, 1 tüm kesimlerde
 
     double effXY() const { return useXYZAllowance ? xyAllowance : allowance; }
     double effZ() const { return useXYZAllowance ? zAllowance : allowance; }
