@@ -62,6 +62,7 @@ Pic opPic(OpType t) {
     case OpType::Chamfer2D: return Pic::Chamfer;
     case OpType::AdaptiveRough: return Pic::Adaptive;
     case OpType::TrochoidalSlot: return Pic::Slot;
+    case OpType::Slot: return Pic::Slot;
     case OpType::FloorFinish: return Pic::Floor;
     case OpType::CornerClean: return Pic::Corner;
     case OpType::SpringPass: return Pic::Spring;
@@ -500,7 +501,7 @@ void MainWindow::buildMenus() {
         f->addLarge(aMore, QStringLiteral("Daha…\n"), moreMenu);
         RibbonGroup *d2 = pg->addGroup(QStringLiteral("2D Çevrimler"));
         for (auto [ty, name] : std::initializer_list<std::pair<OpType, const char *>>{
-                 {OpType::Contour2D, "Kontur"}, {OpType::Pocket2D, "Cep"}, {OpType::TrochoidalSlot, "Trokoidal Kanal"},
+                 {OpType::Contour2D, "Kontur"}, {OpType::Pocket2D, "Cep"}, {OpType::Slot, "Kanal"}, {OpType::TrochoidalSlot, "Trokoidal Kanal"},
                  {OpType::Chamfer2D, "Pah Kırma"}, {OpType::Engrave, "Gravür"}, {OpType::TextEngrave, "Yazı"}})
             d2->addSmall(stratAct(ty, QString::fromUtf8(name)));
         RibbonGroup *d3 = pg->addGroup(QStringLiteral("3D Bitirme"));

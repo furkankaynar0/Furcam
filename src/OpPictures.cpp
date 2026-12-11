@@ -597,4 +597,75 @@ QPixmap drill(int strategy, int w, int h) {
     return pm;
 }
 
+
+QPixmap slot(bool threeD, int dir, int w, int h) {
+    QPixmap pm = canvas(w, h);
+    QPainter p(&pm);
+    begin(p);
+    const QRectF r(w * 0.1, h * 0.45, w * 0.8, h * 0.35);
+    p.setPen(QPen(kSteelDark, 1.2));
+    p.setBrush(QColor(215, 215, 215));
+    if (threeD) {
+        QPainterPath s;
+        s.moveTo(r.left(), r.bottom());
+        s.lineTo(r.left(), r.top() + r.height() * 0.4);
+        s.cubicTo(r.left() + r.width() * 0.3, r.top() - r.height() * 0.3, r.left() + r.width() * 0.6, r.top() + r.height() * 0.6, r.right(), r.top());
+        s.lineTo(r.right(), r.bottom());
+        s.closeSubpath();
+        p.drawPath(s);
+        // Kanal yüzeyi izler (yüzeyin altında sabit derinlik)
+        QPainterPath c;
+        c.moveTo(r.left(), r.top() + r.height() * 0.4 + 9);
+        c.cubicTo(r.left() + r.width() * 0.3, r.top() - r.height() * 0.3 + 9, r.left() + r.width() * 0.6, r.top() + r.height() * 0.6 + 9, r.right(), r.top() + 9);
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(kPath, 2.4));
+        p.drawPath(c);
+        drawCutter(p, r.left() + r.width() * 0.62, r.top() + r.height() * 0.28, w * 0.07, h * 0.36);
+    } else {
+        p.drawRect(r);
+        p.setBrush(Qt::white);
+        const double y = r.top(), d = r.height() * 0.45;
+        p.drawRect(QRectF(r.left() + r.width() * 0.15, y, r.width() * 0.7, d));
+        p.setPen(QPen(kPath, 2.4));
+        p.drawLine(QPointF(r.left() + r.width() * 0.15, y + d - 2), QPointF(r.left() + r.width() * 0.85, y + d - 2));
+        drawCutter(p, r.left() + r.width() * 0.6, y + d - 2, w * 0.07, h * 0.36);
+    }
+    const QPointF a(w * 0.62, h * 0.14), b(w * 0.28, h * 0.14);
+    if (dir == 1) {
+        arrow(p, a, b, QColor(30, 80, 220));
+        arrow(p, b + QPointF(0, 12), a + QPointF(0, 12), QColor(220, 40, 40));
+    } else if (dir == 2) {
+        arrow(p, b, a, QColor(220, 40, 40));
+    } else {
+        arrow(p, a, b, QColor(30, 80, 220));
+    }
+    return pm;
+}
+
+QPixmap slotDepth(bool finalPass, int w, int h) {
+    QPixmap pm = canvas(w, h);
+    QPainter p(&pm);
+    begin(p);
+    const QRectF r(w * 0.1, h * 0.35, w * 0.8, h * 0.55);
+    p.setPen(QPen(kSteelDark, 1.4));
+    p.setBrush(QColor(215, 215, 215));
+    p.drawRect(r);
+    p.setBrush(Qt::white);
+    const QRectF s(r.left() + r.width() * 0.1, r.top(), r.width() * 0.8, r.height() * 0.6);
+    p.drawRect(s);
+    p.setPen(QPen(QColor(120, 150, 240), 1, Qt::DashLine));
+    const int n = 3;
+    for (int k = 1; k <= n; ++k) {
+        const double y = s.top() + (finalPass ? s.height() * 0.8 : s.height()) * k / n;
+        p.drawLine(QPointF(s.left(), y), QPointF(s.right(), y));
+    }
+    if (finalPass) {
+        p.setPen(QPen(kPath, 2.2));
+        p.drawLine(QPointF(s.left(), s.bottom()), QPointF(s.right(), s.bottom()));
+    }
+    p.setPen(QPen(QColor(30, 80, 220), 2.4));
+    p.drawLine(QPointF(w * 0.6, h * 0.22), QPointF(w * 0.9, h * 0.22));
+    drawCutter(p, w * 0.55, h * 0.22, w * 0.08, h * 0.2);
+    return pm;
+}
 }  // namespace oppic

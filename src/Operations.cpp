@@ -1131,7 +1131,8 @@ QStringList opTypeNames() {
             QStringLiteral("Gun drilling (derin delik)"), QStringLiteral("Gravür (çizgi)"),
             QStringLiteral("Yazı gravürü"),        QStringLiteral("Eğri yansıtma"),
             QStringLiteral("Sınır yansıtma"),      QStringLiteral("İki eğri akışında yansıtma"),
-            QStringLiteral("Dairesel yansıtma"),   QStringLiteral("Yüzey formunda işleme")};
+            QStringLiteral("Dairesel yansıtma"),   QStringLiteral("Yüzey formunda işleme"),
+            QStringLiteral("Kanal işleme")};
 }
 
 QString Operation::typeName() const { return opTypeNames().value(static_cast<int>(type)); }
@@ -1262,6 +1263,17 @@ OpParams defaultParams(OpType type, const MachiningContext &ctx) {
         p.stepDown = 0.3;
         p.side = ContourSide::On;
         break;
+    case OpType::Slot:
+        p.modelType = 1;  // çizim (unsur seçilmezse)
+        p.topZ = modelTop;
+        p.bottomZ = modelTop - 3;
+        p.stepDown = 1;
+        p.resolution = 0.01;
+        p.safeZ = 5;
+        p.approachDist = 5;
+        p.leadType = 0;
+        p.startExt = p.endExt = 0;
+        break;
     case OpType::TextEngrave:
         p.topZ = modelTop;
         p.bottomZ = modelTop - 0.2;
@@ -1337,7 +1349,7 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
     Operation work = op;  // 2D işlemlerde geometri indeksleri geçici çizime göre değiştirilir
     const bool is2D = op.type == OpType::Contour2D || op.type == OpType::Pocket2D || op.type == OpType::Drilling ||
                       op.type == OpType::Chamfer2D || op.type == OpType::TrochoidalSlot ||
-                      op.type == OpType::ThreadMill || op.type == OpType::GunDrill || op.type == OpType::Engrave;
+                      op.type == OpType::ThreadMill || op.type == OpType::GunDrill || op.type == OpType::Engrave || op.type == OpType::Slot;
     std::vector<const Feature *> feats;
     std::vector<int> drawIdx;  // feats[k] -> featDrawing indeksi
     // Model tipi Yüzey (2D işlemde): unsur seçilmemişse modeldeki uygun unsurların tümü kullanılır
@@ -1427,7 +1439,7 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
             c2.drawing = &featDrawing;
             if (op.p.zFromFeatures) {
                 work.p.topZ = op.p.topZ = top;
-                if (op.type == OpType::Contour2D || op.type == OpType::Pocket2D || op.type == OpType::TrochoidalSlot)
+                if (op.type == OpType::Contour2D || op.type == OpType::Pocket2D || op.type == OpType::TrochoidalSlot || op.type == OpType::Slot)
                     work.p.bottomZ = op.p.bottomZ = bottom;
             }
         }
@@ -1585,6 +1597,7 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
         case OpType::TrochoidalSlot: ok = computeTrochoidalSlot(work, c2, *tool); break;
         case OpType::ThreadMill: ok = computeThreadMill(work, c2, *tool); break;
         case OpType::Engrave: work.p.side = ContourSide::On; ok = computeContour(work, c2, *tool); break;
+        case OpType::Slot: ok = computeSlotEc(work, c2, *tool); break;
         default: break;
         }
         op.path = std::move(work.path);
@@ -1644,6 +1657,7 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
     }
     case OpType::ThreadMill: ok = computeThreadMill(op, c2, *tool); break;
     case OpType::TextEngrave: ok = computeTextEngrave(op, c2, *tool); break;
+    case OpType::Slot: ok = computeSlotEc(op, c2, *tool); break;
     case OpType::FloorFinish:
     case OpType::CornerClean:
     case OpType::Scallop:
@@ -1708,7 +1722,7 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
                     op.path.moves.pop_back();
         } else if (fam == pathopt::Family::Rough) {
             roughx::apply(op, c2, *tool);
-        } else if (op.type != OpType::Facing && !(op.type == OpType::FloorFinish && op.p.ecLinks)) {  // yüzey temizleme / taban finish kendi motorunda
+        } else if (op.type != OpType::Facing && op.type != OpType::Slot && !(op.type == OpType::FloorFinish && op.p.ecLinks)) {  // yüzey temizleme / taban finish kendi motorunda
             pathopt::apply(op, c2, *tool, allowUsed);
         }
         if (op.path.empty()) {
