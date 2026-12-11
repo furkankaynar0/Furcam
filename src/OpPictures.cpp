@@ -700,4 +700,39 @@ QPixmap chamfer(bool hasChamfer, int w, int h) {
     p.drawLine(QPointF(tipX, tipY + 6), QPointF(tipX, tipY - H - h * 0.32));
     return pm;
 }
+
+QPixmap engrave(int strategy, int w, int h) {
+    QPixmap pm = canvas(w, h, QColor(110, 110, 110));
+    QPainter p(&pm);
+    begin(p);
+    // "F" harfi biçiminde kapalı çizgi
+    QPolygonF F;
+    const double x = w * 0.3, y = h * 0.12, s = h * 0.76;
+    F << QPointF(x, y) << QPointF(x + s * 0.6, y) << QPointF(x + s * 0.6, y + s * 0.18) << QPointF(x + s * 0.22, y + s * 0.18)
+      << QPointF(x + s * 0.22, y + s * 0.4) << QPointF(x + s * 0.5, y + s * 0.4) << QPointF(x + s * 0.5, y + s * 0.58)
+      << QPointF(x + s * 0.22, y + s * 0.58) << QPointF(x + s * 0.22, y + s) << QPointF(x, y + s);
+    p.setPen(QPen(QColor(230, 230, 230), 1.4));
+    p.setBrush(strategy == 2 ? Qt::NoBrush : QBrush(QColor(80, 80, 80)));
+    p.drawPolygon(F);
+    QPen path(QColor(80, 160, 255), 1.6);
+    p.setBrush(Qt::NoBrush);
+    if (strategy == 2) {
+        p.setPen(QPen(QColor(80, 160, 255), 2.4));
+        p.drawPolygon(F);
+    } else {
+        const int rings = strategy == 1 ? 1 : strategy == 3 ? 3 : 4;
+        // basit gösterim: içe kaydırılmış harf çizgileri
+        for (int k = 1; k <= rings; ++k) {
+            const double d = 3.0 * k;
+            QPolygonF q;
+            q << QPointF(x + d, y + d) << QPointF(x + s * 0.6 - d, y + d) << QPointF(x + s * 0.6 - d, y + s * 0.18 - d) << QPointF(x + s * 0.22 - d, y + s * 0.18 - d)
+              << QPointF(x + s * 0.22 - d, y + s * 0.4 + d) << QPointF(x + s * 0.5 - d, y + s * 0.4 + d) << QPointF(x + s * 0.5 - d, y + s * 0.58 - d)
+              << QPointF(x + s * 0.22 - d, y + s * 0.58 - d) << QPointF(x + s * 0.22 - d, y + s - d) << QPointF(x + d, y + s - d);
+            p.setPen(strategy == 3 ? QPen(QColor(80, 160, 255), 1.0 + k * 0.6) : path);
+            p.drawPolygon(q);
+            if (d * 2 > s * 0.18) break;
+        }
+    }
+    return pm;
+}
 }  // namespace oppic

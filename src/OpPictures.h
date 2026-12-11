@@ -36,6 +36,8 @@ QPixmap drill(int strategy, int w, int h);
 QPixmap slot(bool threeD, int dir, int w, int h);
 // Pah: kenar ve pah takımı; hasChamfer: modelde pah var
 QPixmap chamfer(bool hasChamfer, int w, int h);
+// Gravür: 0 zemin temizle, 1 finish, 2 geometriyi izle, 3 merkez çizgisi
+QPixmap engrave(int strategy, int w, int h);
 // Kanal derinlik: seviyeler ve son paso
 QPixmap slotDepth(bool finalPass, int w, int h);
 
