@@ -22,6 +22,7 @@ struct Cut {
     double topZ = 0;             // kesim üstündeki malzemenin en yüksek noktası (yaklaşma güvenlik mesafesi buradan)
     bool outsideStart = false;   // başlangıç malzeme dışında: ilerleme hızıyla dal kapalıysa kesme seviyesine G00 inilebilir
     int group = 0;               // farklı grup (seviye / bölge değişimi) arasında kısa bağlantı yapılmaz (Kalkmadan kes hariç)
+    std::vector<float> pct;      // isteğe bağlı: nokta başına ilerleme yüzdesi (pts ile aynı boyda)
 };
 
 struct Env {
@@ -31,6 +32,13 @@ struct Env {
     bool noLift = false;         // kalkmadan kes: grup değişiminde de kesme seviyesinde geç
     // Bağlantı boyunca malzeme en yüksek noktası (optimize uzun bağlantı yüksekliği). Verilmezse iki kesimin topZ'sinin büyüğü.
     std::function<double(QPointF, QPointF)> linkTop;
+    // Katıyı koru: verilirse giriş / çıkış ve kısa bağlantı noktaları denetlenir; modeli oyan giriş / çıkış atılır,
+    // oyan kısa bağlantı uzun bağlantıya çevrilir
+    std::function<bool(const QVector3D &)> safe;
+    // Sürekli temas: verilirse uzun bağlantı yerine yüzeyi izleyen yol denenir (boş dönerse normal bağlantı)
+    std::function<std::vector<QVector3D>(const QVector3D &, const QVector3D &)> surfaceLink;
+    double passApproach = -1;    // pasoya yaklaşma: hızlı inişin malzeme üstünde durduğu mesafe (<0: güvenlik mesafesi)
+    double stockTop = 0;         // işlem sonunda güvenlik mesafesine çıkış için malzeme üstü
 };
 
 // Kesimleri ayarlara göre (op.p) giriş / çıkış ve bağlantılarla birleştirir; out sonuna eklenir.

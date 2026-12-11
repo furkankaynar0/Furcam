@@ -25,4 +25,9 @@ QPixmap lead(int type, int w, int h);
 // Bağlantılar: cepte uzun bağlantı (0 optimize, 1 emniyet) ve kısa bağlantı (0 düz, 1 basamak, 2 yumuşak)
 QPixmap links(int longType, int shortType, int w, int h);
 
+// Z seviye Genel: kutu model, üst kontur (mavi) ve freze
+QPixmap zlevelGeneral(int w, int h);
+// Z seviye Başlangıç / Bitiş: dikdörtgen kontur, başlangıç noktası (mode: 0 seç .. 4 girişe yakın), yay giriş
+QPixmap startEnd(int mode, int w, int h);
+
 }  // namespace oppic

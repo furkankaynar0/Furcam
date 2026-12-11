@@ -1,4 +1,6 @@
 // FurCAM çekirdek testleri: STL okuma/yazma, ham parça, G54, takım doğrulama, test parçaları.
+#include <QRegularExpression>
+#include <QSet>
 #include <functional>
 #include "Adaptive.h"
 #include "Checks.h"
@@ -1532,6 +1534,211 @@ static Mesh boxMesh(QVector3D lo, QVector3D hi) {
     return m;
 }
 
+// Z Seviye İşleme (EdgeCAM penceresi): yeni ayarların takım yoluna / G-koda etkisi, hepsi güvenli
+static void testZLevelEc() {
+    const Mesh m = makeTestPart(TestPart::HemisphereCavity, 1.0);
+    ToolLibrary lib = ToolLibrary::defaults();
+    Drawing2D dr;
+    {
+        Polyline2D sq;  // kontrol yüzeyi: model ortasında kare
+        sq.closed = true;
+        sq.pts = {{40, 50}, {60, 50}, {60, 70}, {40, 70}};
+        dr.items.push_back(sq);
+    }
+    const MachiningContext ctx = makeCtx(&m, &dr, &lib, m.bounds(), 0);
+    PostOptions po;
+    Operation rough;
+    rough.type = OpType::ZLevelRough;
+    rough.name = "kaba";
+    rough.p = defaultParams(OpType::ZLevelRough, ctx);
+    rough.p.toolNumber = 1;
+    rough.p.stepDown = 2;
+    rough.p.resolution = 0.5;
+    CHECK(computeOperation(rough, ctx));
+    int runNo = 0;
+    auto make = [&](const std::function<void(OpParams &)> &f) {
+        ++runNo;
+        Operation o;
+        o.type = OpType::ZConstFinish;
+        o.name = "zsev";
+        o.p = defaultParams(OpType::ZConstFinish, ctx);
+        o.p.toolNumber = 3;
+        o.p.resolution = 0.25;
+        o.p.zStep = 1.0;
+        o.p.ecLinks = true;
+        f(o.p);
+        const bool ok = computeOperation(o, ctx);
+        CHECK(ok);
+        CHECK(o.path.moves.size() > 10);
+        const SimResult r = simulate({&rough, &o}, ctx, 0.5);
+        if (r.maxGouge >= 0.1 || r.rapidCollisions != 0) std::fprintf(stderr, "  zsev-ec #%d: oyma %.3f mm, G00 carpma %d\n", runNo, r.maxGouge, r.rapidCollisions);
+        CHECK(r.maxGouge < 0.1);
+        CHECK(r.rapidCollisions == 0);
+        return o;
+    };
+    auto rapids = [](const Operation &o) {
+        int n = 0;
+        for (const Move &mv : o.path.moves) n += mv.type == Move::Rapid;
+        return n;
+    };
+    auto flatZs = [](const Operation &o) {
+        std::vector<double> zs;
+        for (size_t k = 1; k < o.path.moves.size(); ++k) {
+            const Move &a = o.path.moves[k - 1], &b = o.path.moves[k];
+            if (b.type == Move::Feed && std::abs(a.p.z() - b.p.z()) < 1e-4 && (a.p - b.p).length() > 0.05f) {
+                const double z = std::round(b.p.z() * 1000) / 1000;
+                if (zs.empty() || zs.back() != z) zs.push_back(z);
+            }
+        }
+        return zs;
+    };
+    const Operation base = make([](OpParams &) {});
+    // Helisel: seviyeler arası kalkış azalır
+    const Operation hel = make([](OpParams &q) { q.helical = true; });
+    CHECK(rapids(hel) < rapids(base));
+    // Alttan üste: ilk seviye son seviyeden aşağıda
+    const Operation bu = make([](OpParams &q) { q.bottomUp = true; });
+    const auto zb = flatZs(base), zu = flatZs(bu);
+    CHECK(zb.size() > 2 && zu.size() > 2);
+    if (zb.size() > 2 && zu.size() > 2) {
+        CHECK(zb.front() > zb.back());
+        CHECK(zu.front() < zu.back());
+    }
+    // Çoklu paso: 3 paso -> yol ~3 kat
+    const Operation mp = make([](OpParams &q) {
+        q.multiPassCount = 3;
+        q.multiPassStep = 0.3;
+    });
+    CHECK(feedLen(mp) > feedLen(base) * 2.2);
+    // Sığ alanlar: atla -> daha kısa; paralel -> atladan uzun
+    const Operation shSkip = make([](OpParams &q) { q.shallowMode = 1; q.shallowAngle = 30; });
+    const Operation shPar = make([](OpParams &q) { q.shallowMode = 2; q.shallowAngle = 30; q.shallowStepPct = 20; });
+    CHECK(feedLen(shSkip) < feedLen(base));
+    CHECK(feedLen(shPar) > feedLen(shSkip));
+    // Talaş yüksekliği: sığ yerlere ara seviye
+    const Operation sc = make([](OpParams &q) { q.scallopHeight = 0.02; });
+    CHECK(flatZs(sc).size() > flatZs(base).size());
+    // Geri çekilme: rapidden önce düşey yukarı G01
+    const Operation rt = make([](OpParams &q) { q.retractDist = 2; });
+    bool upFeed = false;
+    for (size_t k = 1; k < rt.path.moves.size(); ++k) {
+        const Move &a = rt.path.moves[k - 1], &b = rt.path.moves[k];
+        upFeed |= b.type == Move::Feed && b.p.z() > a.p.z() + 1.9f && std::abs(a.p.x() - b.p.x()) < 1e-4f && std::abs(a.p.y() - b.p.y()) < 1e-4f;
+    }
+    CHECK(upFeed);
+    // Kontrol yüzeyi: karenin içine (takım yarıçapı + boşluk küçültülmüş) kesim girmez
+    const Operation cg = make([](OpParams &q) {
+        q.checkGeom = {0};
+        q.checkClear = 0.5;
+    });
+    int inside = 0, insideBase = 0;
+    for (const Move &mv : cg.path.moves) inside += mv.type != Move::Rapid && mv.p.x() > 41 && mv.p.x() < 59 && mv.p.y() > 51 && mv.p.y() < 69;
+    for (const Move &mv : base.path.moves) insideBase += mv.type != Move::Rapid && mv.p.x() > 41 && mv.p.x() < 59 && mv.p.y() > 51 && mv.p.y() < 69;
+    CHECK(insideBase > 0);
+    CHECK(inside == 0);
+    // Köşede yavaşla: hareket başına ilerleme yüzdesi < 100 olan hareketler
+    {
+        // Kaburgalı cep: iç köşelerde (kaburga - duvar) ilerleme düşer
+        const Mesh bx = makeTestPart(TestPart::DeepRibs, 1.0);
+        const MachiningContext bctx = makeCtx(&bx, nullptr, &lib, bx.bounds(), 0);
+        Operation cs;
+        cs.type = OpType::ZConstFinish;
+        cs.p = defaultParams(OpType::ZConstFinish, bctx);
+        cs.p.toolNumber = 2;
+        cs.p.resolution = 0.5;
+        cs.p.zStep = 10;
+        cs.p.ecLinks = true;
+        cs.p.cornerSlow = true;
+        cs.p.cornerAngle = 100;
+        cs.p.cornerFeedPct = 50;
+        cs.p.cornerDist = 2;
+        CHECK(computeOperation(cs, bctx));
+        int slow = 0, all = 0;
+        for (const Move &mv : cs.path.moves) {
+            all += mv.type == Move::Feed;
+            slow += mv.type == Move::Feed && std::abs(mv.feedPct - 50.f) < 1e-3f;
+        }
+        CHECK(slow > 0 && slow < all);
+    }
+    // Uzatma / taşma: kapalı konturlarda yol uzar
+    const Operation ov = make([](OpParams &q) { q.overlap = 3; q.endExt = 1; q.startExt = 1; });
+    CHECK(feedLen(ov) > feedLen(base));
+    // Yön, başlangıç ayarları, giriş noktası, çıkış noktası, sürekli temas, prizmatik, boş sil, 3D eğri, açılı kesim: güvenli
+    make([](OpParams &q) { q.closedDir = 1; });
+    make([](OpParams &q) { q.closedDir = 2; q.startMode = 1; q.minMaxAxis = 3; });
+    make([](OpParams &q) { q.startMode = 2; q.longEdgePos = 0; q.edgeRatio = 0.3; });
+    make([](OpParams &q) { q.startMode = 3; });
+    const Operation en = make([](OpParams &q) {
+        q.entryMode = 1;
+        q.entryX = 10;
+        q.entryY = 10;
+        q.autoStart = false;
+        q.startX = 10;
+        q.startY = 10;
+        q.startMode = 4;
+        q.exitMode = 1;
+        q.exitX = 90;
+        q.exitY = 90;
+    });
+    CHECK(near(en.path.moves.front().p.x(), 10) && near(en.path.moves.front().p.y(), 10));
+    make([](OpParams &q) { q.contactMode = true; q.contactAngle = 40; });
+    make([](OpParams &q) { q.prismatic = true; q.deleteEmpty = true; q.curveTol = 0.01; });
+    make([](OpParams &q) { q.angledOpen = true; q.angledOpenDeg = 10; q.cutDir = 2; });
+    make([](OpParams &q) { q.offset3D = true; q.allowance = 0.2; });
+    make([](OpParams &q) { q.offsetToSolid = false; q.allowance = 0.2; });
+    // Yaklaşma tipleri ve bağlantılar
+    for (int t = 0; t <= 4; ++t)
+        make([t](OpParams &q) {
+            q.leadType = t;
+            q.leadApply = 1;
+            q.leadInAngle = 90;
+            q.leadInRadius = 2;
+            q.leadInLength = 1;
+        });
+    make([](OpParams &q) { q.longLink = 0; q.shortLink = 1; q.shortLinkDist = 20; });
+    make([](OpParams &q) { q.longLink = 0; q.shortLink = 2; q.shortLinkDist = 20; q.passApproach = 0.5; });
+    const Operation er = make([](OpParams &q) { q.endRetract = 2; q.approachDist = 3; });
+    CHECK(near(er.path.moves.back().p.z(), ctx.stock.max.z() + 3, 0.01));
+    // Altprogram: seviyeler
+    const Operation sp = make([](OpParams &q) { q.useSubprogram = true; });
+    CHECK(sp.path.levelStarts.size() >= 3);
+    // Post: radyus telafisi G41 / G40, yay ilerlemesi ayarı
+    Operation comp = base;
+    comp.p.radiusComp = 1;
+    const QString g1 = postMitsubishiM80({&comp}, lib, po);
+    CHECK(g1.contains("G41 D3"));
+    CHECK(g1.contains("G40"));
+    CHECK(g1.lastIndexOf("G40") > g1.indexOf("G41 D3"));
+    comp.p.radiusComp = 2;
+    CHECK(postMitsubishiM80({&comp}, lib, po).contains("G42 D3"));
+    Operation af = base;
+    af.p.ncOutput = 2;
+    const QString gNo = postMitsubishiM80({&af}, lib, po);
+    af.p.arcFeedAdjust = true;
+    const QString gAdj = postMitsubishiM80({&af}, lib, po);
+    auto fset = [](const QString &g) {
+        QSet<QString> fs;
+        static const QRegularExpression re(QStringLiteral("F(\\d+)"));
+        auto it = re.globalMatch(g);
+        while (it.hasNext()) fs.insert(it.next().captured(1));
+        return fs.size();
+    };
+    CHECK(fset(gAdj) > fset(gNo));
+    // Fikstür kontrolü: kutudan uzak dur
+    const Operation fx = make([&](OpParams &q) {
+        q.fixtureCheck = true;
+        q.fixtures = {{-30, 20, 5, 40, ctx.stock.max.z() + 5}};
+        q.fixtureClear = 2;
+    });
+    double dmin = 1e9;
+    for (const Move &mv : fx.path.moves) {
+        const double dx = std::max({-30.0 - mv.p.x(), 0.0, mv.p.x() - 5.0}), dy = std::max({20.0 - mv.p.y(), 0.0, mv.p.y() - 40.0});
+        if (mv.p.z() < ctx.stock.max.z() + 5) dmin = std::min(dmin, std::hypot(dx, dy));
+    }
+    if (dmin < 6.2) std::fprintf(stderr, "  fikstur dmin %.3f\n", dmin);
+    CHECK(dmin >= 6.2);  // takım yarıçapı (D10 küre: 5) + pay 2, hücre payı
+}
+
 static void testRoughEc() {
     ToolLibrary lib = ToolLibrary::defaults();
     PostOptions po;
@@ -1719,6 +1926,7 @@ int main() {
     testCommonOptions();
     testFacingEc();
     testRoughEc();
+    testZLevelEc();
     if (g_fail) {
         std::fprintf(stderr, "%d test başarısız\n", g_fail);
         return 1;

@@ -58,6 +58,33 @@ double fixtureTop(const OpParams &p) {
     return t;
 }
 
+void undercutNote(Operation &op, const MachiningContext &ctx) {
+    Toolpath &tp = op.path;
+        double area = 0;
+        Bounds ub;
+        for (const Triangle &t : ctx.mesh->triangles) {
+            QVector3D n = QVector3D::crossProduct(t.v[1] - t.v[0], t.v[2] - t.v[0]);
+            const double a2 = n.length();
+            if (a2 < 1e-12) continue;
+            n /= float(a2);
+            const float cz = (t.v[0].z() + t.v[1].z() + t.v[2].z()) / 3.f;
+            if (n.z() < -0.05f && cz > ctx.model.min.z() + 0.01f) {
+                area += 0.5 * a2;
+                for (const QVector3D &v : t.v) ub.expand(v);
+            }
+        }
+        if (area > 0.01) {
+            tp.notes << QStringLiteral("TERSKESIM: %1 MM2, X%2..%3 Y%4..%5 Z%6..%7 (TAKIM ULASAMAZ)")
+                            .arg(area, 0, 'f', 1)
+                            .arg(ub.min.x(), 0, 'f', 1).arg(ub.max.x(), 0, 'f', 1)
+                            .arg(ub.min.y(), 0, 'f', 1).arg(ub.max.y(), 0, 'f', 1)
+                            .arg(ub.min.z(), 0, 'f', 1).arg(ub.max.z(), 0, 'f', 1);
+            op.warnings << QStringLiteral("Terskesim bulundu: %1 mm² alttan görünen yüzey; 3 eksende bu bölgeler işlenemez.").arg(area, 0, 'f', 1);
+        } else {
+            tp.notes << QStringLiteral("TERSKESIM YOK");
+        }
+    }
+
 void apply(Operation &op, const MachiningContext &ctx, const Tool &tool) {
     OpParams &p = op.p;
     Toolpath &tp = op.path;
@@ -384,31 +411,7 @@ void apply(Operation &op, const MachiningContext &ctx, const Tool &tool) {
     }
 
     // ---- 5) Notlar: terskesim, fikstür, kısmi işleme ----
-    if (p.findUndercut && ctx.mesh) {
-        double area = 0;
-        Bounds ub;
-        for (const Triangle &t : ctx.mesh->triangles) {
-            QVector3D n = QVector3D::crossProduct(t.v[1] - t.v[0], t.v[2] - t.v[0]);
-            const double a2 = n.length();
-            if (a2 < 1e-12) continue;
-            n /= float(a2);
-            const float cz = (t.v[0].z() + t.v[1].z() + t.v[2].z()) / 3.f;
-            if (n.z() < -0.05f && cz > ctx.model.min.z() + 0.01f) {
-                area += 0.5 * a2;
-                for (const QVector3D &v : t.v) ub.expand(v);
-            }
-        }
-        if (area > 0.01) {
-            tp.notes << QStringLiteral("TERSKESIM: %1 MM2, X%2..%3 Y%4..%5 Z%6..%7 (TAKIM ULASAMAZ)")
-                            .arg(area, 0, 'f', 1)
-                            .arg(ub.min.x(), 0, 'f', 1).arg(ub.max.x(), 0, 'f', 1)
-                            .arg(ub.min.y(), 0, 'f', 1).arg(ub.max.y(), 0, 'f', 1)
-                            .arg(ub.min.z(), 0, 'f', 1).arg(ub.max.z(), 0, 'f', 1);
-            op.warnings << QStringLiteral("Terskesim bulundu: %1 mm² alttan görünen yüzey; 3 eksende bu bölgeler işlenemez.").arg(area, 0, 'f', 1);
-        } else {
-            tp.notes << QStringLiteral("TERSKESIM YOK");
-        }
-    }
+    if (p.findUndercut && ctx.mesh) undercutNote(op, ctx);
     if (p.fixtureCheck && !p.fixtures.empty()) tp.notes << QStringLiteral("FIKSTUR KONTROLU: %1 FIKSTUR, PAY %2").arg(p.fixtures.size()).arg(p.fixtureClear, 0, 'f', 1);
     if (p.partial)
         tp.notes << QStringLiteral("KISMI ISLEME X%1..%2 Y%3..%4")

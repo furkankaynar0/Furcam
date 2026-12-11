@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.12.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.13.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -69,6 +69,10 @@ add_executable(FurCAM WIN32
   src/FacingDialog.cpp
   src/FacingDialog.h
   src/RoughDialog.cpp
+  src/EcSub.cpp
+  src/EcSub.h
+  src/ZLevelDialog.cpp
+  src/ZLevelDialog.h
   src/RoughDialog.h
   src/CrashGuard.cpp
   src/CrashGuard.h
