@@ -6,6 +6,7 @@
 #include <QPolygonF>
 #include <QRadialGradient>
 
+#include <algorithm>
 #include <cmath>
 
 namespace oppic {
@@ -548,6 +549,51 @@ QPixmap startEnd(int mode, int w, int h) {
     p.setFont(f);
     p.setPen(QColor(40, 40, 40));
     p.drawText(QRectF(0, h * 0.86, w, h * 0.14), Qt::AlignCenter, QStringLiteral("Başlangıç noktası"));
+    return pm;
+}
+
+QPixmap drill(int strategy, int w, int h) {
+    QPixmap pm = canvas(w, h);
+    QPainter p(&pm);
+    begin(p);
+    const QRectF blk(w * 0.08, h * 0.45, w * 0.84, h * 0.5);
+    p.setPen(QPen(QColor(60, 60, 60), 1.2));
+    p.setBrush(QColor(205, 205, 205));
+    p.drawRect(blk);
+    const double cx = w * 0.5, hw = strategy == 4 ? w * 0.14 : w * 0.05;
+    const double depth = blk.height() * (strategy == 5 ? 0.9 : 0.65);
+    p.setBrush(Qt::white);
+    p.drawRect(QRectF(cx - hw, blk.top(), 2 * hw, depth));
+    if (strategy == 4) {
+        // Helis
+        p.setPen(QPen(kPath, 1.6));
+        QPainterPath hp;
+        const double r = hw - w * 0.035;
+        hp.moveTo(cx + r, blk.top() - 6);
+        for (int k = 1; k <= 200; ++k) {
+            const double t = k / 200.0;
+            hp.lineTo(cx + r * std::cos(t * 8 * kPi), blk.top() - 6 + t * (depth + 4));
+        }
+        p.drawPath(hp);
+        drawCutter(p, cx + r, blk.top() - 12, w * 0.06, h * 0.25);
+    } else {
+        p.setPen(QPen(kPath, 1.6, Qt::DashLine));
+        p.drawLine(QPointF(cx, h * 0.08), QPointF(cx, blk.top() + depth));
+        if (strategy == 1) {
+            p.setPen(QPen(QColor(220, 60, 60), 1.4));
+            for (int k = 1; k <= 3; ++k) {
+                const double y = blk.top() + depth * k / 4.0;
+                arrow(p, QPointF(cx + hw + 8, y), QPointF(cx + hw + 8, blk.top() - 8), QColor(220, 60, 60), 1.2);
+            }
+        }
+        drawCutter(p, cx, blk.top() - 10, 2 * hw * 0.9, h * 0.3);
+    }
+    QFont f = p.font();
+    f.setPointSizeF(7.5);
+    p.setFont(f);
+    p.setPen(QColor(40, 40, 40));
+    static const char *nm[] = {"Del (G81 / G73)", "Talaşkır (G83)", "Rayba (G85)", "Bara (G86)", "Helisel frezeleme", "Derin delik"};
+    p.drawText(QRectF(0, 0, w * 0.45, h * 0.14), Qt::AlignLeft | Qt::AlignVCenter, QString::fromUtf8(nm[std::clamp(strategy, 0, 5)]));
     return pm;
 }
 

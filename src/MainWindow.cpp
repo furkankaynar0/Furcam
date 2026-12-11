@@ -730,12 +730,12 @@ int MainWindow::selfTest() {
             OpDialogBase &dlg = *dp;
             // Belge için ekran görüntüsü: FURCAM_DLGSHOT=klasör ise Z-sabit penceresinin dört sekmesi kaydedilir
             const QString shotDir = qEnvironmentVariable("FURCAM_DLGSHOT");
-            if (!shotDir.isEmpty() && (o.type == OpType::ZConstFinish || o.type == OpType::Facing || o.type == OpType::ZLevelRough)) {
+            if (!shotDir.isEmpty() && (o.type == OpType::ZConstFinish || o.type == OpType::Facing || o.type == OpType::ZLevelRough || o.type == OpType::Drilling)) {
                 dlg.show();
                 for (int tb = 0; tb < dlg.tabCount(); ++tb) {
                     dlg.showPage(0, tb);
                     QCoreApplication::processEvents();
-                    dlg.grab().save(QStringLiteral("%1/%2-sekme%3.png").arg(shotDir, o.type == OpType::Facing ? QStringLiteral("yuzey") : o.type == OpType::ZLevelRough ? QStringLiteral("kaba") : QStringLiteral("islem")).arg(tb + 1));
+                    dlg.grab().save(QStringLiteral("%1/%2-sekme%3.png").arg(shotDir, o.type == OpType::Facing ? QStringLiteral("yuzey") : o.type == OpType::ZLevelRough ? QStringLiteral("kaba") : o.type == OpType::Drilling ? QStringLiteral("delik") : QStringLiteral("islem")).arg(tb + 1));
                 }
                 dlg.hide();
             }
