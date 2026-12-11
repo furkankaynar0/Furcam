@@ -12,5 +12,7 @@ Mesh withFixtures(const Mesh &mesh, const OpParams &p);
 double fixtureTop(const OpParams &p);
 
 void apply(Operation &op, const MachiningContext &ctx, const Tool &tool);
+// Terskesim bul: alttan görünen yüzeyleri G-kod notu ve uyarı olarak ekle
+void undercutNote(Operation &op, const MachiningContext &ctx);
 
 }  // namespace roughx

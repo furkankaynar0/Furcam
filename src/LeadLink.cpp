@@ -197,7 +197,12 @@ void build(const std::vector<Cut> &cuts, const OpParams &p, const Env &e, Toolpa
         const QVector3D E = cuts[i - 1].pts.back(), S = cuts[i].pts.front();
         const bool sameGroup = cuts[i].group == cuts[i - 1].group;
         const double L = hyp(xy(E), xy(S));
-        if (sameGroup && L <= p.shortLinkDist + 1e-6 && std::abs(E.z() - S.z()) < 1e-4) shortBefore[i] = 1;
+        bool ok = sameGroup && L <= p.shortLinkDist + 1e-6 && std::abs(E.z() - S.z()) < 1e-4;
+        if (ok && e.safe) {
+            const int m = std::max(2, static_cast<int>(std::ceil(L / std::max(0.05, e.res))));
+            for (int k = 1; k < m && ok; ++k) ok = e.safe(E + (S - E) * float(double(k) / m));
+        }
+        if (ok) shortBefore[i] = 1;
         else if (e.noLift) shortBefore[i] = 2;  // kalkmadan: kesme seviyesinde geç, sonra dal
     }
     auto linkTop = [&](QPointF a, QPointF b, size_t i) {
@@ -212,7 +217,8 @@ void build(const std::vector<Cut> &cuts, const OpParams &p, const Env &e, Toolpa
         const bool longBefore = i == 0 || shortBefore[i] == 0;
         const bool longAfter = i + 1 == n || shortBefore[i + 1] == 0;
         const bool inLead = p.leadType > 0 && (p.leadApply == 1 || longBefore);
-        const bool outLead = p.leadType > 0 && (p.leadApply == 1 || longAfter);
+        const int outApply = p.leadOutApply >= 0 ? p.leadOutApply : p.leadApply;
+        const bool outLead = p.leadType > 0 && (outApply == 1 || longAfter);
         std::vector<QVector3D> li = inLead ? leadIn(c.pts.front(), dirAt(c.pts, true), c.away, p.leadType, lin, e.res) : std::vector<QVector3D>{};
         std::vector<QVector3D> lo = outLead ? leadOut(c.pts.back(), dirAt(c.pts, false), c.away, p.leadType, lout, e.res) : std::vector<QVector3D>{};
         // Açılı yaklaş: giriş güvenlik mesafesinden eğimle iner (dikey tipte zaten düşey)
@@ -227,7 +233,21 @@ void build(const std::vector<Cut> &cuts, const OpParams &p, const Env &e, Toolpa
             }
             for (size_t k = 0; k < li.size(); ++k) li[k].setZ(float(li[k].z() + ad * acc[k] / std::max(1e-6, total)));
         }
+        // Katıyı koru: modeli oyan giriş / çıkış kullanılmaz
+        if (e.safe) {
+            for (const QVector3D &q : li)
+                if (!e.safe(q)) {
+                    li.clear();
+                    break;
+                }
+            for (const QVector3D &q : lo)
+                if (!e.safe(q)) {
+                    lo.clear();
+                    break;
+                }
+        }
         const QVector3D S = li.empty() ? c.pts.front() : li.front();
+        const double pa = e.passApproach >= 0 ? std::max(0.05, e.passApproach) : ad;
         const bool startOutside = c.outsideStart || !li.empty();
 
         // ---- Bağlantı / yaklaşma ----
@@ -235,7 +255,7 @@ void build(const std::vector<Cut> &cuts, const OpParams &p, const Env &e, Toolpa
             // İlk yaklaşma: emniyet yüksekliğinden
             if (o.has && o.cur.z() < e.safeTop - 1e-6) o.add(Move::Rapid, QVector3D(o.cur.x(), o.cur.y(), float(e.safeTop)));
             o.add(Move::Rapid, QVector3D(S.x(), S.y(), float(e.safeTop)));
-            const double clr = std::min(e.safeTop, std::max(c.topZ, double(S.z())) + ad);
+            const double clr = std::min(e.safeTop, std::max(c.topZ, double(S.z())) + pa);
             if (p.approachFromSafety) {
                 o.add(Move::Rapid, QVector3D(S.x(), S.y(), float(clr)));
                 if (!p.plungeAtFeed && startOutside) o.add(Move::Rapid, S);
@@ -267,24 +287,34 @@ void build(const std::vector<Cut> &cuts, const OpParams &p, const Env &e, Toolpa
             o.add(Move::Feed, QVector3D(S.x(), S.y(), float(z)), linkPct);
             o.add(Move::Plunge, S);
         } else {
-            // Uzun bağlantı
+            // Uzun bağlantı (sürekli temasta önce yüzeyi izleyen yol denenir)
             const QVector3D E = o.cur;
+            std::vector<QVector3D> sl;
+            if (e.surfaceLink) sl = e.surfaceLink(E, S);
+            if (!sl.empty()) {
+                for (const QVector3D &q : sl) o.add(Move::Feed, q, linkPct);
+                o.add(Move::Feed, S, linkPct);
+                goto cutBody;
+            }
             double h = e.safeTop;
             if (p.longLink == 0) h = std::min(e.safeTop, std::max({linkTop(xy(E), xy(S), i), double(E.z()), double(S.z())}) + ad);
             o.add(Move::Rapid, QVector3D(E.x(), E.y(), float(std::max<double>(h, E.z()))));
             o.add(Move::Rapid, QVector3D(S.x(), S.y(), float(std::max<double>(h, E.z()))));
-            const double clr = std::min(e.safeTop, std::max(c.topZ, double(S.z())) + ad);
+            const double clr = std::min(e.safeTop, std::max(c.topZ, double(S.z())) + pa);
             if (o.cur.z() > clr + 1e-6) o.add(Move::Rapid, QVector3D(S.x(), S.y(), float(clr)));
             if (!p.plungeAtFeed && startOutside) o.add(Move::Rapid, S);
             else o.add(Move::Plunge, S);
         }
+    cutBody:
         // ---- Giriş, kesim, çıkış ----
         for (size_t k = 1; k < li.size(); ++k) o.add(Move::Feed, li[k], leadPct);
         if (!li.empty()) o.add(Move::Feed, c.pts.front(), leadPct);
-        for (size_t k = 1; k < c.pts.size(); ++k) o.add(Move::Feed, c.pts[k]);
+        for (size_t k = 1; k < c.pts.size(); ++k) o.add(Move::Feed, c.pts[k], c.pct.size() == c.pts.size() ? c.pct[k] : 100.f);
         for (const QVector3D &q : lo) o.add(Move::Feed, q, leadPct);
     }
     if (p.endRetract == 0 && o.has) o.add(Move::Rapid, QVector3D(o.cur.x(), o.cur.y(), float(e.safeTop)));
+    if (p.endRetract == 2 && o.has && o.cur.z() < e.stockTop + ad)
+        o.add(Move::Rapid, QVector3D(o.cur.x(), o.cur.y(), float(std::min(e.safeTop, e.stockTop + ad))));
 }
 
 }  // namespace leadlink

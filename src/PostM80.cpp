@@ -280,14 +280,33 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
             double runFeed = -1;
             QVector3D last = w.pos;  // ham (sadeleştirilmemiş) son nokta
             int curS = rpm;
+            // Radyus telafisi (G41 sol / G42 sağ, D = takım no): yol takım merkezidir, makinedeki D değeri aşınma düzeltmesi olarak eklenir
+            const int comp = std::clamp(op.p.radiusComp, 0, 2);
+            bool compOn = false;
+            // Yay ilerlemesini ayarla: içbükey yaylarda temas noktası merkezden hızlı döner, merkez ilerlemesi r / (r + R) ile düşer
+            const double toolR = tool->diameter / 2.0;
+            const bool concaveCCW = op.p.cutDir != 1;  // aynı yönlü: malzeme sağda, sola dönen (G3) yay içbükey
             auto flush = [&]() {
                 if (run.empty()) return;
+                if (comp && !compOn) {
+                    w.line(QStringLiteral("%1 D%2").arg(comp == 1 ? QStringLiteral("G41") : QStringLiteral("G42")).arg(tool->number));
+                    compOn = true;
+                }
                 if (fo.tolerance <= 0) {
                     for (const QVector3D &q : run) w.move(1, q, runFeed);
                 } else {
                     for (const FitSegment &sg : fitPath(w.pos, run, fo)) {
-                        if (sg.kind == FitSegment::Line) w.move(1, sg.end, runFeed);
-                        else w.arc(sg.kind == FitSegment::ArcCCW, sg.end, sg.center, runFeed);
+                        if (sg.kind == FitSegment::Line) {
+                            w.move(1, sg.end, runFeed);
+                            continue;
+                        }
+                        const bool ccw = sg.kind == FitSegment::ArcCCW;
+                        double f = runFeed;
+                        if (op.p.arcFeedAdjust && ccw == concaveCCW) {
+                            const double r = std::hypot(sg.end.x() - sg.center.x(), sg.end.y() - sg.center.y());
+                            if (r > 1e-6) f = std::max(1.0, std::round(runFeed * std::max(0.1, r / (r + toolR))));
+                        }
+                        w.arc(ccw, sg.end, sg.center, f);
                     }
                 }
                 run.clear();
@@ -321,6 +340,10 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
                     }
                     if (m.type == Move::Rapid) {
                         flush();
+                        if (compOn) {
+                            w.line(QStringLiteral("G40"));
+                            compOn = false;
+                        }
                         w.move(0, p, 0);
                         last = p;
                         continue;
@@ -445,6 +468,7 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
                 cursor = bk.e;
             }
             emitRange(cursor, mvv.size());
+            if (compOn) w.line(QStringLiteral("G40"));
         }
     }
 

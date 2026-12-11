@@ -739,14 +739,34 @@ bool computeZConstFinish(Operation &op, const MachiningContext &ctx, const Tool 
     std::vector<Lvl> lv;
     {
         const double span = zTop - zBot;
-        if (p.evenSteps && span > dz) {
+        std::vector<double> prismFlats;
+        if (p.prismatic) {
+            const double minCells = std::max(4.0, (R / res) * (R / res));
+            for (double f : rough::findFlats(cl, {}, minCells, zTop + 1.0, zBot - 1.0))
+                if (f < zTop - 0.01 && f > zBot + 0.01) prismFlats.push_back(f + 0.005);
+            std::sort(prismFlats.begin(), prismFlats.end(), std::greater<double>());
+        }
+        if (p.prismatic && !prismFlats.empty()) {
+            // Prizmatik: düz tabanlar arası eşit aralıklı seviyeler, tabanların hemen üstünde de bir seviye
+            std::vector<double> br{zTop};
+            for (double f : prismFlats) br.push_back(f);
+            br.push_back(zBot);
+            for (size_t k = 0; k + 1 < br.size(); ++k) {
+                const double h = br[k] - br[k + 1];
+                const int n = std::max(1, static_cast<int>(std::ceil(h / dz - 1e-9)));
+                for (int q = 1; q <= n; ++q) {
+                    const double z = br[k] - h * q / n;
+                    if (k + 2 < br.size() || q < n) lv.push_back({z, q == n ? 1 : 0});
+                }
+            }
+        } else if (p.evenSteps && span > dz) {
             const int n = std::max(1, static_cast<int>(std::lround(span / dz)));
             for (int k = 0; k < n; ++k) lv.push_back({zTop - span / n * (k + 0.5), 0});
         } else {
             for (double z = zTop - dz * 0.5; z > zBot + 1e-4; z -= dz) lv.push_back({z, 0});
         }
-        if (p.interRough && lv.size() >= 2) {
-            const double is = p.interStep > 1e-6 ? p.interStep : dz * 0.5;
+        if ((p.interRough || p.scallopHeight > 1e-6) && lv.size() >= 2) {
+            const double is = p.interStep > 1e-6 ? p.interStep : (p.scallopHeight > 1e-6 ? dz / 3.0 : dz * 0.5);
             const size_t nMain = lv.size();
             for (size_t k = 0; k + 1 < nMain; ++k)
                 for (double z = lv[k].z - is; z > lv[k + 1].z + is * 0.25; z -= is) lv.push_back({z, 2});
@@ -859,8 +879,14 @@ bool computeZConstFinish(Operation &op, const MachiningContext &ctx, const Tool 
         lvChains[li] = std::move(chains);
     }
     // Ara dilim: komşu ana seviyelerin konturlarına Z adımından yakın noktalar atılır (dik yerde basamak yok)
-    if (p.interRough) {
-        const double t = dz;
+    if (p.interRough || p.scallopHeight > 1e-6) {
+        // Talaş yüksekliği: küre / köşe radyuslu uçta izin verilen yatay aralık (sığ yerde basamak yüksekliği h)
+        double t = dz;
+        if (p.scallopHeight > 1e-6) {
+            const double rr = tool.type == ToolType::BallEndMill ? R : std::max(0.05, tool.cornerRadius);
+            const double h = std::min(p.scallopHeight, rr);
+            t = std::max(res, 2.0 * std::sqrt(std::max(0.0, 2 * rr * h - h * h)));
+        }
         for (size_t li = 0; li < lv.size(); ++li) {
             if (lv[li].kind != 2) continue;
             const double z = lv[li].z;
@@ -1252,6 +1278,7 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
     std::vector<int> drawIdx;  // feats[k] -> featDrawing indeksi
     // Model tipi Yüzey (2D işlemde): unsur seçilmemişse modeldeki uygun unsurların tümü kullanılır
     std::vector<int> featSel = op.p.features;
+    if (op.type == OpType::ZConstFinish && !op.p.selectedOnly) featSel.clear();  // İşlenecek yüzeyi seç kapalı: tüm model
     if (is2D && op.p.modelType == 0 && featSel.empty() && op.type != OpType::Facing && op.type != OpType::TextEngrave) {
         if (!ctx.features || ctx.features->empty()) {
             op.warnings << QStringLiteral("Model tipi Yüzey: modelde unsur yok (önce Unsur bul); çizim kullanıldı.");
@@ -1389,15 +1416,47 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
             }
             c2.region = &region;
         }
-        if (op.p.fixtureCheck && !op.p.fixtures.empty() && ctx.mesh) {
-            fixtureMesh = roughx::withFixtures(*ctx.mesh, op.p);
-            c2.mesh = &fixtureMesh;
+    }
+    if ((fam == pathopt::Family::Rough || op.type == OpType::ZConstFinish) && op.p.fixtureCheck && !op.p.fixtures.empty() && ctx.mesh) {
+        fixtureMesh = roughx::withFixtures(*ctx.mesh, op.p);
+        c2.mesh = &fixtureMesh;
+    }
+    // Kontrol yüzeyleri (Z seviye): seçili kapalı çizimlerin içine takım girmez (pay + takım yarıçapı)
+    if (op.type == OpType::ZConstFinish && !op.p.checkGeom.empty() && ctx.drawing) {
+        PathsD avoid;
+        for (int gi : op.p.checkGeom)
+            if (gi >= 0 && gi < static_cast<int>(ctx.drawing->items.size()) && ctx.drawing->items[static_cast<size_t>(gi)].closed)
+                avoid.push_back(toPath(ctx.drawing->items[static_cast<size_t>(gi)].pts));
+        if (!avoid.empty()) {
+            avoid = InflatePaths(Union(avoid, FillRule::NonZero, 4), tool->diameter / 2.0 + std::max(0.0, op.p.checkClear), JoinType::Round, EndType::Polygon, 2.0, 4);
+            PathsD base;
+            if (c2.region) {
+                for (const auto &pl : region) base.push_back(toPath(pl));
+                base = Union(base, FillRule::EvenOdd, 4);
+            } else {
+                const double m = tool->diameter * 2 + 10;
+                base.push_back(PathD{{ctx.stock.min.x() - m, ctx.stock.min.y() - m}, {ctx.stock.max.x() + m, ctx.stock.min.y() - m},
+                                     {ctx.stock.max.x() + m, ctx.stock.max.y() + m}, {ctx.stock.min.x() - m, ctx.stock.max.y() + m}});
+            }
+            const PathsD rp = Difference(base, avoid, FillRule::NonZero, 4);
+            region.clear();
+            for (const PathD &q : rp) {
+                std::vector<QPointF> pl;
+                for (const PointD &pt : q) pl.emplace_back(pt.x, pt.y);
+                region.push_back(std::move(pl));
+            }
+            c2.region = &region;
         }
     }
     // Motor parametreleri: XY / Z payı, 2D derinlik onay kutuları
     const OpParams before = op.p;
+    // Sığ alanlar (Z seviye): atla / paralel ile işle -> Z seviye yalnız dik alanlarda
+    if (op.type == OpType::ZConstFinish) {
+        op.p.slopeMode = op.p.shallowMode > 0 ? 2 : 0;
+        op.p.slopeLimitDeg = op.p.shallowAngle;
+    }
     // Fikstür ham parçadan yüksekse güvenli yükseklik fikstürü aşar
-    if (fam == pathopt::Family::Rough) {
+    if (fam == pathopt::Family::Rough || op.type == OpType::ZConstFinish) {
         const double ft = roughx::fixtureTop(op.p);
         const double st = ctx.stock.max.z() + std::max(0.0, op.p.stockOffset);
         if (ft > st) op.p.safeZ = std::max(op.p.safeZ, ft - st + std::max(2.0, op.p.approachDist));
@@ -1475,6 +1534,20 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
     case OpType::ParallelFinish:
     case OpType::ZConstFinish:
         ok = op.type == OpType::ParallelFinish ? computeParallelFinish(op, c2, *tool) : computeZConstFinish(op, c2, *tool);
+        if (op.type == OpType::ZConstFinish && op.p.shallowMode == 2) {
+            // Sığ alanlar paralel pasolarla
+            Operation sh = op;
+            sh.path = Toolpath{};
+            sh.warnings.clear();
+            sh.p.slopeMode = 1;
+            sh.p.slopeLimitDeg = op.p.shallowAngle;
+            sh.p.stepOverPct = op.p.shallowStepPct;
+            sh.p.angleDeg = op.p.shallowDir;
+            if (computeParallelFinish(sh, c2, *tool)) {
+                op.path.moves.insert(op.path.moves.end(), sh.path.moves.begin(), sh.path.moves.end());
+                ok = true;
+            }
+        }
         if (ok && c2.region) {
             clipToRegion(op.path, *c2.region, ctx.stock.max.z() + op.p.safeZ);
             if (op.path.moves.empty()) {
@@ -1555,6 +1628,8 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
     // Motor için değiştirilen parametreleri geri al (kullanıcı ayarı korunur)
     op.p.allowance = before.allowance;
     op.p.safeZ = before.safeZ;
+    op.p.slopeMode = before.slopeMode;
+    op.p.slopeLimitDeg = before.slopeLimitDeg;
     if ((fam == pathopt::Family::Mill2D || fam == pathopt::Family::Drill) && !(!feats.empty() && op.p.zFromFeatures)) {
         op.p.topZ = before.topZ;
         op.p.bottomZ = before.bottomZ;

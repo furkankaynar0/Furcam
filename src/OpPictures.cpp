@@ -473,4 +473,82 @@ QPixmap links(int longType, int shortType, int w, int h) {
     return pm;
 }
 
+QPixmap zlevelGeneral(int w, int h) {
+    QPixmap pm = canvas(w, h);
+    QPainter p(&pm);
+    begin(p);
+    // İzometrik kutu
+    const QPointF a(w * 0.12, h * 0.48), b(w * 0.5, h * 0.36), c(w * 0.9, h * 0.46), d(w * 0.52, h * 0.6);
+    const double H = h * 0.3;
+    const QPointF dn(0, H);
+    p.setPen(QPen(QColor(0, 150, 140), 1.3));
+    p.drawLine(a, a + dn);
+    p.drawLine(c, c + dn);
+    p.drawLine(d, d + dn);
+    p.drawLine(a + dn, d + dn);
+    p.drawLine(d + dn, c + dn);
+    p.setPen(QPen(QColor(0, 150, 140), 1, Qt::DashLine));
+    p.drawLine(b, b + dn);
+    p.drawLine(a + dn, b + dn);
+    p.drawLine(b + dn, c + dn);
+    // Z seviyeleri (açık mavi) ve üst kontur
+    p.setPen(QPen(QColor(120, 150, 240), 1));
+    for (int k = 1; k <= 3; ++k) {
+        const QPointF o(0, H * k / 4.0);
+        p.drawLine(a + o, d + o);
+        p.drawLine(d + o, c + o);
+    }
+    p.setPen(QPen(kPath, 2.6));
+    p.drawPolygon(QPolygonF() << a << b << c << d);
+    drawCutter(p, b.x(), b.y() - 4, w * 0.08, h * 0.3);
+    return pm;
+}
+
+QPixmap startEnd(int mode, int w, int h) {
+    QPixmap pm = canvas(w, h);
+    QPainter p(&pm);
+    begin(p);
+    const QRectF r(w * 0.15, h * 0.2, w * 0.7, h * 0.6);
+    p.setPen(QPen(kSteelDark, 1.4));
+    p.setBrush(QColor(215, 215, 215));
+    p.drawRect(r);
+    // Takım yolu (dışta)
+    const QRectF t = r.adjusted(-7, -7, 7, 7);
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(kPath, 1.8));
+    p.drawRect(t);
+    QPointF s;
+    switch (mode) {
+    case 1: s = QPointF(t.center().x(), t.bottom()); break;           // min/max (-Y)
+    case 2: s = QPointF(t.left() + t.width() * 0.5, t.top()); break;  // en uzun kenar orta
+    case 3: s = t.topLeft(); break;                                   // keskin köşe
+    case 4: s = QPointF(t.right(), t.center().y()); break;            // giriş noktasına yakın
+    default: s = QPointF(t.left() + t.width() * 0.3, t.bottom()); break;
+    }
+    // Yay giriş
+    p.setPen(QPen(QColor(220, 60, 60), 1.8));
+    const double R = 14;
+    QPainterPath arc;
+    if (std::abs(s.y() - t.bottom()) < 1e-6) {
+        arc.moveTo(s + QPointF(-R, R));
+        arc.quadTo(s + QPointF(-R, 0), s);
+    } else if (std::abs(s.y() - t.top()) < 1e-6) {
+        arc.moveTo(s + QPointF(-R, -R));
+        arc.quadTo(s + QPointF(-R, 0), s);
+    } else {
+        arc.moveTo(s + QPointF(R, R));
+        arc.quadTo(s + QPointF(0, R), s);
+    }
+    p.drawPath(arc);
+    p.setBrush(QColor(220, 60, 60));
+    p.setPen(Qt::NoPen);
+    p.drawEllipse(s, 4, 4);
+    QFont f = p.font();
+    f.setPointSizeF(7.5);
+    p.setFont(f);
+    p.setPen(QColor(40, 40, 40));
+    p.drawText(QRectF(0, h * 0.86, w, h * 0.14), Qt::AlignCenter, QStringLiteral("Başlangıç noktası"));
+    return pm;
+}
+
 }  // namespace oppic
