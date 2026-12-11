@@ -23,15 +23,21 @@ struct Move {
 };
 
 struct DrillCycle {
-    enum Kind { Spot, Peck, Tap };  // G81, G83, G84
+    enum Kind { Spot, Peck, Tap, ChipBreak, Ream, Bore };  // G81/G82, G83, G84/G74, G73, G85, G86
     Kind kind = Spot;
     std::vector<QPointF> holes;
+    std::vector<double> dias;  // delik çapları (holes ile aynı sırada; helisel frezeleme için)
     double topZ = 0;     // Delik ağzı (model Z)
     double depthZ = 0;   // Delik dibi (model Z, takım ucu)
     double rPlane = 2;   // R düzlemi: topZ üzerinde
     double peck = 2;     // G83 gagalama derinliği (Q)
     double dwell = 0;    // Dipte bekleme (sn)
     bool retractToR = false;  // true: delikler arası R düzleminde (G99), false: başlangıç seviyesine (G98)
+    bool tapLeft = false;     // Sol el kılavuz (G74)
+    int tapRigid = -1;        // -1 post ayarı, 0 serbest (yüzer pens), 1 rijit (,R1)
+    double tapFeedPct = 100;  // Kılavuz F = devir x adım x yüzde
+    bool sub = false;         // Delik konumları yerel altprogramda (M98 H)
+    bool returnStart = false; // Son delikten sonra ilk deliğin üstüne dön (Başa Dön)
 };
 
 struct Toolpath {
@@ -40,6 +46,7 @@ struct Toolpath {
     std::vector<size_t> levelStarts;  // Kaba işlemde her Z seviyesinin ilk hareketi (altprogram için)
     QStringList notes;                // G-koda işlem başında yorum olarak yazılan notlar
     std::vector<QVector3D> preDrill;  // Ön delik noktaları (dalış yerleri: X, Y, dip Z)
+    std::vector<std::pair<size_t, QString>> codes;  // moves[i]'den önce yazılacak NC satırları (M3/M5, S, soğutma)
     bool empty() const { return moves.empty() && cycles.empty(); }
     double feedLength() const;
     double rapidLength() const;
@@ -285,6 +292,51 @@ struct OpParams {
     int longEdgePos = 0;          // 0 oran, 1 kenar başı, 2 kenar sonu
     double edgeRatio = 0.5;
     int leadOutApply = -1;        // Çıkış uygula: -1 girişle aynı, 0 yalnız uzun bağlantıda, 1 tüm kesimlerde
+
+    // ---- Delik (EdgeCAM penceresi) ----
+    int holeStrategy = -1;        // -1 eski (cycle), 0 del, 1 talaşkır, 2 rayba, 3 bara, 4 helisel, 5 derin delik
+    double holeDia = 0;           // Delik çapı (helisel; 0 = çizimdeki daire)
+    int tapRigid = -1;            // Kılavuz çevrim tipi: -1 post ayarı, 0 serbest, 1 rijit
+    double tapFeedPct = 100;
+    bool tapLeft = false;         // Çevrim yönü: sol el (G74)
+    int rRef = 2;                 // Emniyet mesafesi referansı: 0 unsur (delik ağzı), 1 model üstü, 2 mevcut kütük
+    int depthMode = 0;            // Derinlik: 0 tam, 1 şapka (havşa çapına kadar), 2 diş (diş boyu)
+    int depthType = 0;            // Derinlik tipi: 0 uç nokta, 1 tam çap (uç boyu kadar derin)
+    double csDia = 0;             // Şapka (havşa) çapı
+    double threadLen = 0;         // Diş boyu
+    double peckClear = 0;         // Gagalama güvenlik mesafesi (>0: gagalar açık hareketle yazılır)
+    double peckReduce = 0;        // Azalma: her gagada gaga boyu bu kadar azalır (en az %25)
+    int holeOrder = -1;           // Sırala: -1 eski (order), 0 yok, 1 başa dön, 2 en yakın, 3 X çift, 4 X tek, 5 Y çift, 6 Y tek, 7 ters
+    double holeZigzag = 0;        // Satır bandı genişliği (0 = takım çapının yarısı)
+    int holeStartPos = 0;         // Başlangıç pozisyonu: 0 sol alt, 1 sağ alt, 2 sol üst, 3 sağ üst
+    bool useCurrentPlane = false; // Mevcut düzlemi kullan: delikler arası R düzleminde (G99)
+    bool altSolution = false;     // Alternatif çözüm: diğer köşeden başlayan sıra kısaysa o
+    bool holeSub = false;         // Altprogram: delik konumları M98 H
+    bool noCycle = false;         // Çevrimsiz: G8x yerine açık G0 / G1
+    bool filterToolDia = false;   // Filtre: yalnız takım çapındaki delikler
+    bool filterArcs = false;      // Tamamlanmamış yaylar da delik sayılır
+    double filterMinDia = 0, filterMaxDia = 0, filterTol = 0.01;
+    bool filterVertical = true;   // Yalnız dik delikler
+    bool helixFloor = false;      // Helisel: tabanı işle
+    double helixChamferAngle = 90;// Pah açısı (dahil)
+    double helixChamferDia = 0;   // Pah çapı (0 = pah yok)
+    double helixApproachAngle = 0;// Yaklaşma açısı (merkezden duvara eğimle iner, 0 = düz)
+    double helixApproachWidth = 0;// Yaklaşma genişliği (giriş yayı yarıçapı)
+    double helixChamferPitch = 0; // Pah hatvesi (0 = delik hatvesi)
+    double helixPitch = 0;        // Delik hatvesi (0 = takım çapının %10'u)
+    int helixRetract = 0;         // Geri çekilme: 0 boşta (merkeze gelip çık), 1 duvarda hızlı
+    double helixXYOffset = 0;     // XY ofset (duvar payı)
+    bool helixCW = true;          // Yön: saat yönü (G2)
+    // Derin delik (namlu matkabı) sırası: yaklaşma -> ilk derinlik -> delme -> başlangıca dön
+    int gunAppDir = 0;            // 0 dur (M5), 1 saat yönü (M3), 2 tersi (M4)
+    double gunAppFeed = 400, gunAppRpm = 8000;
+    bool gunAppInCool = false, gunAppCool = false;
+    bool gunFirstToolDia = false; // ilk derinlik = takım çapı
+    double gunFirstDepth = 0, gunFirstFeed = 400, gunFirstRpm = 8000;
+    bool gunFirstCool = false, gunFirstInCool = false;
+    int gunRetDir = 0;
+    double gunRetRpm = 8000, gunRetFeed = 400;
+    bool gunRetCool = false, gunRetInCool = false;
 
     double effXY() const { return useXYZAllowance ? xyAllowance : allowance; }
     double effZ() const { return useXYZAllowance ? zAllowance : allowance; }

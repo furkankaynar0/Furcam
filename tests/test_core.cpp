@@ -1534,6 +1534,203 @@ static Mesh boxMesh(QVector3D lo, QVector3D hi) {
     return m;
 }
 
+// Delik penceresi (EdgeCAM): strateji çevrimleri, kılavuz, sıralama, R referansı, derinlik, altprogram, çevrimsiz, filtre, helisel, derin delik
+static void testDrillEc() {
+    Drawing2D dr;
+    auto circle = [&](double x, double y, double d) {
+        Polyline2D c;
+        c.isCircle = true;
+        c.closed = true;
+        c.center = {x, y};
+        c.diameter = d;
+        appendArc(c.pts, c.center, d / 2, 0, 6.283185307, true, 0.01);
+        c.pts.pop_back();
+        dr.items.push_back(c);
+    };
+    const std::vector<QPointF> grid = {{10, 10}, {30, 10}, {50, 10}, {10, 30}, {30, 30}, {50, 30}};
+    for (const QPointF &q : grid) circle(q.x(), q.y(), 8.5);  // 0..5
+    circle(80, 20, 20);                                          // 6: helisel
+    {
+        Polyline2D arc;  // 7: tamamlanmamış yay (Ø8.5, 180°)
+        appendArc(arc.pts, QPointF(80, 50), 4.25, 0, 3.14159265, true, 0.01);
+        dr.items.push_back(arc);
+    }
+    Bounds model;
+    model.expand({0, 0, 0});
+    model.expand({100, 60, 20});
+    ToolLibrary lib = ToolLibrary::defaults();
+    const MachiningContext ctx = makeCtx(nullptr, &dr, &lib, model, 0);
+    PostOptions po;
+    auto make = [&](int toolNo, std::vector<int> geo, const std::function<void(OpParams &)> &f) {
+        Operation o;
+        o.type = OpType::Drilling;
+        o.name = "delik";
+        o.p = defaultParams(OpType::Drilling, ctx);
+        o.p.toolNumber = toolNo;
+        o.p.geometry = std::move(geo);
+        o.p.modelType = 1;
+        o.p.zFromFeatures = false;
+        o.p.topZ = 20;
+        o.p.bottomZ = 5;
+        o.p.peck = 0;
+        o.p.holeStrategy = 0;
+        o.p.holeOrder = 0;
+        f(o.p);
+        CHECK(computeOperation(o, ctx));
+        return o;
+    };
+    const std::vector<int> six = {0, 1, 2, 3, 4, 5};
+    auto post = [&](const Operation &o) { return postMitsubishiM80({&o}, lib, po); };
+    // Strateji -> çevrim
+    CHECK(post(make(6, six, [](OpParams &) {})).contains(" G81 "));
+    CHECK(post(make(6, six, [](OpParams &q) { q.dwell = 0.5; })).contains(" G82 "));
+    CHECK(post(make(6, six, [](OpParams &q) { q.peck = 2; })).contains(" G73 "));
+    CHECK(post(make(6, six, [](OpParams &q) { q.holeStrategy = 1; q.peck = 2; })).contains(" G83 "));
+    CHECK(post(make(6, six, [](OpParams &q) { q.holeStrategy = 2; })).contains(" G85 "));
+    CHECK(post(make(6, six, [](OpParams &q) { q.holeStrategy = 2; q.dwell = 1; })).contains(" G89 "));
+    CHECK(post(make(6, six, [](OpParams &q) { q.holeStrategy = 3; })).contains(" G86 "));
+    // Kılavuz: G84 / G74, rijit ,R1, ilerleme yüzdesi
+    {
+        const Operation t = make(7, six, [](OpParams &q) { q.tapRigid = 1; q.rpm = 400; });
+        const QString g = post(t);
+        CHECK(g.contains(" G84 ") && g.contains(",R1") && g.contains("F600"));
+        const QString gl = post(make(7, six, [](OpParams &q) { q.tapLeft = true; q.tapRigid = 0; q.tapFeedPct = 95; q.rpm = 400; }));
+        CHECK(gl.contains(" G74 ") && !gl.contains(",R1") && gl.contains("F570"));
+    }
+    // Sıralama
+    auto order = [](const Operation &o) {
+        std::vector<QPointF> v;
+        for (const auto &c : o.path.cycles) v.insert(v.end(), c.holes.begin(), c.holes.end());
+        return v;
+    };
+    {
+        const auto n0 = order(make(6, six, [](OpParams &q) { q.holeOrder = 0; }));
+        CHECK(n0.size() == 6 && near(n0[0].x(), 10) && near(n0[1].x(), 30) && near(n0[3].y(), 30));
+        const auto rv = order(make(6, six, [](OpParams &q) { q.holeOrder = 7; }));
+        CHECK(near(rv[0].x(), 50) && near(rv[0].y(), 30));
+        const auto xz = order(make(6, {5, 0, 4, 1, 3, 2}, [](OpParams &q) { q.holeOrder = 3; }));
+        CHECK(near(xz[0].x(), 10) && near(xz[2].x(), 50) && near(xz[3].x(), 50) && near(xz[3].y(), 30) && near(xz[5].x(), 10));
+        const auto xt = order(make(6, {5, 0, 4, 1, 3, 2}, [](OpParams &q) { q.holeOrder = 4; }));
+        CHECK(near(xt[3].x(), 10) && near(xt[3].y(), 30));
+        const auto tr = order(make(6, six, [](OpParams &q) { q.holeOrder = 4; q.holeStartPos = 3; }));
+        CHECK(near(tr[0].x(), 50) && near(tr[0].y(), 30) && near(tr[1].x(), 30));
+        const auto yz = order(make(6, six, [](OpParams &q) { q.holeOrder = 5; }));
+        CHECK(near(yz[0].x(), 10) && near(yz[1].x(), 10) && near(yz[1].y(), 30) && near(yz[2].x(), 30) && near(yz[2].y(), 30));
+        const QString bs = post(make(6, six, [](OpParams &q) { q.holeOrder = 1; }));
+        CHECK(bs.indexOf("G0 X", bs.indexOf("G80")) > 0);
+    }
+    // Mevcut düzlem G99, R referansı
+    CHECK(post(make(6, six, [](OpParams &q) { q.useCurrentPlane = true; })).contains("G99 G81"));
+    {
+        const Operation r0 = make(6, six, [](OpParams &q) { q.rRef = 0; q.approachDist = 1; });
+        const Operation r2 = make(6, six, [](OpParams &q) { q.rRef = 2; q.approachDist = 1; });
+        CHECK(near(r0.path.cycles[0].rPlane, 1) && near(r2.path.cycles[0].rPlane, 2));
+    }
+    // Derinlik: diş boyu, tam çap (uç boyu), şapka (pah takımı)
+    {
+        const double tip = 4.25 / std::tan(59.0 * 3.14159265358979 / 180.0);
+        CHECK(near(make(6, six, [](OpParams &q) { q.depthMode = 2; q.threadLen = 8; }).path.cycles[0].depthZ, 12));
+        CHECK(near(make(6, six, [](OpParams &q) { q.depthType = 1; }).path.cycles[0].depthZ, 5 - tip, 0.01));
+        CHECK(near(make(8, six, [](OpParams &q) { q.depthMode = 1; q.csDia = 6; }).path.cycles[0].depthZ, 20 - 3, 0.01));
+    }
+    // Altprogram: konumlar M98 H, M30'dan sonra M99
+    {
+        const QString g = post(make(6, six, [](OpParams &q) { q.holeSub = true; }));
+        CHECK(g.contains("M98 H95"));
+        CHECK(g.indexOf("DELIK KONUMLARI") > g.indexOf("M30") && g.contains("M99"));
+    }
+    // Çevrimsiz: G8x yok, her delikte G1 iniş
+    {
+        const Operation nc = make(6, six, [](OpParams &q) { q.noCycle = true; q.dwell = 0.5; });
+        CHECK(nc.path.cycles.empty());
+        const QString g = post(nc);
+        CHECK(!g.contains(" G81 ") && g.count("G80") == 1 && g.contains("G4 P500"));  // G80 yalnız başlık satırında
+        int downs = 0;
+        for (const Move &m : nc.path.moves) downs += m.type != Move::Rapid && near(m.p.z(), 5);
+        CHECK(downs == 6);
+    }
+    // Gagalama güvenlik mesafesi + azalma: açık gagalar, gagalar kısalır
+    {
+        const Operation pk = make(6, {0}, [](OpParams &q) { q.holeStrategy = 1; q.peck = 4; q.peckReduce = 1; q.peckClear = 0.5; });
+        CHECK(pk.path.cycles.empty());
+        std::vector<double> bottoms;
+        double lastZ = 1e9;
+        for (const Move &m : pk.path.moves)
+            if (m.type == Move::Feed) lastZ = m.p.z();
+            else if (lastZ < 1e8) bottoms.push_back(lastZ), lastZ = 1e9;
+        CHECK(bottoms.size() >= 4);
+        if (bottoms.size() >= 3) CHECK(near(20 - bottoms[0], 4, 0.01) && near(bottoms[0] - bottoms[1], 3, 0.01) && near(bottoms[1] - bottoms[2], 2, 0.01));
+    }
+    // Filtre
+    {
+        const Operation fmax = make(6, {0, 6}, [](OpParams &q) { q.filterMaxDia = 10; });
+        CHECK(order(fmax).size() == 1);
+        CHECK(order(make(6, {0, 6}, [](OpParams &q) { q.filterToolDia = true; })).size() == 1);
+        CHECK(order(make(6, {0, 7}, [](OpParams &q) { q.filterArcs = true; })).size() == 2);
+        const auto a = order(make(6, {7}, [](OpParams &q) { q.filterArcs = true; }));
+        CHECK(a.size() == 1 && near(a[0].x(), 80, 0.05) && near(a[0].y(), 50, 0.05));
+    }
+    // Helisel: D10 ile Ø20 delik, yarıçap 5 (XY ofset 0.2 -> 4.8), dipte tam tur, pah, taban
+    {
+        const Operation hx = make(2, {6}, [](OpParams &q) {
+            q.holeStrategy = 4;
+            q.helixXYOffset = 0.2;
+            q.helixPitch = 1;
+        });
+        CHECK(hx.path.cycles.empty());
+        double rmax = 0, zmin = 1e9;
+        int turnsAtBottom = 0;
+        for (const Move &m : hx.path.moves) {
+            if (m.type == Move::Rapid) continue;
+            rmax = std::max(rmax, std::hypot(m.p.x() - 80.0, m.p.y() - 20.0));
+            zmin = std::min<double>(zmin, m.p.z());
+            turnsAtBottom += near(m.p.z(), 5) ? 1 : 0;
+        }
+        CHECK(near(rmax, 4.8, 0.01));
+        CHECK(near(zmin, 5));
+        CHECK(turnsAtBottom > 20);
+        CHECK(post(hx).contains("G3") || post(hx).contains("G2"));
+        const Operation ch = make(2, {6}, [](OpParams &q) {
+            q.holeStrategy = 4;
+            q.helixChamferDia = 24;
+            q.helixChamferAngle = 90;
+        });
+        double rch = 0;
+        for (const Move &m : ch.path.moves)
+            if (m.type != Move::Rapid) rch = std::max(rch, std::hypot(m.p.x() - 80.0, m.p.y() - 20.0));
+        CHECK(near(rch, 12 - 5, 0.05));
+        const Operation fl = make(2, {6}, [](OpParams &q) { q.holeStrategy = 4; q.helixFloor = true; });
+        bool center = false;
+        for (const Move &m : fl.path.moves) center |= m.type != Move::Rapid && near(m.p.z(), 5) && std::hypot(m.p.x() - 80.0, m.p.y() - 20.0) < 1.5;
+        CHECK(center);
+        const Operation hc = make(2, {6}, [](OpParams &q) { q.holeStrategy = 4; q.radiusComp = 1; });
+        CHECK(post(hc).contains("G41 D2"));
+    }
+    // Derin delik: yaklaşma iş mili durur, içten soğutma, ayrı ilerleme / devir
+    {
+        Operation gd = make(6, {0}, [](OpParams &q) {
+            q.holeStrategy = 5;
+            q.rpm = 3000;
+            q.feed = 200;
+            q.gunAppDir = 0;
+            q.gunAppFeed = 400;
+            q.gunFirstDepth = 3;
+            q.gunFirstRpm = 1000;
+            q.gunFirstFeed = 100;
+            q.gunFirstInCool = true;
+            q.gunRetDir = 2;
+            q.gunRetRpm = 500;
+            q.gunRetFeed = 800;
+        });
+        CHECK(gd.path.cycles.empty());
+        const QString g = post(gd);
+        const int m5 = g.indexOf("\nM5\n"), s1000 = g.indexOf("S1000 M3"), s3000 = g.indexOf("S3000 M3", s1000), s500 = g.indexOf("S500 M4");
+        CHECK(m5 > 0 && s1000 > m5 && s3000 > s1000 && s500 > s3000);
+        CHECK(g.contains("M88") && g.contains("M89"));
+        CHECK(g.contains("F400") && g.contains("F100") && g.contains("F800"));
+    }
+}
+
 // Z Seviye İşleme (EdgeCAM penceresi): yeni ayarların takım yoluna / G-koda etkisi, hepsi güvenli
 static void testZLevelEc() {
     const Mesh m = makeTestPart(TestPart::HemisphereCavity, 1.0);
@@ -1927,6 +2124,7 @@ int main() {
     testFacingEc();
     testRoughEc();
     testZLevelEc();
+    testDrillEc();
     if (g_fail) {
         std::fprintf(stderr, "%d test başarısız\n", g_fail);
         return 1;

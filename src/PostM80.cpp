@@ -232,6 +232,9 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
                 // İşlem sonunda: emniyet (G98, başlangıç seviyesine) / yerinde kal (G99, R düzlemine)
                 const QString g9x = c.retractToR ? QStringLiteral("G99") : QStringLiteral("G98");
                 bool firstHole = true;
+                QString subBody;  // Altprogram: ilk delikten sonraki konumlar
+                const bool useSub = c.sub && c.holes.size() > 1;
+                const int fInt = static_cast<int>(std::lround(op.p.feed));
                 for (const QPointF &h : c.holes) {
                     const double x = h.x() - o.x(), y = h.y() - o.y();
                     if (firstHole) {
@@ -247,23 +250,44 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
                                     .arg(g9x, w.num(x), w.num(y), w.num(zBottom), w.num(c.peck), w.num(rPlane))
                                     .arg(static_cast<int>(std::lround(op.p.feed)));
                             break;
+                        case DrillCycle::ChipBreak:
+                            s = QStringLiteral("%1 G73 X%2 Y%3 Z%4 Q%5 R%6 F%7").arg(g9x, w.num(x), w.num(y), w.num(zBottom), w.num(c.peck), w.num(rPlane)).arg(fInt);
+                            break;
+                        case DrillCycle::Ream:
+                            s = QStringLiteral("%1 G85 X%2 Y%3 Z%4 R%5 F%6").arg(g9x, w.num(x), w.num(y), w.num(zBottom), w.num(rPlane)).arg(fInt);
+                            if (c.dwell > 0) s = QStringLiteral("%1 G89 X%2 Y%3 Z%4 R%5 P%6 F%7").arg(g9x, w.num(x), w.num(y), w.num(zBottom), w.num(rPlane)).arg(static_cast<int>(c.dwell * 1000)).arg(fInt);
+                            break;
+                        case DrillCycle::Bore:
+                            s = QStringLiteral("%1 G86 X%2 Y%3 Z%4 R%5 F%6").arg(g9x, w.num(x), w.num(y), w.num(zBottom), w.num(rPlane)).arg(fInt);
+                            if (c.dwell > 0) s += QStringLiteral(" P%1").arg(static_cast<int>(c.dwell * 1000));
+                            break;
                         case DrillCycle::Tap: {
-                            // Kılavuz: F = adım (mm/dev değil, M80'de G94 modunda F = S x adım mm/dk)
-                            const double f = rpm * tool->pitch;
-                            s = QStringLiteral("%1 G84 X%2 Y%3 Z%4 R%5 F%6")
-                                    .arg(g9x, w.num(x), w.num(y), w.num(zBottom), w.num(rPlane), w.num(f));
-                            if (opt.synchronousTap) s += QStringLiteral(" ,R1");
+                            // Kılavuz: F = adım (mm/dev değil, M80'de G94 modunda F = S x adım mm/dk); sol el G74
+                            const double f = rpm * tool->pitch * std::clamp(c.tapFeedPct, 1.0, 200.0) / 100.0;
+                            s = QStringLiteral("%1 %2 X%3 Y%4 Z%5 R%6 F%7")
+                                    .arg(g9x, c.tapLeft ? QStringLiteral("G74") : QStringLiteral("G84"), w.num(x), w.num(y), w.num(zBottom), w.num(rPlane), w.num(f));
+                            if (c.tapRigid == 1 || (c.tapRigid < 0 && opt.synchronousTap)) s += QStringLiteral(" ,R1");
                             if (c.dwell > 0) s += QStringLiteral(" P%1").arg(static_cast<int>(c.dwell * 1000));
                             break;
                         }
                         }
                         w.line(s);
                         firstHole = false;
+                    } else if (useSub) {
+                        subBody += QStringLiteral("X%1 Y%2\n").arg(w.num(x), w.num(y));
                     } else {
                         w.line(QStringLiteral("X%1 Y%2").arg(w.num(x), w.num(y)));
                     }
                 }
+                if (useSub) {
+                    // Delik konumları yerel altprogramda; çevrim modal kalır
+                    const int label = 9500 + static_cast<int>(idx) * 10 + static_cast<int>(&c - &op.path.cycles.front());
+                    w.line(QStringLiteral("M98 H%1").arg(label));
+                    subText += QStringLiteral("N%1 (%2 DELIK KONUMLARI)\n").arg(label).arg(asciiComment(op.name)) + subBody + QStringLiteral("M99\n");
+                }
                 w.line(QStringLiteral("G80"));
+                if (c.returnStart && c.holes.size() > 1)
+                    w.line(QStringLiteral("G0 X%1 Y%2").arg(w.num(c.holes.front().x() - o.x()), w.num(c.holes.front().y() - o.y())));
                 if (!c.holes.empty()) {
                     const QPointF lh = c.holes.back();
                     w.pos = QVector3D(float(lh.x() - o.x()), float(lh.y() - o.y()), c.retractToR ? float(rPlane) : std::max(w.pos.z(), float(rPlane)));
@@ -328,8 +352,17 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
                 if (std::abs(m.rpmPct - 100.f) < 1e-3f) return rpm;
                 return std::clamp(static_cast<int>(std::lround(rpm * m.rpmPct / 100.0)), 1, opt.maxRpm);
             };
+            // Hareketlerden önce yazılacak NC satırları (iş mili / soğutma / bekleme)
+            std::vector<std::pair<size_t, QString>> codes = op.path.codes;
+            std::stable_sort(codes.begin(), codes.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+            size_t codeAt = 0;
             auto emitRange = [&](size_t from, size_t to) {
                 for (size_t mi = from; mi < to; ++mi) {
+                    while (codeAt < codes.size() && codes[codeAt].first < mi) ++codeAt;
+                    if (codeAt < codes.size() && codes[codeAt].first == mi) {
+                        flush();
+                        while (codeAt < codes.size() && codes[codeAt].first == mi) w.line(codes[codeAt++].second);
+                    }
                     const Move &m = op.path.moves[mi];
                     const QVector3D p = toWork(m.p);
                     const int sNeed = rpmFor(m);
@@ -469,6 +502,7 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
             }
             emitRange(cursor, mvv.size());
             if (compOn) w.line(QStringLiteral("G40"));
+            for (; codeAt < codes.size(); ++codeAt) w.line(codes[codeAt].second);
         }
     }
 
