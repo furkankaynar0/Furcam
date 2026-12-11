@@ -899,7 +899,7 @@ bool computeTrochoidalSlot(Operation &op, const MachiningContext &ctx, const Too
             // Giriş: kanal başında trokoid çemberi üzerinde helis
             const QPointF n0(-t0.y(), t0.x());
             b.rapidAbove(c0.x() + rt * t0.x(), c0.y() + rt * t0.y());
-            const double approach = (z == zs.front()) ? zPrev + 1.0 : zPrev + 0.5;
+            const double approach = (z == zs.front()) ? zPrev + std::max(0.05, p.approachDist) : zPrev + std::min(0.5, std::max(0.05, p.approachDist));
             b.rapid(c0.x() + rt * t0.x(), c0.y() + rt * t0.y(), approach);
             // helixDown x ekseni açısı 0'dan başlar: yerel çerçeveyi kullanmak için noktaları elle üret
             {

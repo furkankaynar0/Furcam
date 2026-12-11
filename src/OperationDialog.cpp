@@ -91,11 +91,6 @@ struct Grid {
     void wide(QWidget *w) { g->addWidget(w, row++, 0, 1, 4); }
 };
 
-void setOn(QWidget *w, bool on) {
-    if (!w) return;
-    w->setEnabled(on);
-    if (auto *l = qobject_cast<QWidget *>(w->property("fcLabel").value<QObject *>())) l->setEnabled(on);
-}
 
 QLineEdit *optEdit(bool set, double v) {
     auto *e = new QLineEdit;
@@ -160,15 +155,6 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     m_is2D = t == OpType::Facing || t == OpType::Contour2D || t == OpType::Pocket2D || drillLike || t == OpType::Chamfer2D || troch || thread || engr || txt;
     m_is3D = !m_is2D;
     const bool needsGeom = t == OpType::Contour2D || t == OpType::Pocket2D || drillLike || t == OpType::Chamfer2D || troch || thread || engr || proj;
-    const bool hasStepDown = !drillLike && !thread && t != OpType::ParallelFinish && t != OpType::ZConstFinish && t != OpType::Chamfer2D &&
-                             t != OpType::FloorFinish && t != OpType::CornerClean && t != OpType::SpringPass && t != OpType::Scallop &&
-                             t != OpType::SurfaceForm && !proj && !engr && !txt;
-    const bool hasStepOver = t == OpType::Facing || t == OpType::Pocket2D || m_roughFamily || t == OpType::PlungeRough || t == OpType::ParallelFinish ||
-                             t == OpType::FloorFinish || t == OpType::Scallop || t == OpType::SurfaceForm || proj || troch;
-    const bool hasAllow = t == OpType::Contour2D || t == OpType::Pocket2D || m_is3D || troch || thread;
-    const bool hasRamp = t == OpType::Contour2D || t == OpType::Pocket2D || m_roughFamily || t == OpType::PlungeRough || troch;
-    const bool hasClimb = t == OpType::Contour2D || t == OpType::Pocket2D || t == OpType::Chamfer2D || m_roughFamily || troch || thread ||
-                          t == OpType::Scallop || proj;
     const QString mm = QStringLiteral(" mm");
 
     auto helpBtn = [this] {
@@ -191,11 +177,12 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
         mh->setContentsMargins(0, 0, 0, 0);
         m_modelLine = new QRadioButton(QStringLiteral("Çizgi"));
         m_modelSurface = new QRadioButton(QStringLiteral("Yüzey"));
-        (m_is2D || proj ? m_modelLine : m_modelSurface)->setChecked(true);
+        const bool line = p.modelType >= 0 ? p.modelType == 1 : (m_is2D || proj);
+        (line ? m_modelLine : m_modelSurface)->setChecked(true);
         mh->addWidget(m_modelLine);
         mh->addWidget(m_modelSurface);
-        mt->setToolTip(QStringLiteral("Çizgi: 2D çizim / unsur sınırı üzerinde; Yüzey: 3D modelin yüzeyi. Stratejiye göre belirlenir."));
-        mt->setEnabled(false);
+        mt->setToolTip(QStringLiteral("Çizgi: 3D işlemde Sınır sayfasında seçili kapalı çizimler işleme sınırı olur; 2D işlemde çizim kullanılır.\n"
+                                      "Yüzey: 3D işlemde tüm model yüzeyi; 2D işlemde unsur seçilmemişse modeldeki uygun unsurların tümü (delik, cep...) işlenir."));
         gg.pair(QStringLiteral("Model Tipi"), mt);
     }
     m_strategy = new QComboBox;
@@ -205,20 +192,38 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
         m_strategy->setToolTip(QStringLiteral("Forma Göre: her seviyede duvarlara paralel ofset halkaları.\nParalel: seviyede açılı tarama.\n"
                                               "Dalgaformu: sabit kavramalı (trokoidal) adaptif boşaltma."));
     } else {
-        m_strategy->addItem(op.typeName());
+        // Aynı aileden stratejiye geçilebilir (ayarlar korunur)
+        static const std::vector<std::vector<OpType>> families = {
+            {OpType::ParallelFinish, OpType::ZConstFinish, OpType::SurfaceForm, OpType::FloorFinish, OpType::CornerClean, OpType::SpringPass, OpType::Scallop},
+            {OpType::ProjectCurve, OpType::ProjectBoundary, OpType::ProjectFlow, OpType::ProjectCircular},
+            {OpType::Contour2D, OpType::Pocket2D, OpType::Engrave, OpType::Facing},
+            {OpType::Drilling, OpType::GunDrill},
+            {OpType::Chamfer2D},
+            {OpType::TrochoidalSlot},
+            {OpType::ThreadMill},
+            {OpType::TextEngrave},
+            {OpType::PlungeRough}};
+        const QStringList names = opTypeNames();
+        for (const auto &fam : families)
+            if (std::find(fam.begin(), fam.end(), t) != fam.end())
+                for (OpType ft : fam) m_strategy->addItem(names.value(static_cast<int>(ft)), static_cast<int>(ft));
+        if (m_strategy->count() == 0) m_strategy->addItem(op.typeName(), static_cast<int>(t));
+        m_strategy->setCurrentIndex(std::max(0, m_strategy->findData(static_cast<int>(t))));
+        m_strategy->setToolTip(QStringLiteral("Aynı türden başka bir stratejiye geç (ayarlar korunur, TAMAM'da yeniden hesaplanır)."));
     }
     m_cutDir = new QComboBox;
-    m_cutDir->addItems({QStringLiteral("Aynı Yönlü"), QStringLiteral("Ters Yönlü")});
-    if (zl || adaptive) m_cutDir->addItem(QStringLiteral("Karışık"));
-    m_cutDir->setToolTip(QStringLiteral("Aynı yönlü: tırmanma frezeleme (önerilen). Ters yönlü: karşı frezeleme. Karışık: paralel taramada zikzak."));
-    m_cutDir->setCurrentIndex(zl && p.cutDir == 2 ? 2 : (p.climb ? 0 : 1));
+    m_cutDir->addItems({QStringLiteral("Aynı Yönlü"), QStringLiteral("Ters Yönlü"), QStringLiteral("Karışık")});
+    m_cutDir->setToolTip(QStringLiteral("Aynı yönlü: tırmanma frezeleme (malzeme takımın sağında; önerilen). Ters yönlü: karşı frezeleme.\n"
+                                        "Karışık: taramalarda zikzak, konturda paso paso yön değiştirir, en kısa boşta gezme."));
+    m_cutDir->setCurrentIndex(m_roughFamily ? (zl && p.cutDir == 2 ? 2 : (p.climb ? 0 : 1)) : std::clamp(p.cutDir, 0, 2));
     gg.pair(QStringLiteral("Strateji"), m_strategy);
     gg.pair(QStringLiteral("İşleme Yönü"), m_cutDir);
     m_allow = dspin(p.allowance, -5, 20, mm);
     m_allow->setToolTip(QStringLiteral("Yüzeyde bırakılacak pay (bitirme için)."));
     m_interRough = new QCheckBox;
     m_interRough->setChecked(p.interRough);
-    m_interRough->setToolTip(QStringLiteral("Ana seviyeler arasındaki basamaklarda kalan malzemeyi ara seviyelerde alır (Derinlik > Ara dilim paso)."));
+    m_interRough->setToolTip(QStringLiteral("Ana seviyeler arasında ara seviyeler (Derinlik > Ara dilim paso): kabada basamaklarda kalan malzeme,\n"
+                                            "Z-sabit tipi bitirmede yalnız sığ yerlerde (seviyeler arası açık kalan yerlerde) ek kontur."));
     gg.pair(QStringLiteral("Ofset"), m_allow, QStringLiteral("Ara Kaba"), m_interRough);
     m_xyAllow = optEdit(p.useXYZAllowance, p.xyAllowance);
     m_zAllow = optEdit(p.useXYZAllowance, p.zAllowance);
@@ -234,7 +239,8 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     m_res->setToolTip(QStringLiteral("Hesap ızgarası (tolerans). Küçük değer daha hassas ama daha yavaş. Kabada 0,25–0,5, bitirmede 0,05–0,1 mm."));
     gg.pair(QStringLiteral("Tolerans"), m_res);
     m_finalStep = dspin(p.finalStepPct, 0, 100, QStringLiteral(" %"), 1);
-    m_finalStep->setToolTip(QStringLiteral("0'dan büyükse her seviyede duvar boyunca ayrı bir son kontur pasosu atılır; önceki paso duvardan bu kadar (çapın %'si) uzak kalır."));
+    m_finalStep->setToolTip(QStringLiteral("0'dan büyükse duvar pasosu iki kez yapılır: önce duvardan bu kadar (çapın %'si) uzakta, sonra duvarda (son paso).\n"
+                                           "Kaba, kontur, cep ve Z-sabit tipi pasolarda."));
     gg.pair(QStringLiteral("Son Paso % Yana Kayma"), m_finalStep);
     m_comment = new QLineEdit(p.comment);
     gg.pair(QStringLiteral("Açıklama"), m_comment);
@@ -242,10 +248,12 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     gg.section(QStringLiteral("Kütük"));
     m_stockType = new QComboBox;
     m_stockType->addItems({QStringLiteral("Ham parça (kutu)"), QStringLiteral("Önceki takımın bıraktığı (artık)")});
-    m_stockType->setCurrentIndex(t == OpType::RestRough ? 1 : 0);
-    m_stockType->setToolTip(QStringLiteral("Önceki takımın bıraktığı: yalnız büyük takımın giremediği yerler işlenir (artık malzeme)."));
+    m_stockType->setCurrentIndex(m_roughFamily ? (t == OpType::RestRough ? 1 : 0) : std::clamp(p.stockType, 0, 1));
+    m_stockType->setToolTip(QStringLiteral("Önceki takımın bıraktığı: yalnız Kaba İşlemeyi Seç'teki büyük takımın giremediği yerler işlenir (artık malzeme).\n"
+                                           "Önceki Pay: önceki işlemin bıraktığı pay; Paso miktarından büyükse yüzeye paralel ön pasolar eklenir."));
     m_stockOffset = dspin(p.stockOffset, 0, 100, mm, 2);
-    m_stockOffset->setToolTip(QStringLiteral("Ham parça kutusunu üstte ve yanlarda bu kadar büyüt."));
+    m_stockOffset->setToolTip(QStringLiteral("Ham parça kutusunu üstte ve yanlarda bu kadar büyüt (emniyet yüksekliği ve yüzey frezede genişlik buna göre).\n"
+                                             "3D bitirmede işleme sınırı model kenarından bu kadar dışarı taşar."));
     gg.pair(QStringLiteral("Kütük Tipi"), m_stockType, QStringLiteral("Kütük Ofseti"), m_stockOffset);
     m_refTool = new QComboBox;
     m_refTool->setIconSize(QSize(20, 20));
@@ -352,14 +360,14 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     m_safeZ->setToolTip(QStringLiteral("Hızlı hareket (G00) yüksekliği: ham parça üstünden yukarı."));
     gd.pair(QStringLiteral("Emniyet Mesafesi"), m_safeZ);
     const double stockTopZ = ctx.stock.valid ? ctx.stock.max.z() : 0.0, modelBottom = ctx.model.valid ? ctx.model.min.z() : 0.0;
-    m_topZ = dspin(m_roughFamily && p.useStockTop ? stockTopZ : p.topZ, -1000, 1000, mm);
+    m_topZ = dspin(p.useStockTop ? stockTopZ : p.topZ, -1000, 1000, mm);
     m_useStockTop = new QCheckBox(QStringLiteral("Kütük Seviyesini Kullan"));
     m_useStockTop->setChecked(p.useStockTop);
     connect(m_useStockTop, &QCheckBox::toggled, this, [this, stockTopZ](bool on) {
         if (on) m_topZ->setValue(stockTopZ);
     });
     gd.pair(QStringLiteral("Başlangıç Derinliği (Z)"), m_topZ, QString(), m_useStockTop);
-    m_bottomZ = dspin(m_roughFamily && !p.limitBottom ? modelBottom : p.bottomZ, -1000, 1000, mm);
+    m_bottomZ = dspin(!p.limitBottom ? modelBottom : p.bottomZ, -1000, 1000, mm);
     m_toModelBottom = new QCheckBox(QStringLiteral("Model Tabanına Kadar"));
     m_toModelBottom->setChecked(!p.limitBottom);
     connect(m_toModelBottom, &QCheckBox::toggled, this, [this, modelBottom](bool on) {
@@ -367,9 +375,11 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     });
     gd.pair(drillLike ? QStringLiteral("Delik Dibi Z (uç)") : QStringLiteral("Kesme Derinliği (Z)"), m_bottomZ, QString(), m_toModelBottom);
     m_stepDown = dspin(p.stepDown, 0.01, 100, mm);
+    m_stepDown->setToolTip(QStringLiteral("Paso derinliği. 3D bitirmede: Önceki Pay bundan büyükse yüzeye paralel, bu kadar aralıklı ön pasolar atılır."));
     m_evenSteps = new QCheckBox;
-    m_evenSteps->setChecked(p.evenSteps || m_is2D);
-    m_evenSteps->setToolTip(QStringLiteral("Toplam derinlik eşit pasolara bölünür (son paso ince kalmaz)."));
+    m_evenSteps->setChecked(p.evenSteps);
+    m_evenSteps->setToolTip(QStringLiteral("Toplam derinlik eşit pasolara bölünür (son paso ince kalmaz). İşaretsiz: tam paso, kalan en sonda.\n"
+                                           "Z-sabit tipi bitirmede Z adımı aralığa eşit dağıtılır."));
     gd.pair(QStringLiteral("Paso Miktarı"), m_stepDown, QStringLiteral("Pasoları Eşit Dağıt"), m_evenSteps);
     m_interStep = dspin(p.interStep, 0, 50, mm, 2);
     m_interStep->setSpecialValueText(QStringLiteral("Paso / 2"));
@@ -400,28 +410,30 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     gc.pair(QStringLiteral("Sırala"), m_order);
     m_smooth = new QCheckBox;
     m_smooth->setChecked(p.smoothCorners);
-    m_smooth->setToolTip(QStringLiteral("Forma göre halkalarında keskin köşeler yuvarlatılır (takım yükü azalır; köşede biraz fazla malzeme kalır)."));
+    m_smooth->setToolTip(QStringLiteral("Keskin köşeler Minimum yarıçap ile yuvarlatılır (takım yükü azalır; köşede biraz malzeme kalır).\n"
+                                        "Yol hep boş tarafa kayar, parça oyulmaz; oyacak köşeler yuvarlatılmaz."));
     gc.pair(QStringLiteral("Köşeleri Yumuşat"), m_smooth);
     m_regional = new QCheckBox;
     m_regional->setChecked(p.regional);
-    m_regional->setToolTip(QStringLiteral("Her cep / bölge tabanına kadar bitirilir, sonra diğerine geçilir (seviye seviye bütün parçayı gezmez)."));
+    m_regional->setToolTip(QStringLiteral("Her cep / bölge / kontur tabanına kadar bitirilir, sonra diğerine geçilir (seviye seviye bütün parçayı gezmez)."));
     gc.pair(QStringLiteral("Bölgesel İşle"), m_regional);
     m_closeOpen = new QCheckBox;
     m_closeOpen->setChecked(p.closeOpenPockets);
-    m_closeOpen->setToolTip(QStringLiteral("Takım merkezi ham parça dışına çıkmaz; açık kenarlardan dalmak yerine malzemeye içeriden (rampa / helis) girer."));
+    m_closeOpen->setToolTip(QStringLiteral("Takım merkezi ham parça / model sınırı dışına çıkmaz; açık kenarlardan dalmak yerine malzemeye içeriden (rampa / helis) girer.\n"
+                                           "3D bitirmede işaretsizse takım kenarları tam bitirmek için model sınırını yarıçapı kadar aşar."));
     gc.pair(QStringLiteral("Açık Cepleri Kapa"), m_closeOpen);
     m_minRadius = dspin(p.minRadius, 0, 50, mm, 2);
     m_minRadius->setSpecialValueText(QStringLiteral("Otomatik"));
     gc.pair(QStringLiteral("Minimum Yarıçap"), m_minRadius);
-    if (t == OpType::ParallelFinish || t == OpType::ZConstFinish || t == OpType::FloorFinish) {
+    {
         m_slopeMode = new QComboBox;
         m_slopeMode->addItems({QStringLiteral("Tüm yüzey"), QStringLiteral("Yalnız yatık alanlar"), QStringLiteral("Yalnız dik alanlar")});
         m_slopeMode->setCurrentIndex(p.slopeMode);
         m_slopeLimit = dspin(p.slopeLimitDeg, 0.5, 89, QStringLiteral("°"), 1);
         m_slopeLimit->setToolTip(t == OpType::FloorFinish ? QStringLiteral("Bu açıdan yatık alanlar 'taban' sayılır.")
                                                           : QStringLiteral("Yataydan bu açıdan dik yüzeyler 'dik' sayılır."));
+        m_slopeMode->setToolTip(QStringLiteral("3D yollarda yalnız seçili eğimdeki alanlar işlenir (tüm 3D stratejilerde)."));
         gc.pair(QStringLiteral("Alan Seçimi (eğim)"), m_slopeMode, QStringLiteral("Dik / Yatık Sınırı"), m_slopeLimit);
-        if (t == OpType::FloorFinish) setOn(m_slopeMode, false);
     }
     gc.section(QStringLiteral("Sınır Kontrolü"));
     m_boundaryCtrl = new QComboBox;
@@ -432,10 +444,10 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     gc.pair(QStringLiteral("Takım Kontrolü"), m_boundaryCtrl, QStringLiteral("Offset"), m_boundaryOff);
     gc.section(QStringLiteral("Dalgaformu Seçenekleri"));
     m_linkLift = dspin(p.linkLift, 0, 5, mm, 2);
-    m_linkLift->setToolTip(QStringLiteral("Temizlenmiş bölgede bir pasodan diğerine geçerken takım bu kadar kalkar (tabana sürtmez)."));
+    m_linkLift->setToolTip(QStringLiteral("Yakın pasolar arası ilerlemeli geçişte takım yüzeyden bu kadar kalkar (yüzeye sürtmez)."));
     m_cleanup = new QCheckBox;
     m_cleanup->setChecked(p.cleanupPass);
-    m_cleanup->setToolTip(QStringLiteral("Her seviyenin sonunda duvarlar boyunca bir kontur pasosu: dar yerlerde kalan şeritler alınır."));
+    m_cleanup->setToolTip(QStringLiteral("Duvar pasoları bir tur daha (boşa paso): takım esnemesinden kalan malzeme alınır. Dalgaformunda her seviyede duvar konturu."));
     gc.pair(QStringLiteral("Geçiş Yüksekliği"), m_linkLift, QStringLiteral("Temizleme Pasosu"), m_cleanup);
 
     // =================== YAKLAŞMA ===================
@@ -444,8 +456,8 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     m_approach = new QComboBox;
     m_approach->addItems({QStringLiteral("Otomatik"), QStringLiteral("Helis"), QStringLiteral("Rampa"), QStringLiteral("Dik Dalış")});
     m_approach->setCurrentIndex(std::clamp(p.approach, 0, 3));
-    m_approach->setToolTip(QStringLiteral("Otomatik: Z-seviyede paso boyunca rampa, dalgaformunda helis.\nHelis: sarmal iniş (sığmazsa rampa).\n"
-                                          "Rampa: paso boyunca eğimli iniş.\nDik dalış: doğrudan iner (merkezden kesen takım gerekir)."));
+    m_approach->setToolTip(QStringLiteral("Otomatik: malzemeye paso boyunca rampa (dalgaformunda helis), malzeme dışından / havadan dik iner.\nHelis: sarmal iniş (sığmazsa rampa).\n"
+                                          "Rampa: paso boyunca eğimli iniş.\nDik dalış: doğrudan iner (merkezden kesen takım gerekir). Tüm frezeleme stratejilerinde."));
     ga.pair(QStringLiteral("Yaklaşma Tipi"), m_approach);
     m_maxPlunge = dspin(p.maxPlunge, 0, 50, mm, 2);
     m_maxPlunge->setToolTip(QStringLiteral("Takımın altındaki malzeme bu kalınlıktan azsa rampa / helis yapılmadan doğrudan dalınır."));
@@ -598,7 +610,7 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
         m_startX = dspin(p.startX, -5000, 5000, mm, 2);
         m_startY = dspin(p.startY, -5000, 5000, mm, 2);
         gs.pair(QStringLiteral("X"), m_startX, QStringLiteral("Y"), m_startY);
-        auto *info = new QLabel(QStringLiteral("Kaba işlemede ilk paso bu noktaya en yakın yerden başlar (model koordinatı)."));
+        auto *info = new QLabel(QStringLiteral("İlk paso bu noktaya en yakın yerden başlar; takım önce bu noktanın üstüne gelir (model koordinatı). Sırala = En yakına iken."));
         info->setWordWrap(true);
         gs.wide(info);
         gs.g->setRowStretch(gs.row, 1);
@@ -704,23 +716,7 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     lay->addWidget(bottom);
     resize(640, 760);
 
-    // ---- Uygulanabilirlik (stratejiye uymayan alanlar soluk) ----
-    setOn(m_cutDir, hasClimb || m_roughFamily);
-    setOn(m_allow, hasAllow);
-    setOn(m_stepOver, hasStepOver);
-    setOn(m_stepDown, hasStepDown);
-    setOn(m_ramp, hasRamp);
-    setOn(m_res, m_is3D);
-    setOn(m_zStep, t == OpType::ZConstFinish || t == OpType::SpringPass || t == OpType::SurfaceForm);
-    setOn(m_strategy, m_roughFamily);
-    setOn(m_plunge, !drillLike);
-    if (m_is2D) {
-        setOn(m_useStockTop, false);
-        setOn(m_toModelBottom, false);
-        setOn(m_evenSteps, false);
-        setOn(m_topZ, true);
-        setOn(m_bottomZ, t != OpType::Chamfer2D);
-    }
+    // Tüm ayarlar her stratejide açık; yalnız bir onay kutusuna bağlı alanlar (updateState) soluklaşır.
 
     if (m_roughFamily) {
         // Strateji değişince yan paso / paso derinliği o stratejinin önerisine çekilir
@@ -741,6 +737,19 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
         connect(c, &QComboBox::currentIndexChanged, this, &OperationDialog::updateState);
     for (QCheckBox *c : {m_interRough, m_detectFlats, m_useStockTop, m_toModelBottom, m_smooth, m_regional, m_autoStart})
         connect(c, &QCheckBox::toggled, this, &OperationDialog::updateState);
+    // Tüm alanlar açık: bir onay kutusuna bağlı alan elle değiştirilince o kutu kendiliğinden ayarlanır
+    auto follow = [this](QDoubleSpinBox *sb, QCheckBox *cb, bool want) {
+        connect(sb, &QDoubleSpinBox::valueChanged, this, [sb, cb, want] {
+            if (sb->hasFocus() && cb->isChecked() != want) cb->setChecked(want);
+        });
+    };
+    follow(m_minRadius, m_smooth, true);
+    follow(m_interStep, m_interRough, true);
+    follow(m_flatMinW, m_detectFlats, true);
+    follow(m_topZ, m_useStockTop, false);
+    follow(m_bottomZ, m_toModelBottom, false);
+    follow(m_startX, m_autoStart, false);
+    follow(m_startY, m_autoStart, false);
     connect(m_xyAllow, &QLineEdit::textChanged, this, &OperationDialog::updateState);
     connect(m_zAllow, &QLineEdit::textChanged, this, &OperationDialog::updateState);
     connect(m_stepOver, &QDoubleSpinBox::valueChanged, this, [this] {
@@ -820,7 +829,7 @@ void OperationDialog::showPage(int page, int tab) {
 }
 
 OpType OperationDialog::currentType() const {
-    if (!m_roughFamily) return m_op.type;
+    if (!m_roughFamily) return m_strategy->currentData().isValid() ? static_cast<OpType>(m_strategy->currentData().toInt()) : m_op.type;
     if (m_strategy->currentIndex() == 2) return OpType::AdaptiveRough;
     return m_stockType->currentIndex() == 1 ? OpType::RestRough : OpType::ZLevelRough;
 }
@@ -830,63 +839,10 @@ void OperationDialog::updateState() {
     const bool ad = t == OpType::AdaptiveRough, zl = t == OpType::ZLevelRough || t == OpType::RestRough;
     const bool rough = ad || zl;
     const int strat = m_roughFamily ? m_strategy->currentIndex() : 3;
-    setOn(m_angle, (zl && strat == 1) || t == OpType::ParallelFinish);
-    setOn(m_finalStep, zl);
-    setOn(m_interRough, zl);
-    setOn(m_interStep, zl && m_interRough->isChecked());
-    setOn(m_xyAllow, rough);
-    setOn(m_zAllow, rough);
-    setOn(m_stockOffset, rough);
-    setOn(m_stockType, zl);
     // Dalgaformu artık işlemeyi desteklemez
     if (auto *mdl = qobject_cast<QStandardItemModel *>(m_stockType->model()))
         if (QStandardItem *it = mdl->item(1)) it->setEnabled(!ad);
-    const bool rest = t == OpType::RestRough;
-    setOn(m_refTool, rest);
-    setOn(m_refAllow, rest);
-    setOn(m_endRetract, rough);
-    setOn(m_detectFlats, rough);
-    setOn(m_flatMinW, rough && m_detectFlats->isChecked());
-    setOn(m_flatsFirst, rough && m_detectFlats->isChecked());
-    if (rough) {
-        setOn(m_useStockTop, true);
-        setOn(m_toModelBottom, true);
-        setOn(m_topZ, !m_useStockTop->isChecked());
-        setOn(m_bottomZ, !m_toModelBottom->isChecked());
-        setOn(m_evenSteps, true);
-    } else if (!m_is2D) {
-        setOn(m_useStockTop, false);
-        setOn(m_toModelBottom, false);
-        setOn(m_topZ, false);
-        setOn(m_bottomZ, false);
-        setOn(m_evenSteps, false);
-    }
-    setOn(m_order, zl);
-    setOn(m_smooth, zl && strat == 0);
-    setOn(m_minRadius, zl && strat == 0 && m_smooth->isChecked());
-    setOn(m_regional, zl);
-    setOn(m_closeOpen, rough);
-    const bool region = m_is3D && m_feat;
-    setOn(m_boundaryCtrl, region);
-    setOn(m_boundaryOff, region);
-    setOn(m_linkLift, ad);
-    setOn(m_cleanup, ad);
-    setOn(m_approach, rough);
-    setOn(m_maxPlunge, rough);
-    setOn(m_centerCut, rough);
-    setOn(m_minHelix, zl && m_approach->currentIndex() == 1);
-    setOn(m_maxHelix, (zl && m_approach->currentIndex() == 1) || ad);
-    setOn(m_fromSafety, rough);
-    setOn(m_linkMethod, rough);
-    setOn(m_approachDist, rough);
-    setOn(m_plungeAtFeed, rough);
-    setOn(m_autoStart, rough);
-    setOn(m_startX, rough && !m_autoStart->isChecked());
-    setOn(m_startY, rough && !m_autoStart->isChecked());
-    if (m_roughFamily) {
-        const QString nm = opTypeNames().value(static_cast<int>(t));
-        setWindowTitle(nm);
-    }
+    setWindowTitle(opTypeNames().value(static_cast<int>(t)));
 
     // Takım bilgisi
     if (m_ctx.tools) {
@@ -915,26 +871,31 @@ void OperationDialog::updateState() {
 void OperationDialog::showHelp() {
     static const char *help[] = {
         "<b>Genel</b><ul>"
-        "<li><b>Strateji</b>: Forma göre (duvarlara paralel halkalar), Paralel (açılı tarama), Dalgaformu (sabit kavramalı adaptif).</li>"
+        "<li>Bu penceredeki tüm ayarlar <b>tüm stratejilerde</b> takım yoluna ve G-koda yansır.</li>"
+        "<li><b>Strateji</b>: aynı türden başka stratejiye geç (kabada Forma göre / Paralel / Dalgaformu).</li>"
+        "<li><b>Model tipi</b>: Çizgi = seçili kapalı çizim sınırı; Yüzey = model / tüm uygun unsurlar.</li>"
         "<li><b>İşleme yönü</b>: aynı yönlü = tırmanma frezeleme. Karışık: paralel taramada zikzak.</li>"
         "<li><b>Ofset / XY / Z ofset</b>: bırakılacak pay. XY veya Z boşsa Ofset kullanılır.</li>"
         "<li><b>Tolerans</b>: hesap ızgarası. <b>Son paso % yana kayma</b>: duvarda ayrı son kontur pasosu.</li>"
-        "<li><b>Ara kaba</b>: ana seviyeler arasındaki basamaklarda kalan malzeme ara seviyelerde alınır.</li>"
-        "<li><b>Kütük tipi</b>: ham parça veya önceki takımın bıraktığı (artık işleme). <b>Kütük ofseti</b>: ham parçayı büyütür.</li>"
+        "<li><b>Ara kaba</b>: ana seviyeler arasında ara seviyeler (Z-sabit bitirmede yalnız sığ yerlerde).</li>"
+        "<li><b>Açıklama</b>: G-koda yorum satırı olarak yazılır.</li>"
+        "<li><b>Kütük tipi</b>: ham parça veya önceki takımın bıraktığı (yalnız artık bölge işlenir). <b>Kütük ofseti</b>: ham parçayı büyütür. "
+        "<b>Önceki pay</b> paso miktarından büyükse 3D bitirmede ön pasolar eklenir.</li>"
         "<li><b>Teknoloji</b>: Malzemeye göre seçilirse devir / ilerleme önerilir.</li></ul>",
         "<b>Derinlik</b><ul>"
-        "<li><b>İşlem sonunda</b>: emniyet yüksekliğine çık veya yerinde kal.</li>"
+        "<li><b>İşlem sonunda</b>: emniyet yüksekliğine çık veya yerinde kal (delikte G98 / G99).</li>"
         "<li><b>Düzlemsel alan algıla</b>: düz tabanlara ayrıca seviye ekler; <b>minimum genişlik</b>ten küçük düzlükler atlanır.</li>"
         "<li><b>Ek kesimleri öncele</b>: bu seviyeler sıraya katılır; işaretsizse en sona kesilir.</li>"
         "<li><b>Emniyet mesafesi</b>: G00 yüksekliği (ham parça üstü). <b>Başlangıç / kesme derinliği</b>: işlenecek Z aralığı.</li>"
         "<li><b>Paso miktarı</b>, <b>pasoları eşit dağıt</b>, <b>ara dilim paso</b> (ara kaba için).</li></ul>",
         "<b>Kontrol</b><ul>"
         "<li><b>Sırala</b>: en yakına (boşta gezmeyi azaltır) veya sıralı.</li>"
-        "<li><b>Köşeleri yumuşat</b> / <b>minimum yarıçap</b>: forma göre halkalarında köşe yuvarlatma.</li>"
+        "<li><b>Köşeleri yumuşat</b> / <b>minimum yarıçap</b>: köşe yuvarlatma; yol boş tarafa kayar, parça oyulmaz.</li>"
         "<li><b>Bölgesel işle</b>: her cep tabanına kadar bitirilir, sonra diğerine geçilir.</li>"
         "<li><b>Açık cepleri kapa</b>: takım ham parça dışına çıkmadan içeriden girer.</li>"
         "<li><b>Takım kontrolü</b>: seçili unsur sınırına göre takım merkezde, içinde veya dışında; <b>offset</b> ile büyüt / küçült.</li>"
-        "<li><b>Dalgaformu</b>: geçiş yüksekliği (temiz bölgede kalkarak geç), temizleme pasosu (duvar konturu).</li></ul>",
+        "<li><b>Geçiş yüksekliği</b>: yakın pasolar arası geçişte kalkma. <b>Temizleme pasosu</b>: duvar pasosu bir tur daha.</li>"
+        "<li><b>Alan seçimi</b>: 3D yollarda yalnız dik / yatık alanlar.</li></ul>",
         "<b>Yaklaşma</b><ul>"
         "<li><b>Yaklaşma tipi</b>: otomatik, helis, rampa, dik dalış.</li>"
         "<li><b>Maksimum dalma derinliği</b>: altındaki malzeme bundan inceyse doğrudan dalınır.</li>"
@@ -990,6 +951,8 @@ Operation OperationDialog::result() const {
     p.plungeFeed = m_plunge->value();
     p.coolant = m_coolant->isChecked();
     p.comment = m_comment->text();
+    p.modelType = m_modelLine->isChecked() ? 1 : 0;
+    if (!m_roughFamily) p.stockType = m_stockType->currentIndex();
     // Genel
     if (m_roughFamily && m_strategy->currentIndex() < 2) p.roughStrategy = m_strategy->currentIndex();
     const int cd = m_cutDir->currentIndex();
@@ -1015,12 +978,10 @@ Operation OperationDialog::result() const {
     p.safeZ = m_safeZ->value();
     p.topZ = m_topZ->value();
     p.bottomZ = m_bottomZ->value();
-    if (m_roughFamily) {
-        p.useStockTop = m_useStockTop->isChecked();
-        p.limitBottom = !m_toModelBottom->isChecked();
-    }
+    p.useStockTop = m_useStockTop->isChecked();
+    p.limitBottom = !m_toModelBottom->isChecked();
     p.stepDown = m_stepDown->value();
-    p.evenSteps = m_evenSteps->isChecked() && m_roughFamily;
+    p.evenSteps = m_evenSteps->isChecked();
     p.interStep = m_interStep->value();
     p.zStep = m_zStep->value();
     if (m_cycle) p.cycle = static_cast<DrillCycle::Kind>(m_cycle->currentIndex());
@@ -1034,7 +995,7 @@ Operation OperationDialog::result() const {
     p.closeOpenPockets = m_closeOpen->isChecked();
     p.boundaryCtrl = m_boundaryCtrl->currentIndex();
     p.boundaryOffset = m_boundaryOff->value();
-    if (m_slopeMode) p.slopeMode = m_op.type == OpType::FloorFinish ? p.slopeMode : m_slopeMode->currentIndex();
+    if (m_slopeMode) p.slopeMode = m_slopeMode->currentIndex();
     if (m_slopeLimit) p.slopeLimitDeg = m_slopeLimit->value();
     p.linkLift = m_linkLift->value();
     p.cleanupPass = m_cleanup->isChecked();

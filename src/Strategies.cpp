@@ -505,7 +505,7 @@ bool computePlungeRough(Operation &op, const MachiningContext &ctx, const Tool &
             const double zt = std::max(g.cl.sample(x, y), double(ctx.model.min.z()));
             if (zt >= top - 0.01) continue;  // kaldırılacak malzeme yok
             b.rapidAbove(x, y);
-            b.rapid(x, y, top + 1.0);
+            b.rapid(x, y, top + std::max(0.05, p.approachDist));
             // Gagalama: her pasoda dik dal, talaş kırmak için kısa geri çekil
             double z = top;
             while (z > zt + 1e-6) {
@@ -514,7 +514,7 @@ bool computePlungeRough(Operation &op, const MachiningContext &ctx, const Tool &
                 if (zn > zt + 1e-6) b.rapid(x, y, zn + 0.5);
                 z = zn;
             }
-            b.rapid(x, y, top + 1.0);
+            b.rapid(x, y, top + std::max(0.05, p.approachDist));
         }
         dir = !dir;
     }
@@ -572,7 +572,7 @@ bool computeThreadMill(Operation &op, const MachiningContext &ctx, const Tool &t
         for (double r : radii) {
             const double sgn = p.climb ? 1.0 : -1.0;  // tırmanma: saat yönünün tersi, yukarı doğru
             b.rapidAbove(cx, cy);
-            b.rapid(cx, cy, zt + 2.0);
+            b.rapid(cx, cy, zt + std::max(0.05, p.approachDist));
             b.plunge(cx, cy, zb);
             // Yarım daire ile girişte takım yarıçapa gelir (yan yüke yumuşak giriş)
             const int ent = 24;
@@ -598,7 +598,7 @@ bool computeThreadMill(Operation &op, const MachiningContext &ctx, const Tool &t
                 b.feed(center.x() + (r / 2) * std::cos(ang), center.y() + (r / 2) * std::sin(ang), zend);
             }
             b.feed(cx, cy, zend);
-            b.rapid(cx, cy, zt + 2.0);
+            b.rapid(cx, cy, zt + std::max(0.05, p.approachDist));
         }
         ++done;
     }
@@ -771,7 +771,7 @@ bool computeTextEngrave(Operation &op, const MachiningContext &ctx, const Tool &
     for (const QPolygonF &pg : polys) {
         if (pg.size() < 2) continue;
         b.rapidAbove(pg.front().x(), pg.front().y());
-        b.rapid(pg.front().x(), pg.front().y(), std::max(p.topZ, double(ctx.stock.max.z())) + 1.0);
+        b.rapid(pg.front().x(), pg.front().y(), std::max(p.topZ, double(ctx.stock.max.z())) + std::max(0.05, p.approachDist));
         for (double z : zs) {
             b.plunge(pg.front().x(), pg.front().y(), z);
             for (int i = 1; i < pg.size(); ++i) b.feed(pg[i].x(), pg[i].y(), z);

@@ -21,6 +21,7 @@
 #include <QTemporaryDir>
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <cstdio>
 
 static int g_fail = 0;
@@ -1086,6 +1087,285 @@ static void testPathFit() {
     }
 }
 
+
+// v0.10: işlem penceresindeki ortak ayarlar tüm stratejilerde takım yoluna ve G-koda yansır
+static double feedLen(const Operation &o) { return o.path.feedLength(); }
+static double minCutZ(const Operation &o) {
+    double z = 1e9;
+    for (const Move &m : o.path.moves)
+        if (m.type != Move::Rapid) z = std::min<double>(z, m.p.z());
+    return z;
+}
+static void testCommonOptions() {
+    const Mesh m = makeTestPart(TestPart::HemisphereCavity, 1.0);
+    ToolLibrary lib = ToolLibrary::defaults();
+    const MachiningContext ctx = makeCtx(&m, nullptr, &lib, m.bounds(), 0);
+    const double safeTop = ctx.stock.max.z() + 10;
+    Operation rough;
+    rough.type = OpType::ZLevelRough;
+    rough.name = "kaba";
+    rough.p = defaultParams(OpType::ZLevelRough, ctx);
+    rough.p.toolNumber = 1;
+    rough.p.stepDown = 2;
+    rough.p.resolution = 0.5;
+    CHECK(computeOperation(rough, ctx));
+
+    auto make = [&](OpType t, const std::function<void(OpParams &)> &f) {
+        Operation o;
+        o.type = t;
+        o.name = "op";
+        o.p = defaultParams(t, ctx);
+        o.p.toolNumber = 3;
+        o.p.resolution = 0.25;
+        o.p.zStep = 1.0;
+        o.p.stepOverPct = 15;
+        f(o.p);
+        const bool ok = computeOperation(o, ctx);
+        CHECK(ok);
+        return o;
+    };
+    auto safe = [&](const Operation &o, const char *what) {
+        const SimResult r = simulate({&rough, &o}, ctx, 0.5);
+        if (r.maxGouge >= 0.1 || r.rapidCollisions != 0)
+            std::fprintf(stderr, "  %s: oyma %.3f mm, G00 carpma %d\n", what, r.maxGouge, r.rapidCollisions);
+        CHECK(r.maxGouge < 0.1);
+        CHECK(r.rapidCollisions == 0);
+    };
+    const Operation base = make(OpType::ZConstFinish, [](OpParams &) {});
+    safe(base, "zsabit");
+    // İşleme yönü: aynı / ters yönlü farklı yol, ikisi de güvenli
+    const Operation conv = make(OpType::ZConstFinish, [](OpParams &q) { q.cutDir = 1; });
+    safe(conv, "ters yonlu");
+    CHECK(conv.path.moves.size() > 10 && base.path.moves.size() > 10);
+    bool differs = false;
+    for (size_t k = 0; k < std::min(base.path.moves.size(), conv.path.moves.size()) && !differs; ++k)
+        differs = (base.path.moves[k].p - conv.path.moves[k].p).length() > 0.01f;
+    CHECK(differs);
+    // Derinlik sınırları
+    const Operation lim = make(OpType::ZConstFinish, [](OpParams &q) {
+        q.useStockTop = false;
+        q.topZ = 15;
+        q.limitBottom = true;
+        q.bottomZ = 9;
+    });
+    double zmax = -1e9;
+    for (size_t k = 1; k < lim.path.moves.size(); ++k)
+        if (lim.path.moves[k].type == Move::Feed && std::abs(lim.path.moves[k].p.z() - lim.path.moves[k - 1].p.z()) < 1e-4)
+            zmax = std::max<double>(zmax, lim.path.moves[k].p.z());
+    CHECK(zmax <= 15 + 1e-3);
+    CHECK(minCutZ(lim) >= 9 - 1e-3);
+    // Z payı ayrı: paralel bitirmede taban 0,5 mm yukarıda
+    const Operation zal = make(OpType::ParallelFinish, [](OpParams &q) {
+        q.useXYZAllowance = true;
+        q.xyAllowance = 0;
+        q.zAllowance = 0.5;
+    });
+    CHECK(near(minCutZ(zal), 5.5, 0.2));
+    // Bağlantı: her zaman emniyet -> geçişler emniyet yüksekliğinden; İşlem sonunda yerinde kal
+    const Operation lnk = make(OpType::ZConstFinish, [](OpParams &q) {
+        q.linkMethod = 2;
+        q.endRetract = 1;
+    });
+    int atSafeB = 0, atSafeL = 0;
+    for (const Move &mv : base.path.moves) atSafeB += mv.type == Move::Rapid && near(mv.p.z(), safeTop, 0.01);
+    for (const Move &mv : lnk.path.moves) atSafeL += mv.type == Move::Rapid && near(mv.p.z(), safeTop, 0.01);
+    CHECK(atSafeL > atSafeB);
+    CHECK(lnk.path.moves.back().p.z() < safeTop - 1);
+    safe(lnk, "baglanti");
+    // Yaklaşma: helis ve rampa, güvenli
+    const Operation hel = make(OpType::ZConstFinish, [](OpParams &q) { q.approach = 1; });
+    safe(hel, "helis");
+    CHECK(hel.path.moves.size() > base.path.moves.size());
+    const Operation rmp = make(OpType::ParallelFinish, [](OpParams &q) {
+        q.approach = 2;
+        q.cutDir = 0;
+    });
+    safe(rmp, "rampa");
+    // Köşe yumuşatma, son paso, temizleme pasosu, bölgesel, ara kaba, düz alan
+    safe(make(OpType::ZConstFinish, [](OpParams &q) { q.smoothCorners = true; }), "yumusatma");
+    const Operation fs = make(OpType::ZConstFinish, [](OpParams &q) { q.finalStepPct = 20; });
+    CHECK(feedLen(fs) > feedLen(base) * 1.3);
+    safe(fs, "son paso");
+    const Operation cu = make(OpType::ZConstFinish, [](OpParams &q) { q.cleanupPass = true; });
+    CHECK(feedLen(cu) > feedLen(base) * 1.5);
+    safe(make(OpType::ZConstFinish, [](OpParams &q) { q.regional = true; }), "bolgesel");
+    const Operation ir = make(OpType::ZConstFinish, [](OpParams &q) {
+        q.interRough = true;
+        q.slopeMode = 0;
+    });
+    const Operation irBase = make(OpType::ZConstFinish, [](OpParams &q) { q.slopeMode = 0; });
+    CHECK(feedLen(ir) > feedLen(irBase));
+    safe(ir, "ara kaba");
+    // Ön pasolar: önceki pay 1 mm, paso 0,3 -> 4 kat
+    const Operation mp = make(OpType::ZConstFinish, [](OpParams &q) {
+        q.refAllowance = 1.0;
+        q.stepDown = 0.3;
+    });
+    CHECK(feedLen(mp) > feedLen(base) * 3.5);
+    // Artık bölge: büyük takımın (D16) bıraktığı yerler -> daha kısa yol
+    const Operation restBase = make(OpType::ZConstFinish, [](OpParams &q) {
+        q.toolNumber = 5;
+        q.slopeMode = 0;
+    });
+    const Operation rest = make(OpType::ZConstFinish, [](OpParams &q) {
+        q.toolNumber = 5;
+        q.stockType = 1;
+        q.refToolNumber = 3;
+        q.refAllowance = 0.3;
+        q.slopeMode = 0;
+    });
+    CHECK(feedLen(rest) > 1 && feedLen(rest) < feedLen(restBase) * 0.9);
+    // Eğim süzmesi (motoru eğimi bilmeyen strateji): sabit aralıklı + yalnız yatık
+    const Operation sc = make(OpType::Scallop, [](OpParams &) {});
+    const Operation scf = make(OpType::Scallop, [](OpParams &q) { q.slopeMode = 1; });
+    CHECK(feedLen(scf) < feedLen(sc));
+    // Başlangıç noktası
+    const Operation st = make(OpType::ZConstFinish, [](OpParams &q) {
+        q.autoStart = false;
+        q.startX = 3;
+        q.startY = 4;
+    });
+    CHECK(near(st.path.moves.front().p.x(), 3) && near(st.path.moves.front().p.y(), 4));
+    // Model tipi çizgi: kapalı çizim işleme sınırı
+    {
+        Drawing2D dr;
+        Polyline2D sq;
+        sq.closed = true;
+        sq.pts = {{30, 30}, {60, 30}, {60, 90}, {30, 90}};
+        dr.items.push_back(sq);
+        MachiningContext c2 = ctx;
+        c2.drawing = &dr;
+        Operation o;
+        o.type = OpType::ParallelFinish;
+        o.p = defaultParams(o.type, c2);
+        o.p.toolNumber = 3;
+        o.p.resolution = 0.5;
+        o.p.modelType = 1;
+        o.p.geometry = {0};
+        CHECK(computeOperation(o, c2));
+        bool in = true;
+        for (const Move &mv : o.path.moves)
+            if (mv.type == Move::Feed && mv.p.z() < ctx.stock.max.z() - 0.5) in = in && mv.p.x() > 29.9 && mv.p.x() < 60.1 && mv.p.y() > 29.9 && mv.p.y() < 90.1;
+        CHECK(in);
+    }
+
+    // ---- 2D ----
+    Drawing2D dr;
+    Polyline2D a, b;
+    a.closed = b.closed = true;
+    a.pts = {{0, 0}, {40, 0}, {40, 30}, {0, 30}};
+    b.pts = {{60, 0}, {100, 0}, {100, 30}, {60, 30}};
+    dr.items = {a, b};
+    Bounds model;
+    model.expand({-10, -10, 0});
+    model.expand({110, 40, 20});
+    const MachiningContext c2 = makeCtx(nullptr, &dr, &lib, model, 0);
+    auto make2 = [&](OpType t, const std::function<void(OpParams &)> &f) {
+        Operation o;
+        o.type = t;
+        o.name = "op2";
+        o.p = defaultParams(t, c2);
+        o.p.toolNumber = 2;
+        o.p.geometry = {0, 1};
+        f(o.p);
+        CHECK(computeOperation(o, c2));
+        return o;
+    };
+    // Cep: bölgesel -> ilk cep tabanına inmeden ikinci cebe geçilmez
+    auto firstBottomBeforeOther = [](const Operation &o) {
+        bool bottomA = false;
+        for (const Move &mv : o.path.moves) {
+            if (mv.type == Move::Rapid) continue;
+            if (mv.p.x() < 50 && near(mv.p.z(), 15)) bottomA = true;
+            if (mv.p.x() > 50 && mv.p.z() < 19.9) return bottomA;
+        }
+        return bottomA;
+    };
+    CHECK(!firstBottomBeforeOther(make2(OpType::Pocket2D, [](OpParams &) {})));
+    CHECK(firstBottomBeforeOther(make2(OpType::Pocket2D, [](OpParams &q) { q.regional = true; })));
+    // Cep: helis girişi cep içinde, dik dalış uyarısı
+    const Operation ph = make2(OpType::Pocket2D, [](OpParams &q) { q.approach = 1; });
+    bool inPocket = true;
+    for (const Move &mv : ph.path.moves)
+        if (mv.type != Move::Rapid && mv.p.z() < 20) inPocket = inPocket && ((mv.p.x() > 4.99 && mv.p.x() < 35.01) || (mv.p.x() > 64.99 && mv.p.x() < 95.01));
+    CHECK(inPocket);
+    CHECK(ph.path.moves.size() != make2(OpType::Pocket2D, [](OpParams &) {}).path.moves.size());
+    const Operation pd = make2(OpType::Pocket2D, [](OpParams &q) {
+        q.approach = 3;
+        q.centerCutting = false;
+    });
+    CHECK(pd.warnings.join(" ").contains("dik dalış"));
+    // Kontur: eşit dağıtma kapalı -> 18, 16, 15; son paso -> önce 1 mm dışarıda
+    const Operation ce = make2(OpType::Contour2D, [](OpParams &q) {
+        q.evenSteps = false;
+        q.stepDown = 2;
+        q.topZ = 20;
+        q.bottomZ = 15;
+        q.finalStepPct = 10;
+    });
+    bool z18 = false, z16 = false, semi = false;
+    for (const Move &mv : ce.path.moves) {
+        if (mv.type == Move::Rapid) continue;
+        z18 = z18 || near(mv.p.z(), 18);
+        z16 = z16 || near(mv.p.z(), 16);
+        semi = semi || near(mv.p.x(), -6, 0.02);
+    }
+    CHECK(z18 && z16 && semi);
+    // Alın frezeleme tek yönlü: kesme satırları hep +X
+    const Operation fc = make2(OpType::Facing, [](OpParams &q) {
+        q.cutDir = 0;
+        q.topZ = 21;
+        q.bottomZ = 20;
+    });
+    bool allPlus = true;
+    for (size_t k = 1; k < fc.path.moves.size(); ++k) {
+        const Move &mv = fc.path.moves[k];
+        if (mv.type == Move::Feed && std::abs(mv.p.z() - 20) < 1e-3 && std::abs(mv.p.y() - fc.path.moves[k - 1].p.y()) < 1e-4)
+            allPlus = allPlus && mv.p.x() >= fc.path.moves[k - 1].p.x() - 1e-4;
+    }
+    CHECK(allPlus);
+    // Delik: yerinde kal -> G99; açıklama ve sonraki işlemde önce Z yükselişi G-kodda
+    Drawing2D dh;
+    for (double x : {10.0, 80.0, 40.0}) {
+        Polyline2D h;
+        h.isCircle = h.closed = true;
+        h.center = {x, 15};
+        h.diameter = 8.5;
+        appendArc(h.pts, h.center, 4.25, 0, 6.283185307, true, 0.05);
+        dh.items.push_back(h);
+    }
+    const MachiningContext c3 = makeCtx(nullptr, &dh, &lib, model, 0);
+    Operation dr1;
+    dr1.type = OpType::Drilling;
+    dr1.name = "delik";
+    dr1.p = defaultParams(OpType::Drilling, c3);
+    dr1.p.toolNumber = 6;
+    dr1.p.geometry = {0, 1, 2};
+    dr1.p.endRetract = 1;
+    dr1.p.order = 1;
+    dr1.p.comment = QStringLiteral("Kalıp pimi delikleri");
+    CHECK(computeOperation(dr1, c3));
+    CHECK(dr1.path.cycles.size() == 1 && near(dr1.path.cycles[0].holes[1].x(), 80));  // sıralı: çizim sırası
+    Operation dr2 = dr1;
+    dr2.p.order = 0;
+    CHECK(computeOperation(dr2, c3));
+    CHECK(near(dr2.path.cycles[0].holes[1].x(), 40));  // en yakın
+    Operation ct = make2(OpType::Contour2D, [](OpParams &q) { q.endRetract = 1; });
+    ct.p.toolNumber = 2;
+    PostOptions po;
+    Stock sto;
+    sto.offsetTop = 1;
+    po.workOrigin = sto.originPoint(model);
+    const QString g = postMitsubishiM80({&ct, &dr1}, lib, po);
+    CHECK(g.contains("G99 G83"));
+    CHECK(g.contains("(KALIP PIMI DELIKLERI)"));
+    Operation ct2 = make2(OpType::Contour2D, [](OpParams &q) { q.endRetract = 1; });
+    const QString g2 = postMitsubishiM80({&ct, &ct2}, lib, po);
+    if (qEnvironmentVariableIsSet("FURCAM_DUMP2")) std::printf("%s", qPrintable(g2));
+    const int second = g2.indexOf("(OP2", g2.indexOf("(OP2") + 1);
+    CHECK(second > 0 && g2.indexOf("G0 Z", second) > 0 && g2.indexOf("G0 Z", second) < g2.indexOf("G0 X", second));
+}
+
 int main() {
     QTemporaryDir tmp;
     if (!tmp.isValid()) return 2;
@@ -1106,6 +1386,7 @@ int main() {
     testFaz6();
     testRoughOptions();
     testPathFit();
+    testCommonOptions();
     if (g_fail) {
         std::fprintf(stderr, "%d test başarısız\n", g_fail);
         return 1;
