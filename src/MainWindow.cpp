@@ -1154,6 +1154,15 @@ void MainWindow::onToolLibrary() {
     dlg.exec();
     if (!dlg.modified()) return;
     m_tools = dlg.library();
+    // Numarası değişen takımları kullanan işlemler yeni numarayı alır
+    for (const auto &kv : dlg.renumbered()) {
+        for (auto &op : m_ops)
+            if (op.p.toolNumber == kv.first) op.p.toolNumber = -kv.second;  // geçici: takaslarda çakışmasın
+        if (m_activeTool == kv.first) m_activeTool = -kv.second;
+    }
+    for (auto &op : m_ops)
+        if (op.p.toolNumber < 0) op.p.toolNumber = -op.p.toolNumber;
+    if (m_activeTool < 0) m_activeTool = -m_activeTool;
     for (auto &op : m_ops) op.dirty = true;
     refreshTree();
 }

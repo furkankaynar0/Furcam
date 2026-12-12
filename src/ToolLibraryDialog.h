@@ -1,4 +1,5 @@
 #pragma once
+#include <map>
 #include "Material.h"
 #include "Tool.h"
 
@@ -25,6 +26,8 @@ public:
                       int preselect = 0);
     ToolLibrary library() const { return m_lib; }
     bool modified() const { return m_modified; }
+    // Numarası değişen takımlar: eski T -> yeni T (işlemleri güncellemek için)
+    const std::map<int, int> &renumbered() const { return m_renumber; }
     int selectedNumber() const { return m_selected; }
     void setReadOnly(bool ro);
     void setMachine(MaterialGroup material, int maxRpm, int atcSize);
@@ -55,6 +58,10 @@ private:
     void help();
     void choose();
     bool runEditor(Tool &t, bool isNew);
+    void renumberTool();
+    void noteRenumber(const std::map<int, int> &step);
+    std::map<int, int> m_renumber;
+    class QPushButton *m_renum = nullptr;
     ToolCategory category() const;
 
     ToolLibrary m_lib;
