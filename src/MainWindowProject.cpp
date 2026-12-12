@@ -1,0 +1,164 @@
+// Proje dosyası (.fcam): model, çizim, kütük / sıfır, takımlar, işlemler ve takım yolları tek dosyada.
+#include "MainWindow.h"
+#include "ProjectIO.h"
+#include "Viewer.h"
+
+#include <QAbstractButton>
+#include <QApplication>
+#include <QComboBox>
+#include <QDoubleSpinBox>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QMessageBox>
+#include <QRadioButton>
+#include <QSettings>
+#include <QSignalBlocker>
+#include <QSpinBox>
+#include <QStatusBar>
+#include <set>
+
+namespace {
+const QString kFilter = QStringLiteral("FurCAM projesi (*.fcam)");
+}
+
+void MainWindow::updateWindowTitle() {
+    QString t = QStringLiteral("FurCAM %1").arg(QApplication::applicationVersion());
+    if (!m_projectPath.isEmpty()) t = QFileInfo(m_projectPath).fileName() + QStringLiteral(" - ") + t;
+    setWindowTitle(t);
+}
+
+bool MainWindow::saveProjectTo(const QString &path) {
+    ProjectData d;
+    d.mesh = m_mesh;
+    d.drawing = m_drawing;
+    d.stock = m_stock;
+    d.machine = m_machine;
+    d.featOpts = m_featOpts;
+    d.material = static_cast<int>(m_material);
+    d.maxRpm = m_maxRpm;
+    d.ops = m_ops;
+    // Yalnız işlemlerde kullanılan takımlar + etkin takım (dosya küçük kalsın, açınca takım numaraları aynı kalsın)
+    std::set<int> used;
+    for (const Operation &op : m_ops) used.insert(op.p.toolNumber);
+    used.insert(m_activeTool);
+    for (const Tool &t : m_tools.tools)
+        if (used.count(t.number)) d.tools.tools.push_back(t);
+    d.settings[QStringLiteral("activeTool")] = m_activeTool;
+    QString err;
+    if (!saveProject(path, d, &err)) {
+        QMessageBox::warning(this, QStringLiteral("Proje kaydedilemedi"), err);
+        return false;
+    }
+    m_projectPath = path;
+    updateWindowTitle();
+    QSettings().setValue(QStringLiteral("project/lastDir"), QFileInfo(path).absolutePath());
+    statusBar()->showMessage(QStringLiteral("Proje kaydedildi: %1 (%2 işlem)").arg(QFileInfo(path).fileName()).arg(m_ops.size()), 6000);
+    return true;
+}
+
+void MainWindow::onSaveProject(bool saveAs) {
+    if (m_mesh.empty() && m_drawing.empty() && m_ops.empty()) {
+        QMessageBox::information(this, QStringLiteral("Proje"), QStringLiteral("Kaydedilecek bir şey yok: önce model ya da çizim açın."));
+        return;
+    }
+    QString path = m_projectPath;
+    if (saveAs || path.isEmpty()) {
+        QString base = !m_mesh.name.isEmpty() ? m_mesh.name : (!m_drawing.name.isEmpty() ? m_drawing.name : QStringLiteral("proje"));
+        base = QFileInfo(base).completeBaseName();
+        const QString dir = QSettings().value(QStringLiteral("project/lastDir")).toString();
+        path = QFileDialog::getSaveFileName(this, QStringLiteral("Projeyi kaydet"), dir.isEmpty() ? base + QStringLiteral(".fcam") : dir + QLatin1Char('/') + base + QStringLiteral(".fcam"), kFilter);
+        if (path.isEmpty()) return;
+        if (!path.endsWith(QStringLiteral(".fcam"), Qt::CaseInsensitive)) path += QStringLiteral(".fcam");
+    }
+    saveProjectTo(path);
+}
+
+void MainWindow::onOpenProject() {
+    const QString dir = QSettings().value(QStringLiteral("project/lastDir")).toString();
+    const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Proje aç"), dir, kFilter);
+    if (!path.isEmpty()) openProject(path);
+}
+
+bool MainWindow::openProject(const QString &path) {
+    ProjectData d;
+    QString err;
+    if (!loadProject(path, d, &err)) {
+        QMessageBox::warning(this, QStringLiteral("Proje açılamadı"), err);
+        return false;
+    }
+    simClose();
+    m_showingSim = false;
+    m_mesh = std::move(d.mesh);
+    m_drawing = std::move(d.drawing);
+    m_stock = d.stock;
+    m_machine = d.machine;
+    m_featOpts = d.featOpts;
+    m_material = static_cast<MaterialGroup>(d.material);
+    m_maxRpm = d.maxRpm;
+    // Takımlar: projedeki takımlar bu oturumda geçerli (numaralar işlemlerle eşleşir); kütüphanenin diğerleri korunur.
+    // Kütüphane dosyası değiştirilmez.
+    ToolLibrary lib = d.tools;
+    std::set<int> have;
+    for (const Tool &t : lib.tools) have.insert(t.number);
+    for (const Tool &t : m_tools.tools)
+        if (!have.count(t.number)) lib.tools.push_back(t);
+    std::sort(lib.tools.begin(), lib.tools.end(), [](const Tool &a, const Tool &b) { return a.number < b.number; });
+    m_tools = std::move(lib);
+    m_ops = std::move(d.ops);
+    m_activeTool = d.settings.value(QStringLiteral("activeTool")).toInt();
+    m_selectedOp = -1;
+
+    // Unsurlar aynı seçeneklerle yeniden bulunur (işlemlerdeki unsur numaraları aynı kalır)
+    recomputeFeatures();
+
+    // Arayüzü ayarlarla eşle (işlemleri "değişti" saymadan)
+    {
+        const QSignalBlocker b1(m_offXY), b2(m_offTop), b3(m_offBottom), b4(m_materialCombo), b5(m_maxRpmSpin);
+        m_offXY->setValue(m_stock.offsetXY);
+        m_offTop->setValue(m_stock.offsetTop);
+        m_offBottom->setValue(m_stock.offsetBottom);
+        m_materialCombo->setCurrentIndex(static_cast<int>(m_material));
+        m_maxRpmSpin->setValue(m_maxRpm);
+    }
+    if (m_gridXY.size() == 9 && m_gridZ.size() == 3) {
+        for (auto *b : m_gridXY) {
+            const QSignalBlocker bl(b);
+            b->setChecked(false);
+        }
+        for (auto *b : m_gridZ) {
+            const QSignalBlocker bl(b);
+            b->setChecked(false);
+        }
+        const int row = 2 - std::clamp(m_stock.gridY, 0, 2), col = std::clamp(m_stock.gridX, 0, 2);
+        {
+            const QSignalBlocker bl(m_gridXY[size_t(row * 3 + col)]);
+            m_gridXY[size_t(row * 3 + col)]->setChecked(true);
+        }
+        const QSignalBlocker bl(m_gridZ[size_t(2 - std::clamp(m_stock.gridZ, 0, 2))]);
+        m_gridZ[size_t(2 - std::clamp(m_stock.gridZ, 0, 2))]->setChecked(true);
+    }
+    if (m_refPartBtn && m_refStock) {
+        const QSignalBlocker a(m_refPartBtn), b(m_refStock);
+        m_refPartBtn->setChecked(m_stock.refPart);
+        m_refStock->setChecked(!m_stock.refPart);
+    }
+    m_viewer->setMesh(m_mesh);
+    const Bounds mb = modelBounds();
+    m_viewer->setStock(m_stock.box(mb));
+    m_viewer->setOrigin(mb.valid ? m_stock.originPoint(mb) : QVector3D());
+    m_viewer->setView(Viewer::View::Iso);
+    refreshTree();
+    refreshOverlay();
+    updateInfo();
+    m_projectPath = path;
+    updateWindowTitle();
+    QSettings().setValue(QStringLiteral("project/lastDir"), QFileInfo(path).absolutePath());
+    int ready = 0;
+    for (const Operation &op : m_ops)
+        if (!op.dirty && !op.path.empty()) ++ready;
+    statusBar()->showMessage(QStringLiteral("Proje açıldı: %1 — %2 işlem, %3 tanesi hesaplı (NC kodu doğrudan kaydedilebilir)")
+                                 .arg(QFileInfo(path).fileName())
+                                 .arg(m_ops.size())
+                                 .arg(ready));
+    return true;
+}

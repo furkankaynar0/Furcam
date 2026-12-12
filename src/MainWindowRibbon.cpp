@@ -2,6 +2,8 @@
 // Ayar, Unsurlar (araç çubuklu unsur ağacı), İşlem (takım > strateji ağacı), NC Kod (önizleme).
 #include "Checks.h"
 #include "MainWindow.h"
+#include <QPainter>
+#include <QSettings>
 #include "PhotoReliefDialog.h"
 #include "Pictograms.h"
 #include "Ribbon.h"
@@ -200,6 +202,15 @@ void MainWindow::buildMenus() {
     // ---- Ortak eylemler ----
     QAction *aOpen = act(Cmd::Open, QStringLiteral("Model Aç"), QStringLiteral("STL modeli aç (Ctrl+O)"), &MainWindow::onOpen);
     aOpen->setShortcut(QKeySequence::Open);
+    QAction *aOpenPrj = act(Cmd::Open, QStringLiteral("Proje Aç"), QStringLiteral("Kaydedilmiş FurCAM projesini aç (.fcam): model, çizim, işlemler ve takım yolları (Ctrl+Shift+O)"),
+                            &MainWindow::onOpenProject);
+    aOpenPrj->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+O")));
+    QAction *aSavePrj = act(Cmd::SaveStl, QStringLiteral("Projeyi Kaydet"),
+                            QStringLiteral("Model, DXF, ham parça, takımlar, işlemler ve takım yolları tek dosyada (.fcam) (Ctrl+S)"), [this] { onSaveProject(false); });
+    aSavePrj->setShortcut(QKeySequence::Save);
+    QAction *aSavePrjAs = act(Cmd::SaveStl, QStringLiteral("Farklı Kaydet"), QStringLiteral("Projeyi yeni bir dosyaya kaydet (Ctrl+Shift+S)"),
+                              [this] { onSaveProject(true); });
+    aSavePrjAs->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+S")));
     QAction *aDxf = act(Cmd::ImportDxf, QStringLiteral("DXF İçe Aktar"), QStringLiteral("2D DXF çizimi içe aktar"), &MainWindow::onImportDxf);
     QAction *aRelief = new QAction(photoReliefIcon(32), QStringLiteral("Fotoğraftan Kabartma"), this);
     aRelief->setToolTip(QStringLiteral("Fotoğrafı kabartma modeline çevir ve küre uç ya da V uçla işlem ekle"));
@@ -304,12 +315,40 @@ void MainWindow::buildMenus() {
     vt->addAction(fit);
     vt->addSeparator();
     vt->addAction(aShowStock);
+    {
+        // Nesne yakalama (osnap): uç, orta, merkez, çeyrek
+        QPixmap pm(32, 32);
+        pm.fill(Qt::transparent);
+        QPainter pp(&pm);
+        pp.setRenderHint(QPainter::Antialiasing);
+        pp.setPen(QPen(QColor(90, 90, 90), 1.5));
+        pp.drawLine(QPointF(3, 27), QPointF(27, 5));
+        pp.setPen(QPen(QColor(20, 170, 60), 2.4));
+        pp.drawRect(QRectF(9, 9, 13, 13));
+        pp.end();
+        QAction *aSnap = new QAction(QIcon(pm), QStringLiteral("Nesne yakalama"), this);
+        aSnap->setCheckable(true);
+        aSnap->setChecked(QSettings().value(QStringLiteral("ui/snap"), true).toBool());
+        aSnap->setShortcut(QKeySequence(QStringLiteral("F3")));
+        aSnap->setToolTip(QStringLiteral("Nesne yakalama (F3): fare uç, orta, merkez ve çeyrek noktalarına yapışır (AutoCAD osnap gibi)"));
+        m_viewer->setSnapEnabled(aSnap->isChecked());
+        connect(aSnap, &QAction::toggled, this, [this](bool on) {
+            m_viewer->setSnapEnabled(on);
+            QSettings().setValue(QStringLiteral("ui/snap"), on);
+        });
+        vt->addAction(aSnap);
+        addAction(aSnap);
+    }
     // Kısayollar sekme gizliyken de çalışsın
-    addActions({aOpen, aGcode, aQuit, aSim});
+    addActions({aOpen, aGcode, aQuit, aSim, aOpenPrj, aSavePrj, aSavePrjAs});
 
     // ================= DOSYA =================
     {
         RibbonPage *pg = m_ribbon->addPage(QStringLiteral("DOSYA"));
+        RibbonGroup *pj = pg->addGroup(QStringLiteral("Proje"));
+        pj->addLarge(aOpenPrj, QStringLiteral("Proje\nAç"));
+        pj->addLarge(aSavePrj, QStringLiteral("Projeyi\nKaydet"));
+        pj->addLarge(aSavePrjAs, QStringLiteral("Farklı\nKaydet"));
         RibbonGroup *g = pg->addGroup(QStringLiteral("Dosya"));
         g->addLarge(aOpen, QStringLiteral("Model\nAç"));
         g->addLarge(aDxf, QStringLiteral("DXF İçe\nAktar"));

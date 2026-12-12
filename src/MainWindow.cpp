@@ -13,6 +13,7 @@
 #include <memory>
 #include "PostM80.h"
 #include "Simulation.h"
+#include "Snap.h"
 #include "TestParts.h"
 #include "ToolEditDialog.h"
 #include <QTabBar>
@@ -169,6 +170,7 @@ bool MainWindow::openDxf(const QString &path) {
         return false;
     }
     m_drawing = std::move(d);
+    updateSnaps();
     m_stock.manual = false;
     m_stock.useCustom = false;
     m_rotCenterSet = false;
@@ -572,6 +574,23 @@ void MainWindow::recomputeFeatures() {
     m_featuresAll = m_mesh.empty() ? std::vector<Feature>{} : recognizeFeatures(m_mesh);
     m_features = filterFeatures(m_featuresAll, m_featOpts);
     m_featSel.assign(m_features.size(), 0);
+    updateSnaps();
+}
+
+void MainWindow::snapDemo() {
+    QTimer::singleShot(800, this, [this] {
+        for (const Feature &f : m_featuresAll)
+            if (f.type == Feature::Hole) {
+                m_viewer->hoverAt(QVector3D(float(f.center.x()), float(f.center.y()), float(f.topZ)));
+                break;
+            }
+    });
+}
+
+void MainWindow::updateSnaps() {
+    const double dz = modelBounds().valid ? modelBounds().max.z() : 0.0;
+    m_viewer->setSnapPoints(snapCandidates(m_mesh.empty() ? nullptr : &m_mesh, m_drawing.empty() ? nullptr : &m_drawing, dz, &m_featuresAll));
+    m_viewer->setPickPlane(!m_drawing.empty(), dz);
 }
 
 std::vector<int> MainWindow::selectedFeatures() const {
@@ -597,41 +616,7 @@ void MainWindow::onPointPicked(QVector3D p, bool additive) {
         return;
     }
     if (m_features.empty() || m_showingSim) return;
-    // Tıklanan noktayı içeren en küçük unsur (Z aralığı da tutmalı)
-    int best = -1;
-    double bestArea = 1e30;
-    const QPointF xy(p.x(), p.y());
-    for (size_t k = 0; k < m_features.size(); ++k) {
-        const Feature &f = m_features[k];
-        const double tol = 0.3;
-        if (p.z() > f.topZ + tol || p.z() < f.bottomZ - tol) continue;
-        if (f.type == Feature::Flat && std::abs(p.z() - f.topZ) > tol) continue;
-        // Delik/cep duvarına tıklanınca da seçilsin: sınırın biraz dışına tolerans
-        if (!f.contains(xy) && !(f.type != Feature::Flat && regionContains({f.boundary}, xy))) continue;
-        if (f.area < bestArea) {
-            bestArea = f.area;
-            best = static_cast<int>(k);
-        }
-    }
-    if (best < 0) {
-        // Duvar üzerindeki noktalar sınırın hemen dışında kalabilir: 0.5 mm içeri doğru tekrar dene
-        for (size_t k = 0; k < m_features.size(); ++k) {
-            const Feature &f = m_features[k];
-            if (f.type == Feature::Flat || p.z() > f.topZ + 0.3 || p.z() < f.bottomZ - 0.3) continue;
-            double dmin = 1e30;
-            const auto &b = f.boundary;
-            for (size_t i = 0, j = b.size() - 1; i < b.size(); j = i++) {
-                const QPointF a = b[j], c = b[i], d = c - a;
-                const double L2 = d.x() * d.x() + d.y() * d.y();
-                const double t = L2 > 0 ? std::clamp(((xy.x() - a.x()) * d.x() + (xy.y() - a.y()) * d.y()) / L2, 0.0, 1.0) : 0.0;
-                dmin = std::min(dmin, std::hypot(xy.x() - a.x() - t * d.x(), xy.y() - a.y() - t * d.y()));
-            }
-            if (dmin < 0.8 && f.area < bestArea) {
-                bestArea = f.area;
-                best = static_cast<int>(k);
-            }
-        }
-    }
+    const int best = featureAtPoint(m_features, p);
     if (!additive) std::fill(m_featSel.begin(), m_featSel.end(), 0);
     if (best >= 0) {
         m_featSel[static_cast<size_t>(best)] = additive ? !m_featSel[static_cast<size_t>(best)] : 1;
@@ -839,6 +824,25 @@ int MainWindow::selfTest() {
         }
         applyTheme(saved);
         showRibbonPage(1);
+    }
+    // Proje dosyası: kaydet, boş parçaya geç, aç: işlemler hesaplı gelmeli ve G-kod hesaplamadan alınabilmeli
+    {
+        step(QStringLiteral("proje kaydet / aç"));
+        loadTestPart(3);
+        m_ops.clear();
+        addFeatureDemo();
+        const size_t n = m_ops.size();
+        const QString prj = QDir::temp().filePath(QStringLiteral("furcam_selftest.fcam"));
+        if (n == 0 || !saveProjectTo(prj)) ++failures;
+        loadTestPart(0);
+        m_ops.clear();
+        if (!openProject(prj) || m_ops.size() != n) ++failures;
+        for (const Operation &op : m_ops)
+            if (op.dirty || op.path.empty()) ++failures;
+        if (m_mesh.triangles.empty()) ++failures;
+        QFile::remove(prj);
+        m_projectPath.clear();
+        updateWindowTitle();
     }
     step(QStringLiteral("TAMAM, hata %1").arg(failures));
     m_quiet = false;

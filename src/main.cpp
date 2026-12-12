@@ -59,7 +59,9 @@ int main(int argc, char *argv[]) {
         w.openPhotoRelief(args[2], true);
     } else if (args.size() >= 3 && args[1] == QLatin1String("--relief-auto")) {
         w.openPhotoRelief(args[2], false);
-    } else if (args.size() >= 2 && args[1].endsWith(QLatin1String(".dxf"), Qt::CaseInsensitive))
+    } else if (args.size() >= 2 && args[1].endsWith(QLatin1String(".fcam"), Qt::CaseInsensitive))
+        w.openProject(args[1]);
+    else if (args.size() >= 2 && args[1].endsWith(QLatin1String(".dxf"), Qt::CaseInsensitive))
         w.openDxf(args[1]);
     else if (args.size() >= 2)
         w.openModel(args[1]);
@@ -69,8 +71,9 @@ int main(int argc, char *argv[]) {
     if (shot >= 0 && shot + 2 < args.size()) {
         const QString file = args[shot + 1];
         w.showRibbonPage(args[shot + 2].toInt());
+        if (qEnvironmentVariableIsSet("FURCAM_SNAPDEMO")) w.snapDemo();
         if (qEnvironmentVariableIsSet("FURCAM_SIMAT")) w.simulateDemo(qEnvironmentVariable("FURCAM_SIMAT").toDouble());
-        QTimer::singleShot(1500, &w, [&w, file] {
+        QTimer::singleShot(qEnvironmentVariableIsSet("FURCAM_SNAPDEMO") ? 2500 : 1500, &w, [&w, file] {
             w.grab().save(file);
             QApplication::quit();
         });

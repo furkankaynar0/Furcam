@@ -1,5 +1,6 @@
 #pragma once
 #include "Mesh.h"
+#include "Snap.h"
 
 #include <QMatrix4x4>
 #include <QOpenGLBuffer>
@@ -36,6 +37,17 @@ public:
     void setToolPosition(const QVector3D &tip);
     // Ağı değiştirir ama kamera / ızgara sınırlarını korur (oynatma sırasında)
     void replaceMesh(const Mesh &mesh);
+    // Nesne yakalama: fare yakın bir yakalama noktasına gelince işaret gösterilir, tıklama o noktayı verir
+    void setSnapPoints(std::vector<SnapPoint> pts);
+    void setSnapEnabled(bool on);
+    bool snapEnabled() const { return m_snapOn; }
+    // Model yoksa (yalnız çizim) tıklama bu Z düzleminde bir nokta verir
+    void setPickPlane(bool on, double z = 0);
+    // Görünümün üstünde gösterilen yönerge (boş = yok)
+    void setHint(const QString &text);
+    // Tanıtım / test: farenin bu model noktasının üstünde durduğunu varsay (yakalama işareti)
+    void hoverAt(const QVector3D &p);
+    bool hoverSnap(SnapPoint &out) const { out = m_hover; return m_hoverValid; }
 
 signals:
     // Sol tuşla tıklama (sürüklemeden): modelin tıklanan noktası. additive: Ctrl basılı (seçime ekle)
@@ -71,6 +83,14 @@ private:
     bool pick(const QPoint &screen, QVector3D &hit) const;
 
     Mesh m_mesh;
+    std::vector<SnapPoint> m_snaps;
+    bool m_snapOn = true;
+    bool m_hoverValid = false;
+    SnapPoint m_hover;
+    bool m_planeOn = false;
+    double m_planeZ = 0;
+    QString m_hint;
+    void updateHover(const QPoint &p);
     Mesh m_toolMesh;
     QVector3D m_toolPos;
     bool m_toolDirty = false;
