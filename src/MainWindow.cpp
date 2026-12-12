@@ -752,6 +752,9 @@ int MainWindow::selfTest() {
                     QCoreApplication::processEvents();
                     dlg.grab().save(QStringLiteral("%1/%2-sekme%3.png").arg(shotDir, o.type == OpType::Facing ? QStringLiteral("yuzey") : o.type == OpType::ZLevelRough ? QStringLiteral("kaba") : o.type == OpType::Drilling ? QStringLiteral("delik") : o.type == OpType::FloorFinish ? QStringLiteral("taban") : o.type == OpType::Slot ? QStringLiteral("kanal") : o.type == OpType::Chamfer2D ? QStringLiteral("pah") : o.type == OpType::Engrave ? QStringLiteral("gravur") : o.type == OpType::TextEngrave ? QStringLiteral("yazi") : o.type == OpType::ParallelFinish ? QStringLiteral("paralel") : o.type == OpType::Scallop ? QStringLiteral("sabit") : QStringLiteral("islem")).arg(tb + 1));
                 }
+                dlg.showPage(2);
+                for (int k = 0; k < 5; ++k) QCoreApplication::processEvents();
+                dlg.grab().save(QStringLiteral("%1/sinir-%2.png").arg(shotDir).arg(static_cast<int>(o.type)));
                 dlg.hide();
             }
             for (int pg = 0; pg < dlg.pageCount(); ++pg)

@@ -2,6 +2,8 @@
 #include "OpPictures.h"
 #include "ToolLibraryDialog.h"
 #include "ToolPictures.h"
+#include "Snap.h"
+#include "Viewer.h"
 
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -219,10 +221,16 @@ void EcDialog::finish(bool profileList, const QString &profileTitle) {
         connect(m_tool, &QComboBox::currentIndexChanged, this, &EcDialog::updateToolInfo);
         connect(m_tool, &QComboBox::currentIndexChanged, this, &EcDialog::suggest);
     }
-    // ---- Sınır sayfası ----
+    // ---- Sınır sayfası: çizim listesi, tanınan unsurlar, giriş / çıkış noktası ve 3B seçici ----
     auto *bndPage = new QWidget;
     {
-        auto *l = new QVBoxLayout(bndPage);
+        auto *row = new QHBoxLayout(bndPage);
+        row->setContentsMargins(0, 0, 0, 0);
+        auto *leftW = new QWidget;
+        auto *l = new QVBoxLayout(leftW);
+        l->setContentsMargins(0, 0, 0, 0);
+        leftW->setMinimumWidth(300);
+        leftW->setMaximumWidth(380);
         if (profileList) {
             auto *grp = new QGroupBox(profileTitle);
             auto *gl = new QVBoxLayout(grp);
@@ -237,7 +245,10 @@ void EcDialog::finish(bool profileList, const QString &profileTitle) {
                     const bool on = std::find(p.geometry.begin(), p.geometry.end(), i) != p.geometry.end();
                     it->setCheckState(on ? Qt::Checked : Qt::Unchecked);
                 }
-            if (m_geom->count() == 0) gl->addWidget(new QLabel(m_openCurves ? QStringLiteral("Çizim yok. Önce Dosya > DXF içe aktar ile çizim açın.") : QStringLiteral("Kapalı çizim yok. Önce Dosya > DXF içe aktar ile çizim açın.")));
+            if (m_geom->count() == 0) {
+                gl->addWidget(new QLabel(m_openCurves ? QStringLiteral("Çizim yok (DOSYA > DXF İçe Aktar).") : QStringLiteral("Kapalı çizim yok (DOSYA > DXF İçe Aktar).")));
+                m_geom->setMaximumHeight(60);
+            }
             gl->addWidget(m_geom);
             auto *all = new QPushButton(QStringLiteral("Tümünü seç"));
             connect(all, &QPushButton::clicked, this, [this] {
@@ -245,10 +256,94 @@ void EcDialog::finish(bool profileList, const QString &profileTitle) {
             });
             gl->addWidget(all);
             l->addWidget(grp);
-        } else {
-            l->addWidget(new QLabel(QStringLiteral("Bu işlem tüm parçada çalışır.")));
         }
-        l->addStretch();
+        // Tanınan unsurlar (UNSURLAR > Unsur Bul ile bulunanlar): işaretlenen unsurlarda çalışır
+        {
+            auto *grp = new QGroupBox(QStringLiteral("Unsurlar (modelde tanınan)"));
+            auto *gl = new QVBoxLayout(grp);
+            m_featList = new QListWidget;
+            m_featOrig = p.features;
+            if (m_ctx.features)
+                for (int i = 0; i < static_cast<int>(m_ctx.features->size()); ++i) {
+                    const Feature &f = (*m_ctx.features)[static_cast<size_t>(i)];
+                    auto *it = new QListWidgetItem(QStringLiteral("%1. %2").arg(i + 1).arg(f.describe()), m_featList);
+                    it->setData(Qt::UserRole, i);
+                    it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
+                    const bool on = std::find(p.features.begin(), p.features.end(), i) != p.features.end();
+                    it->setCheckState(on ? Qt::Checked : Qt::Unchecked);
+                }
+            if (m_featList->count() == 0)
+                gl->addWidget(new QLabel(QStringLiteral("Unsur yok: model açın, UNSURLAR > Unsur Bul.")));
+            gl->addWidget(m_featList, 1);
+            auto *hb = new QHBoxLayout;
+            auto *all = new QPushButton(QStringLiteral("Tümü"));
+            auto *none = new QPushButton(QStringLiteral("Hiçbiri"));
+            connect(all, &QPushButton::clicked, this, [this] {
+                for (int i = 0; i < m_featList->count(); ++i) m_featList->item(i)->setCheckState(Qt::Checked);
+            });
+            connect(none, &QPushButton::clicked, this, [this] {
+                for (int i = 0; i < m_featList->count(); ++i) m_featList->item(i)->setCheckState(Qt::Unchecked);
+            });
+            hb->addWidget(all);
+            hb->addWidget(none);
+            gl->addLayout(hb);
+            auto *tip = new QLabel(QStringLiteral("Hiçbiri işaretli değilse işlem kendi model tipine göre çalışır. Sağdaki görünümde parçaya tıklayarak da seçebilirsiniz."));
+            tip->setWordWrap(true);
+            tip->setStyleSheet(QStringLiteral("color:palette(mid);"));
+            gl->addWidget(tip);
+            connect(m_featList, &QListWidget::itemChanged, this, [this] { refreshPicker(); });
+            l->addWidget(grp, 1);
+        }
+        // Giriş / çıkış noktası (pencerenin kendi alanları yoksa)
+        if (!m_ownEntry || !m_ownExit) {
+            auto *grp = new QGroupBox(m_ownEntry ? QStringLiteral("Çıkış Noktası") : QStringLiteral("Giriş / Çıkış Noktası"));
+            auto *g = new QGridLayout(grp);
+            auto mk = [&](double v) {
+                auto *sb = new QDoubleSpinBox;
+                sb->setRange(-10000, 10000);
+                sb->setDecimals(3);
+                sb->setValue(v);
+                connect(sb, &QDoubleSpinBox::valueChanged, this, [this] { refreshPicker(); });
+                return sb;
+            };
+            int r = 0;
+            if (!m_ownEntry) {
+                m_cEntryOn = new QCheckBox(QStringLiteral("Giriş noktası"));
+                m_cEntryOn->setToolTip(QStringLiteral("İşlem bu noktaya en yakın yerden başlar (takım önce bu noktanın üstüne gider)."));
+                m_cEntryOn->setChecked(p.entryMode == 1 || !p.autoStart);
+                m_cEntryX = mk(p.entryMode == 1 ? p.entryX : p.startX);
+                m_cEntryY = mk(p.entryMode == 1 ? p.entryY : p.startY);
+                g->addWidget(m_cEntryOn, r, 0, 1, 2);
+                g->addWidget(pickButton(m_cEntryX, m_cEntryY, QStringLiteral("giriş noktasını"), QColor(40, 200, 70), [this] { m_cEntryOn->setChecked(true); }), r++, 2);
+                g->addWidget(new QLabel(QStringLiteral("X")), r, 0);
+                g->addWidget(m_cEntryX, r++, 1, 1, 2);
+                g->addWidget(new QLabel(QStringLiteral("Y")), r, 0);
+                g->addWidget(m_cEntryY, r++, 1, 1, 2);
+                connect(m_cEntryOn, &QCheckBox::toggled, this, [this] { refreshPicker(); });
+            }
+            if (!m_ownExit) {
+                m_cExitOn = new QCheckBox(QStringLiteral("Çıkış noktası"));
+                m_cExitOn->setToolTip(QStringLiteral("İşlem bitince takım emniyet yüksekliğinde bu noktaya gider."));
+                m_cExitOn->setChecked(p.exitMode == 1);
+                m_cExitX = mk(p.exitX);
+                m_cExitY = mk(p.exitY);
+                g->addWidget(m_cExitOn, r, 0, 1, 2);
+                g->addWidget(pickButton(m_cExitX, m_cExitY, QStringLiteral("çıkış noktasını"), QColor(230, 60, 60), [this] { m_cExitOn->setChecked(true); }), r++, 2);
+                g->addWidget(new QLabel(QStringLiteral("X")), r, 0);
+                g->addWidget(m_cExitX, r++, 1, 1, 2);
+                g->addWidget(new QLabel(QStringLiteral("Y")), r, 0);
+                g->addWidget(m_cExitY, r++, 1, 1, 2);
+                connect(m_cExitOn, &QCheckBox::toggled, this, [this] { refreshPicker(); });
+            }
+            g->setColumnStretch(1, 1);
+            l->addWidget(grp);
+        }
+        row->addWidget(leftW);
+        // 3B seçici
+        m_picker = new Viewer;
+        m_picker->setMinimumSize(360, 360);
+        connect(m_picker, &Viewer::pointPicked, this, &EcDialog::onPicked);
+        row->addWidget(m_picker, 1);
     }
     // ---- Bilgi ----
     auto *infoPage = new QWidget;
@@ -309,7 +404,11 @@ void EcDialog::finish(bool profileList, const QString &profileTitle) {
     }
     sl->addStretch();
     m_pages->button(0)->setChecked(true);
-    connect(m_pages, &QButtonGroup::idClicked, m_stack, &QStackedWidget::setCurrentIndex);
+    connect(m_pages, &QButtonGroup::idClicked, this, [this](int id) {
+        if (id != 2) m_activeTarget = -1;  // başka sayfaya geçildi: nokta seçimi iptal
+        m_stack->setCurrentIndex(id);
+        if (id == 2) buildPicker();
+    });
 
     // ---- Alt çubuk ----
     auto *bottom = new QWidget;
@@ -433,6 +532,7 @@ void EcDialog::showPage(int page, int tab) {
     if (page >= 0 && page < m_stack->count()) {
         m_stack->setCurrentIndex(page);
         m_pages->button(page)->setChecked(true);
+        if (page == 2) buildPicker();
     }
     if (tab >= 0 && tab < m_tabs->count()) m_tabs->setCurrentIndex(tab);
 }
@@ -451,7 +551,162 @@ Operation EcDialog::result() const {
         for (int i = 0; i < m_geom->count(); ++i)
             if (m_geom->item(i)->checkState() == Qt::Checked) p.geometry.push_back(m_geom->item(i)->data(Qt::UserRole).toInt());
     }
+    std::vector<int> feats;
+    if (m_featList)
+        for (int i = 0; i < m_featList->count(); ++i)
+            if (m_featList->item(i)->checkState() == Qt::Checked) feats.push_back(m_featList->item(i)->data(Qt::UserRole).toInt());
+    const bool featChanged = feats != m_featOrig;
+    if (m_featList) p.features = feats;
     applyParams(p);
+    if (m_featList && featChanged) {
+        p.features = feats;
+        if (!feats.empty()) {
+            p.selectedOnly = true;  // Paralel / Sabit aralıklı / Z sabit: yalnız seçilen unsurlar
+            if (op.type == OpType::Drilling || op.type == OpType::GunDrill || op.type == OpType::ThreadMill) p.modelType = 0;
+        }
+    }
+    if (m_cEntryOn) {
+        const bool on = m_cEntryOn->isChecked();
+        p.entryMode = on ? 1 : 0;
+        p.autoStart = !on;
+        if (on) {
+            p.entryX = p.startX = m_cEntryX->value();
+            p.entryY = p.startY = m_cEntryY->value();
+        }
+    }
+    if (m_cExitOn) {
+        p.exitMode = m_cExitOn->isChecked() ? 1 : 0;
+        p.exitX = m_cExitX->value();
+        p.exitY = m_cExitY->value();
+    }
     op.dirty = true;
     return op;
+}
+
+QWidget *EcDialog::withPick(QWidget *w, QPushButton *b) {
+    auto *box = new QWidget;
+    auto *h = new QHBoxLayout(box);
+    h->setContentsMargins(0, 0, 0, 0);
+    h->addWidget(w, 1);
+    h->addWidget(b);
+    return box;
+}
+
+QPushButton *EcDialog::pickButton(QDoubleSpinBox *x, QDoubleSpinBox *y, const QString &what, QColor color, std::function<void()> after,
+                                  std::function<bool()> shown) {
+    auto *b = new QPushButton(QStringLiteral("Parçadan seç"));
+    b->setToolTip(QStringLiteral("Sınır sayfasındaki 3B görünümde parçaya tıklayarak %1 seçin (nesne yakalama: uç, orta, merkez).").arg(what));
+    const int idx = static_cast<int>(m_targets.size());
+    m_targets.push_back({x, y, what, color, std::move(after), std::move(shown)});
+    connect(b, &QPushButton::clicked, this, [this, idx] {
+        m_returnPage = m_stack->currentIndex();
+        m_activeTarget = idx;
+        showPage(2);
+        setClickHint();
+    });
+    connect(x, &QDoubleSpinBox::valueChanged, this, [this] { refreshPicker(); });
+    connect(y, &QDoubleSpinBox::valueChanged, this, [this] { refreshPicker(); });
+    return b;
+}
+
+void EcDialog::setClickHint() {
+    if (!m_picker) return;
+    if (m_activeTarget >= 0)
+        m_picker->setHint(QStringLiteral("Parçaya tıklayarak %1 seçin (F3 / yeşil işaret: yakalama)").arg(m_targets[size_t(m_activeTarget)].what));
+    else
+        m_picker->setHint(m_featList && m_featList->count() ? QStringLiteral("Unsur seçmek için parçaya tıklayın (tekrar tıklama seçimi kaldırır)") : QString());
+}
+
+void EcDialog::buildPicker() {
+    if (!m_picker) return;
+    if (!m_pickerBuilt) {
+        m_pickerBuilt = true;
+        if (width() < 1000) resize(1000, std::max(height(), 720));
+        const double dz = m_ctx.model.valid ? m_ctx.model.max.z() : 0.0;
+        if (m_ctx.mesh && !m_ctx.mesh->empty()) m_picker->setMesh(*m_ctx.mesh);
+        m_picker->setStock(m_ctx.stock);
+        m_picker->setSnapPoints(snapCandidates(m_ctx.mesh && !m_ctx.mesh->empty() ? m_ctx.mesh : nullptr,
+                                               m_ctx.drawing && !m_ctx.drawing->empty() ? m_ctx.drawing : nullptr, dz, m_ctx.features));
+        m_picker->setPickPlane(m_ctx.drawing && !m_ctx.drawing->empty(), dz);
+        refreshPicker();
+        m_picker->setView(Viewer::View::Iso);
+    }
+    setClickHint();
+}
+
+void EcDialog::refreshPicker() {
+    if (!m_picker || !m_pickerBuilt) return;
+    std::vector<Viewer::Segment> segs;
+    const double dz = m_ctx.model.valid ? m_ctx.model.max.z() : 0.0;
+    if (m_ctx.drawing)
+        for (const Polyline2D &pl : m_ctx.drawing->items) {
+            const size_t n = pl.pts.size();
+            for (size_t i = 0; i + 1 < n + (pl.closed ? 1 : 0); ++i) {
+                const QPointF a = pl.pts[i], b = pl.pts[(i + 1) % n];
+                segs.push_back({QVector3D(float(a.x()), float(a.y()), float(dz)), QVector3D(float(b.x()), float(b.y()), float(dz)), QVector3D(0.75f, 0.75f, 0.8f)});
+            }
+        }
+    if (m_ctx.features && m_featList) {
+        std::vector<char> sel(m_ctx.features->size(), 0);
+        for (int i = 0; i < m_featList->count(); ++i)
+            if (m_featList->item(i)->checkState() == Qt::Checked) {
+                const int k = m_featList->item(i)->data(Qt::UserRole).toInt();
+                if (k >= 0 && k < int(sel.size())) sel[size_t(k)] = 1;
+            }
+        for (size_t k = 0; k < m_ctx.features->size(); ++k) {
+            const Feature &f = (*m_ctx.features)[k];
+            const QVector3D col = sel[k] ? QVector3D(1.0f, 0.55f, 0.05f) : QVector3D(0.3f, 0.7f, 0.95f);
+            auto loop = [&](const std::vector<QPointF> &pl, double z) {
+                for (size_t i = 0; i < pl.size(); ++i) {
+                    const QPointF a = pl[i], b = pl[(i + 1) % pl.size()];
+                    segs.push_back({QVector3D(float(a.x()), float(a.y()), float(z) + 0.05f), QVector3D(float(b.x()), float(b.y()), float(z) + 0.05f), col});
+                }
+            };
+            if (!sel[k] && f.type == Feature::Flat) continue;  // seçili olmayan düz yüzeyler kalabalık yapmasın
+            loop(f.boundary, f.topZ);
+            if (sel[k] && f.type != Feature::Flat) loop(f.boundary, f.bottomZ);
+        }
+    }
+    // Giriş / çıkış işaretleri: nokta üstünde dik çizgi ve artı
+    const float top = m_ctx.stock.valid ? m_ctx.stock.max.z() : float(dz);
+    auto marker = [&](double x, double y, QColor c) {
+        const QVector3D col(float(c.redF()), float(c.greenF()), float(c.blueF()));
+        const float s = 4.0f;
+        const QVector3D p(float(x), float(y), top);
+        segs.push_back({p, p + QVector3D(0, 0, 25), col});
+        segs.push_back({p - QVector3D(s, 0, 0), p + QVector3D(s, 0, 0), col});
+        segs.push_back({p - QVector3D(0, s, 0), p + QVector3D(0, s, 0), col});
+    };
+    for (const PickTarget &t : m_targets) {
+        // Ortak grupta kapalı olanlar gösterilmez
+        if (t.x == m_cEntryX && m_cEntryOn && !m_cEntryOn->isChecked()) continue;
+        if (t.x == m_cExitX && m_cExitOn && !m_cExitOn->isChecked()) continue;
+        if (t.shown && !t.shown()) continue;
+        marker(t.x->value(), t.y->value(), t.color);
+    }
+    m_picker->setOverlay(std::move(segs));
+}
+
+void EcDialog::onPicked(QVector3D p, bool) {
+    if (m_activeTarget >= 0 && m_activeTarget < int(m_targets.size())) {
+        PickTarget &t = m_targets[size_t(m_activeTarget)];
+        t.x->setValue(p.x());
+        t.y->setValue(p.y());
+        if (t.after) t.after();
+        m_activeTarget = -1;
+        setClickHint();
+        refreshPicker();
+        if (m_returnPage != 2) showPage(m_returnPage);
+        return;
+    }
+    if (!m_featList || !m_ctx.features) return;
+    const int k = featureAtPoint(*m_ctx.features, p);
+    if (k < 0) return;
+    for (int i = 0; i < m_featList->count(); ++i)
+        if (m_featList->item(i)->data(Qt::UserRole).toInt() == k) {
+            QListWidgetItem *it = m_featList->item(i);
+            it->setCheckState(it->checkState() == Qt::Checked ? Qt::Unchecked : Qt::Checked);
+            m_featList->scrollToItem(it);
+            m_featList->setCurrentItem(it);
+        }
 }

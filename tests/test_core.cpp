@@ -3110,6 +3110,24 @@ static void testRelativeDepth() {
         CHECK(std::abs(topdepth::depthToUi(o.p, ctx) - depth) < 1e-6);
         return zmin;
     };
+    // Çıkış noktası (tüm stratejiler): son hareket emniyet yüksekliğinde çıkış noktası
+    {
+        Operation o;
+        o.type = OpType::ParallelFinish;
+        o.name = "cikis";
+        o.p = defaultParams(o.type, ctx);
+        o.p.toolNumber = 3;
+        o.p.stepOverPct = 30;
+        o.p.exitMode = 1;
+        o.p.exitX = -30;
+        o.p.exitY = 77;
+        CHECK(computeOperation(o, ctx));
+        const QVector3D e = o.path.moves.back().p;
+        CHECK(std::abs(e.x() + 30) < 1e-3 && std::abs(e.y() - 77) < 1e-3 && e.z() > top);
+        CHECK(o.path.moves.back().type == Move::Rapid);
+        const SimResult sr = simulate({&o}, ctx, 1.0);
+        CHECK(sr.rapidCollisions == 0);
+    }
     const double z5 = run(5), zAll = run(0);
     std::printf("  derinlik: ust %.2f, 5 mm -> %.2f, model tabani -> %.2f\n", top, z5, zAll);
     CHECK(z5 >= top - 5 - 1e-3 && z5 <= top - 4);

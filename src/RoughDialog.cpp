@@ -244,9 +244,11 @@ RoughDialog::RoughDialog(const Operation &op, const MachiningContext &ctx, Mater
     m_slotNoRound = check(c, 0, QStringLiteral("Talaş Yuvarlamasını Önle"), p.slotNoRound);
     m_slotNoRound->setToolTip(QStringLiteral("Trokoidal döngüler yay yerine köşeli (6 kenar) yapılır."));
     m_startX = num(p.startX, -10000, 10000, 3);
-    field(c, 1, QStringLiteral("Başlangıç X"), m_startX);
-    next(c);
     m_startY = num(p.startY, -10000, 10000, 3);
+    m_ownEntry = true;
+    connect(m_autoStart, &QCheckBox::toggled, this, [this] { refreshPickerMarks(); });
+    field(c, 1, QStringLiteral("Başlangıç X"), withPick(m_startX, pickButton(m_startX, m_startY, QStringLiteral("başlangıç noktasını"), QColor(40, 200, 70), [this] { m_autoStart->setChecked(false); }, [this] { return !m_autoStart->isChecked(); })));
+    next(c);
     field(c, 1, QStringLiteral("Başlangıç Y"), m_startY);
     next(c);
     section(c, QStringLiteral("Tam Genişlikte Kesim"));

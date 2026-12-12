@@ -1746,6 +1746,13 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
             ok = false;
         }
     }
+    // Çıkış noktası (tüm stratejiler): işlem bitince takım emniyet yüksekliğinde bu noktaya gider
+    if (ok && op.p.exitMode == 1 && !op.path.moves.empty()) {
+        const QVector3D last = op.path.moves.back().p;
+        const float z = std::max(last.z(), float(ctx.stock.max.z() + std::max(1.0, op.p.safeZ)));
+        if (last.z() < z - 1e-4f) op.path.moves.push_back({Move::Rapid, QVector3D(last.x(), last.y(), z)});
+        op.path.moves.push_back({Move::Rapid, QVector3D(float(op.p.exitX), float(op.p.exitY), z)});
+    }
     // Takım boyu kontrolü: en derin nokta, taşma boyunun yetip yetmediği
     if (ok && !op.path.moves.empty()) {
         double minZ = 1e30;
