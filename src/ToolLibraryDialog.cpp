@@ -1,4 +1,6 @@
 #include "ToolLibraryDialog.h"
+#include <QInputDialog>
+#include <QKeySequence>
 
 #include "ToolEditDialog.h"
 #include "ToolPictures.h"
@@ -254,10 +256,10 @@ ToolCategory ToolLibraryDialog::category() const { return static_cast<ToolCatego
 std::vector<ToolLibraryDialog::Col> ToolLibraryDialog::columnsFor(ToolCategory c) const {
     switch (c) {
     case ToolCategory::Milling:
-        return {CName, CMaxCut, CDia, CAngle, CFlute, CSmall, CCornerR, CThreadAngle, CFlutes, CNumber, CPocket, CMount, CDesc};
-    case ToolCategory::Hole: return {CName, CMaxCut, CDia, CAngle, CFlute, CSmall, CPitch, CThreadAngle, CFlutes, CNumber, CPocket, CMount, CDesc};
-    case ToolCategory::Probe: return {CName, CMaxCut, CDia, CFlute, CNumber, CPocket, CMount, CDesc};
-    case ToolCategory::Additive: return {CName, CMaxCut, CDia, CSmall, CNumber, CPocket, CDesc};
+        return {CName, CMaxCut, CDia, CAngle, CFlute, CSmall, CCornerR, CThreadAngle, CFlutes, CPocket, CMount, CDesc};
+    case ToolCategory::Hole: return {CName, CMaxCut, CDia, CAngle, CFlute, CSmall, CPitch, CThreadAngle, CFlutes, CPocket, CMount, CDesc};
+    case ToolCategory::Probe: return {CName, CMaxCut, CDia, CFlute, CPocket, CMount, CDesc};
+    case ToolCategory::Additive: return {CName, CMaxCut, CDia, CSmall, CPocket, CDesc};
     }
     return {};
 }
@@ -338,7 +340,16 @@ void ToolLibraryDialog::refresh() {
             case CThreadAngle: it = num(t.threadAngle, false, t.type == ToolType::ThreadMill || t.type == ToolType::Tap); break;
             case CPitch: it = num(t.pitch, true, t.pitch > 1e-9); break;
             case CFlutes: it = num(t.flutes, false, t.type != ToolType::Probe && t.type != ToolType::Nozzle); break;
-            case CNumber: it = num(t.number, false, true); break;
+            case CNumber: {
+                it = num(t.number, false, true);
+                it->setText(QStringLiteral("T%1").arg(t.number));
+                it->setTextAlignment(Qt::AlignCenter);
+                QFont f = it->font();
+                f.setBold(true);
+                it->setFont(f);
+                it->setToolTip(QStringLiteral("Takım numarası. Değiştirmek için çift tıklayın ya da F2."));
+                break;
+            }
             case CPocket: {
                 it = num(t.atcPocket(), false, true);
                 if (t.atcPocket() > m_atcSize) {
@@ -351,6 +362,7 @@ void ToolLibraryDialog::refresh() {
             case CDesc: it = new QTableWidgetItem(t.description); break;
             default: it = new QTableWidgetItem; break;
             }
+            it->setData(kRoleIndex, rows[static_cast<size_t>(r)]);  // satırın her hücresi takımı bilir (sütun sırası değişebilir)
             m_table->setItem(r, ci, it);
         }
     }
@@ -358,7 +370,8 @@ void ToolLibraryDialog::refresh() {
     m_table->resizeColumnsToContents();
     for (int ci = 0; ci < static_cast<int>(cols.size()); ++ci) {
         m_table->setColumnHidden(ci, m_hidden[static_cast<size_t>(cols[static_cast<size_t>(ci)])]);
-        m_table->setColumnWidth(ci, std::max(m_table->columnWidth(ci) + 14, ci == 0 ? 230 : 60));
+        const Col cc = cols[static_cast<size_t>(ci)];
+        m_table->setColumnWidth(ci, cc == CNumber ? 70 : std::max(m_table->columnWidth(ci) + 14, cc == CName ? 230 : 60));
     }
     if (keep > 0) selectNumber(keep);
     updateButtons();
@@ -415,13 +428,33 @@ bool ToolLibraryDialog::runEditor(Tool &t, bool isNew) {
     const int oldNumber = isNew ? -1 : t.number;
     dlg.setExtraCheck([this, oldNumber](const Tool &c) {
         QStringList e;
-        for (const Tool &o : m_lib.tools)
-            if (o.number == c.number && o.number != oldNumber)
-                e << QStringLiteral("Takım No %1 başka bir takımda kullanılıyor (%2).").arg(c.number).arg(o.name);
+        if (oldNumber < 0)  // yeni takım: numara boş olmalı (var olan takımda numara takas edilebilir)
+            for (const Tool &o : m_lib.tools)
+                if (o.number == c.number)
+                    e << QStringLiteral("Takım No %1 başka bir takımda kullanılıyor (%2).").arg(c.number).arg(o.name);
         return e;
     });
+    dlg.focusNumber();  // Genel sekmesi, Takım No seçili: numarayı hemen yazın
     if (dlg.exec() != QDialog::Accepted) return false;
-    t = dlg.tool();
+    Tool r = dlg.tool();
+    if (!isNew && r.number != oldNumber) {
+        Tool *other = nullptr;
+        for (Tool &o : m_lib.tools)
+            if (o.number == r.number && o.number != oldNumber) other = &o;
+        if (other) {
+            if (QMessageBox::question(this, QStringLiteral("Takım numarası"),
+                                      QStringLiteral("T%1 şu anda \"%2\" takımında.\nİki takımın numaraları takas edilsin mi? (\"%2\" T%3 olur)")
+                                          .arg(r.number).arg(other->name).arg(oldNumber)) != QMessageBox::Yes)
+                r.number = oldNumber;  // takas istenmedi: eski numara kalır, diğer değişiklikler kaydedilir
+            else {
+                other->number = oldNumber;
+                noteRenumber({{oldNumber, r.number}, {r.number, oldNumber}});
+            }
+        } else {
+            noteRenumber({{oldNumber, r.number}});
+        }
+    }
+    t = r;
     return true;
 }
 
@@ -646,4 +679,19 @@ void ToolLibraryDialog::choose() {
     if (idx < 0) return;
     m_selected = m_lib.tools[static_cast<size_t>(idx)].number;
     accept();
+}
+
+void ToolLibraryDialog::noteRenumber(const std::map<int, int> &step) {
+    // Önceki eşlemelerle birleştir: eski -> yeni (zincir: 3->12, 12->5 ise 3->5)
+    std::map<int, int> next;
+    std::map<int, int> inv;  // şu anki numara -> ilk numara
+    for (const auto &kv : m_renumber) inv[kv.second] = kv.first;
+    for (const auto &kv : m_renumber) next[kv.first] = kv.second;
+    for (const auto &kv : step) {
+        const int origin = inv.count(kv.first) ? inv[kv.first] : kv.first;
+        next[origin] = kv.second;
+    }
+    m_renumber.clear();
+    for (const auto &kv : next)
+        if (kv.first != kv.second) m_renumber[kv.first] = kv.second;
 }

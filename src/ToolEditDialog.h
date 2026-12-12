@@ -30,6 +30,7 @@ public:
     Tool tool() const { return m_tool; }
     void setExtraCheck(std::function<QStringList(const Tool &)> f) { m_extraCheck = std::move(f); }
     void setTitle(const QString &t);
+    void focusNumber();  // açılınca Genel sekmesi, Takım No alanı seçili
 
 protected:
     bool eventFilter(QObject *o, QEvent *e) override;
