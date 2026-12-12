@@ -116,6 +116,7 @@ public:
     std::vector<Tool> tools;
 
     static ToolLibrary defaults();
+    static ToolLibrary standard();  // örnekler + standart takım kataloğu (tüm yaygın tipler ve ölçüler)
     bool load(const QString &path, QString *error = nullptr);
     bool save(const QString &path, QString *error = nullptr) const;
     int nextFreeNumber() const;

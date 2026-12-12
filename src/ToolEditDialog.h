@@ -78,6 +78,7 @@ private:
     QComboBox *m_type = nullptr, *m_units = nullptr, *m_feedMode = nullptr;
     QDoubleSpinBox *m_dia = nullptr, *m_rad = nullptr, *m_angle = nullptr, *m_threadAngle = nullptr, *m_small = nullptr;
     QLabel *m_picGeneral = nullptr;
+    QLabel *m_preview = nullptr, *m_previewInfo = nullptr;  // sağda her zaman: takım + tutucu, anlık
     // Diğer
     QSpinBox *m_flutes = nullptr;
     QDoubleSpinBox *m_shank = nullptr, *m_flute = nullptr, *m_stick = nullptr, *m_pitch = nullptr;

@@ -58,6 +58,7 @@ private:
     ToolCategory category() const;
 
     ToolLibrary m_lib;
+    class QLabel *m_prev = nullptr, *m_prevInfo = nullptr;  // seçili takımın tutucuyla resmi
     Mode m_mode;
     bool m_readOnly = false;
     bool m_modified = false;

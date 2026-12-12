@@ -1,6 +1,7 @@
 #include "Pictograms.h"
 #include "MainWindow.h"
 #include "FeatureDialogs.h"
+#include <QSettings>
 #include <QScrollArea>
 #include "CrashGuard.h"
 
@@ -73,7 +74,24 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     });
 
     // Takım kütüphanesini kullanıcı klasöründen yükle, yoksa varsayılanları kullan
-    if (!m_tools.load(toolLibraryPath())) m_tools = ToolLibrary::defaults();
+    if (!m_tools.load(toolLibraryPath())) m_tools = ToolLibrary::standard();
+    // Standart takım kataloğu bir kez eklenir (kullanıcının kendi takımları korunur, eksikler sona)
+    {
+        QSettings st;
+        if (st.value(QStringLiteral("tools/standardCatalog"), 0).toInt() < 1) {
+            int added = 0;
+            for (Tool t : ToolLibrary::standard().tools) {
+                bool exists = false;
+                for (const Tool &o : m_tools.tools) exists = exists || o.name == t.name;
+                if (exists) continue;
+                if (m_tools.find(t.number)) t.number = m_tools.nextFreeNumber();
+                m_tools.tools.push_back(t);
+                ++added;
+            }
+            if (added) m_tools.save(toolLibraryPath());
+            st.setValue(QStringLiteral("tools/standardCatalog"), 1);
+        }
+    }
 
     buildSetupPanel();
     buildMenus();
@@ -755,9 +773,25 @@ int MainWindow::selfTest() {
         ToolLibraryDialog lib(m_tools, this);
         lib.setMachine(m_material, m_maxRpm, kAtcPockets);
         lib.show();
+        const QString toolShot = qEnvironmentVariable("FURCAM_DLGSHOT");
         for (int c = 0; c < 4; ++c) {
             lib.findChild<QTabBar *>()->setCurrentIndex(c);
             QCoreApplication::processEvents();
+            if (!toolShot.isEmpty()) lib.grab().save(QStringLiteral("%1/takimdeposu-%2.png").arg(toolShot).arg(c + 1));
+        }
+        if (!toolShot.isEmpty()) {
+            lib.selectNumber(3);
+            QCoreApplication::processEvents();
+            lib.grab().save(QStringLiteral("%1/takimdeposu-secili.png").arg(toolShot));
+            QDir().mkpath(toolShot + QStringLiteral("/takimlar"));
+            for (const Tool &t : ToolLibrary::standard().tools)
+                toolProfilePicture(t, ToolDim::None, 160, 260, true).save(QStringLiteral("%1/takimlar/T%2.png").arg(toolShot).arg(t.number, 3, 10, QLatin1Char('0')));
+            int hk = 0;
+            for (const char *hn : {"BT40 ER32", "BT40 Weldon", "BT40 Hidrolik", "BT40 Shrink-fit", "BT40 Matkap mandreni", "BT40 Kılavuz tutucu", "BT40 Kabuk frezesi"}) {
+                Tool t = ToolLibrary::defaults().tools[2];
+                t.holder.name = QString::fromUtf8(hn);
+                toolProfilePicture(t, ToolDim::None, 220, 380, true).save(QStringLiteral("%1/tutucu-%2.png").arg(toolShot).arg(++hk));
+            }
         }
         lib.close();
         for (int ty = 0; ty < static_cast<int>(ToolType::Count); ++ty) {
@@ -771,6 +805,7 @@ int MainWindow::selfTest() {
             for (int i = 0; tabs && i < tabs->count(); ++i) {
                 tabs->setCurrentIndex(i);
                 QCoreApplication::processEvents();
+                if (!toolShot.isEmpty() && (ty == 0 || ty == 1)) ed.grab().save(QStringLiteral("%1/takim-%2-sekme%3.png").arg(toolShot).arg(ty).arg(i + 1));
             }
             if (!ed.tool().validate().isEmpty() && ty == static_cast<int>(ToolType::FlatEndMill)) ++failures;
             ed.close();

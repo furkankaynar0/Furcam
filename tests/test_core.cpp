@@ -3154,6 +3154,23 @@ static void testScallopEc() {
     std::fprintf(stderr, "  sabit: %d durum\n", runNo);
 }
 
+// Standart takım kataloğu: tüm tipler, benzersiz numara, geçerli ölçüler
+static void testStandardTools() {
+    const ToolLibrary lib = ToolLibrary::standard();
+    CHECK(lib.tools.size() > ToolLibrary::defaults().tools.size() + 50);
+    std::set<int> nums;
+    std::set<int> types;
+    for (const Tool &t : lib.tools) {
+        CHECK(nums.insert(t.number).second);
+        types.insert(int(t.type));
+        const QStringList e = t.validate();
+        if (!e.isEmpty()) std::fprintf(stderr, "  standart takım %s: %s\n", qPrintable(t.name), qPrintable(e.join("; ")));
+        CHECK(e.isEmpty());
+    }
+    CHECK(types.size() >= 17);
+    std::fprintf(stderr, "  standart takımlar: %zu takım, %zu tip\n", lib.tools.size(), types.size());
+}
+
 int main() {
 #ifndef _WIN32
     // Yazı tipi sistemi (yazı gravürü testleri) için ekransız Qt uygulaması
@@ -3194,6 +3211,7 @@ int main() {
     testEngraveEc();
     testParallelEc();
     testScallopEc();
+    testStandardTools();
     if (g_fail) {
         std::fprintf(stderr, "%d test başarısız\n", g_fail);
         return 1;
