@@ -16,6 +16,7 @@
 
 #include <QGuiApplication>
 #include "Simulation.h"
+#include "ToolMesh.h"
 #include "Stock.h"
 #include "TestParts.h"
 #include "Tool.h"
@@ -530,6 +531,48 @@ static void testFaz3() {
         CHECK(std::abs(sp.removedVolume - sr.removedVolume) < 1e-6);
         const SimResult sc = simulate({&rough, &rest, &wl, &par}, ctx, 0.5, 0.35, [](double) { return false; });
         CHECK(sc.cancelled);
+    }
+
+    // Oynatma: sona gidince tam simülasyonla aynı ham parça; geri sarınca baştan, parça parça ilerleyince aynı sonuç
+    {
+        SimPlayback pb({&rough, &rest, &wl, &par}, ctx, 0.5);
+        CHECK(pb.totalLength() > 100 && pb.segmentCount() > 10);
+        CHECK(pb.currentTool() != nullptr);
+        pb.seek(pb.totalLength() * 0.5);
+        const Mesh half = pb.stockMesh();
+        CHECK(!half.triangles.empty());
+        for (int i = 1; i <= 37; ++i) pb.seek(pb.totalLength() * (0.5 + 0.5 * i / 37.0));
+        auto vol = [&](const Mesh &m) {
+            Bounds b = m.bounds();
+            return b.valid ? double(b.size().z()) : 0.0;
+        };
+        CHECK(vol(pb.stockMesh()) > 0);
+        CHECK(std::abs(pb.toolPosition().distanceToPoint(par.path.moves.back().p)) < 1e-3);
+        SimPlayback whole({&rough, &rest, &wl, &par}, ctx, 0.5);
+        whole.seek(whole.totalLength());
+        const Mesh a = pb.stockMesh(1e9), b = whole.stockMesh(1e9);
+        CHECK(a.triangles.size() == b.triangles.size());
+        double maxD = 0;
+        for (size_t k = 0; k < std::min(a.triangles.size(), b.triangles.size()); ++k)
+            for (int v = 0; v < 3; ++v) maxD = std::max(maxD, double(std::abs(a.triangles[k].v[v].z() - b.triangles[k].v[v].z())));
+        if (maxD >= 0.05) std::fprintf(stderr, "oynatma farki %.4f\n", maxD);
+        CHECK(maxD < 0.05);  // eğik hareketler parça parça damgalanınca örnek noktaları biraz kayar
+        // Tam simülasyonla aynı yüzey
+        double maxS = 0;
+        const HeightMap &hs = sr.stock;
+        for (size_t k = 0; k < b.triangles.size(); ++k)
+            for (int v = 0; v < 3; ++v) {
+                const QVector3D p = b.triangles[k].v[v];
+                const int i = int(std::lround((p.x() - hs.x0) / hs.res)), j = int(std::lround((p.y() - hs.y0) / hs.res));
+                if (hs.inside(i, j) && p.z() > hs.floorZ + 1e-3) maxS = std::max(maxS, double(std::abs(p.z() - hs.at(i, j))));
+            }
+        CHECK(maxS < 1e-4);
+        pb.seek(pb.totalLength() * 0.25);  // geri
+        CHECK(std::abs(pb.position() - pb.totalLength() * 0.25) < 1e-6);
+        std::printf("  oynatma: %d parça, %.0f mm, fark %.2g\n", pb.segmentCount(), pb.totalLength(), maxS);
+        const Mesh tm = toolAssemblyMesh(*pb.currentTool());
+        CHECK(tm.triangles.size() > 100 && tm.colors.size() == tm.triangles.size());
+        CHECK(tm.bounds().min.z() > -1e-3 && tm.bounds().max.z() > 60);
     }
 
     // Yatay kanal: D10 düz takım, 2 mm derin, X boyunca. Kanal genişliği 10 mm, kenarlar dokunulmamış

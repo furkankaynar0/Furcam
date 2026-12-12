@@ -63,8 +63,17 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     setWindowTitle(QStringLiteral("FurCAM %1").arg(QApplication::applicationVersion()));
     resize(1400, 860);
 
-    m_viewer = new Viewer(this);
-    setCentralWidget(m_viewer);
+    {
+        auto *central = new QWidget(this);
+        auto *cl = new QVBoxLayout(central);
+        cl->setContentsMargins(0, 0, 0, 0);
+        cl->setSpacing(0);
+        m_viewer = new Viewer(central);
+        cl->addWidget(m_viewer, 1);
+        setCentralWidget(central);
+        buildSimBar();
+        cl->addWidget(m_simBar);
+    }
     connect(m_viewer, &Viewer::pointPicked, this, &MainWindow::onPointPicked);
     connect(m_viewer, &Viewer::emptyPicked, this, [this](bool add) {
         if (add || m_features.empty()) return;
@@ -139,6 +148,7 @@ bool MainWindow::openModel(const QString &path) {
         return false;
     }
     m_mesh = std::move(m);
+    simClose();
     m_showingSim = false;
     m_viewer->setMesh(m_mesh);
     recomputeFeatures();
@@ -179,6 +189,7 @@ bool MainWindow::openDxf(const QString &path) {
 
 void MainWindow::loadTestPart(int index) {
     m_mesh = makeTestPart(static_cast<TestPart>(index), 0.5);
+    simClose();
     m_showingSim = false;
     m_viewer->setMesh(m_mesh);
     recomputeFeatures();
@@ -1028,25 +1039,11 @@ void MainWindow::onSaveGcode() {
     QMessageBox::information(this, QStringLiteral("G-code"), msg);
 }
 
-void MainWindow::onSimulate(bool uptoSelected) {
+void MainWindow::runFullSimulation(bool uptoSelected) {
     if (m_simRunning) return;
-    if (m_ops.empty()) {
-        QMessageBox::information(this, QStringLiteral("Simülasyon"), QStringLiteral("Önce en az bir işlem ekleyin."));
-        return;
-    }
-    for (auto &op : m_ops)
-        if (op.dirty) {
-            computeOp(op);
-            if (m_lastCancelled) return;
-        }
     std::vector<const Operation *> list;
-    const int last = uptoSelected && m_selectedOp >= 0 ? m_selectedOp : static_cast<int>(m_ops.size()) - 1;
-    for (int i = 0; i <= last; ++i) list.push_back(&m_ops[static_cast<size_t>(i)]);
-
-    // Hassasiyet: ham parça büyüdükçe ızgara kabalaşır (yaklaşık 1 milyon hücre sınırı, en ince 0,2 mm)
-    const Bounds sb = m_stock.box(modelBounds());
-    const double area = std::max(1.0, double(sb.size().x()) * double(sb.size().y()));
-    const double res = std::clamp(std::sqrt(area / 1.0e6), 0.2, 2.0);
+    double res = 0.5;
+    if (!prepareSimOps(uptoSelected, list, res)) return;
 
     // Hesap arka plan iş parçacığında yapılır; arayüz donmaz, ilerleme gösterilir ve iptal edilebilir.
     // İlerleme penceresi kipli olduğundan hesap sürerken işlemler/takımlar değiştirilemez.
@@ -1136,6 +1133,7 @@ void MainWindow::onSimulate(bool uptoSelected) {
 }
 
 void MainWindow::onShowModel() {
+    simClose();
     if (!m_showingSim) return;
     m_viewer->setMesh(m_mesh);
     m_viewer->setStockVisible(m_showStock->isChecked());

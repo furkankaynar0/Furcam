@@ -13,12 +13,13 @@ layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec3 aColor;
 uniform mat4 uMvp;
 uniform mat4 uView;
+uniform vec3 uOffset;
 out vec3 vNormal;
 out vec3 vColor;
 void main() {
     vNormal = mat3(uView) * aNormal;
     vColor = aColor;
-    gl_Position = uMvp * vec4(aPos, 1.0);
+    gl_Position = uMvp * vec4(aPos + uOffset, 1.0);
 })";
 
 const char *kMeshFs = R"(#version 330 core
@@ -60,6 +61,8 @@ Viewer::Viewer(QWidget *parent) : QOpenGLWidget(parent) {
 Viewer::~Viewer() {
     makeCurrent();
     m_meshVbo.destroy();
+    m_toolVbo.destroy();
+    m_toolVao.destroy();
     m_lineVbo.destroy();
     m_meshVao.destroy();
     m_lineVao.destroy();
@@ -70,6 +73,23 @@ void Viewer::setMesh(const Mesh &mesh) {
     m_mesh = mesh;
     m_meshDirty = true;
     m_linesDirty = true;
+    update();
+}
+
+void Viewer::replaceMesh(const Mesh &mesh) {
+    m_mesh = mesh;
+    m_meshDirty = true;
+    update();
+}
+
+void Viewer::setToolMesh(const Mesh &mesh) {
+    m_toolMesh = mesh;
+    m_toolDirty = true;
+    update();
+}
+
+void Viewer::setToolPosition(const QVector3D &tip) {
+    m_toolPos = tip;
     update();
 }
 
@@ -147,33 +167,39 @@ void Viewer::initializeGL() {
     m_meshVbo.create();
     m_lineVao.create();
     m_lineVbo.create();
+    m_toolVao.create();
+    m_toolVbo.create();
+    m_toolDirty = true;
     m_meshDirty = true;
     m_linesDirty = true;
 }
 
-void Viewer::uploadMesh() {
+int Viewer::uploadTo(const Mesh &mesh, QOpenGLVertexArrayObject &vao, QOpenGLBuffer &vbo) {
     std::vector<float> data;
-    data.reserve(m_mesh.triangles.size() * 27);
-    const bool hasColors = m_mesh.colors.size() == m_mesh.triangles.size();
+    data.reserve(mesh.triangles.size() * 27);
+    const bool hasColors = mesh.colors.size() == mesh.triangles.size();
     const QVector3D base(0.62f, 0.68f, 0.76f);
-    for (size_t k = 0; k < m_mesh.triangles.size(); ++k) {
-        const auto &t = m_mesh.triangles[k];
-        const QVector3D c = hasColors ? m_mesh.colors[k] : base;
+    for (size_t k = 0; k < mesh.triangles.size(); ++k) {
+        const auto &t = mesh.triangles[k];
+        const QVector3D c = hasColors ? mesh.colors[k] : base;
         for (const auto &v : t.v)
             data.insert(data.end(), {v.x(), v.y(), v.z(), t.normal.x(), t.normal.y(), t.normal.z(), c.x(), c.y(), c.z()});
     }
-    m_meshVertexCount = static_cast<int>(m_mesh.triangles.size() * 3);
-
-    m_meshVao.bind();
-    m_meshVbo.bind();
-    m_meshVbo.allocate(data.data(), static_cast<int>(data.size() * sizeof(float)));
+    vao.bind();
+    vbo.bind();
+    vbo.allocate(data.data(), static_cast<int>(data.size() * sizeof(float)));
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 9 * sizeof(float), nullptr);
     glEnableVertexAttribArray(1);
     glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 9 * sizeof(float), reinterpret_cast<void *>(3 * sizeof(float)));
     glEnableVertexAttribArray(2);
     glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, 9 * sizeof(float), reinterpret_cast<void *>(6 * sizeof(float)));
-    m_meshVao.release();
+    vao.release();
+    return static_cast<int>(mesh.triangles.size() * 3);
+}
+
+void Viewer::uploadMesh() {
+    m_meshVertexCount = uploadTo(m_mesh, m_meshVao, m_meshVbo);
     m_meshDirty = false;
 }
 
@@ -249,6 +275,10 @@ void Viewer::paintGL() {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     if (m_meshDirty) uploadMesh();
     if (m_linesDirty) rebuildLines();
+    if (m_toolDirty) {
+        m_toolVertexCount = uploadTo(m_toolMesh, m_toolVao, m_toolVbo);
+        m_toolDirty = false;
+    }
 
     const QMatrix4x4 view = viewMatrix();
     const QMatrix4x4 mvp = projMatrix() * view;
@@ -257,12 +287,24 @@ void Viewer::paintGL() {
         m_meshProg->bind();
         m_meshProg->setUniformValue("uMvp", mvp);
         m_meshProg->setUniformValue("uView", view);
+        m_meshProg->setUniformValue("uOffset", QVector3D());
         m_meshVao.bind();
         glEnable(GL_POLYGON_OFFSET_FILL);
         glPolygonOffset(1.0f, 1.0f);
         glDrawArrays(GL_TRIANGLES, 0, m_meshVertexCount);
         glDisable(GL_POLYGON_OFFSET_FILL);
         m_meshVao.release();
+        m_meshProg->release();
+    }
+
+    if (m_toolVertexCount > 0) {
+        m_meshProg->bind();
+        m_meshProg->setUniformValue("uMvp", mvp);
+        m_meshProg->setUniformValue("uView", view);
+        m_meshProg->setUniformValue("uOffset", m_toolPos);
+        m_toolVao.bind();
+        glDrawArrays(GL_TRIANGLES, 0, m_toolVertexCount);
+        m_toolVao.release();
         m_meshProg->release();
     }
 

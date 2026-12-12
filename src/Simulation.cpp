@@ -35,6 +35,187 @@ ToolShape shapeOf(const Tool &t) {
     return s;
 }
 
+// Tek hareketin malzeme kaldırması ve sap / tutucu denetimi (simülasyon ve oynatma ortak)
+struct Cutter {
+    HeightMap &st;
+    float topZ;
+    struct Hits {
+        bool rapid = false, shank = false, holder = false;
+        QVector3D at;
+    };
+    Hits move(const ToolShape &ts, const QVector3D &a, const QVector3D &b, bool rapid) {
+        Hits hit;
+        const double res = st.res;
+        if (std::min(a.z(), b.z()) >= topZ) return hit;
+        const int rr = static_cast<int>(std::ceil(ts.R / res));
+        const double R2 = ts.R * ts.R;
+        auto cellOf = [&](double x, double y, int &i, int &j) {
+            i = static_cast<int>(std::lround((x - st.x0) / res));
+            j = static_cast<int>(std::lround((y - st.y0) / res));
+        };
+        bool rapidHit = false;
+        if (std::abs(b.z() - a.z()) < 1e-4f) {
+            const double ax = a.x(), ay = a.y(), dx = b.x() - ax, dy = b.y() - ay;
+            const double len2 = dx * dx + dy * dy;
+            const float z0 = a.z();
+            int i0, j0, i1, j1;
+            cellOf(std::min(a.x(), b.x()) - ts.R, std::min(a.y(), b.y()) - ts.R, i0, j0);
+            cellOf(std::max(a.x(), b.x()) + ts.R, std::max(a.y(), b.y()) + ts.R, i1, j1);
+            i0 = std::max(i0 - 1, 0);
+            j0 = std::max(j0 - 1, 0);
+            i1 = std::min(i1 + 1, st.nx - 1);
+            j1 = std::min(j1 + 1, st.ny - 1);
+            for (int j = j0; j <= j1; ++j) {
+                const double py = st.yAt(j) - ay;
+                float *row = &st.z[static_cast<size_t>(j) * st.nx];
+                for (int i = i0; i <= i1; ++i) {
+                    if (row[i] <= z0 + 1e-4f) continue;
+                    const double px = st.xAt(i) - ax;
+                    double t = len2 > 1e-12 ? (px * dx + py * dy) / len2 : 0.0;
+                    t = std::clamp(t, 0.0, 1.0);
+                    const double ex = px - t * dx, ey = py - t * dy;
+                    const double d2 = ex * ex + ey * ey;
+                    if (d2 > R2) continue;
+                    const float zc = static_cast<float>(z0 + ts.up(std::sqrt(d2)));
+                    float &h = row[i];
+                    if (h > zc + 1e-4f) {
+                        if (rapid && h > zc + 0.02f) rapidHit = true;
+                        h = zc;
+                    }
+                }
+            }
+        } else {
+            const double L = (b - a).length();
+            const int n = std::max(1, static_cast<int>(std::ceil(L / res)));
+            for (int s2 = 0; s2 <= n; ++s2) {
+                const QVector3D p = a + (b - a) * (float(s2) / n);
+                if (p.z() >= topZ) continue;
+                int ci, cj;
+                cellOf(p.x(), p.y(), ci, cj);
+                const float pz = p.z();
+                const double px = p.x(), py = p.y();
+                const int i0 = std::max(ci - rr, 0), i1 = std::min(ci + rr, st.nx - 1);
+                const int j0 = std::max(cj - rr, 0), j1 = std::min(cj + rr, st.ny - 1);
+                for (int j = j0; j <= j1; ++j) {
+                    const double ey = st.yAt(j) - py;
+                    float *row = &st.z[static_cast<size_t>(j) * st.nx];
+                    for (int i = i0; i <= i1; ++i) {
+                        float &h = row[i];
+                        if (h <= pz + 1e-4f) continue;
+                        const double ex = st.xAt(i) - px;
+                        const double d2 = ex * ex + ey * ey;
+                        if (d2 > R2) continue;
+                        const float zc = static_cast<float>(pz + ts.up(std::sqrt(d2)));
+                        if (h > zc + 1e-4f) {
+                            if (rapid && h > zc + 0.02f) rapidHit = true;
+                            h = zc;
+                        }
+                    }
+                }
+            }
+        }
+        hit.rapid = rapidHit;
+        hit.at = b;
+        // Sap ve tutucu kontrolü: hareket boyunca yaklaşık 1 mm aralıkla
+        if (!rapid && (std::min(a.z(), b.z()) + ts.flute < topZ)) {
+            const int hstep = std::max(1, static_cast<int>(std::lround(1.0 / res)));
+            const int hr = static_cast<int>(std::ceil(std::max(ts.holderR, ts.shankR) / res));
+            const double L = (b - a).length();
+            const int n = std::max(1, static_cast<int>(std::ceil(L / 1.0)));
+            for (int s2 = 0; s2 <= n && !(hit.shank && hit.holder); ++s2) {
+                const QVector3D p = a + (b - a) * (float(s2) / n);
+                const double shankBottom = p.z() + ts.flute, holderBottom = p.z() + ts.stickout;
+                int ci, cj;
+                cellOf(p.x(), p.y(), ci, cj);
+                const bool checkShank = !hit.shank && shankBottom + 0.05 < topZ;
+                const bool checkHolder = !hit.holder && holderBottom + 0.05 < topZ;
+                if (!checkShank && !checkHolder) continue;
+                bool sh = false, ho = false;
+                for (int dj = -hr; dj <= hr; dj += hstep)
+                    for (int di = -hr; di <= hr; di += hstep) {
+                        const int i = ci + di, j = cj + dj;
+                        if (!st.inside(i, j)) continue;
+                        const double h = st.at(i, j);
+                        if (h <= shankBottom + 0.05 && h <= holderBottom + 0.05) continue;
+                        const double rho = std::hypot(st.xAt(i) - p.x(), st.yAt(j) - p.y());
+                        if (checkShank && rho <= ts.shankR && h > shankBottom + 0.05) sh = true;
+                        if (checkHolder && rho <= ts.holderR && h > holderBottom + 0.05) ho = true;
+                    }
+                if (sh && !hit.shank) hit.shank = true, hit.at = p;
+                if (ho && !hit.holder) hit.holder = true, hit.at = p;
+            }
+        }
+        return hit;
+    }
+};
+
+void initStock(HeightMap &st, const Bounds &stock, double res) {
+    st.res = res;
+    st.x0 = stock.min.x();
+    st.y0 = stock.min.y();
+    st.nx = static_cast<int>(std::ceil(stock.size().x() / res)) + 1;
+    st.ny = static_cast<int>(std::ceil(stock.size().y() / res)) + 1;
+    st.floorZ = stock.min.z();
+    st.z.assign(static_cast<size_t>(st.nx) * st.ny, float(stock.max.z()));
+}
+
+// Ham parça ağı (üst yüzey + yan duvarlar). colOf: blok rengi (sapma verilmişse en kötü sapma)
+Mesh stockMesh(const HeightMap &st, const std::vector<float> *dev, const std::function<QVector3D(float)> &colOf, double maxCells) {
+    const int step = std::max(1, static_cast<int>(std::ceil(std::sqrt(double(st.nx) * st.ny / maxCells))));
+    std::vector<int> gi, gj;
+    for (int i = 0; i < st.nx - 1; i += step) gi.push_back(i);
+    gi.push_back(st.nx - 1);
+    for (int j = 0; j < st.ny - 1; j += step) gj.push_back(j);
+    gj.push_back(st.ny - 1);
+    Mesh m;
+    m.name = QStringLiteral("simulasyon");
+    const size_t cells = (gi.size() - 1) * (gj.size() - 1);
+    m.triangles.reserve(cells * 2 + 4 * (gi.size() + gj.size()));
+    m.colors.reserve(m.triangles.capacity());
+    auto blockDev = [&](int i0, int i1, int j0, int j1) {
+        float lo = std::numeric_limits<float>::max(), hi = -std::numeric_limits<float>::max();
+        for (int j = j0; j < std::max(j1, j0 + 1); ++j)
+            for (int i = i0; i < std::max(i1, i0 + 1); ++i) {
+                const float d = (*dev)[static_cast<size_t>(j) * st.nx + i];
+                lo = std::min(lo, d);
+                hi = std::max(hi, d);
+            }
+        return lo < -0.03f ? lo : hi;
+    };
+    auto P = [&](int i, int j) { return QVector3D(float(st.xAt(i)), float(st.yAt(j)), st.at(i, j)); };
+    for (size_t b = 0; b + 1 < gj.size(); ++b)
+        for (size_t a = 0; a + 1 < gi.size(); ++a) {
+            const int i = gi[a], i2 = gi[a + 1], j = gj[b], j2 = gj[b + 1];
+            const QVector3D c = colOf(dev ? blockDev(i, i2, j, j2) : 0.0f);
+            m.triangles.push_back({{P(i, j), P(i2, j), P(i2, j2)}, {}});
+            m.colors.push_back(c);
+            m.triangles.push_back({{P(i, j), P(i2, j2), P(i, j2)}, {}});
+            m.colors.push_back(c);
+        }
+    const float zb = static_cast<float>(st.floorZ);
+    const QVector3D side(0.55f, 0.57f, 0.6f);
+    auto quad = [&](QVector3D a, QVector3D b, QVector3D c, QVector3D d) {
+        m.triangles.push_back({{a, b, c}, {}});
+        m.colors.push_back(side);
+        m.triangles.push_back({{a, c, d}, {}});
+        m.colors.push_back(side);
+    };
+    auto B = [&](const QVector3D &p) { return QVector3D(p.x(), p.y(), zb); };
+    const int jl = st.ny - 1, il = st.nx - 1;
+    for (size_t a = 0; a + 1 < gi.size(); ++a) {
+        const int i = gi[a], i2 = gi[a + 1];
+        quad(B(P(i, 0)), B(P(i2, 0)), P(i2, 0), P(i, 0));
+        quad(B(P(i2, jl)), B(P(i, jl)), P(i, jl), P(i2, jl));
+    }
+    for (size_t b = 0; b + 1 < gj.size(); ++b) {
+        const int j = gj[b], j2 = gj[b + 1];
+        quad(B(P(0, j2)), B(P(0, j)), P(0, j), P(0, j2));
+        quad(B(P(il, j)), B(P(il, j2)), P(il, j2), P(il, j));
+    }
+    m.recomputeNormals();
+    return m;
+}
+
 }  // namespace
 
 SimResult simulate(const std::vector<const Operation *> &ops, const MachiningContext &ctx, double res, double remainingTol,
@@ -42,20 +223,10 @@ SimResult simulate(const std::vector<const Operation *> &ops, const MachiningCon
     SimResult r;
     if (!ctx.stock.valid) return r;
     HeightMap &st = r.stock;
-    st.res = res;
-    st.x0 = ctx.stock.min.x();
-    st.y0 = ctx.stock.min.y();
-    st.nx = static_cast<int>(std::ceil(ctx.stock.size().x() / res)) + 1;
-    st.ny = static_cast<int>(std::ceil(ctx.stock.size().y() / res)) + 1;
-    st.floorZ = ctx.stock.min.z();
+    initStock(st, ctx.stock, res);
     const float topZ = ctx.stock.max.z();
-    st.z.assign(static_cast<size_t>(st.nx) * st.ny, topZ);
     const std::vector<float> initial = st.z;
 
-    auto cellOf = [&](double x, double y, int &i, int &j) {
-        i = static_cast<int>(std::lround((x - st.x0) / res));
-        j = static_cast<int>(std::lround((y - st.y0) / res));
-    };
     auto note = [&](const QString &m) {
         if (r.messages.size() < 12) r.messages << m;
     };
@@ -74,11 +245,7 @@ SimResult simulate(const std::vector<const Operation *> &ops, const MachiningCon
         return true;
     };
 
-    struct Off {
-        int di, dj;
-        float dz;  // takım ucunun bu hücrede yukarıda olduğu miktar
-    };
-
+    Cutter cutter{st, topZ};
     for (const Operation *op : ops) {
         if (r.cancelled) break;
         if (!op || op->path.moves.empty()) continue;
@@ -91,130 +258,24 @@ SimResult simulate(const std::vector<const Operation *> &ops, const MachiningCon
             continue;
         }
         const ToolShape ts = shapeOf(*tool);
-        const int rr = static_cast<int>(std::ceil(ts.R / res));
-        // Sap ve tutucu kontrolü için seyrek örnekleme aralığı (yaklaşık 1 mm)
-        const int hstep = std::max(1, static_cast<int>(std::lround(1.0 / res)));
-        const int hr = static_cast<int>(std::ceil(std::max(ts.holderR, ts.shankR) / res));
-        const double R2 = ts.R * ts.R;
         int opRapid = 0, opShank = 0, opHolder = 0;
-
         const auto &mv = op->path.moves;
         for (size_t k = 1; k < mv.size(); ++k) {
             if ((k & 255) == 0) {
                 doneMoves += 256;
                 if (!report()) break;
             }
-            const QVector3D a = mv[k - 1].p, b = mv[k].p;
-            // Ham parçanın tamamen üstündeki hareketler (yaklaşma, geri çekilme, emniyet seviyesi) hiçbir şeye dokunmaz
-            if (std::min(a.z(), b.z()) >= topZ) continue;
             const bool rapid = mv[k].type == Move::Rapid;
-            bool rapidHit = false, shankHit = false, holderHit = false;
-
-            if (std::abs(b.z() - a.z()) < 1e-4f) {
-                // Yatay hareket: süpürülen alan tam olarak hesaplanır, her hücre bir kez ziyaret edilir
-                const double ax = a.x(), ay = a.y(), dx = b.x() - ax, dy = b.y() - ay;
-                const double len2 = dx * dx + dy * dy;
-                const float z0 = a.z();
-                int i0, j0, i1, j1;
-                cellOf(std::min(a.x(), b.x()) - ts.R, std::min(a.y(), b.y()) - ts.R, i0, j0);
-                cellOf(std::max(a.x(), b.x()) + ts.R, std::max(a.y(), b.y()) + ts.R, i1, j1);
-                i0 = std::max(i0 - 1, 0);
-                j0 = std::max(j0 - 1, 0);
-                i1 = std::min(i1 + 1, st.nx - 1);
-                j1 = std::min(j1 + 1, st.ny - 1);
-                for (int j = j0; j <= j1; ++j) {
-                    const double py = st.yAt(j) - ay;
-                    float *row = &st.z[static_cast<size_t>(j) * st.nx];
-                    for (int i = i0; i <= i1; ++i) {
-                        if (row[i] <= z0 + 1e-4f) continue;  // bu hücre zaten takım ucunun altında
-                        const double px = st.xAt(i) - ax;
-                        double t = len2 > 1e-12 ? (px * dx + py * dy) / len2 : 0.0;
-                        t = std::clamp(t, 0.0, 1.0);
-                        const double ex = px - t * dx, ey = py - t * dy;
-                        const double d2 = ex * ex + ey * ey;
-                        if (d2 > R2) continue;
-                        const float zc = static_cast<float>(z0 + ts.up(std::sqrt(d2)));
-                        float &h = row[i];
-                        if (h > zc + 1e-4f) {
-                            if (rapid && h > zc + 0.02f) rapidHit = true;
-                            h = zc;
-                        }
-                    }
-                }
-            } else {
-                // Eğimli/dik hareket: takım tabanı res aralıklarla damgalanır
-                const double L = (b - a).length();
-                const int n = std::max(1, static_cast<int>(std::ceil(L / res)));
-                for (int s = 0; s <= n; ++s) {
-                    const QVector3D p = a + (b - a) * (float(s) / n);
-                    if (p.z() >= topZ) continue;
-                    int ci, cj;
-                    cellOf(p.x(), p.y(), ci, cj);
-                    const float pz = p.z();
-                    const double px = p.x(), py = p.y();
-                    const int i0 = std::max(ci - rr, 0), i1 = std::min(ci + rr, st.nx - 1);
-                    const int j0 = std::max(cj - rr, 0), j1 = std::min(cj + rr, st.ny - 1);
-                    for (int j = j0; j <= j1; ++j) {
-                        const double ey = st.yAt(j) - py;
-                        float *row = &st.z[static_cast<size_t>(j) * st.nx];
-                        for (int i = i0; i <= i1; ++i) {
-                            float &h = row[i];
-                            if (h <= pz + 1e-4f) continue;  // zaten takım ucunun altında
-                            const double ex = st.xAt(i) - px;
-                            const double d2 = ex * ex + ey * ey;
-                            if (d2 > R2) continue;
-                            const float zc = static_cast<float>(pz + ts.up(std::sqrt(d2)));
-                            if (h > zc + 1e-4f) {
-                                if (rapid && h > zc + 0.02f) rapidHit = true;
-                                h = zc;  // Malzeme kaldırılır (hızlı harekette de; çarpma ayrıca raporlanır)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Sap ve tutucu kontrolü: hareket boyunca yaklaşık 1 mm aralıkla
-            if (!rapid && (std::min(a.z(), b.z()) + ts.flute < topZ)) {
-                const double L = (b - a).length();
-                const int n = std::max(1, static_cast<int>(std::ceil(L / 1.0)));
-                for (int s = 0; s <= n && !(shankHit && holderHit); ++s) {
-                    const QVector3D p = a + (b - a) * (float(s) / n);
-                    const double shankBottom = p.z() + ts.flute, holderBottom = p.z() + ts.stickout;
-                    int ci, cj;
-                    cellOf(p.x(), p.y(), ci, cj);
-                    const bool checkShank = !shankHit && shankBottom + 0.05 < topZ;
-                    const bool checkHolder = !holderHit && holderBottom + 0.05 < topZ;
-                    if (!checkShank && !checkHolder) continue;
-                    bool sh = false, ho = false;
-                    for (int dj = -hr; dj <= hr; dj += hstep)
-                        for (int di = -hr; di <= hr; di += hstep) {
-                            const int i = ci + di, j = cj + dj;
-                            if (!st.inside(i, j)) continue;
-                            const double h = st.at(i, j);
-                            if (h <= shankBottom + 0.05 && h <= holderBottom + 0.05) continue;
-                            const double rho = std::hypot(st.xAt(i) - p.x(), st.yAt(j) - p.y());
-                            if (checkShank && rho <= ts.shankR && h > shankBottom + 0.05) sh = true;
-                            if (checkHolder && rho <= ts.holderR && h > holderBottom + 0.05) ho = true;
-                        }
-                    if (sh) {
-                        shankHit = true;
-                        if (opShank++ == 0)
-                            note(QStringLiteral("%1: T%2 sapı malzemeye sürtüyor (X%3 Y%4 Z%5). Daha uzun kesme boylu takım kullanın.")
-                                     .arg(op->name).arg(tool->number).arg(p.x(), 0, 'f', 1).arg(p.y(), 0, 'f', 1).arg(p.z(), 0, 'f', 1));
-                    }
-                    if (ho) {
-                        holderHit = true;
-                        if (opHolder++ == 0)
-                            note(QStringLiteral("%1: T%2 tutucusu (%3) malzemeye çarpıyor (X%4 Y%5 Z%6). Takımı daha uzun bağlayın.")
-                                     .arg(op->name).arg(tool->number).arg(tool->holder.name).arg(p.x(), 0, 'f', 1).arg(p.y(), 0, 'f', 1).arg(p.z(), 0, 'f', 1));
-                    }
-                }
-            }
-            if (rapidHit) {
-                if (opRapid++ == 0)
-                    note(QStringLiteral("%1: hızlı harekette (G00) malzemeye çarpma, X%2 Y%3 Z%4 yakınında.")
-                             .arg(op->name).arg(b.x(), 0, 'f', 1).arg(b.y(), 0, 'f', 1).arg(b.z(), 0, 'f', 1));
-            }
+            const Cutter::Hits h = cutter.move(ts, mv[k - 1].p, mv[k].p, rapid);
+            if (h.shank && opShank++ == 0)
+                note(QStringLiteral("%1: T%2 sapı malzemeye sürtüyor (X%3 Y%4 Z%5). Daha uzun kesme boylu takım kullanın.")
+                         .arg(op->name).arg(tool->number).arg(h.at.x(), 0, 'f', 1).arg(h.at.y(), 0, 'f', 1).arg(h.at.z(), 0, 'f', 1));
+            if (h.holder && opHolder++ == 0)
+                note(QStringLiteral("%1: T%2 tutucusu (%3) malzemeye çarpıyor (X%4 Y%5 Z%6). Takımı daha uzun bağlayın.")
+                         .arg(op->name).arg(tool->number).arg(tool->holder.name).arg(h.at.x(), 0, 'f', 1).arg(h.at.y(), 0, 'f', 1).arg(h.at.z(), 0, 'f', 1));
+            if (h.rapid && opRapid++ == 0)
+                note(QStringLiteral("%1: hızlı harekette (G00) malzemeye çarpma, X%2 Y%3 Z%4 yakınında.")
+                         .arg(op->name).arg(mv[k].p.x(), 0, 'f', 1).arg(mv[k].p.y(), 0, 'f', 1).arg(mv[k].p.z(), 0, 'f', 1));
         }
         doneMoves = std::min(totalMoves, doneMoves + (mv.size() & 255));
         r.rapidCollisions += opRapid;
@@ -270,20 +331,7 @@ SimResult simulate(const std::vector<const Operation *> &ops, const MachiningCon
         return r;
     }
 
-    // Renkli sonuç ağı (üst yüzey + yan duvarlar + taban).
-    // Çok ince ızgarada ekran ağı seyreltilir (en fazla ~600 bin hücre); bloktaki en kötü sapma rengi kullanılır.
-    const int step = std::max(1, static_cast<int>(std::ceil(std::sqrt(double(st.nx) * st.ny / 6.0e5))));
-    std::vector<int> gi, gj;  // ekran ağı düğümleri (ızgara indisleri)
-    for (int i = 0; i < st.nx - 1; i += step) gi.push_back(i);
-    gi.push_back(st.nx - 1);
-    for (int j = 0; j < st.ny - 1; j += step) gj.push_back(j);
-    gj.push_back(st.ny - 1);
-
-    Mesh &m = r.mesh;
-    m.name = QStringLiteral("simulasyon");
-    const size_t cells = (gi.size() - 1) * (gj.size() - 1);
-    m.triangles.reserve(cells * 2 + 4 * (gi.size() + gj.size()));
-    m.colors.reserve(m.triangles.capacity());
+    // Renkli sonuç ağı (üst yüzey + yan duvarlar). Çok ince ızgarada ekran ağı seyreltilir (en fazla ~600 bin hücre).
     auto colOf = [&](float d) {
         if (!r.hasModel) return QVector3D(0.72f, 0.74f, 0.78f);
         if (d < -0.03f) return QVector3D(0.92f, 0.22f, 0.22f);  // oyma
@@ -293,46 +341,134 @@ SimResult simulate(const std::vector<const Operation *> &ops, const MachiningCon
         }
         return QVector3D(0.35f, 0.8f, 0.4f);  // tamam
     };
-    auto blockDev = [&](int i0, int i1, int j0, int j1) {
-        float lo = std::numeric_limits<float>::max(), hi = -std::numeric_limits<float>::max();
-        for (int j = j0; j < std::max(j1, j0 + 1); ++j)
-            for (int i = i0; i < std::max(i1, i0 + 1); ++i) {
-                const float d = dev[static_cast<size_t>(j) * st.nx + i];
-                lo = std::min(lo, d);
-                hi = std::max(hi, d);
-            }
-        return lo < -0.03f ? lo : hi;
-    };
-    auto P = [&](int i, int j) { return QVector3D(float(st.xAt(i)), float(st.yAt(j)), st.at(i, j)); };
-    for (size_t b = 0; b + 1 < gj.size(); ++b)
-        for (size_t a = 0; a + 1 < gi.size(); ++a) {
-            const int i = gi[a], i2 = gi[a + 1], j = gj[b], j2 = gj[b + 1];
-            const QVector3D c = colOf(r.hasModel ? blockDev(i, i2, j, j2) : 0.0f);
-            m.triangles.push_back({{P(i, j), P(i2, j), P(i2, j2)}, {}});
-            m.colors.push_back(c);
-            m.triangles.push_back({{P(i, j), P(i2, j2), P(i, j2)}, {}});
-            m.colors.push_back(c);
-        }
-    const float zb = static_cast<float>(st.floorZ);
-    const QVector3D side(0.55f, 0.57f, 0.6f);
-    auto quad = [&](QVector3D a, QVector3D b, QVector3D c, QVector3D d) {
-        m.triangles.push_back({{a, b, c}, {}});
-        m.colors.push_back(side);
-        m.triangles.push_back({{a, c, d}, {}});
-        m.colors.push_back(side);
-    };
-    auto B = [&](const QVector3D &p) { return QVector3D(p.x(), p.y(), zb); };
-    const int jl = st.ny - 1, il = st.nx - 1;
-    for (size_t a = 0; a + 1 < gi.size(); ++a) {
-        const int i = gi[a], i2 = gi[a + 1];
-        quad(B(P(i, 0)), B(P(i2, 0)), P(i2, 0), P(i, 0));
-        quad(B(P(i2, jl)), B(P(i, jl)), P(i, jl), P(i2, jl));
-    }
-    for (size_t b = 0; b + 1 < gj.size(); ++b) {
-        const int j = gj[b], j2 = gj[b + 1];
-        quad(B(P(0, j2)), B(P(0, j)), P(0, j), P(0, j2));
-        quad(B(P(il, j)), B(P(il, j2)), P(il, j2), P(il, j));
-    }
-    m.recomputeNormals();
+    r.mesh = stockMesh(st, r.hasModel ? &dev : nullptr, colOf, 6.0e5);
     return r;
+}
+
+// ---------------------------------------------------------------- SimPlayback
+struct SimPlayback::Impl {
+    struct Seg {
+        int op;
+        QVector3D a, b;
+        bool rapid;
+        double s0, len;
+    };
+    struct OpInfo {
+        QString name;
+        int tool = -1;  // tools içinde sıra
+    };
+    std::vector<Seg> segs;
+    std::vector<OpInfo> ops;
+    std::vector<Tool> tools;
+    std::vector<ToolShape> shapes;
+    Bounds stock;
+    double res = 0.5;
+    HeightMap st;
+    float topZ = 0;
+    double total = 0;
+    double pos = 0;
+    size_t k = 0;       // İşlenmekte olan parça
+    QVector3D cutPt;    // Bu parçada kesilen son nokta
+    QVector3D tip;
+
+    void reset() {
+        initStock(st, stock, res);
+        k = 0;
+        pos = 0;
+        cutPt = segs.empty() ? QVector3D() : segs[0].a;
+        tip = cutPt;
+    }
+    void cut(const Seg &g, const QVector3D &a, const QVector3D &b) {
+        const int ti = ops[g.op].tool;
+        if (ti < 0 || !stock.valid) return;
+        Cutter c{st, topZ};
+        c.move(shapes[ti], a, b, g.rapid);
+    }
+};
+
+SimPlayback::SimPlayback(const std::vector<const Operation *> &ops, const MachiningContext &ctx, double res) : d(std::make_unique<Impl>()) {
+    d->stock = ctx.stock;
+    d->res = res;
+    d->topZ = ctx.stock.valid ? ctx.stock.max.z() : 0.0f;
+    for (const Operation *op : ops) {
+        if (!op) continue;
+        Impl::OpInfo info;
+        info.name = op->name;
+        if (ctx.tools)
+            for (const Tool &t : ctx.tools->tools)
+                if (t.number == op->p.toolNumber) {
+                    d->tools.push_back(t);
+                    d->shapes.push_back(shapeOf(t));
+                    info.tool = int(d->tools.size()) - 1;
+                    break;
+                }
+        const int oi = int(d->ops.size());
+        d->ops.push_back(info);
+        const auto &mv = op->path.moves;
+        for (size_t i = 1; i < mv.size(); ++i) {
+            const double L = (mv[i].p - mv[i - 1].p).length();
+            if (L < 1e-6) continue;
+            d->segs.push_back({oi, mv[i - 1].p, mv[i].p, mv[i].type == Move::Rapid, d->total, L});
+            d->total += L;
+        }
+    }
+    d->reset();
+}
+
+SimPlayback::~SimPlayback() = default;
+double SimPlayback::totalLength() const { return d->total; }
+double SimPlayback::position() const { return d->pos; }
+int SimPlayback::segmentCount() const { return int(d->segs.size()); }
+QVector3D SimPlayback::toolPosition() const { return d->tip; }
+
+void SimPlayback::seek(double s) {
+    s = std::clamp(s, 0.0, d->total);
+    if (d->segs.empty()) return;
+    if (s < d->pos - 1e-9) d->reset();
+    while (d->k < d->segs.size()) {
+        const Impl::Seg &g = d->segs[d->k];
+        if (g.s0 + g.len <= s + 1e-9) {
+            d->cut(g, d->cutPt, g.b);
+            ++d->k;
+            d->cutPt = d->k < d->segs.size() ? d->segs[d->k].a : g.b;
+            d->tip = g.b;
+            continue;
+        }
+        const QVector3D q = g.a + (g.b - g.a) * float((s - g.s0) / g.len);
+        d->cut(g, d->cutPt, q);
+        d->cutPt = q;
+        d->tip = q;
+        break;
+    }
+    d->pos = s;
+}
+
+int SimPlayback::currentOpIndex() const {
+    if (d->segs.empty()) return -1;
+    return d->segs[std::min(d->k, d->segs.size() - 1)].op;
+}
+const Tool *SimPlayback::currentTool() const {
+    const int oi = currentOpIndex();
+    if (oi < 0 || d->ops[oi].tool < 0) return nullptr;
+    return &d->tools[d->ops[oi].tool];
+}
+QString SimPlayback::currentOpName() const {
+    const int oi = currentOpIndex();
+    return oi < 0 ? QString() : d->ops[oi].name;
+}
+bool SimPlayback::currentRapid() const {
+    if (d->segs.empty()) return false;
+    return d->segs[std::min(d->k, d->segs.size() - 1)].rapid;
+}
+
+Mesh SimPlayback::stockMesh(double maxCells) const {
+    if (!d->stock.valid) return {};
+    const HeightMap &st = d->st;
+    std::vector<float> dev(st.z.size());
+    for (size_t i = 0; i < dev.size(); ++i) dev[i] = d->topZ - st.z[i];
+    auto colOf = [](float cutDepth) {
+        if (cutDepth < 0.01f) return QVector3D(0.74f, 0.76f, 0.8f);  // dokunulmamış
+        return QVector3D(0.5f, 0.66f, 0.86f);                       // işlenmiş yüzey
+    };
+    return ::stockMesh(st, &dev, colOf, maxCells);
 }

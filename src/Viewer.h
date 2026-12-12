@@ -31,6 +31,11 @@ public:
     void setOrigin(const QVector3D &origin);
     void setStockVisible(bool v);
     void setOverlay(std::vector<Segment> segs);
+    // Simülasyon için hareketli takım + tutucu modeli (uç noktası orijinde). Boş ağ = gizle.
+    void setToolMesh(const Mesh &mesh);
+    void setToolPosition(const QVector3D &tip);
+    // Ağı değiştirir ama kamera / ızgara sınırlarını korur (oynatma sırasında)
+    void replaceMesh(const Mesh &mesh);
 
 signals:
     // Sol tuşla tıklama (sürüklemeden): modelin tıklanan noktası. additive: Ctrl basılı (seçime ekle)
@@ -58,6 +63,7 @@ private:
     };
 
     void uploadMesh();
+    int uploadTo(const Mesh &mesh, QOpenGLVertexArrayObject &vao, QOpenGLBuffer &vbo);
     void rebuildLines();
     QMatrix4x4 viewMatrix() const;
     QMatrix4x4 projMatrix() const;
@@ -65,6 +71,12 @@ private:
     bool pick(const QPoint &screen, QVector3D &hit) const;
 
     Mesh m_mesh;
+    Mesh m_toolMesh;
+    QVector3D m_toolPos;
+    bool m_toolDirty = false;
+    int m_toolVertexCount = 0;
+    QOpenGLVertexArrayObject m_toolVao;
+    QOpenGLBuffer m_toolVbo{QOpenGLBuffer::VertexBuffer};
     std::vector<Segment> m_overlay;
     Bounds m_stock;
     QVector3D m_origin;

@@ -5,6 +5,7 @@
 
 #include <QStringList>
 #include <functional>
+#include <memory>
 #include <vector>
 
 // Z-map (dexel) tabanlı malzeme kaldırma simülasyonu.
@@ -31,3 +32,28 @@ using SimProgress = std::function<bool(double)>;
 // Arayüzden bağımsızdır; arka plan iş parçacığında çalıştırılabilir (ops ve ctx bu sırada değiştirilmemeli).
 SimResult simulate(const std::vector<const Operation *> &ops, const MachiningContext &ctx, double res = 0.5, double remainingTol = 0.35,
                    const SimProgress &progress = {});
+
+// Adım adım oynatma: takım yolu boyunca uzunluğa göre ilerler, ham parçadan malzemeyi kademeli kaldırır.
+// İşlemlerin hareketlerini ve takımlarını kopyalar; işlemler sonradan değişse de güvenlidir.
+class SimPlayback {
+public:
+    SimPlayback(const std::vector<const Operation *> &ops, const MachiningContext &ctx, double res = 0.5);
+    ~SimPlayback();
+    SimPlayback(const SimPlayback &) = delete;
+    SimPlayback &operator=(const SimPlayback &) = delete;
+
+    double totalLength() const;          // mm (hızlı hareketler dahil)
+    double position() const;             // Oynatma noktası, mm
+    void seek(double s);                 // İleri: kademeli keser; geri: baştan yeniden keser
+    QVector3D toolPosition() const;      // Takım ucu
+    const Tool *currentTool() const;     // Takım yoksa nullptr
+    QString currentOpName() const;
+    int currentOpIndex() const;          // ops içindeki sıra (0'dan)
+    bool currentRapid() const;
+    int segmentCount() const;
+    Mesh stockMesh(double maxCells = 9.0e4) const;  // Güncel ham parça (kesilen yerler koyu)
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> d;
+};

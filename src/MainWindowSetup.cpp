@@ -443,6 +443,7 @@ void MainWindow::onStockOffsetEdited() {
 
 void MainWindow::invalidateAfterTransform() {
     m_stock.useCustom = false;
+    simClose();
     m_showingSim = false;
     m_viewer->setMesh(m_mesh);
     recomputeFeatures();
