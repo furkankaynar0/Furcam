@@ -99,8 +99,8 @@ DrillDialog::DrillDialog(const Operation &op, const MachiningContext &ctx, Mater
     m_top->setToolTip(QStringLiteral("Delik ağzı (Model tipi Unsur iken unsurdan). ") + QString::fromUtf8(topdepth::tip()));
     field(d, 0, QStringLiteral("Başlangıç Derinliği"), m_top);
     next(d);
-    m_bottom = num(p.bottomZ, -2000, 2000, 3);
-    m_bottom->setToolTip(QStringLiteral("Delik dibi Z (Model tipi Unsur iken unsurdan)."));
+    m_bottom = num(topdepth::depthToUi(p, ctx, false), 0, 2000, 3);
+    m_bottom->setToolTip(QStringLiteral("Başlangıç derinliğinden aşağı mm (ör. 5 = 5 mm derin)."));
     field(d, 0, QStringLiteral("Kesme Derinliği"), m_bottom);
     next(d);
     m_peck = num(p.peck, 0, 100, 3, QStringLiteral(" "));
@@ -340,7 +340,7 @@ void DrillDialog::applyParams(OpParams &p) const {
     p.safeZ = m_safe->value();
     p.approachDist = m_retract->value();
     topdepth::fromUi(p, topdepth::ref(m_ctx), m_top->value());
-    p.bottomZ = m_bottom->value();
+    topdepth::depthFromUi(p, m_bottom->value(), false);
     p.peck = m_peck->value();
     p.peckReduce = m_reduce->value();
     p.peckClear = m_peckClear->value();

@@ -112,7 +112,8 @@ EngraveDialog::EngraveDialog(const Operation &op, const MachiningContext &ctx, M
     m_top->setToolTip(QStringLiteral("Telkafeste gravürün başladığı yükseklik. Yansıtmada yalnız başlangıç ile kesme farkı (yüzeyden derinlik) kullanılır. ") + QString::fromUtf8(topdepth::tip()));
     field(d, 0, QStringLiteral("Başlangıç Derinliği"), m_top);
     next(d);
-    m_bottom = num(p.bottomZ, -2000, 2000, 3);
+    m_bottom = num(topdepth::depthToUi(p, ctx, false), 0, 2000, 3);
+    m_bottom->setToolTip(QStringLiteral("Başlangıç derinliğinden aşağı mm (ör. 5 = 5 mm derin)."));
     field(d, 0, QStringLiteral("Kesme Derinliği"), m_bottom);
     next(d);
     m_depth = num(p.engraveDepth, 0, 100, 3, QStringLiteral("Yok"));
@@ -242,7 +243,7 @@ void EngraveDialog::applyParams(OpParams &p) const {
     p.useStockTop = false;
     p.limitBottom = true;
     topdepth::fromUi(p, topdepth::ref(m_ctx), m_top->value());
-    p.bottomZ = m_bottom->value();
+    topdepth::depthFromUi(p, m_bottom->value(), false);
     p.engraveDepth = m_depth->value();
     p.clipOverhang = m_clip->isChecked();
     p.stepDown = m_step->value();

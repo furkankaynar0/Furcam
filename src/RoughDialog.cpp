@@ -152,8 +152,8 @@ RoughDialog::RoughDialog(const Operation &op, const MachiningContext &ctx, Mater
     m_useStockTop = check(d, 0, QStringLiteral("Kütük Seviyesini Kullan"), p.useStockTop);
     m_useStockTop->setToolTip(QStringLiteral("Başlangıç derinliği ham parça üstü (kütük ofseti dahil)."));
     next(d);
-    m_bottom = num(p.limitBottom ? p.bottomZ : -2000, -2000, 2000, 3, QStringLiteral("Model tabanı"));
-    m_bottom->setToolTip(QStringLiteral("En alt seviye (Z). En küçük değerde: modelin en derin yeri."));
+    m_bottom = num(topdepth::depthToUi(p, ctx), 0, 2000, 3, QStringLiteral("Model tabanı"));
+    m_bottom->setToolTip(QString::fromUtf8(topdepth::depthTip()));
     field(d, 0, QStringLiteral("Kesme Derinliği"), m_bottom);
     next(d);
     m_step = num(p.stepDown, 0.05, 100, 3);
@@ -552,8 +552,7 @@ void RoughDialog::applyParams(OpParams &p) const {
     p.flatsFirst = m_flatsFirst->isChecked();
     p.safeZ = m_safe->value();
     topdepth::fromUi(p, topdepth::ref(m_ctx), m_top->value());
-    p.limitBottom = m_bottom->value() > m_bottom->minimum() + 1e-9;
-    if (p.limitBottom) p.bottomZ = m_bottom->value();
+    topdepth::depthFromUi(p, m_bottom->value());
     p.stepDown = m_step->value();
     p.evenSteps = m_even->isChecked();
     // Kontrol

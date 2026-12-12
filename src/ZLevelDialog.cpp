@@ -117,8 +117,8 @@ ZLevelDialog::ZLevelDialog(const Operation &op, const MachiningContext &ctx, Mat
     m_top->setToolTip(QStringLiteral("İlk seviyenin üstü (Z). ") + QString::fromUtf8(topdepth::tip()));
     field(d, 0, QStringLiteral("Başlangıç Derinliği"), m_top);
     next(d);
-    m_bottom = num(p.limitBottom ? p.bottomZ : -2000, -2000, 2000, 3, QStringLiteral("Model tabanı"));
-    m_bottom->setToolTip(QStringLiteral("Son seviye (Z). En küçük değer: model tabanına kadar."));
+    m_bottom = num(topdepth::depthToUi(p, ctx), 0, 2000, 3, QStringLiteral("Model tabanı"));
+    m_bottom->setToolTip(QString::fromUtf8(topdepth::depthTip()));
     field(d, 0, QStringLiteral("Kesme Derinliği"), m_bottom);
     next(d);
     m_step = num(p.zStep, 0.01, 50, 3);
@@ -606,8 +606,7 @@ void ZLevelDialog::applyParams(OpParams &p) const {
     p.safeZ = m_safe->value();
     p.retractDist = m_retract->value();
     topdepth::fromUi(p, topdepth::ref(m_ctx), m_top->value());
-    p.limitBottom = m_bottom->value() > m_bottom->minimum() + 1e-9;
-    if (p.limitBottom) p.bottomZ = m_bottom->value();
+    topdepth::depthFromUi(p, m_bottom->value());
     p.zStep = m_step->value();
     p.evenSteps = m_even->isChecked();
     p.scallopHeight = m_scallop->value();

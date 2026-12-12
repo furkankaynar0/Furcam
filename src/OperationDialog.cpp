@@ -370,13 +370,16 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
         if (on) m_topZ->setValue(0.0);
     });
     gd.pair(QStringLiteral("Başlangıç Derinliği (Z)"), m_topZ, QString(), m_useStockTop);
-    m_bottomZ = dspin(!p.limitBottom ? modelBottom : p.bottomZ, -1000, 1000, mm);
+    // Kesme derinliği göreli: başlangıçtan aşağı mm. Model tabanı işaretliyse modelin en derin yerine kadar.
+    auto modelDepth = [this, modelBottom] { return std::max(0.0, m_topRef + m_topZ->value() - modelBottom); };
+    m_bottomZ = dspin(p.limitBottom ? topdepth::depthToUi(p, ctx, false) : std::max(0.0, topdepth::startZ(p, ctx) - modelBottom), 0, 2000, mm);
+    m_bottomZ->setToolTip(QStringLiteral("Başlangıç derinliğinden aşağı mm (ör. 5 = 5 mm derin)."));
     m_toModelBottom = new QCheckBox(QStringLiteral("Model Tabanına Kadar"));
     m_toModelBottom->setChecked(!p.limitBottom);
-    connect(m_toModelBottom, &QCheckBox::toggled, this, [this, modelBottom](bool on) {
-        if (on) m_bottomZ->setValue(modelBottom);
+    connect(m_toModelBottom, &QCheckBox::toggled, this, [this, modelDepth](bool on) {
+        if (on) m_bottomZ->setValue(modelDepth());
     });
-    gd.pair(drillLike ? QStringLiteral("Delik Dibi Z (uç)") : QStringLiteral("Kesme Derinliği (Z)"), m_bottomZ, QString(), m_toModelBottom);
+    gd.pair(drillLike ? QStringLiteral("Delik Derinliği (uç)") : QStringLiteral("Kesme Derinliği"), m_bottomZ, QString(), m_toModelBottom);
     m_stepDown = dspin(p.stepDown, 0.01, 100, mm);
     m_stepDown->setToolTip(QStringLiteral("Paso derinliği. 3D bitirmede: Önceki Pay bundan büyükse yüzeye paralel, bu kadar aralıklı ön pasolar atılır."));
     m_evenSteps = new QCheckBox;
@@ -981,8 +984,8 @@ Operation OperationDialog::result() const {
     p.flatMinWidth = m_flatMinW->value();
     p.flatsFirst = m_flatsFirst->isChecked();
     p.safeZ = m_safeZ->value();
-    p.bottomZ = m_bottomZ->value();
     topdepth::fromUi(p, m_topRef, m_topZ->value());
+    p.bottomZ = p.topZ - m_bottomZ->value();
     p.limitBottom = !m_toModelBottom->isChecked();
     p.stepDown = m_stepDown->value();
     p.evenSteps = m_evenSteps->isChecked();
