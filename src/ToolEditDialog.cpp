@@ -1,4 +1,5 @@
 #include "ToolEditDialog.h"
+#include <QTimer>
 
 #include "ToolLibraryDialog.h"
 
@@ -883,4 +884,12 @@ void ToolEditDialog::tryAccept() {
         return;
     m_tool = t;
     accept();
+}
+
+void ToolEditDialog::focusNumber() {
+    m_tabs->setCurrentIndex(0);
+    QTimer::singleShot(0, this, [this] {
+        m_number->setFocus(Qt::OtherFocusReason);
+        m_number->selectAll();
+    });
 }

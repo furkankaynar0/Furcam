@@ -58,10 +58,8 @@ private:
     void help();
     void choose();
     bool runEditor(Tool &t, bool isNew);
-    void renumberTool();
     void noteRenumber(const std::map<int, int> &step);
     std::map<int, int> m_renumber;
-    class QPushButton *m_renum = nullptr;
     ToolCategory category() const;
 
     ToolLibrary m_lib;

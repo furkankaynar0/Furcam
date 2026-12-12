@@ -135,11 +135,7 @@ ToolLibraryDialog::ToolLibraryDialog(const ToolLibrary &lib, QWidget *parent, Mo
     m_edit = new QPushButton(QStringLiteral("Düzenle…"));
     m_delete = new QPushButton(QStringLiteral("Sil"));
     m_copy = new QPushButton(QStringLiteral("Kopyala…"));
-    m_renum = new QPushButton(QStringLiteral("Numara Ver… (F2)"));
-    m_renum->setToolTip(QStringLiteral("Seçili takımın T numarasını değiştir. Numara başka takımdaysa ikisi takas edilir. "
-                                       "Bu takımı kullanan işlemler yeni numarayla devam eder. Takım No sütununa çift tıklamak da açar."));
-    m_renum->setShortcut(QKeySequence(Qt::Key_F2));
-    for (QPushButton *b : {m_view, m_create, m_edit, m_delete, m_copy, m_renum}) tl->addWidget(b);
+    for (QPushButton *b : {m_view, m_create, m_edit, m_delete, m_copy}) tl->addWidget(b);
     auto *filt = new QGroupBox(QStringLiteral("Filtre"));
     auto *fl = new QVBoxLayout(filt);
     m_filterSet = new QPushButton(QStringLiteral("Takımlar…"));
@@ -204,13 +200,7 @@ ToolLibraryDialog::ToolLibraryDialog(const ToolLibrary &lib, QWidget *parent, Mo
         refresh();
     });
     connect(m_table, &QTableWidget::itemSelectionChanged, this, &ToolLibraryDialog::updateButtons);
-    connect(m_renum, &QPushButton::clicked, this, &ToolLibraryDialog::renumberTool);
-    connect(m_table, &QTableWidget::cellDoubleClicked, this, [this](int, int col) {
-        const auto cols = columnsFor(category());
-        if (!m_readOnly && m_mode == Mode::Manage && col >= 0 && col < int(cols.size()) && cols[size_t(col)] == CNumber) {
-            renumberTool();
-            return;
-        }
+    connect(m_table, &QTableWidget::cellDoubleClicked, this, [this] {
         if (m_mode == Mode::Select) choose();
         else if (!m_readOnly) editTool();
     });
@@ -266,10 +256,10 @@ ToolCategory ToolLibraryDialog::category() const { return static_cast<ToolCatego
 std::vector<ToolLibraryDialog::Col> ToolLibraryDialog::columnsFor(ToolCategory c) const {
     switch (c) {
     case ToolCategory::Milling:
-        return {CNumber, CName, CMaxCut, CDia, CAngle, CFlute, CSmall, CCornerR, CThreadAngle, CFlutes, CPocket, CMount, CDesc};
-    case ToolCategory::Hole: return {CNumber, CName, CMaxCut, CDia, CAngle, CFlute, CSmall, CPitch, CThreadAngle, CFlutes, CPocket, CMount, CDesc};
-    case ToolCategory::Probe: return {CNumber, CName, CMaxCut, CDia, CFlute, CPocket, CMount, CDesc};
-    case ToolCategory::Additive: return {CNumber, CName, CMaxCut, CDia, CSmall, CPocket, CDesc};
+        return {CName, CMaxCut, CDia, CAngle, CFlute, CSmall, CCornerR, CThreadAngle, CFlutes, CPocket, CMount, CDesc};
+    case ToolCategory::Hole: return {CName, CMaxCut, CDia, CAngle, CFlute, CSmall, CPitch, CThreadAngle, CFlutes, CPocket, CMount, CDesc};
+    case ToolCategory::Probe: return {CName, CMaxCut, CDia, CFlute, CPocket, CMount, CDesc};
+    case ToolCategory::Additive: return {CName, CMaxCut, CDia, CSmall, CPocket, CDesc};
     }
     return {};
 }
@@ -420,8 +410,6 @@ void ToolLibraryDialog::updateButtons() {
     m_edit->setEnabled(!m_readOnly && idx >= 0);
     m_delete->setEnabled(!m_readOnly && idx >= 0);
     m_copy->setEnabled(!m_readOnly && idx >= 0);
-    m_renum->setEnabled(!m_readOnly && m_mode == Mode::Manage && idx >= 0);
-    m_renum->setVisible(m_mode == Mode::Manage);
     m_select->setEnabled(m_mode == Mode::Select && idx >= 0);
     if (m_prev) {
         if (idx >= 0) {
@@ -440,13 +428,33 @@ bool ToolLibraryDialog::runEditor(Tool &t, bool isNew) {
     const int oldNumber = isNew ? -1 : t.number;
     dlg.setExtraCheck([this, oldNumber](const Tool &c) {
         QStringList e;
-        for (const Tool &o : m_lib.tools)
-            if (o.number == c.number && o.number != oldNumber)
-                e << QStringLiteral("Takım No %1 başka bir takımda kullanılıyor (%2).").arg(c.number).arg(o.name);
+        if (oldNumber < 0)  // yeni takım: numara boş olmalı (var olan takımda numara takas edilebilir)
+            for (const Tool &o : m_lib.tools)
+                if (o.number == c.number)
+                    e << QStringLiteral("Takım No %1 başka bir takımda kullanılıyor (%2).").arg(c.number).arg(o.name);
         return e;
     });
+    dlg.focusNumber();  // Genel sekmesi, Takım No seçili: numarayı hemen yazın
     if (dlg.exec() != QDialog::Accepted) return false;
-    t = dlg.tool();
+    Tool r = dlg.tool();
+    if (!isNew && r.number != oldNumber) {
+        Tool *other = nullptr;
+        for (Tool &o : m_lib.tools)
+            if (o.number == r.number && o.number != oldNumber) other = &o;
+        if (other) {
+            if (QMessageBox::question(this, QStringLiteral("Takım numarası"),
+                                      QStringLiteral("T%1 şu anda \"%2\" takımında.\nİki takımın numaraları takas edilsin mi? (\"%2\" T%3 olur)")
+                                          .arg(r.number).arg(other->name).arg(oldNumber)) != QMessageBox::Yes)
+                r.number = oldNumber;  // takas istenmedi: eski numara kalır, diğer değişiklikler kaydedilir
+            else {
+                other->number = oldNumber;
+                noteRenumber({{oldNumber, r.number}, {r.number, oldNumber}});
+            }
+        } else {
+            noteRenumber({{oldNumber, r.number}});
+        }
+    }
+    t = r;
     return true;
 }
 
@@ -483,10 +491,8 @@ void ToolLibraryDialog::editTool() {
     const int idx = currentIndex();
     if (idx < 0) return;
     Tool t = m_lib.tools[static_cast<size_t>(idx)];
-    const int before = t.number;
     if (!runEditor(t, false)) return;
     m_lib.tools[static_cast<size_t>(idx)] = t;
-    if (t.number != before) noteRenumber({{before, t.number}});
     markModified();
     m_selected = t.number;
     if (t.category() != category()) m_tabs->setCurrentIndex(static_cast<int>(t.category()));
@@ -688,33 +694,4 @@ void ToolLibraryDialog::noteRenumber(const std::map<int, int> &step) {
     m_renumber.clear();
     for (const auto &kv : next)
         if (kv.first != kv.second) m_renumber[kv.first] = kv.second;
-}
-
-void ToolLibraryDialog::renumberTool() {
-    const int idx = currentIndex();
-    if (idx < 0 || m_readOnly) return;
-    Tool &t = m_lib.tools[static_cast<size_t>(idx)];
-    bool ok = false;
-    const int n = QInputDialog::getInt(this, QStringLiteral("Takım numarası"),
-                                       QStringLiteral("%1\nYeni T numarası (makinedeki takım numarası):").arg(t.name), t.number, 1, 999, 1, &ok);
-    if (!ok || n == t.number) return;
-    const int old = t.number;
-    Tool *other = nullptr;
-    for (Tool &o : m_lib.tools)
-        if (&o != &t && o.number == n) other = &o;
-    if (other) {
-        if (QMessageBox::question(this, QStringLiteral("Takım numarası"),
-                                  QStringLiteral("T%1 şu anda \"%2\" takımında.\nİki takımın numaraları takas edilsin mi? (\"%2\" T%3 olur)")
-                                      .arg(n).arg(other->name).arg(old)) != QMessageBox::Yes)
-            return;
-        other->number = old;
-        t.number = n;
-        noteRenumber({{old, n}, {n, old}});
-    } else {
-        t.number = n;
-        noteRenumber({{old, n}});
-    }
-    m_selected = n;
-    markModified();
-    refresh();
 }
