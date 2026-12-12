@@ -136,7 +136,19 @@ private:
     QListWidget *m_feat = nullptr;
     QCheckBox *m_zFromFeat = nullptr;
 
-    // Başlangıç noktası
+    // Başlangıç / çıkış noktası
     QCheckBox *m_autoStart = nullptr;
     QDoubleSpinBox *m_startX = nullptr, *m_startY = nullptr;
+    QCheckBox *m_exitOn = nullptr;
+    QDoubleSpinBox *m_exitX = nullptr, *m_exitY = nullptr;
+
+    // 3B seçici (Sınır sayfası): parçaya tıklayarak unsur ya da nokta seçimi
+    class Viewer *m_picker = nullptr;
+    bool m_pickerBuilt = false;
+    int m_pickTarget = 0;   // 0 unsur, 1 başlangıç noktası, 2 çıkış noktası
+    int m_returnPage = 0;
+    MachiningContext m_pctx;
+    void buildPicker();
+    void refreshPicker();
+    void startPick(int target);
 };

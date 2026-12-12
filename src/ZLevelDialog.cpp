@@ -232,7 +232,10 @@ ZLevelDialog::ZLevelDialog(const Operation &op, const MachiningContext &ctx, Mat
     next(s);
     m_entryX = num(p.entryX, -10000, 10000, 3);
     m_entryY = num(p.entryY, -10000, 10000, 3);
-    field(s, 0, QStringLiteral("Giriş X"), m_entryX);
+    m_ownEntry = m_ownExit = true;
+    connect(m_entry, &QComboBox::currentIndexChanged, this, [this] { refreshPickerMarks(); });
+    connect(m_exit, &QComboBox::currentIndexChanged, this, [this] { refreshPickerMarks(); });
+    field(s, 0, QStringLiteral("Giriş X"), withPick(m_entryX, pickButton(m_entryX, m_entryY, QStringLiteral("giriş noktasını"), QColor(40, 200, 70), [this] { m_entry->setCurrentIndex(1); }, [this] { return m_entry->currentIndex() == 1; })));
     next(s);
     field(s, 0, QStringLiteral("Giriş Y"), m_entryY);
     next(s);
@@ -242,7 +245,7 @@ ZLevelDialog::ZLevelDialog(const Operation &op, const MachiningContext &ctx, Mat
     next(s);
     m_exitX = num(p.exitX, -10000, 10000, 3);
     m_exitY = num(p.exitY, -10000, 10000, 3);
-    field(s, 0, QStringLiteral("Çıkış X"), m_exitX);
+    field(s, 0, QStringLiteral("Çıkış X"), withPick(m_exitX, pickButton(m_exitX, m_exitY, QStringLiteral("çıkış noktasını"), QColor(230, 60, 60), [this] { m_exit->setCurrentIndex(1); }, [this] { return m_exit->currentIndex() == 1; })));
     next(s);
     field(s, 0, QStringLiteral("Çıkış Y"), m_exitY);
     next(s);

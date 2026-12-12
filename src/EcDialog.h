@@ -2,6 +2,9 @@
 #include "OpDialogBase.h"
 
 #include <QList>
+#include <QVector3D>
+#include <functional>
+#include <vector>
 
 class QButtonGroup;
 class QCheckBox;
@@ -10,6 +13,8 @@ class QDoubleSpinBox;
 class QGridLayout;
 class QLabel;
 class QListWidget;
+class QPushButton;
+class Viewer;
 class QSpinBox;
 class QStackedWidget;
 class QTabWidget;
@@ -52,6 +57,14 @@ protected:
     void finish(bool profileList, const QString &profileTitle);
 
     QComboBox *toolCombo() const { return m_tool; }
+    // Parçadan nokta seç düğmesi: Sınır sayfasındaki 3B görünümde tıklanan nokta x / y'ye yazılır.
+    // after: seçimden sonra (ör. Giriş Noktası kutusunu "Nokta" yapmak için)
+    QPushButton *pickButton(QDoubleSpinBox *x, QDoubleSpinBox *y, const QString &what, QColor color, std::function<void()> after = {},
+                            std::function<bool()> shown = {});  // shown: işaret ne zaman gösterilsin
+    bool m_ownEntry = false;    // alt sınıf giriş (başlangıç) noktası alanlarını kendi sunuyor
+    bool m_ownExit = false;     // alt sınıf çıkış noktası alanlarını kendi sunuyor
+    QWidget *withPick(QWidget *w, QPushButton *b);
+    void refreshPickerMarks() { refreshPicker(); }  // alan + Parçadan seç düğmesi yan yana
     bool m_openCurves = false;  // Sınır listesinde açık çizgiler de (finish öncesi ayarlanır)  // Takım sayfasındaki takım seçimi (finish sonrası)
 
     virtual void applyParams(OpParams &p) const = 0;
@@ -74,6 +87,26 @@ private slots:
 
 private:
     void fillToolCombo(int selectNumber);
+    void buildPicker();            // 3B seçici (ilk gösterimde; yakalama noktaları hesaplanır)
+    void refreshPicker();          // unsur vurgusu, giriş / çıkış işaretleri
+    void onPicked(QVector3D p, bool add);
+    void setClickHint();
+    struct PickTarget {
+        QDoubleSpinBox *x = nullptr, *y = nullptr;
+        QString what;
+        QColor color;
+        std::function<void()> after;
+        std::function<bool()> shown;
+    };
+    std::vector<PickTarget> m_targets;
+    int m_activeTarget = -1;       // -1: tıklama unsur seçer
+    int m_returnPage = 0;
+    Viewer *m_picker = nullptr;
+    bool m_pickerBuilt = false;
+    QListWidget *m_featList = nullptr;
+    std::vector<int> m_featOrig;
+    QCheckBox *m_cEntryOn = nullptr, *m_cExitOn = nullptr;
+    QDoubleSpinBox *m_cEntryX = nullptr, *m_cEntryY = nullptr, *m_cExitX = nullptr, *m_cExitY = nullptr;
 
     ToolLibrary *m_editLib = nullptr;
     bool m_libChanged = false;

@@ -3,6 +3,8 @@
 #include "OpPictures.h"
 #include "ToolLibraryDialog.h"
 #include "ToolPictures.h"
+#include "Snap.h"
+#include "Viewer.h"
 
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -538,7 +540,18 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
 
     // =================== SINIR SAYFASI ===================
     auto *bndPage = new QWidget;
-    auto *bndLay = new QVBoxLayout(bndPage);
+    auto *bndRow = new QHBoxLayout(bndPage);
+    bndRow->setContentsMargins(0, 0, 0, 0);
+    auto *bndLeft = new QWidget;
+    bndLeft->setMinimumWidth(300);
+    bndLeft->setMaximumWidth(380);
+    auto *bndLay = new QVBoxLayout(bndLeft);
+    bndLay->setContentsMargins(0, 0, 0, 0);
+    bndRow->addWidget(bndLeft);
+    m_pctx = ctx;
+    m_picker = new Viewer;
+    m_picker->setMinimumSize(360, 360);
+    bndRow->addWidget(m_picker, 1);
     const bool hasFeatures = ctx.features && !ctx.features->empty() && t != OpType::Facing;
     const bool hasDrawing = ctx.drawing && !ctx.drawing->items.empty();
     if (needsGeom && (hasDrawing || !hasFeatures)) {
@@ -591,6 +604,7 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
             for (int i = 0; i < m_feat->count(); ++i) m_feat->item(i)->setCheckState(Qt::Unchecked);
         });
         connect(m_feat, &QListWidget::itemChanged, this, &OperationDialog::updateState);
+        connect(m_feat, &QListWidget::itemChanged, this, [this] { refreshPicker(); });
         row->addWidget(all);
         row->addWidget(none);
         fl->addLayout(row);
@@ -616,9 +630,24 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
         m_startX = dspin(p.startX, -5000, 5000, mm, 2);
         m_startY = dspin(p.startY, -5000, 5000, mm, 2);
         gs.pair(QStringLiteral("X"), m_startX, QStringLiteral("Y"), m_startY);
+        auto *pickS = new QPushButton(QStringLiteral("Başlangıç noktasını parçadan seç"));
+        connect(pickS, &QPushButton::clicked, this, [this] { startPick(1); });
+        gs.wide(pickS);
         auto *info = new QLabel(QStringLiteral("İlk paso bu noktaya en yakın yerden başlar; takım önce bu noktanın üstüne gelir (model koordinatı). Sırala = En yakına iken."));
         info->setWordWrap(true);
         gs.wide(info);
+        m_exitOn = new QCheckBox(QStringLiteral("Çıkış noktası (işlem bitince takım emniyet yüksekliğinde buraya gider)"));
+        m_exitOn->setChecked(p.exitMode == 1);
+        gs.wide(m_exitOn);
+        m_exitX = dspin(p.exitX, -5000, 5000, mm, 2);
+        m_exitY = dspin(p.exitY, -5000, 5000, mm, 2);
+        gs.pair(QStringLiteral("X"), m_exitX, QStringLiteral("Y"), m_exitY);
+        auto *pickE = new QPushButton(QStringLiteral("Çıkış noktasını parçadan seç"));
+        connect(pickE, &QPushButton::clicked, this, [this] { startPick(2); });
+        gs.wide(pickE);
+        for (QDoubleSpinBox *sb : {m_startX, m_startY, m_exitX, m_exitY}) connect(sb, &QDoubleSpinBox::valueChanged, this, [this] { refreshPicker(); });
+        connect(m_autoStart, &QCheckBox::toggled, this, [this] { refreshPicker(); });
+        connect(m_exitOn, &QCheckBox::toggled, this, [this] { refreshPicker(); });
         gs.g->setRowStretch(gs.row, 1);
     }
 
@@ -683,7 +712,31 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     }
     sl->addStretch();
     m_pages->button(0)->setChecked(true);
-    connect(m_pages, &QButtonGroup::idClicked, m_stack, &QStackedWidget::setCurrentIndex);
+    connect(m_pages, &QButtonGroup::idClicked, this, [this](int id) {
+        if (id != 2) m_pickTarget = 0;
+        m_stack->setCurrentIndex(id);
+        if (id == 2) buildPicker();
+    });
+    connect(m_picker, &Viewer::pointPicked, this, [this](QVector3D pt, bool) {
+        if (m_pickTarget == 1 || m_pickTarget == 2) {
+            (m_pickTarget == 1 ? m_startX : m_exitX)->setValue(pt.x());
+            (m_pickTarget == 1 ? m_startY : m_exitY)->setValue(pt.y());
+            (m_pickTarget == 1 ? static_cast<QCheckBox *>(m_autoStart) : m_exitOn)->setChecked(m_pickTarget == 2);
+            m_pickTarget = 0;
+            m_picker->setHint(QString());
+            refreshPicker();
+            showPage(m_returnPage);
+            return;
+        }
+        if (!m_feat || !m_pctx.features) return;
+        const int k = featureAtPoint(*m_pctx.features, pt);
+        for (int i = 0; i < m_feat->count(); ++i)
+            if (m_feat->item(i)->data(Qt::UserRole).toInt() == k) {
+                QListWidgetItem *it = m_feat->item(i);
+                it->setCheckState(it->checkState() == Qt::Checked ? Qt::Unchecked : Qt::Checked);
+                m_feat->scrollToItem(it);
+            }
+    });
 
     // Alt çubuk
     auto *bottom = new QWidget;
@@ -832,6 +885,7 @@ void OperationDialog::showPage(int page, int tab) {
     if (page >= 0 && page < m_stack->count()) {
         m_stack->setCurrentIndex(page);
         m_pages->button(page)->setChecked(true);
+        if (page == 2) buildPicker();
     }
     if (tab >= 0 && tab < m_tabs->count()) m_tabs->setCurrentIndex(tab);
 }
@@ -1021,6 +1075,9 @@ Operation OperationDialog::result() const {
     p.autoStart = m_autoStart->isChecked();
     p.startX = m_startX->value();
     p.startY = m_startY->value();
+    p.exitMode = m_exitOn->isChecked() ? 1 : 0;
+    p.exitX = m_exitX->value();
+    p.exitY = m_exitY->value();
     // Stratejiye özel
     if (m_side) p.side = static_cast<ContourSide>(m_side->currentIndex());
     if (m_chamferW) p.chamferWidth = m_chamferW->value();
@@ -1050,4 +1107,71 @@ Operation OperationDialog::result() const {
     if (m_zFromFeat) p.zFromFeatures = m_zFromFeat->isChecked();
     op.dirty = true;
     return op;
+}
+
+void OperationDialog::startPick(int target) {
+    m_returnPage = m_stack->currentIndex();
+    m_pickTarget = target;
+    showPage(2);
+    m_picker->setHint(target == 1 ? QStringLiteral("Parçaya tıklayarak başlangıç noktasını seçin (yeşil işaret: yakalama)")
+                                  : QStringLiteral("Parçaya tıklayarak çıkış noktasını seçin (yeşil işaret: yakalama)"));
+}
+
+void OperationDialog::buildPicker() {
+    if (!m_picker) return;
+    if (!m_pickerBuilt) {
+        m_pickerBuilt = true;
+        if (width() < 1000) resize(1000, std::max(height(), 720));
+        const double dz = m_pctx.model.valid ? m_pctx.model.max.z() : 0.0;
+        if (m_pctx.mesh && !m_pctx.mesh->empty()) m_picker->setMesh(*m_pctx.mesh);
+        m_picker->setStock(m_pctx.stock);
+        m_picker->setSnapPoints(snapCandidates(m_pctx.mesh && !m_pctx.mesh->empty() ? m_pctx.mesh : nullptr,
+                                               m_pctx.drawing && !m_pctx.drawing->empty() ? m_pctx.drawing : nullptr, dz, m_pctx.features));
+        m_picker->setPickPlane(m_pctx.drawing && !m_pctx.drawing->empty(), dz);
+        refreshPicker();
+        m_picker->setView(Viewer::View::Iso);
+    }
+    if (m_pickTarget == 0) m_picker->setHint(m_feat ? QStringLiteral("Unsur seçmek için parçaya tıklayın (tekrar tıklama seçimi kaldırır)") : QString());
+}
+
+void OperationDialog::refreshPicker() {
+    if (!m_picker || !m_pickerBuilt) return;
+    std::vector<Viewer::Segment> segs;
+    const double dz = m_pctx.model.valid ? m_pctx.model.max.z() : 0.0;
+    if (m_pctx.drawing)
+        for (const Polyline2D &pl : m_pctx.drawing->items) {
+            const size_t n = pl.pts.size();
+            for (size_t i = 0; i + 1 < n + (pl.closed ? 1 : 0); ++i) {
+                const QPointF a = pl.pts[i], b = pl.pts[(i + 1) % n];
+                segs.push_back({QVector3D(float(a.x()), float(a.y()), float(dz)), QVector3D(float(b.x()), float(b.y()), float(dz)), QVector3D(0.75f, 0.75f, 0.8f)});
+            }
+        }
+    if (m_pctx.features) {
+        std::vector<char> sel(m_pctx.features->size(), 0);
+        if (m_feat)
+            for (int i = 0; i < m_feat->count(); ++i)
+                if (m_feat->item(i)->checkState() == Qt::Checked) {
+                    const int k = m_feat->item(i)->data(Qt::UserRole).toInt();
+                    if (k >= 0 && k < int(sel.size())) sel[size_t(k)] = 1;
+                }
+        for (size_t k = 0; k < m_pctx.features->size(); ++k) {
+            const Feature &f = (*m_pctx.features)[k];
+            if (!sel[k] && f.type == Feature::Flat) continue;
+            const QVector3D col = sel[k] ? QVector3D(1.0f, 0.55f, 0.05f) : QVector3D(0.3f, 0.7f, 0.95f);
+            for (size_t i = 0; i < f.boundary.size(); ++i) {
+                const QPointF a = f.boundary[i], b = f.boundary[(i + 1) % f.boundary.size()];
+                segs.push_back({QVector3D(float(a.x()), float(a.y()), float(f.topZ) + 0.05f), QVector3D(float(b.x()), float(b.y()), float(f.topZ) + 0.05f), col});
+            }
+        }
+    }
+    const float top = m_pctx.stock.valid ? m_pctx.stock.max.z() : float(dz);
+    auto marker = [&](double x, double y, QVector3D col) {
+        const QVector3D pt(float(x), float(y), top);
+        segs.push_back({pt, pt + QVector3D(0, 0, 25), col});
+        segs.push_back({pt - QVector3D(4, 0, 0), pt + QVector3D(4, 0, 0), col});
+        segs.push_back({pt - QVector3D(0, 4, 0), pt + QVector3D(0, 4, 0), col});
+    };
+    if (m_autoStart && !m_autoStart->isChecked()) marker(m_startX->value(), m_startY->value(), QVector3D(0.15f, 0.8f, 0.3f));
+    if (m_exitOn && m_exitOn->isChecked()) marker(m_exitX->value(), m_exitY->value(), QVector3D(0.9f, 0.25f, 0.25f));
+    m_picker->setOverlay(std::move(segs));
 }
