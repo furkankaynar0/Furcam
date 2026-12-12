@@ -66,8 +66,8 @@ ParallelDialog::ParallelDialog(const Operation &op, const MachiningContext &ctx,
     m_top->setToolTip(QStringLiteral("Bu yükseklikten yukarısı işlenmez. ") + QString::fromUtf8(topdepth::tip()));
     field(d, 0, QStringLiteral("Başlangıç Derinliği"), m_top);
     next(d);
-    m_bottom = num(p.limitBottom ? p.bottomZ : -2000, -2000, 2000, 3, QStringLiteral("Model tabanı"));
-    m_bottom->setToolTip(QStringLiteral("Bu yükseklikten aşağısı işlenmez."));
+    m_bottom = num(topdepth::depthToUi(p, ctx), 0, 2000, 3, QStringLiteral("Model tabanı"));
+    m_bottom->setToolTip(QString::fromUtf8(topdepth::depthTip()));
     field(d, 0, QStringLiteral("Kesme Derinliği"), m_bottom);
     next(d);
     m_step = num(ec ? p.stepDown : 0, 0, 100, 3, QStringLiteral("Tek paso"));
@@ -332,8 +332,7 @@ void ParallelDialog::applyParams(OpParams &p) const {
     p.comment = m_comment->text();
     p.safeZ = m_safe->value();
     topdepth::fromUi(p, topdepth::ref(m_ctx), m_top->value());
-    p.limitBottom = m_bottom->value() > m_bottom->minimum() + 1e-9;
-    if (p.limitBottom) p.bottomZ = m_bottom->value();
+    topdepth::depthFromUi(p, m_bottom->value());
     p.stepDown = m_step->value();
     p.clipOverhang = m_clip->isChecked();
     p.contactMin = m_minA->value();

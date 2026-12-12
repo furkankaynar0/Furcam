@@ -17,6 +17,7 @@
 #include <QGuiApplication>
 #include "Simulation.h"
 #include "ToolMesh.h"
+#include "TopDepth.h"
 #include "Stock.h"
 #include "TestParts.h"
 #include "Tool.h"
@@ -3084,6 +3085,36 @@ static void testRoughEc() {
 
 // Sabit aralıklı (EdgeCAM penceresi): 3D eş uzaklık halkaları, yön, işleme yönü, paso adedi, temas açısı, derinlik
 static constexpr double kPiT = 3.14159265358979323846;
+static void testRelativeDepth() {
+    // Kesme derinliği göreli: 5 = başlangıçtan 5 mm aşağı; 0 = model tabanı (tamamı)
+    const Mesh m = makeTestPart(TestPart::HemisphereCavity, 1.0);
+    ToolLibrary lib = ToolLibrary::defaults();
+    const MachiningContext ctx = makeCtx(&m, nullptr, &lib, m.bounds(), 0);
+    const double top = topdepth::ref(ctx);
+    auto run = [&](double depth) {
+        Operation o;
+        o.type = OpType::ZLevelRough;
+        o.name = "derinlik";
+        o.p = defaultParams(OpType::ZLevelRough, ctx);
+        o.p.toolNumber = 2;
+        o.p.stepDown = 2;
+        o.p.resolution = 0.5;
+        topdepth::fromUi(o.p, top, 0.0);
+        topdepth::depthFromUi(o.p, depth);
+        CHECK(computeOperation(o, ctx));
+        double zmin = 1e9;
+        for (const Move &mv : o.path.moves)
+            if (mv.type != Move::Rapid) zmin = std::min(zmin, double(mv.p.z()));
+        // pencereye geri okununca aynı değer
+        CHECK(std::abs(topdepth::depthToUi(o.p, ctx) - depth) < 1e-6);
+        return zmin;
+    };
+    const double z5 = run(5), zAll = run(0);
+    std::printf("  derinlik: ust %.2f, 5 mm -> %.2f, model tabani -> %.2f\n", top, z5, zAll);
+    CHECK(z5 >= top - 5 - 1e-3 && z5 <= top - 4);
+    CHECK(zAll < top - 10);
+}
+
 static void testScallopEc() {
     const Mesh m = makeTestPart(TestPart::HemisphereCavity, 1.0);
     ToolLibrary lib = ToolLibrary::defaults();
@@ -3255,6 +3286,7 @@ int main() {
     testParallelEc();
     testScallopEc();
     testStandardTools();
+    testRelativeDepth();
     if (g_fail) {
         std::fprintf(stderr, "%d test başarısız\n", g_fail);
         return 1;

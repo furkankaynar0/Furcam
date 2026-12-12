@@ -84,8 +84,8 @@ FacingDialog::FacingDialog(const Operation &op, const MachiningContext &ctx, Mat
     m_top->setToolTip(QStringLiteral("İlk pasonun üstü. ") + QString::fromUtf8(topdepth::tip()));
     field(d, 0, QStringLiteral("Başlangıç Derinliği"), m_top);
     next(d);
-    m_bottom = num(p.bottomZ, -2000, 2000, 3);
-    m_bottom->setToolTip(QStringLiteral("Son pasonun yüksekliği (Z): temizlenmiş yüzey."));
+    m_bottom = num(topdepth::depthToUi(p, ctx, false), 0, 2000, 3);
+    m_bottom->setToolTip(QStringLiteral("Başlangıç derinliğinden aşağı mm (ör. 5 = 5 mm derin)."));
     field(d, 0, QStringLiteral("Kesme Derinliği"), m_bottom);
     next(d);
     m_step = num(p.stepDown, 0, 100, 3, QStringLiteral("Tek paso"));
@@ -223,7 +223,7 @@ void FacingDialog::applyParams(OpParams &p) const {
     p.safeZ = m_safe->value();
     p.useStockTop = false;
     topdepth::fromUi(p, topdepth::ref(m_ctx), m_top->value());
-    p.bottomZ = m_bottom->value();
+    topdepth::depthFromUi(p, m_bottom->value(), false);
     p.limitBottom = true;
     p.stepDown = m_step->value();
     p.leadType = m_leadForm->checkedId() == 1 ? 3 : 1;
