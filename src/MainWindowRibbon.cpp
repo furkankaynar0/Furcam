@@ -307,11 +307,11 @@ void MainWindow::buildMenus() {
                        V{QStringLiteral("Ön"), Viewer::View::Front, QStringLiteral("2"), Cmd::ViewFront},
                        V{QStringLiteral("Sağ"), Viewer::View::Right, QStringLiteral("3"), Cmd::ViewRight}}) {
         QAction *a = act(v.icon, v.name, QStringLiteral("%1 görünüm (%2)").arg(v.name, v.key), [this, vv = v.v] { m_viewer->setView(vv); });
-        a->setShortcut(QKeySequence(v.key));
+        bindKey(a, v.key, QStringLiteral("Görünüm"));
         vt->addAction(a);
     }
     QAction *fit = act(Cmd::Fit, QStringLiteral("Tümünü sığdır"), QStringLiteral("Tümünü ekrana sığdır (F)"), [this] { m_viewer->fitAll(); });
-    fit->setShortcut(QKeySequence(QStringLiteral("F")));
+    bindKey(fit, QStringLiteral("F"), QStringLiteral("Görünüm"));
     vt->addAction(fit);
     vt->addSeparator();
     vt->addAction(aShowStock);
@@ -329,8 +329,8 @@ void MainWindow::buildMenus() {
         QAction *aSnap = new QAction(QIcon(pm), QStringLiteral("Nesne yakalama"), this);
         aSnap->setCheckable(true);
         aSnap->setChecked(QSettings().value(QStringLiteral("ui/snap"), true).toBool());
-        aSnap->setShortcut(QKeySequence(QStringLiteral("F3")));
-        aSnap->setToolTip(QStringLiteral("Nesne yakalama (F3): fare uç, orta, merkez ve çeyrek noktalarına yapışır (AutoCAD osnap gibi)"));
+        aSnap->setToolTip(QStringLiteral("Nesne yakalama: fare uç, orta, merkez ve çeyrek noktalarına yapışır (AutoCAD osnap gibi)"));
+        bindKey(aSnap, QStringLiteral("F3"), QStringLiteral("Görünüm"));
         m_viewer->setSnapEnabled(aSnap->isChecked());
         connect(aSnap, &QAction::toggled, this, [this](bool on) {
             m_viewer->setSnapEnabled(on);
@@ -339,8 +339,32 @@ void MainWindow::buildMenus() {
         vt->addAction(aSnap);
         addAction(aSnap);
     }
-    // Kısayollar sekme gizliyken de çalışsın
-    addActions({aOpen, aGcode, aQuit, aSim, aOpenPrj, aSavePrj, aSavePrjAs});
+    // Kısayollar sekme gizliyken de çalışsın; hepsi Kısayollar sekmesinde listelenir
+    {
+        const QString gF = QStringLiteral("Dosya"), gI = QStringLiteral("İşleme"), gU = QStringLiteral("Unsurlar"), gN = QStringLiteral("NC Kod"),
+                      gS = QStringLiteral("Simülasyon"), gG = QStringLiteral("Görünüm"), gA = QStringLiteral("Ayar");
+        bindKey(aOpen, QStringLiteral("Ctrl+O"), gF);
+        bindKey(aOpenPrj, QStringLiteral("Ctrl+Shift+O"), gF);
+        bindKey(aSavePrj, QStringLiteral("Ctrl+S"), gF);
+        bindKey(aSavePrjAs, QStringLiteral("Ctrl+Shift+S"), gF);
+        bindKey(aDxf, QStringLiteral("Ctrl+I"), gF);
+        bindKey(aSaveStl, QStringLiteral("Ctrl+Shift+E"), gF);
+        bindKey(aGcode, QStringLiteral("Ctrl+G"), gF);
+        bindKey(aQuit, QStringLiteral("Ctrl+Q"), gF);
+        bindKey(aToolLib, QStringLiteral("Ctrl+T"), gI);
+        bindKey(aRecompute, QStringLiteral("Ctrl+F5"), gI);
+        bindKey(aFind, QStringLiteral("Ctrl+U"), gU);
+        bindKey(aRefind, QStringLiteral("Ctrl+Shift+U"), gU);
+        bindKey(aSelAll, QStringLiteral("Ctrl+A"), gU);
+        bindKey(aClearSel, QStringLiteral("Ctrl+Shift+A"), gU);
+        bindKey(aAutoDrill, QStringLiteral("Ctrl+H"), gU);
+        bindKey(aSim, QStringLiteral("Ctrl+R"), gS);
+        bindKey(aSimUpTo, QStringLiteral("Ctrl+Shift+R"), gS);
+        bindKey(aShowModel, QStringLiteral("Ctrl+M"), gS);
+        bindKey(aShowStock, QStringLiteral("Ctrl+B"), gA);
+        (void)gN;
+        (void)gG;
+    }
 
     // ================= DOSYA =================
     {
@@ -384,6 +408,7 @@ void MainWindow::buildMenus() {
                                   m_offXY->setFocus();
                                   m_offXY->selectAll();
                               });
+        bindKey(aStock, QStringLiteral("Ctrl+K"), QStringLiteral("Ayar"));
         k->addLarge(aStock, QStringLiteral("Kütük\nOluştur"));
         k->addLarge(aShowStock, QStringLiteral("Kütüğü\nGöster"));
         RibbonGroup *z = pg->addGroup(QStringLiteral("Sıfırlama"));
@@ -437,6 +462,11 @@ void MainWindow::buildMenus() {
                          m_setupDock->raise();
                      }),
                      QStringLiteral("Ayar\nPaneli"));
+        pn->addLarge(act(Cmd::Help, QStringLiteral("Kısayollar"), QStringLiteral("Tüm kısayol tuşlarını açıklamalarıyla göster (F1)"), [this] {
+                         m_keysDock->show();
+                         m_keysDock->raise();
+                     }),
+                     QStringLiteral("Kısayol\nTuşları"));
     }
 
     // ================= UNSURLAR =================
@@ -562,16 +592,19 @@ void MainWindow::buildMenus() {
                     }),
                     QStringLiteral("Optimize\n"));
         e->addLarge(aSim, QStringLiteral("Simüle\nEt"), simMenu);
-        e->addLarge(act(Cmd::SaveGcode, QStringLiteral("NC Kod Oluştur"), QStringLiteral("G kodunu oluştur ve soldaki NC Kod panelinde göster"),
-                        &MainWindow::onGcodePreview),
+        e->addLarge(bindKey(act(Cmd::SaveGcode, QStringLiteral("NC Kod Oluştur"), QStringLiteral("G kodunu oluştur ve soldaki NC Kod panelinde göster"),
+                                &MainWindow::onGcodePreview),
+                            QStringLiteral("F9"), QStringLiteral("NC Kod")),
                     QStringLiteral("NC Kod\nOluştur"));
         e->addLarge(act(Cmd::SaveStl, QStringLiteral("NC Kodu Kaydet"), QStringLiteral("G kodunu dosyaya kaydet (Ctrl+G)"), &MainWindow::onSaveGcode),
                     QStringLiteral("NC Kodu\nKaydet"));
-        e->addLarge(act(Cmd::ProgramTime, QStringLiteral("Güncel İş Raporu"), QStringLiteral("Takım listesi, işlemler ve süreler"), &MainWindow::onJobReport),
+        e->addLarge(bindKey(act(Cmd::ProgramTime, QStringLiteral("Güncel İş Raporu"), QStringLiteral("Takım listesi, işlemler ve süreler"), &MainWindow::onJobReport),
+                            QStringLiteral("Ctrl+P"), QStringLiteral("NC Kod")),
                     QStringLiteral("Güncel İş\nRaporu"));
         RibbonGroup *k = pg->addGroup(QStringLiteral("Kontrol"));
-        k->addLarge(act(Cmd::SetupPanel, QStringLiteral("Seçenekler"), QStringLiteral("Post seçenekleri: tolerans, yay, yüksek hız, firma adı"),
-                        &MainWindow::onPostSettings),
+        k->addLarge(bindKey(act(Cmd::SetupPanel, QStringLiteral("Seçenekler"), QStringLiteral("Post seçenekleri: tolerans, yay, yüksek hız, firma adı"),
+                                &MainWindow::onPostSettings),
+                            QStringLiteral("Ctrl+Shift+P"), QStringLiteral("NC Kod")),
                     QStringLiteral("Seçenekler\n"));
         k->addLarge(act(Cmd::SelectAll, QStringLiteral("Sonuçlar"), QStringLiteral("Kontrol sonuçları: strok, tutucu, işlem uyarıları"),
                         &MainWindow::onCheckResults),
@@ -583,6 +616,8 @@ void MainWindow::buildMenus() {
                     QStringLiteral("Sonuçları\nTemizle"));
     }
 
+    buildEditActions();
+    buildShortcutPanel();
     applyTheme(QSettings().value(QStringLiteral("ui/theme"), 0).toInt());
     connect(m_ribbon, &Ribbon::pageChanged, this, &MainWindow::onRibbonPage);
     m_ribbon->setCurrentPage(PageSetup);

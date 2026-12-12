@@ -199,4 +199,42 @@ private:
     class QSyntaxHighlighter *m_ncHighlighter = nullptr;
     int m_theme = 0;
     int m_activeTool = 0;  // İŞLEME: seçili takım; yeni işlemler bu takımla eklenir (0 = otomatik)
+
+    // ---- Geri al / yinele (Ctrl+Z / Ctrl+Y): işlemler, takımlar ve seçili takım ----
+public:
+    struct UndoState {
+        std::vector<Operation> ops;
+        ToolLibrary tools;
+        int activeTool = 0;
+        int selectedOp = -1;
+        QString label;
+    };
+    UndoState snapshot(const QString &label) const;
+    void commitUndo(UndoState s);                       // değişiklikten önce alınan durumu geçmişe ekler
+    void pushUndo(const QString &label) { commitUndo(snapshot(label)); }
+    void undo();
+    void redo();
+    void clearUndo();
+    int undoCount() const { return static_cast<int>(m_undo.size()); }
+    int redoCount() const { return static_cast<int>(m_redo.size()); }
+    void deleteSelectedOp();
+    void duplicateSelectedOp();
+    void moveSelectedOp(int dir);
+    // Kısayol listesi (Kısayollar paneli bundan doldurulur)
+    struct KeyInfo { QString group, key, name, desc; };
+    const std::vector<KeyInfo> &shortcutList() const { return m_keys; }
+
+private:
+    void restoreState(UndoState &s);
+    void updateUndoActions();
+    QAction *bindKey(QAction *a, const QString &key, const QString &group);
+    void addKeyInfo(const QString &group, const QString &key, const QString &name, const QString &desc);
+    void buildEditActions();      // geri al, yinele, sil, kopyala, taşı...
+    void buildShortcutPanel();    // soldaki "Kısayollar" sekmesi
+    void fillShortcutPanel(const QString &filter);
+    std::vector<UndoState> m_undo, m_redo;
+    QAction *m_aUndo = nullptr, *m_aRedo = nullptr;
+    std::vector<KeyInfo> m_keys;
+    QDockWidget *m_keysDock = nullptr;
+    QTreeWidget *m_keysTree = nullptr;
 };
