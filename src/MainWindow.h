@@ -1,4 +1,6 @@
 #pragma once
+#include <memory>
+#include "Simulation.h"
 #include "Features.h"
 #include "Geometry2D.h"
 #include "Material.h"
@@ -45,6 +47,7 @@ public:
     void addDemoOperations();
     // Unsur tanıtımı (komut satırı --demo-features): cep seçilir, adaptif kaba + otomatik delik programı eklenir
     void addFeatureDemo();
+    void simulateDemo(double fraction);  // ekran görüntüsü için: oynatmayı başlatıp konuma gider
     // Kendi kendine sınama (komut satırı --selftest): kullanıcı akışını (kaba işlem ekle, düzenle, otomatik delik) arayüzsüz çalıştırır; 0 = başarılı
     int selfTest();
     // Şerit sekmesini seç (0 DOSYA, 1 AYAR, 2 UNSURLAR, 3 İŞLEME, 4 NC KOD); ekran görüntüsü ve testler için
@@ -65,6 +68,7 @@ private slots:
     void onTreeSelection();
     void onAbout();
     void onSimulate(bool uptoSelected);
+    void runFullSimulation(bool uptoSelected);  // renkli sonuç + çarpışma raporu
     void onShowModel();
     void onPointPicked(QVector3D p, bool additive);
     void onAutoDrillHoles();
@@ -129,6 +133,27 @@ private:
     QString m_shopName;             // G-code başlığında firma adı
     bool m_postHighSpeed = false;   // G5 P10000 yüksek hız modu
     bool m_showingSim = false;
+    // Simülasyon oynatma (MainWindowSim.cpp)
+    void buildSimBar();
+    bool prepareSimOps(bool uptoSelected, std::vector<const Operation *> &list, double &res);
+    void simTick();
+    void simSeek(double s, bool forceMesh);
+    void simSetPlaying(bool on);
+    void simUpdateUi();
+    void simFinish();
+    void simClose();
+    std::unique_ptr<SimPlayback> m_player;
+    bool m_simUpto = false;
+    bool m_simPlaying = false;
+    const Tool *m_simShownTool = nullptr;
+    QWidget *m_simBar = nullptr;
+    class QToolButton *m_simPlayBtn = nullptr;
+    class QSlider *m_simSlider = nullptr;
+    QComboBox *m_simSpeed = nullptr;
+    QLabel *m_simLabel = nullptr;
+    class QTimer *m_simTimer = nullptr;
+    qint64 m_simLastTick = 0, m_simLastMesh = 0;
+    class QElapsedTimer *m_simClock = nullptr;
     QProgressDialog *m_progressDlg = nullptr;  // yeniden kullanılan ilerleme penceresi
     std::atomic<bool> *m_cancelFlag = nullptr;
     QProgressDialog &progressDialog();
