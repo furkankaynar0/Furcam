@@ -1,0 +1,244 @@
+#include "ProjectIO.h"
+
+#include <QDataStream>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QSaveFile>
+#include <cstring>
+
+namespace {
+QJsonObject boundsJson(const Bounds &b) {
+    return QJsonObject{{"valid", b.valid},
+                       {"min", QJsonArray{b.min.x(), b.min.y(), b.min.z()}},
+                       {"max", QJsonArray{b.max.x(), b.max.y(), b.max.z()}}};
+}
+QVector3D vec(const QJsonValue &v) {
+    const QJsonArray a = v.toArray();
+    return QVector3D(float(a[0].toDouble()), float(a[1].toDouble()), float(a[2].toDouble()));
+}
+Bounds boundsFrom(const QJsonObject &o) {
+    Bounds b;
+    b.valid = o["valid"].toBool();
+    b.min = vec(o["min"]);
+    b.max = vec(o["max"]);
+    return b;
+}
+
+#include "ProjectJson.inc"
+
+constexpr char kMagic[] = "FURCAMPJ";
+constexpr qint32 kVersion = 1;
+
+void writeToolpath(QDataStream &s, const Toolpath &t) {
+    s << quint32(t.moves.size());
+    for (const Move &m : t.moves) s << qint8(m.type) << m.p << m.feedPct << m.rpmPct;
+    s << quint32(t.cycles.size());
+    for (const DrillCycle &c : t.cycles) {
+        s << qint8(c.kind) << quint32(c.holes.size());
+        for (const QPointF &h : c.holes) s << h;
+        s << quint32(c.dias.size());
+        for (double d : c.dias) s << d;
+        s << c.topZ << c.depthZ << c.rPlane << c.peck << c.dwell << c.retractToR << c.tapLeft << qint32(c.tapRigid) << c.tapFeedPct << c.sub << c.returnStart;
+    }
+    s << quint32(t.levelStarts.size());
+    for (size_t v : t.levelStarts) s << quint64(v);
+    s << t.notes;
+    s << quint32(t.preDrill.size());
+    for (const QVector3D &p : t.preDrill) s << p;
+    s << quint32(t.codes.size());
+    for (const auto &c : t.codes) s << quint64(c.first) << c.second;
+}
+
+void readToolpath(QDataStream &s, Toolpath &t) {
+    quint32 n = 0;
+    s >> n;
+    t.moves.resize(n);
+    for (Move &m : t.moves) {
+        qint8 ty;
+        s >> ty >> m.p >> m.feedPct >> m.rpmPct;
+        m.type = static_cast<Move::Type>(ty);
+    }
+    s >> n;
+    t.cycles.resize(n);
+    for (DrillCycle &c : t.cycles) {
+        qint8 k;
+        quint32 nh;
+        s >> k >> nh;
+        c.kind = static_cast<DrillCycle::Kind>(k);
+        c.holes.resize(nh);
+        for (QPointF &h : c.holes) s >> h;
+        s >> nh;
+        c.dias.resize(nh);
+        for (double &d : c.dias) s >> d;
+        qint32 rigid;
+        s >> c.topZ >> c.depthZ >> c.rPlane >> c.peck >> c.dwell >> c.retractToR >> c.tapLeft >> rigid >> c.tapFeedPct >> c.sub >> c.returnStart;
+        c.tapRigid = rigid;
+    }
+    s >> n;
+    t.levelStarts.resize(n);
+    for (size_t &v : t.levelStarts) {
+        quint64 x;
+        s >> x;
+        v = size_t(x);
+    }
+    s >> t.notes;
+    s >> n;
+    t.preDrill.resize(n);
+    for (QVector3D &p : t.preDrill) s >> p;
+    s >> n;
+    t.codes.resize(n);
+    for (auto &c : t.codes) {
+        quint64 i;
+        s >> i >> c.second;
+        c.first = size_t(i);
+    }
+}
+}  // namespace
+
+QJsonObject opParamsToJson(const OpParams &p) { return paramsToJson(p); }
+void opParamsFromJson(const QJsonObject &o, OpParams &p) { paramsFromJson(o, p); }
+int opParamsFieldCount() { return kparamsFieldCount; }
+
+bool saveProject(const QString &path, const ProjectData &d, QString *error) {
+    // Ayarlar (okunabilir JSON)
+    QJsonObject head;
+    head["program"] = QStringLiteral("FurCAM");
+    head["stock"] = stockToJson(d.stock);
+    head["machine"] = machineToJson(d.machine);
+    head["featOpts"] = featOptsToJson(d.featOpts);
+    head["material"] = d.material;
+    head["maxRpm"] = d.maxRpm;
+    head["settings"] = d.settings;
+    head["meshName"] = d.mesh.name;
+    head["drawingName"] = d.drawing.name;
+    QJsonArray tools;
+    for (const Tool &t : d.tools.tools) tools.append(t.toJson());
+    head["tools"] = tools;
+    QJsonArray ops;
+    for (const Operation &op : d.ops) {
+        ops.append(QJsonObject{{"type", int(op.type)},
+                               {"name", op.name},
+                               {"dirty", op.dirty},
+                               {"warnings", QJsonArray::fromStringList(op.warnings)},
+                               {"params", paramsToJson(op.p)}});
+    }
+    head["ops"] = ops;
+
+    QByteArray body;
+    {
+        QDataStream s(&body, QIODevice::WriteOnly);
+        s.setVersion(QDataStream::Qt_6_0);
+        s.setFloatingPointPrecision(QDataStream::DoublePrecision);
+        s << QJsonDocument(head).toJson(QJsonDocument::Compact);
+        // Model (dönüştürülmüş haliyle)
+        s << quint32(d.mesh.triangles.size());
+        for (const Triangle &t : d.mesh.triangles) s << t.v[0] << t.v[1] << t.v[2];
+        // Çizim
+        s << quint32(d.drawing.items.size());
+        for (const Polyline2D &pl : d.drawing.items) {
+            s << quint32(pl.pts.size());
+            for (const QPointF &p : pl.pts) s << p;
+            s << pl.closed << pl.isCircle << pl.center << pl.diameter << pl.layer;
+        }
+        // Takım yolları
+        s << quint32(d.ops.size());
+        for (const Operation &op : d.ops) writeToolpath(s, op.path);
+    }
+    QSaveFile f(path);
+    if (!f.open(QIODevice::WriteOnly)) {
+        if (error) *error = QStringLiteral("Dosya yazılamadı: %1").arg(path);
+        return false;
+    }
+    QDataStream out(&f);
+    out.writeRawData(kMagic, 8);
+    out << kVersion << qCompress(body, 6);
+    if (!f.commit()) {
+        if (error) *error = QStringLiteral("Dosya kaydedilemedi: %1").arg(path);
+        return false;
+    }
+    return true;
+}
+
+bool loadProject(const QString &path, ProjectData &d, QString *error) {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) {
+        if (error) *error = QStringLiteral("Dosya açılamadı: %1").arg(path);
+        return false;
+    }
+    QDataStream in(&f);
+    char magic[8];
+    qint32 ver = 0;
+    QByteArray z;
+    if (in.readRawData(magic, 8) != 8 || std::memcmp(magic, kMagic, 8) != 0) {
+        if (error) *error = QStringLiteral("Bu dosya bir FurCAM projesi değil.");
+        return false;
+    }
+    in >> ver >> z;
+    if (ver > kVersion) {
+        if (error) *error = QStringLiteral("Proje daha yeni bir FurCAM sürümüyle kaydedilmiş (biçim %1). Programı güncelleyin.").arg(ver);
+        return false;
+    }
+    const QByteArray body = qUncompress(z);
+    if (body.isEmpty()) {
+        if (error) *error = QStringLiteral("Proje dosyası bozuk.");
+        return false;
+    }
+    QDataStream s(body);
+    s.setVersion(QDataStream::Qt_6_0);
+    s.setFloatingPointPrecision(QDataStream::DoublePrecision);
+    QByteArray json;
+    s >> json;
+    QJsonParseError pe;
+    const QJsonObject head = QJsonDocument::fromJson(json, &pe).object();
+    if (pe.error != QJsonParseError::NoError) {
+        if (error) *error = QStringLiteral("Proje ayarları okunamadı: %1").arg(pe.errorString());
+        return false;
+    }
+    ProjectData r;
+    stockFromJson(head["stock"].toObject(), r.stock);
+    machineFromJson(head["machine"].toObject(), r.machine);
+    featOptsFromJson(head["featOpts"].toObject(), r.featOpts);
+    r.material = head["material"].toInt();
+    r.maxRpm = head["maxRpm"].toInt(12000);
+    r.settings = head["settings"].toObject();
+    r.mesh.name = head["meshName"].toString();
+    r.drawing.name = head["drawingName"].toString();
+    for (const auto &t : head["tools"].toArray()) r.tools.tools.push_back(Tool::fromJson(t.toObject()));
+    for (const auto &v : head["ops"].toArray()) {
+        const QJsonObject o = v.toObject();
+        Operation op;
+        op.type = static_cast<OpType>(o["type"].toInt());
+        op.name = o["name"].toString();
+        op.dirty = o["dirty"].toBool();
+        for (const auto &w : o["warnings"].toArray()) op.warnings << w.toString();
+        paramsFromJson(o["params"].toObject(), op.p);
+        r.ops.push_back(std::move(op));
+    }
+    quint32 n = 0;
+    s >> n;
+    r.mesh.triangles.resize(n);
+    for (Triangle &t : r.mesh.triangles) s >> t.v[0] >> t.v[1] >> t.v[2];
+    r.mesh.recomputeNormals();
+    s >> n;
+    r.drawing.items.resize(n);
+    for (Polyline2D &pl : r.drawing.items) {
+        quint32 np;
+        s >> np;
+        pl.pts.resize(np);
+        for (QPointF &p : pl.pts) s >> p;
+        s >> pl.closed >> pl.isCircle >> pl.center >> pl.diameter >> pl.layer;
+    }
+    s >> n;
+    if (n != r.ops.size()) {
+        if (error) *error = QStringLiteral("Proje dosyası bozuk (takım yolu sayısı).");
+        return false;
+    }
+    for (Operation &op : r.ops) readToolpath(s, op.path);
+    if (s.status() != QDataStream::Ok) {
+        if (error) *error = QStringLiteral("Proje dosyası eksik ya da bozuk.");
+        return false;
+    }
+    d = std::move(r);
+    return true;
+}

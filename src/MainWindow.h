@@ -39,6 +39,8 @@ public:
     // Komut satırından veya testlerden model açmak için
     bool openModel(const QString &path);
     bool openDxf(const QString &path);
+    bool openProject(const QString &path);   // .fcam (MainWindowProject.cpp)
+    bool saveProjectTo(const QString &path);
     void loadTestPart(int index);
     // Fotoğraftan kabartma (MainWindowRelief.cpp). showDialog false: varsayılan ayarlarla, pencere açmadan
     bool openPhotoRelief(const QString &imagePath, bool showDialog);
@@ -47,7 +49,8 @@ public:
     void addDemoOperations();
     // Unsur tanıtımı (komut satırı --demo-features): cep seçilir, adaptif kaba + otomatik delik programı eklenir
     void addFeatureDemo();
-    void simulateDemo(double fraction);  // ekran görüntüsü için: oynatmayı başlatıp konuma gider
+    void simulateDemo(double fraction);
+    void snapDemo();  // ekran görüntüsü: ilk deliğin merkezinde yakalama işareti  // ekran görüntüsü için: oynatmayı başlatıp konuma gider
     // Kendi kendine sınama (komut satırı --selftest): kullanıcı akışını (kaba işlem ekle, düzenle, otomatik delik) arayüzsüz çalıştırır; 0 = başarılı
     int selfTest();
     // Şerit sekmesini seç (0 DOSYA, 1 AYAR, 2 UNSURLAR, 3 İŞLEME, 4 NC KOD); ekran görüntüsü ve testler için
@@ -55,6 +58,8 @@ public:
 
 private slots:
     void onOpen();
+    void onOpenProject();
+    void onSaveProject(bool saveAs);
     void onImportDxf();
     void onPhotoRelief();
     void onStockChanged();
@@ -105,6 +110,7 @@ private:
     void refreshTree();
     void refreshOverlay();
     void recomputeFeatures();
+    void updateSnaps();  // nesne yakalama noktaları (model / çizim / unsur değişince)
     void updateFeatureSelectionInTree();
     // Seçili unsurlar (yoksa boş): işlem sadece bunlarda çalışır
     std::vector<int> selectedFeatures() const;
@@ -133,6 +139,8 @@ private:
     QString m_shopName;             // G-code başlığında firma adı
     bool m_postHighSpeed = false;   // G5 P10000 yüksek hız modu
     bool m_showingSim = false;
+    QString m_projectPath;  // açık / kaydedilmiş proje dosyası
+    void updateWindowTitle();
     // Simülasyon oynatma (MainWindowSim.cpp)
     void buildSimBar();
     bool prepareSimOps(bool uptoSelected, std::vector<const Operation *> &list, double &res);

@@ -18,6 +18,7 @@
 #include "Simulation.h"
 #include "ToolMesh.h"
 #include "TopDepth.h"
+#include "ProjectIO.h"
 #include "Stock.h"
 #include "TestParts.h"
 #include "Tool.h"
@@ -3115,6 +3116,100 @@ static void testRelativeDepth() {
     CHECK(zAll < top - 10);
 }
 
+static void testProjectFile() {
+    // Proje dosyası: kaydet / aç sonrası ayarlar, takım yolları ve G-kod birebir aynı
+    const Mesh m = makeTestPart(TestPart::HemisphereCavity, 1.0);
+    ToolLibrary lib = ToolLibrary::defaults();
+    Drawing2D dw;
+    Polyline2D pl;
+    pl.pts = {QPointF(0, 0), QPointF(50, 0), QPointF(50, 30), QPointF(0, 30)};
+    pl.closed = true;
+    pl.layer = QStringLiteral("KATMAN");
+    dw.items.push_back(pl);
+    Polyline2D c;
+    c.isCircle = true;
+    c.center = QPointF(10, 10);
+    c.diameter = 8;
+    c.pts = {QPointF(14, 10), QPointF(10, 14), QPointF(6, 10), QPointF(10, 6)};
+    c.closed = true;
+    dw.items.push_back(c);
+    const MachiningContext ctx = makeCtx(&m, nullptr, &lib, m.bounds(), 0);
+    ProjectData d;
+    d.mesh = m;
+    d.mesh.name = QStringLiteral("yarimkure");
+    d.drawing = dw;
+    d.tools = lib;
+    d.stock.offsetXY = 3.5;
+    d.stock.useCustom = true;
+    d.stock.customPoint = QVector3D(1, 2, 3);
+    d.material = 3;
+    d.maxRpm = 9000;
+    Operation a;
+    a.type = OpType::ZLevelRough;
+    a.name = QStringLiteral("kaba ğüşiöç");
+    a.p = defaultParams(a.type, ctx);
+    a.p.toolNumber = 2;
+    a.p.stepDown = 4;
+    CHECK(computeOperation(a, ctx));
+    a.p.features = {1, 3};
+    a.p.fixtures.push_back({1, 2, 3, 4, 5});
+    a.p.text = QStringLiteral("Yazı");
+    a.dirty = false;
+    Operation b;
+    b.type = OpType::Drilling;
+    b.name = QStringLiteral("delik");
+    b.p = defaultParams(b.type, ctx);
+    b.path.cycles.push_back({});
+    b.path.cycles[0].holes = {QPointF(1, 2), QPointF(3, 4)};
+    b.path.cycles[0].dias = {5, 6};
+    b.path.cycles[0].tapRigid = 1;
+    b.path.codes.push_back({0, QStringLiteral("M8")});
+    b.path.notes << QStringLiteral("not");
+    b.path.levelStarts = {0, 5};
+    b.path.preDrill.push_back(QVector3D(1, 1, -5));
+    b.dirty = false;
+    d.ops = {a, b};
+    const QString path = QDir::temp().filePath(QStringLiteral("furcam_test.fcam"));
+    QString err;
+    CHECK(saveProject(path, d, &err));
+    ProjectData r;
+    CHECK(loadProject(path, r, &err));
+    if (!err.isEmpty()) std::fprintf(stderr, "proje: %s\n", qPrintable(err));
+    CHECK(r.mesh.triangles.size() == m.triangles.size());
+    CHECK(r.mesh.name == d.mesh.name);
+    CHECK(r.drawing.items.size() == 2 && r.drawing.items[0].layer == QStringLiteral("KATMAN") && r.drawing.items[1].isCircle && r.drawing.items[1].diameter == 8);
+    CHECK(r.tools.tools.size() == lib.tools.size());
+    CHECK(r.stock.offsetXY == 3.5 && r.stock.useCustom && r.stock.customPoint == QVector3D(1, 2, 3));
+    CHECK(r.material == 3 && r.maxRpm == 9000);
+    CHECK(r.ops.size() == 2);
+    CHECK(r.ops[0].name == a.name && r.ops[0].type == a.type && !r.ops[0].dirty);
+    CHECK(opParamsToJson(r.ops[0].p) == opParamsToJson(a.p));
+    CHECK(r.ops[0].p.features == a.p.features && r.ops[0].p.fixtures.size() == 1 && r.ops[0].p.fixtures[0].top == 5);
+    CHECK(r.ops[0].path.moves.size() == a.path.moves.size());
+    bool same = true;
+    for (size_t k = 0; k < a.path.moves.size() && k < r.ops[0].path.moves.size(); ++k)
+        same = same && a.path.moves[k].p == r.ops[0].path.moves[k].p && a.path.moves[k].type == r.ops[0].path.moves[k].type &&
+               a.path.moves[k].feedPct == r.ops[0].path.moves[k].feedPct;
+    CHECK(same);
+    const DrillCycle &rc = r.ops[1].path.cycles.at(0);
+    CHECK(rc.holes.size() == 2 && rc.dias[1] == 6 && rc.tapRigid == 1);
+    CHECK(r.ops[1].path.codes.size() == 1 && r.ops[1].path.codes[0].second == QStringLiteral("M8"));
+    CHECK(r.ops[1].path.notes == b.path.notes && r.ops[1].path.levelStarts == b.path.levelStarts && r.ops[1].path.preDrill.size() == 1);
+    PostOptions po;
+    const QString g1 = postMitsubishiM80({&d.ops[0]}, lib, po), g2 = postMitsubishiM80({&r.ops[0]}, r.tools, po);
+    CHECK(!g1.isEmpty() && g1 == g2);
+    // Bozuk / yabancı dosya reddedilir
+    {
+        QFile f(path);
+        f.open(QIODevice::WriteOnly);
+        f.write("merhaba");
+    }
+    ProjectData bad;
+    CHECK(!loadProject(path, bad, &err));
+    QFile::remove(path);
+    std::printf("  proje: %d ayar alanı, %zu hareket, G-kod %lld karakter aynı\n", opParamsFieldCount(), a.path.moves.size(), (long long)g1.size());
+}
+
 static void testScallopEc() {
     const Mesh m = makeTestPart(TestPart::HemisphereCavity, 1.0);
     ToolLibrary lib = ToolLibrary::defaults();
@@ -3287,6 +3382,7 @@ int main() {
     testScallopEc();
     testStandardTools();
     testRelativeDepth();
+    testProjectFile();
     if (g_fail) {
         std::fprintf(stderr, "%d test başarısız\n", g_fail);
         return 1;

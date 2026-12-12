@@ -1,6 +1,7 @@
 #include "Viewer.h"
 
 #include <QMouseEvent>
+#include <QPainter>
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
@@ -55,6 +56,7 @@ void main() { fragColor = vec4(vColor, 1.0); })";
 
 Viewer::Viewer(QWidget *parent) : QOpenGLWidget(parent) {
     setFocusPolicy(Qt::StrongFocus);
+    setMouseTracking(true);
     setMinimumSize(400, 300);
 }
 
@@ -91,6 +93,61 @@ void Viewer::setToolMesh(const Mesh &mesh) {
 void Viewer::setToolPosition(const QVector3D &tip) {
     m_toolPos = tip;
     update();
+}
+
+void Viewer::setSnapPoints(std::vector<SnapPoint> pts) {
+    m_snaps = std::move(pts);
+    m_hoverValid = false;
+    update();
+}
+
+void Viewer::setSnapEnabled(bool on) {
+    m_snapOn = on;
+    m_hoverValid = false;
+    update();
+}
+
+void Viewer::setPickPlane(bool on, double z) {
+    m_planeOn = on;
+    m_planeZ = z;
+}
+
+void Viewer::setHint(const QString &text) {
+    m_hint = text;
+    update();
+}
+
+void Viewer::hoverAt(const QVector3D &p) {
+    const QVector3D c = (projMatrix() * viewMatrix()).map(p);
+    updateHover(QPoint(int(std::lround((c.x() * 0.5 + 0.5) * width())) + 3, int(std::lround((0.5 - c.y() * 0.5) * height())) + 2));
+}
+
+void Viewer::updateHover(const QPoint &p) {
+    const bool was = m_hoverValid;
+    const QVector3D old = m_hover.p;
+    m_hoverValid = false;
+    if (m_snapOn && !m_snaps.empty() && width() > 0 && height() > 0) {
+        const QMatrix4x4 mvp = projMatrix() * viewMatrix();
+        const float w = float(width()), h = float(height());
+        const float r2max = 14.0f * 14.0f;
+        float best = r2max;
+        float bestDepth = 2.0f;
+        for (const SnapPoint &sp : m_snaps) {
+            const QVector3D c = mvp.map(sp.p);
+            const float sx = (c.x() * 0.5f + 0.5f) * w, sy = (0.5f - c.y() * 0.5f) * h;
+            const float dx = sx - float(p.x()), dy = sy - float(p.y());
+            const float d2 = dx * dx + dy * dy;
+            // Eşit uzaklıkta kameraya yakın olan (görünen) tercih edilir; merkez noktaları öncelikli
+            const float score = d2 - (sp.kind == SnapPoint::Center ? 20.0f : 0.0f);
+            if (d2 < r2max && (score < best - 1e-3f || (std::abs(score - best) < 1e-3f && c.z() < bestDepth))) {
+                best = score;
+                bestDepth = c.z();
+                m_hover = sp;
+                m_hoverValid = true;
+            }
+        }
+    }
+    if (was != m_hoverValid || (m_hoverValid && old != m_hover.p)) update();
 }
 
 void Viewer::setStock(const Bounds &stock) {
@@ -272,6 +329,8 @@ QMatrix4x4 Viewer::projMatrix() const {
 }
 
 void Viewer::paintGL() {
+    glEnable(GL_DEPTH_TEST);  // QPainter (yakalama işareti) durumu değiştirebilir
+    glDisable(GL_BLEND);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     if (m_meshDirty) uploadMesh();
     if (m_linesDirty) rebuildLines();
@@ -316,6 +375,46 @@ void Viewer::paintGL() {
         m_lineVao.release();
         m_lineProg->release();
     }
+
+    if (m_hoverValid || !m_hint.isEmpty()) {
+        QPainter pa(this);
+        pa.setRenderHint(QPainter::Antialiasing);
+        if (m_hoverValid) {
+            const QVector3D c = (projMatrix() * view).map(m_hover.p);
+            const QPointF sp((c.x() * 0.5 + 0.5) * width(), (0.5 - c.y() * 0.5) * height());
+            pa.setPen(QPen(QColor(40, 255, 90), 2));
+            pa.setBrush(Qt::NoBrush);
+            const double r = 7;
+            switch (m_hover.kind) {
+            case SnapPoint::End: pa.drawRect(QRectF(sp.x() - r, sp.y() - r, 2 * r, 2 * r)); break;
+            case SnapPoint::Mid: pa.drawPolygon(QPolygonF({QPointF(sp.x(), sp.y() - r), QPointF(sp.x() + r, sp.y() + r * 0.8), QPointF(sp.x() - r, sp.y() + r * 0.8)})); break;
+            case SnapPoint::Center:
+                pa.drawEllipse(sp, r, r);
+                pa.drawLine(sp + QPointF(-3, 0), sp + QPointF(3, 0));
+                pa.drawLine(sp + QPointF(0, -3), sp + QPointF(0, 3));
+                break;
+            case SnapPoint::Quadrant: pa.drawPolygon(QPolygonF({QPointF(sp.x(), sp.y() - r), QPointF(sp.x() + r, sp.y()), QPointF(sp.x(), sp.y() + r), QPointF(sp.x() - r, sp.y())})); break;
+            }
+            const QString t = QStringLiteral("%1  X%2 Y%3 Z%4").arg(snapKindName(m_hover.kind)).arg(m_hover.p.x(), 0, 'f', 2).arg(m_hover.p.y(), 0, 'f', 2).arg(m_hover.p.z(), 0, 'f', 2);
+            QFont f = pa.font();
+            f.setPointSizeF(9);
+            pa.setFont(f);
+            const QRectF tr = QRectF(pa.fontMetrics().boundingRect(t)).adjusted(-4, -2, 4, 2).translated(sp + QPointF(12, 22));
+            pa.fillRect(tr, QColor(0, 0, 0, 170));
+            pa.setPen(QColor(230, 255, 230));
+            pa.drawText(tr, Qt::AlignCenter, t);
+        }
+        if (!m_hint.isEmpty()) {
+            QFont f = pa.font();
+            f.setPointSizeF(10);
+            f.setBold(true);
+            pa.setFont(f);
+            const QRectF tr = QRectF(pa.fontMetrics().boundingRect(QRect(0, 0, width() - 40, 200), Qt::TextWordWrap, m_hint)).adjusted(-8, -5, 8, 5).translated(14, 12);
+            pa.fillRect(tr, QColor(212, 169, 12, 230));
+            pa.setPen(Qt::black);
+            pa.drawText(tr, Qt::AlignCenter | Qt::TextWordWrap, m_hint);
+        }
+    }
 }
 
 void Viewer::mousePressEvent(QMouseEvent *e) {
@@ -326,9 +425,20 @@ void Viewer::mousePressEvent(QMouseEvent *e) {
 void Viewer::mouseReleaseEvent(QMouseEvent *e) {
     if (e->button() != Qt::LeftButton || m_dragged) return;
     const bool add = e->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier);
+    updateHover(e->position().toPoint());
     QVector3D hit;
-    if (pick(e->position().toPoint(), hit)) emit pointPicked(hit, add);
-    else emit emptyPicked(add);
+    if (m_hoverValid) emit pointPicked(m_hover.p, add);
+    else if (pick(e->position().toPoint(), hit)) emit pointPicked(hit, add);
+    else if (m_planeOn && width() > 0 && height() > 0) {
+        // Çizim düzlemi ile ışın kesişimi
+        const QMatrix4x4 inv = (projMatrix() * viewMatrix()).inverted();
+        const QPoint sp = e->position().toPoint();
+        const float nx = 2.0f * (sp.x() + 0.5f) / width() - 1.0f, ny = 1.0f - 2.0f * (sp.y() + 0.5f) / height();
+        const QVector3D o = inv.map(QVector3D(nx, ny, -1.0f)), d = inv.map(QVector3D(nx, ny, 1.0f)) - o;
+        if (std::abs(d.z()) > 1e-9f) emit pointPicked(o + d * float((m_planeZ - o.z()) / d.z()), add);
+        else emit emptyPicked(add);
+    } else
+        emit emptyPicked(add);
 }
 
 // Ekran noktasından ışın gönderip modelle en yakın kesişimi bulur (Möller–Trumbore)
@@ -364,6 +474,11 @@ void Viewer::mouseMoveEvent(QMouseEvent *e) {
     const QPoint d = p - m_lastPos;
     m_lastPos = p;
     if ((p - m_pressPos).manhattanLength() > 3) m_dragged = true;
+    if (!(e->buttons() & (Qt::LeftButton | Qt::MiddleButton | Qt::RightButton))) {
+        updateHover(p);
+        return;
+    }
+    m_hoverValid = false;
     if (e->buttons() & Qt::LeftButton) {
         m_yaw += d.x() * 0.4f;
         m_pitch = std::clamp(m_pitch + d.y() * 0.4f, -90.0f, 90.0f);
