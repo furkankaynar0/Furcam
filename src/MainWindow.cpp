@@ -1,5 +1,6 @@
 #include "Pictograms.h"
 #include "MainWindow.h"
+#include <map>
 #include "FeatureDialogs.h"
 #include <QSettings>
 #include <QScrollArea>
@@ -476,6 +477,7 @@ void MainWindow::onAddOperation(OpType type) {
                 op.p.toolNumber = t.number;
             }
     }
+    UndoState before = snapshot(QString());
     std::unique_ptr<OpDialogBase> dlg(createOpDialog(op, ctx, m_material, m_maxRpm, this));
     dlg->setToolLibrary(&m_tools);
     const bool accepted = dlg->exec() == QDialog::Accepted;
@@ -491,6 +493,8 @@ void MainWindow::onAddOperation(OpType type) {
                 at = k + 1;
                 break;
             }
+    before.label = QStringLiteral("\"%1\" eklendi").arg(res.name);
+    commitUndo(std::move(before));
     m_ops.insert(m_ops.begin() + static_cast<std::ptrdiff_t>(at), std::move(res));
     m_selectedOp = static_cast<int>(at);
     refreshTree();
@@ -500,6 +504,7 @@ void MainWindow::onAddOperation(OpType type) {
 
 void MainWindow::onEditOperation(int index) {
     if (index < 0 || index >= static_cast<int>(m_ops.size())) return;
+    UndoState before = snapshot(QStringLiteral("\"%1\" düzenlendi").arg(m_ops[static_cast<size_t>(index)].name));
     std::unique_ptr<OpDialogBase> dlg(createOpDialog(m_ops[static_cast<size_t>(index)], context(), m_material, m_maxRpm, this));
     dlg->setToolLibrary(&m_tools);
     const bool accepted = dlg->exec() == QDialog::Accepted;
@@ -507,6 +512,7 @@ void MainWindow::onEditOperation(int index) {
     if (!accepted) return;
     Operation res = dlg->result();
     computeOp(res);
+    commitUndo(std::move(before));
     m_ops[static_cast<size_t>(index)] = std::move(res);
     m_selectedOp = index;
     refreshTree();
@@ -529,43 +535,22 @@ void MainWindow::onTreeContextMenu(const QPoint &pos) {
     if (!it || !it->data(0, kRoleOp).isValid()) return;
     const int idx = it->data(0, kRoleOp).toInt();
     QMenu menu(this);
-    menu.addAction(QStringLiteral("Düzenle…"), this, [this, idx] { onEditOperation(idx); });
-    menu.addAction(QStringLiteral("Yeniden hesapla"), this, [this, idx] {
+    menu.addAction(QStringLiteral("Düzenle…\tCtrl+E"), this, [this, idx] { onEditOperation(idx); });
+    menu.addAction(QStringLiteral("Yeniden hesapla\tF5"), this, [this, idx] {
         computeOp(m_ops[static_cast<size_t>(idx)]);
         refreshTree();
         refreshOverlay();
         updateInfo();
     });
-    menu.addAction(QStringLiteral("Kopyala"), this, [this, idx] {
-        Operation c = m_ops[static_cast<size_t>(idx)];
-        c.name += QStringLiteral(" (kopya)");
-        m_ops.insert(m_ops.begin() + idx + 1, c);
-        refreshTree();
-    });
+    m_selectedOp = idx;
+    menu.addAction(QStringLiteral("Kopyala\tCtrl+D"), this, [this] { duplicateSelectedOp(); });
     menu.addSeparator();
-    QAction *up = menu.addAction(QStringLiteral("Yukarı taşı"), this, [this, idx] {
-        std::swap(m_ops[static_cast<size_t>(idx)], m_ops[static_cast<size_t>(idx - 1)]);
-        m_selectedOp = idx - 1;
-        refreshTree();
-    });
+    QAction *up = menu.addAction(QStringLiteral("Yukarı taşı\tCtrl+Yukarı"), this, [this] { moveSelectedOp(-1); });
     up->setEnabled(idx > 0);
-    QAction *down = menu.addAction(QStringLiteral("Aşağı taşı"), this, [this, idx] {
-        std::swap(m_ops[static_cast<size_t>(idx)], m_ops[static_cast<size_t>(idx + 1)]);
-        m_selectedOp = idx + 1;
-        refreshTree();
-    });
+    QAction *down = menu.addAction(QStringLiteral("Aşağı taşı\tCtrl+Aşağı"), this, [this] { moveSelectedOp(+1); });
     down->setEnabled(idx + 1 < static_cast<int>(m_ops.size()));
     menu.addSeparator();
-    menu.addAction(QStringLiteral("Sil"), this, [this, idx] {
-        if (QMessageBox::question(this, QStringLiteral("İşlemi sil"), QStringLiteral("\"%1\" silinsin mi?").arg(m_ops[static_cast<size_t>(idx)].name)) !=
-            QMessageBox::Yes)
-            return;
-        m_ops.erase(m_ops.begin() + idx);
-        m_selectedOp = -1;
-        refreshTree();
-        refreshOverlay();
-        updateInfo();
-    });
+    menu.addAction(QStringLiteral("Sil\tDel"), this, [this] { deleteSelectedOp(); });
     menu.exec(m_tree->viewport()->mapToGlobal(pos));
 }
 
@@ -642,6 +627,7 @@ void MainWindow::onAutoDrillHoles() {
         if (!m_quiet) QMessageBox::information(this, QStringLiteral("Delik programı"), QStringLiteral("Delinecek delik bulunamadı (Ø25 üstü dairesel cepler frezeyle işlenir)."));
         return;
     }
+    UndoState before = snapshot(QStringLiteral("Delik işlemleri eklendi"));
     std::vector<std::pair<double, std::vector<int>>> groups;
     for (int h : holes) {
         const double d = m_features[static_cast<size_t>(h)].diameter;
@@ -681,6 +667,7 @@ void MainWindow::onAutoDrillHoles() {
         m_ops.push_back(op);
         made << op.name;
     }
+    if (!made.isEmpty()) commitUndo(std::move(before));
     m_selectedOp = made.isEmpty() ? m_selectedOp : static_cast<int>(m_ops.size()) - 1;
     refreshTree();
     refreshOverlay();
@@ -846,6 +833,56 @@ int MainWindow::selfTest() {
         QFile::remove(prj);
         m_projectPath.clear();
         updateWindowTitle();
+    }
+    // Geri al / yinele: sil, kopyala, taşı; kısayollar çakışmamalı
+    {
+        step(QStringLiteral("geri al / yinele"));
+        const size_t n = m_ops.size();
+        clearUndo();
+        auto fail = [&](const char *why) {
+            ++failures;
+            fprintf(stderr, "SELFTEST geri al: %s\n", why);
+        };
+        if (n < 2) fail("işlem yok");
+        else {
+            const QString first = m_ops[0].name, second = m_ops[1].name;
+            m_selectedOp = 0;
+            deleteSelectedOp();
+            if (m_ops.size() != n - 1 || m_ops[0].name != second) fail("silme");
+            undo();
+            if (m_ops.size() != n || m_ops[0].name != first || m_ops[0].path.empty()) fail("geri al");
+            redo();
+            if (m_ops.size() != n - 1) fail("yinele");
+            undo();
+            m_selectedOp = 0;
+            moveSelectedOp(+1);
+            if (m_ops[1].name != first || m_selectedOp != 1) fail("taşı");
+            duplicateSelectedOp();
+            if (m_ops.size() != n + 1) fail("kopyala");
+            undo();
+            undo();
+            if (m_ops.size() != n || m_ops[0].name != first || redoCount() != 2) fail("çoklu geri al");
+        }
+        std::map<QString, QString> seen;
+        for (QAction *a : findChildren<QAction *>())
+            for (const QKeySequence &k : a->shortcuts()) {
+                const QString ks = k.toString();
+                if (seen.count(ks) && seen[ks] != a->text()) {
+                    fprintf(stderr, "SELFTEST kısayol çakışması: %s (%s / %s)\n", qPrintable(ks), qPrintable(seen[ks]), qPrintable(a->text()));
+                    ++failures;
+                }
+                seen[ks] = a->text();
+            }
+        if (m_keys.size() < 30) fail("kısayol listesi kısa");
+        const QString shot = qEnvironmentVariable("FURCAM_DLGSHOT");
+        if (!shot.isEmpty()) {
+            resize(1500, 950);
+            show();
+            m_keysDock->show();
+            m_keysDock->raise();
+            for (int k = 0; k < 20; ++k) QApplication::processEvents();
+            grab().save(shot + QStringLiteral("/kisayollar.png"));
+        }
     }
     step(QStringLiteral("TAMAM, hata %1").arg(failures));
     m_quiet = false;
@@ -1148,11 +1185,13 @@ void MainWindow::onShowModel() {
 }
 
 void MainWindow::onToolLibrary() {
+    UndoState before = snapshot(QStringLiteral("Takım deposu değişti"));
     ToolLibraryDialog dlg(m_tools, this);
     dlg.setStoragePath(toolLibraryPath());  // her değişiklik hemen dosyaya yazılır
     dlg.setMachine(m_material, m_maxRpm, kAtcPockets);
     dlg.exec();
     if (!dlg.modified()) return;
+    commitUndo(std::move(before));
     m_tools = dlg.library();
     // Numarası değişen takımları kullanan işlemler yeni numarayı alır
     for (const auto &kv : dlg.renumbered()) {

@@ -1,0 +1,369 @@
+// Geri al / yinele, Del ile silme, işlem kısayolları ve soldaki "Kısayollar" sekmesi
+#include "MainWindow.h"
+#include "Ribbon.h"
+#include "RibbonIcons.h"
+
+#include <QAction>
+#include <QDockWidget>
+#include <QHeaderView>
+#include <QKeySequence>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPainter>
+#include <QPainterPath>
+#include <QStatusBar>
+#include <QToolBar>
+#include <QTreeWidget>
+#include <QVBoxLayout>
+
+namespace {
+constexpr size_t kUndoLimit = 60;
+
+// Geri al / yinele simgeleri: kıvrık ok
+QIcon arrowIcon(bool redo) {
+    QPixmap pm(32, 32);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing);
+    if (redo) {
+        p.translate(32, 0);
+        p.scale(-1, 1);
+    }
+    QPen pen(QColor(40, 110, 200), 3.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    p.setPen(pen);
+    QPainterPath path;
+    path.moveTo(9, 12);
+    path.lineTo(19, 12);
+    path.cubicTo(30, 12, 30, 27, 19, 27);
+    path.lineTo(12, 27);
+    p.drawPath(path);
+    p.setBrush(QColor(40, 110, 200));
+    p.setPen(Qt::NoPen);
+    p.drawPolygon(QPolygonF({QPointF(3, 12), QPointF(11, 5), QPointF(11, 19)}));
+    p.end();
+    return QIcon(pm);
+}
+}  // namespace
+
+// ============================================================================================
+// Geri al / yinele
+// ============================================================================================
+MainWindow::UndoState MainWindow::snapshot(const QString &label) const {
+    UndoState s;
+    s.ops = m_ops;
+    s.tools = m_tools;
+    s.activeTool = m_activeTool;
+    s.selectedOp = m_selectedOp;
+    s.label = label;
+    return s;
+}
+
+void MainWindow::commitUndo(UndoState s) {
+    m_undo.push_back(std::move(s));
+    if (m_undo.size() > kUndoLimit) m_undo.erase(m_undo.begin());
+    m_redo.clear();
+    updateUndoActions();
+}
+
+void MainWindow::clearUndo() {
+    m_undo.clear();
+    m_redo.clear();
+    updateUndoActions();
+}
+
+void MainWindow::restoreState(UndoState &s) {
+    const bool toolsChanged = !(s.tools.tools.size() == m_tools.tools.size() &&
+                                std::equal(s.tools.tools.begin(), s.tools.tools.end(), m_tools.tools.begin(),
+                                           [](const Tool &a, const Tool &b) { return a.number == b.number && a.name == b.name && a.diameter == b.diameter; }));
+    std::swap(m_ops, s.ops);
+    std::swap(m_tools, s.tools);
+    std::swap(m_activeTool, s.activeTool);
+    std::swap(m_selectedOp, s.selectedOp);
+    if (m_selectedOp >= static_cast<int>(m_ops.size())) m_selectedOp = -1;
+    if (toolsChanged) m_tools.save(toolLibraryPath());  // takım deposu dosyası da geri döner
+    refreshTree();
+    refreshOverlay();
+    updateInfo();
+}
+
+void MainWindow::undo() {
+    if (m_undo.empty()) {
+        statusBar()->showMessage(QStringLiteral("Geri alınacak bir şey yok."), 3000);
+        return;
+    }
+    UndoState s = std::move(m_undo.back());
+    m_undo.pop_back();
+    const QString label = s.label;
+    restoreState(s);  // s artık geri almadan önceki durumu tutar
+    s.label = label;
+    m_redo.push_back(std::move(s));
+    updateUndoActions();
+    statusBar()->showMessage(QStringLiteral("Geri alındı: %1  (Ctrl+Y ile yinele)").arg(label), 5000);
+}
+
+void MainWindow::redo() {
+    if (m_redo.empty()) {
+        statusBar()->showMessage(QStringLiteral("Yinelenecek bir şey yok."), 3000);
+        return;
+    }
+    UndoState s = std::move(m_redo.back());
+    m_redo.pop_back();
+    const QString label = s.label;
+    restoreState(s);
+    s.label = label;
+    m_undo.push_back(std::move(s));
+    updateUndoActions();
+    statusBar()->showMessage(QStringLiteral("Yinelendi: %1").arg(label), 5000);
+}
+
+void MainWindow::updateUndoActions() {
+    if (m_aUndo) {
+        m_aUndo->setEnabled(!m_undo.empty());
+        m_aUndo->setToolTip(m_undo.empty() ? QStringLiteral("Geri al (Ctrl+Z)")
+                                           : QStringLiteral("Geri al: %1 (Ctrl+Z)").arg(m_undo.back().label));
+    }
+    if (m_aRedo) {
+        m_aRedo->setEnabled(!m_redo.empty());
+        m_aRedo->setToolTip(m_redo.empty() ? QStringLiteral("Yinele (Ctrl+Y)")
+                                           : QStringLiteral("Yinele: %1 (Ctrl+Y)").arg(m_redo.back().label));
+    }
+}
+
+// ============================================================================================
+// Seçili işlem: sil, kopyala, taşı
+// ============================================================================================
+void MainWindow::deleteSelectedOp() {
+    const int idx = m_selectedOp;
+    if (idx < 0 || idx >= static_cast<int>(m_ops.size())) {
+        statusBar()->showMessage(QStringLiteral("Silmek için İşlem panelinde bir işlem seçin."), 3000);
+        return;
+    }
+    const QString name = m_ops[static_cast<size_t>(idx)].name;
+    pushUndo(QStringLiteral("\"%1\" silindi").arg(name));
+    m_ops.erase(m_ops.begin() + idx);
+    m_selectedOp = m_ops.empty() ? -1 : std::min(idx, static_cast<int>(m_ops.size()) - 1);
+    refreshTree();
+    refreshOverlay();
+    updateInfo();
+    statusBar()->showMessage(QStringLiteral("\"%1\" silindi. Geri almak için Ctrl+Z.").arg(name), 6000);
+}
+
+void MainWindow::duplicateSelectedOp() {
+    const int idx = m_selectedOp;
+    if (idx < 0 || idx >= static_cast<int>(m_ops.size())) return;
+    pushUndo(QStringLiteral("\"%1\" kopyalandı").arg(m_ops[static_cast<size_t>(idx)].name));
+    Operation c = m_ops[static_cast<size_t>(idx)];
+    c.name += QStringLiteral(" (kopya)");
+    m_ops.insert(m_ops.begin() + idx + 1, c);
+    m_selectedOp = idx + 1;
+    refreshTree();
+    refreshOverlay();
+    updateInfo();
+}
+
+void MainWindow::moveSelectedOp(int dir) {
+    const int idx = m_selectedOp, to = idx + dir;
+    if (idx < 0 || idx >= static_cast<int>(m_ops.size()) || to < 0 || to >= static_cast<int>(m_ops.size())) return;
+    pushUndo(QStringLiteral("\"%1\" %2 taşındı").arg(m_ops[static_cast<size_t>(idx)].name, dir < 0 ? QStringLiteral("yukarı") : QStringLiteral("aşağı")));
+    std::swap(m_ops[static_cast<size_t>(idx)], m_ops[static_cast<size_t>(to)]);
+    m_selectedOp = to;
+    refreshTree();
+    refreshOverlay();
+    updateInfo();
+}
+
+// ============================================================================================
+// Kısayollar
+// ============================================================================================
+void MainWindow::addKeyInfo(const QString &group, const QString &key, const QString &name, const QString &desc) {
+    for (KeyInfo &k : m_keys)
+        if (k.key == key && k.name == name) return;
+    m_keys.push_back({group, key, name, desc});
+}
+
+QAction *MainWindow::bindKey(QAction *a, const QString &key, const QString &group) {
+    const QKeySequence ks(key);
+    a->setShortcut(ks);
+    a->setShortcutContext(Qt::WindowShortcut);
+    QString shown = ks.toString(QKeySequence::NativeText);
+    shown.replace(QStringLiteral("Up"), QStringLiteral("Yukarı")).replace(QStringLiteral("Down"), QStringLiteral("Aşağı"));
+    QString tip = a->toolTip();
+    if (!tip.contains(QStringLiteral("(%1)").arg(shown))) {
+        tip += QStringLiteral(" (%1)").arg(shown);
+        a->setToolTip(tip);
+        a->setStatusTip(tip);
+    }
+    addAction(a);  // şerit sekmesi gizliyken de çalışsın
+    QString desc = tip;
+    desc.remove(QStringLiteral(" (%1)").arg(shown));
+    addKeyInfo(group, shown, QString(a->text()).remove('&'), desc);
+    return a;
+}
+
+void MainWindow::buildEditActions() {
+    const QString gEdit = QStringLiteral("Düzen");
+    m_aUndo = new QAction(arrowIcon(false), QStringLiteral("Geri Al"), this);
+    m_aUndo->setToolTip(QStringLiteral("Son değişikliği geri al: işlem ekleme, düzenleme, silme, taşıma, takım değişikliği"));
+    connect(m_aUndo, &QAction::triggered, this, &MainWindow::undo);
+    bindKey(m_aUndo, QStringLiteral("Ctrl+Z"), gEdit);
+    m_aRedo = new QAction(arrowIcon(true), QStringLiteral("Yinele"), this);
+    m_aRedo->setToolTip(QStringLiteral("Geri alınanı yeniden yap"));
+    m_aRedo->setShortcuts({QKeySequence(QStringLiteral("Ctrl+Y")), QKeySequence(QStringLiteral("Ctrl+Shift+Z"))});
+    connect(m_aRedo, &QAction::triggered, this, &MainWindow::redo);
+    addAction(m_aRedo);
+    m_aRedo->setToolTip(m_aRedo->toolTip() + QStringLiteral(" (Ctrl+Y)"));
+    addKeyInfo(gEdit, QStringLiteral("Ctrl+Y"), QStringLiteral("Yinele"), QStringLiteral("Geri alınanı yeniden yap (Ctrl+Shift+Z de olur)"));
+
+    auto mk = [this](const QString &text, const QString &tip, const QString &key, const QString &group, auto fn) {
+        QAction *a = new QAction(text, this);
+        a->setToolTip(tip);
+        connect(a, &QAction::triggered, this, fn);
+        return bindKey(a, key, group);
+    };
+    mk(QStringLiteral("İşlemi Sil"), QStringLiteral("Seçili işlemi sil (Ctrl+Z ile geri gelir)"), QStringLiteral("Del"), gEdit,
+       [this] { deleteSelectedOp(); });
+    mk(QStringLiteral("İşlemi Düzenle"), QStringLiteral("Seçili işlemin penceresini aç"), QStringLiteral("Ctrl+E"), gEdit, [this] {
+        if (m_selectedOp >= 0) onEditOperation(m_selectedOp);
+    });
+    mk(QStringLiteral("İşlemi Kopyala"), QStringLiteral("Seçili işlemin kopyasını hemen altına ekle"), QStringLiteral("Ctrl+D"), gEdit,
+       [this] { duplicateSelectedOp(); });
+    mk(QStringLiteral("Yukarı Taşı"), QStringLiteral("Seçili işlemi bir üste taşı"), QStringLiteral("Ctrl+Up"), gEdit, [this] { moveSelectedOp(-1); });
+    mk(QStringLiteral("Aşağı Taşı"), QStringLiteral("Seçili işlemi bir alta taşı"), QStringLiteral("Ctrl+Down"), gEdit, [this] { moveSelectedOp(+1); });
+    mk(QStringLiteral("İşlemi Hesapla"), QStringLiteral("Seçili işlemin takım yolunu yeniden hesapla"), QStringLiteral("F5"), gEdit, [this] {
+        if (m_selectedOp < 0 || m_selectedOp >= static_cast<int>(m_ops.size())) return;
+        computeOp(m_ops[static_cast<size_t>(m_selectedOp)]);
+        refreshTree();
+        refreshOverlay();
+        updateInfo();
+    });
+    mk(QStringLiteral("İptal / Seçimi Temizle"), QStringLiteral("Nokta seçimini iptal et, yoksa unsur seçimini kaldır"), QStringLiteral("Esc"), gEdit, [this] {
+        if (m_pickMode) {
+            m_pickMode = 0;
+            statusBar()->showMessage(QStringLiteral("Nokta seçimi iptal edildi."), 3000);
+            return;
+        }
+        std::fill(m_featSel.begin(), m_featSel.end(), 0);
+        updateFeatureSelectionInTree();
+        refreshOverlay();
+    });
+
+    // Şerit sekmeleri
+    const QStringList pages = {QStringLiteral("DOSYA"), QStringLiteral("AYAR"), QStringLiteral("UNSURLAR"), QStringLiteral("İŞLEME"), QStringLiteral("NC KOD")};
+    for (int i = 0; i < pages.size(); ++i)
+        mk(pages[i] + QStringLiteral(" sekmesi"), QStringLiteral("%1 sekmesine ve soldaki paneline geç").arg(pages[i]),
+           QStringLiteral("Alt+%1").arg(i + 1), QStringLiteral("Sekmeler"), [this, i] { showRibbonPage(i); });
+
+    // Hızlı erişim çubuğunda geri al / yinele
+    QToolBar *qa = m_ribbon->quickAccess();
+    QAction *first = qa->actions().size() > 1 ? qa->actions().at(1) : nullptr;
+    qa->insertAction(first, m_aUndo);
+    qa->insertAction(first, m_aRedo);
+    updateUndoActions();
+
+    // Fare ve diğer tuşlar (QAction olmayanlar)
+    const QString gMouse = QStringLiteral("Fare (3D ekran)");
+    addKeyInfo(gMouse, QStringLiteral("Sol tuş sürükle"), QStringLiteral("Döndür"), QStringLiteral("Modeli döndür"));
+    addKeyInfo(gMouse, QStringLiteral("Orta / sağ tuş sürükle"), QStringLiteral("Kaydır"), QStringLiteral("Görüntüyü ekran düzleminde kaydır"));
+    addKeyInfo(gMouse, QStringLiteral("Tekerlek"), QStringLiteral("Yakınlaştır"), QStringLiteral("Yakınlaştır / uzaklaştır"));
+    addKeyInfo(gMouse, QStringLiteral("Sol tık"), QStringLiteral("Seç"), QStringLiteral("Unsur veya nokta seç"));
+    addKeyInfo(gMouse, QStringLiteral("Ctrl / Shift + sol tık"), QStringLiteral("Seçime ekle"), QStringLiteral("Birden çok unsur seç"));
+    const QString gSim = QStringLiteral("Simülasyon");
+    addKeyInfo(gSim, QStringLiteral("Space"), QStringLiteral("Başlat / Durdur"), QStringLiteral("Simülasyon oynatmasını başlat veya duraklat"));
+    const QString gTool = QStringLiteral("Takım Deposu");
+    addKeyInfo(gTool, QStringLiteral("Çift tık / Enter"), QStringLiteral("Takımı aç"), QStringLiteral("Takım penceresi Genel sekmesinde, Takım No seçili açılır"));
+    const QString gDlg = QStringLiteral("Pencereler");
+    addKeyInfo(gDlg, QStringLiteral("Enter"), QStringLiteral("Tamam"), QStringLiteral("Açık pencerede ayarları onayla"));
+    addKeyInfo(gDlg, QStringLiteral("Esc"), QStringLiteral("İptal"), QStringLiteral("Açık pencereyi değişiklik yapmadan kapat"));
+    addKeyInfo(gDlg, QStringLiteral("Ctrl+Tab"), QStringLiteral("Sonraki sekme"), QStringLiteral("Pencerede bir sonraki sekmeye geç"));
+}
+
+void MainWindow::buildShortcutPanel() {
+    auto *w = new QWidget;
+    auto *v = new QVBoxLayout(w);
+    v->setContentsMargins(4, 4, 4, 4);
+    auto *hint = new QLabel(QStringLiteral("Programdaki tüm kısayol tuşları. Aramak için yazın. F1 bu sekmeyi açar."));
+    hint->setWordWrap(true);
+    v->addWidget(hint);
+    auto *filter = new QLineEdit;
+    filter->setPlaceholderText(QStringLiteral("Ara: tuş, komut veya açıklama"));
+    filter->setClearButtonEnabled(true);
+    v->addWidget(filter);
+    m_keysTree = new QTreeWidget;
+    m_keysTree->setObjectName(QStringLiteral("keysTree"));
+    m_keysTree->setColumnCount(3);
+    m_keysTree->setHeaderLabels({QStringLiteral("Tuş"), QStringLiteral("Komut"), QStringLiteral("Açıklama")});
+    m_keysTree->setRootIsDecorated(true);
+    m_keysTree->setAlternatingRowColors(true);
+    m_keysTree->setWordWrap(true);
+    m_keysTree->header()->setStretchLastSection(true);
+    m_keysTree->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    m_keysTree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    m_keysTree->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_keysTree->setTextElideMode(Qt::ElideNone);
+    v->addWidget(m_keysTree, 1);
+    connect(filter, &QLineEdit::textChanged, this, &MainWindow::fillShortcutPanel);
+
+    m_keysDock = new QDockWidget(QStringLiteral("Kısayollar"), this);
+    m_keysDock->setObjectName(QStringLiteral("keysDock"));
+    m_keysDock->setWidget(w);
+    m_keysDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
+    m_keysDock->setStyleSheet(QStringLiteral("QDockWidget { font-size: 15px; } QDockWidget::title { padding: 4px 6px; background: palette(window); }"));
+    addDockWidget(Qt::LeftDockWidgetArea, m_keysDock);
+    tabifyDockWidget(m_ncDock, m_keysDock);
+    // Açıklamalar okunsun: Kısayollar sekmesi öndeyken sol panel genişler, başka sekmeye geçince eski genişliğe döner
+    connect(m_keysDock, &QDockWidget::visibilityChanged, this, [this](bool vis) {
+        static int prev = 380;
+        if (!isVisible() || !m_setupDock || !m_keysDock) return;  // kapanırken çağrılabilir
+        if (vis) {
+            prev = std::max(300, m_setupDock->width());
+            resizeDocks({m_keysDock}, {std::max(prev, 680)}, Qt::Horizontal);
+        } else {
+            resizeDocks({m_setupDock}, {prev}, Qt::Horizontal);
+        }
+    });
+
+    QAction *aKeys = new QAction(cmdIcon(Cmd::Help), QStringLiteral("Kısayollar"), this);
+    aKeys->setToolTip(QStringLiteral("Tüm kısayol tuşlarını açıklamalarıyla soldaki Kısayollar sekmesinde göster"));
+    connect(aKeys, &QAction::triggered, this, [this] {
+        m_keysDock->show();
+        m_keysDock->raise();
+    });
+    bindKey(aKeys, QStringLiteral("F1"), QStringLiteral("Yardım"));
+    m_ribbon->quickAccess()->addAction(aKeys);
+
+    fillShortcutPanel(QString());
+    m_setupDock->raise();
+}
+
+void MainWindow::fillShortcutPanel(const QString &filter) {
+    if (!m_keysTree) return;
+    m_keysTree->clear();
+    // Grupları ilk görüldükleri sırayla, ama "Dosya" önce gelecek şekilde sırala
+    const QStringList order = {QStringLiteral("Dosya"), QStringLiteral("Düzen"), QStringLiteral("İşleme"), QStringLiteral("Unsurlar"),
+                               QStringLiteral("Ayar"), QStringLiteral("NC Kod"), QStringLiteral("Simülasyon"), QStringLiteral("Görünüm"),
+                               QStringLiteral("Sekmeler"), QStringLiteral("Fare (3D ekran)"), QStringLiteral("Takım Deposu"),
+                               QStringLiteral("Pencereler"), QStringLiteral("Yardım")};
+    QStringList groups = order;
+    for (const KeyInfo &k : m_keys)
+        if (!groups.contains(k.group)) groups << k.group;
+    QFont bold = m_keysTree->font();
+    bold.setBold(true);
+    for (const QString &g : groups) {
+        QTreeWidgetItem *gi = nullptr;
+        for (const KeyInfo &k : m_keys) {
+            if (k.group != g) continue;
+            if (!filter.isEmpty() && !k.key.contains(filter, Qt::CaseInsensitive) && !k.name.contains(filter, Qt::CaseInsensitive) &&
+                !k.desc.contains(filter, Qt::CaseInsensitive) && !g.contains(filter, Qt::CaseInsensitive))
+                continue;
+            if (!gi) {
+                gi = new QTreeWidgetItem(m_keysTree, {g});
+                gi->setFont(0, bold);
+                gi->setFirstColumnSpanned(true);
+            }
+            auto *it = new QTreeWidgetItem(gi, {k.key, k.name, k.desc});
+            it->setFont(0, bold);
+            it->setToolTip(2, k.desc);
+        }
+        if (gi) gi->setExpanded(true);
+    }
+}

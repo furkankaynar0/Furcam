@@ -105,6 +105,7 @@ bool MainWindow::openProject(const QString &path) {
     std::sort(lib.tools.begin(), lib.tools.end(), [](const Tool &a, const Tool &b) { return a.number < b.number; });
     m_tools = std::move(lib);
     m_ops = std::move(d.ops);
+    clearUndo();  // yeni proje: geçmiş sıfırlanır
     m_activeTool = d.settings.value(QStringLiteral("activeTool")).toInt();
     m_selectedOp = -1;
 

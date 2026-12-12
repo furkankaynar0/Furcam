@@ -124,6 +124,7 @@ bool MainWindow::applyPhotoRelief(const PhotoReliefSetup &s) {
             userCutting(f);
             ops.push_back(f);
         }
+        pushUndo(QStringLiteral("Foto kabartma işlemleri eklendi"));
         for (Operation &op : ops) {
             computeOp(op);
             if (m_lastCancelled) break;
