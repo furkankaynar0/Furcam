@@ -264,7 +264,7 @@ struct OpParams {
     double plungePct = 100;       // Dalma ilerlemesi yüzdesi
     bool leadRadiusAsDoc = false; // Yaklaşma yarıçapı kesme derinliği ile aynı
     double leadInAngle = 90, leadInLen = 1, leadInRadius = 0;
-    double leadOutAngle = 0, leadOutRadius = 0;
+    double leadOutAngle = 0, leadOutLen = 0, leadOutRadius = 0;  // leadOutLen: çıkış uzunluğu (0: düz çıkış yok)
     double retractAngle = 45;     // Geri çekilme açısı (retract = mesafe)
     bool extStartStock = true;    // Profil uzat: kütükten başlangıç
     bool extEndStock = false;     // Profil uzat: kütükten bitiş

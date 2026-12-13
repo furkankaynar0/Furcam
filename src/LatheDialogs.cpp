@@ -1001,7 +1001,8 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
             s();
         }
         auto c = twoCol(QStringLiteral("Çıkış"));
-        B->dbl(c.first, QStringLiteral("Açı"), p.leadOutAngle, 0, 180, 1, QStringLiteral("°"), QStringLiteral("0: çıkış hareketi yok (uzunluk = giriş uzunluğu)"));
+        B->dbl(c.first, QStringLiteral("Açı"), p.leadOutAngle, 0, 180, 1, QStringLiteral("°"), QStringLiteral("0: profil yönünde, 90: profilden dik uzaklaşır"));
+        B->dbl(c.first, QStringLiteral("Uzunluk"), p.leadOutLen, 0, 50, 2, QStringLiteral("mm"), QStringLiteral("0: çıkış hareketi yok"));
         B->dbl(c.second, QStringLiteral("Yaklaşma Yarıçapı"), p.leadOutRadius, 0, 50, 2, QStringLiteral("mm"));
     }
     if (turning) {

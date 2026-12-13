@@ -986,7 +986,7 @@ QJsonObject OpParams::toJson() const {
     J(infeedAngle) J(chamferOut) J(autoThread) J(depth) J(fullDiaDepth) J(dwell) J(pcd) J(holeCount) J(startAngle)
     J(radialZ) J(liveRpm) J(liveFeed)
     J(useConstOffset) J(constOffset) J(evenDoc) J(stepCleanup) J(stockMode) J(compMode) J(approachType) J(feedPct)
-    J(plungePct) J(leadRadiusAsDoc) J(leadInAngle) J(leadInLen) J(leadInRadius) J(leadOutAngle) J(leadOutRadius)
+    J(plungePct) J(leadRadiusAsDoc) J(leadInAngle) J(leadInLen) J(leadInRadius) J(leadOutAngle) J(leadOutLen) J(leadOutRadius)
     J(retractAngle) J(extStartStock) J(extEndStock) J(extStart) J(extEnd) J(linkType) J(toolAngleLimit) J(ignoreUndercuts) J(roughStrategy) J(docDecrement) J(docMin) J(avoidNotch) J(idFromSolid) J(idSolidMode) J(idSolidStep)
     J(toolWidthOverride) J(cutDir) J(minCutLen) J(lastDoc) J(limitX) J(xMin) J(xMax) J(straightDia) J(straightZ)
     J(rampAngle) J(docMinPct) J(profileShiftX) J(profileShiftZ) J(threadDia2) J(threadStarts) J(flankInfeed)
@@ -1007,6 +1007,8 @@ void OpParams::fromJson(const QJsonObject &o) {
     JB(fullDiaDepth) JD(dwell) JD(pcd) JI(holeCount) JD(startAngle) JD(radialZ) JI(liveRpm) JD(liveFeed)
     JB(useConstOffset) JD(constOffset) JB(evenDoc) JB(stepCleanup) JI(stockMode) JI(compMode) JI(approachType) JD(feedPct)
     JD(plungePct) JB(leadRadiusAsDoc) JD(leadInAngle) JD(leadInLen) JD(leadInRadius) JD(leadOutAngle) JD(leadOutRadius)
+    // eski kayıtlarda çıkış uzunluğu giriş uzunluğuydu
+    leadOutLen = o.contains("leadOutLen") ? o.value("leadOutLen").toDouble(leadOutLen) : (leadOutAngle > 1e-6 ? leadInLen : 0.0);
     JD(retractAngle) JB(extStartStock) JB(extEndStock) JD(extStart) JD(extEnd) JI(linkType) JB(toolAngleLimit) JB(ignoreUndercuts) JI(roughStrategy) JD(docDecrement) JD(docMin) JB(avoidNotch) JB(idFromSolid) JI(idSolidMode) JD(idSolidStep)
     JD(toolWidthOverride) JI(cutDir) JD(minCutLen) JD(lastDoc) JB(limitX) JD(xMin) JD(xMax) JD(straightDia) JD(straightZ)
     JD(rampAngle) JD(docMinPct) JD(profileShiftX) JD(profileShiftZ) JD(threadDia2) JI(threadStarts) JB(flankInfeed)
@@ -1246,9 +1248,10 @@ void addLeads(Poly &cp, const OpParams &p, bool outside) {
                 const double f = deg(90.0 * i / 8);
                 cp.push_back(C - R * n * std::cos(f) + R * t * std::sin(f));
             }
-        } else if (p.leadOutAngle > 1e-6 && p.leadInLen > 1e-6) {
+            if (p.leadOutLen > 1e-6) cp.push_back(cp.back() + p.leadOutLen * n);
+        } else if (p.leadOutLen > 1e-6) {
             const double a = deg(std::clamp(p.leadOutAngle, 0.0, 180.0));
-            cp.push_back(Pe + p.leadInLen * (std::cos(a) * t + std::sin(a) * n));
+            cp.push_back(Pe + p.leadOutLen * (std::cos(a) * t + std::sin(a) * n));
         }
     }
 }

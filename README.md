@@ -102,6 +102,10 @@ Gereksinim: Windows 10/11 64 bit, OpenGL 3.3 destekli ekran kartı sürücüsü.
 - **Simülasyon:** 2D talaş kaldırma, oynatma çubuğu; hızlı harekette malzemeye çarpma ve parçaya dalma uyarıları.
 - **NC:** Fanuc 0i-TF Plus (G-kod sistemi A, tüm işlemlerde G97 sabit devir, G99), takım değişiminde G28 U0. / G28 W0. Ofset sayfasında uç radyusu R ve T sıfır olmalı.
 
+### v0.36.1: Çıkış uzunluğu
+
+- Torna Yaklaşma/Bağlantı sekmesinde Çıkış bölümüne Uzunluk alanı eklendi (tüm profil tornalama stratejileri: dış/iç kaba ve bitirme, dalgaformu, kaba profil). Açı 0 profil yönünde, 90 profilden dik uzaklaşır; uzunluk 0 ise çıkış hareketi yok. Eski projelerde çıkış uzunluğu giriş uzunluğundan alınır.
+
 ### v0.36: 3D torna görünümü, Ayar paneli, Unsur Bul
 
 - **3D görünüm:** STEP parçası gölgeli katı olarak (2D Kesit / 3D düğmeleri), sol altta X / Z eksen işareti, 3 çeneli ayna, kütük tel kafesi, takım yolları; simülasyonda kalan malzeme 3D. Görünümler: İzometrik, Ön (X–Z), Üst, Alın.
