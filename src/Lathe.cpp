@@ -987,7 +987,7 @@ QJsonObject OpParams::toJson() const {
     J(radialZ) J(liveRpm) J(liveFeed)
     J(useConstOffset) J(constOffset) J(evenDoc) J(stepCleanup) J(stockMode) J(compMode) J(approachType) J(feedPct)
     J(plungePct) J(leadRadiusAsDoc) J(leadInAngle) J(leadInLen) J(leadInRadius) J(leadOutAngle) J(leadOutRadius)
-    J(retractAngle) J(extStartStock) J(extEndStock) J(extStart) J(extEnd) J(linkType) J(toolAngleLimit)
+    J(retractAngle) J(extStartStock) J(extEndStock) J(extStart) J(extEnd) J(linkType) J(toolAngleLimit) J(ignoreUndercuts) J(roughStrategy) J(docDecrement) J(docMin) J(avoidNotch)
     J(toolWidthOverride) J(cutDir) J(minCutLen) J(lastDoc) J(limitX) J(xMin) J(xMax) J(straightDia) J(straightZ)
     J(rampAngle) J(docMinPct) J(profileShiftX) J(profileShiftZ) J(threadDia2) J(threadStarts) J(flankInfeed)
     J(grooveFinishAllow) J(grooveFinishPass) J(fgInnerDia) J(fgOuterDia) J(fgDepth) J(fgFaceZ)
@@ -1007,7 +1007,7 @@ void OpParams::fromJson(const QJsonObject &o) {
     JB(fullDiaDepth) JD(dwell) JD(pcd) JI(holeCount) JD(startAngle) JD(radialZ) JI(liveRpm) JD(liveFeed)
     JB(useConstOffset) JD(constOffset) JB(evenDoc) JB(stepCleanup) JI(stockMode) JI(compMode) JI(approachType) JD(feedPct)
     JD(plungePct) JB(leadRadiusAsDoc) JD(leadInAngle) JD(leadInLen) JD(leadInRadius) JD(leadOutAngle) JD(leadOutRadius)
-    JD(retractAngle) JB(extStartStock) JB(extEndStock) JD(extStart) JD(extEnd) JI(linkType) JB(toolAngleLimit)
+    JD(retractAngle) JB(extStartStock) JB(extEndStock) JD(extStart) JD(extEnd) JI(linkType) JB(toolAngleLimit) JB(ignoreUndercuts) JI(roughStrategy) JD(docDecrement) JD(docMin) JB(avoidNotch)
     JD(toolWidthOverride) JI(cutDir) JD(minCutLen) JD(lastDoc) JB(limitX) JD(xMin) JD(xMax) JD(straightDia) JD(straightZ)
     JD(rampAngle) JD(docMinPct) JD(profileShiftX) JD(profileShiftZ) JD(threadDia2) JI(threadStarts) JB(flankInfeed)
     JD(grooveFinishAllow) JB(grooveFinishPass) JD(fgInnerDia) JD(fgOuterDia) JD(fgDepth) JD(fgFaceZ)
@@ -1257,7 +1257,8 @@ void computeTurn(Operation &op, const Job &job, const Tool &t, int index) {
     const double sg = outside ? 1.0 : -1.0;
     const double ax = p.useConstOffset ? p.constOffset : p.allowX / 2;
     const double az = p.useConstOffset ? p.constOffset : p.allowZ;
-    const double descent = p.toolAngleLimit ? t.maxDescentDeg() : 88.0;
+    // Terskesimleri yoksay: profil geriye doğru hiç inmez (alt kesimler doldurulur)
+    const double descent = p.ignoreUndercuts ? 0.0 : p.toolAngleLimit ? t.maxDescentDeg() : 88.0;
     const double zFront = job.stock.faceAllow + p.clearance + rn;
     double zEnd = prof.zMin;  // merkez yolu sonu
     if (p.limitZ) zEnd = std::max(p.zTo + rn, zEnd - 50);
@@ -1445,6 +1446,21 @@ void computeTurn(Operation &op, const Job &job, const Tool &t, int index) {
         if (wave) {
             const double m = std::clamp(p.docMinPct, 10.0, 100.0) / 100.0;
             const double pattern[3] = {1.0, m, 0.5 * (1.0 + m)};
+            double d = 0;
+            for (int k = 0; d < main - 1e-9 && k < 10000; ++k) {
+                d = std::min(main, d + doc * pattern[k % 3]);
+                depthList.push_back(d);
+            }
+        } else if (p.roughStrategy == 1) {  // azalan paso
+            double d = 0, cur = doc;
+            const double mn = std::clamp(p.docMin, 0.01, doc);
+            for (int k = 0; d < main - 1e-9 && k < 10000; ++k) {
+                d = std::min(main, d + cur);
+                depthList.push_back(d);
+                cur = std::max(mn, cur - std::max(0.0, p.docDecrement));
+            }
+        } else if (p.avoidNotch) {  // çentikten kaçın: paso derinliği dalgalanır
+            const double pattern[3] = {1.0, 0.8, 0.9};
             double d = 0;
             for (int k = 0; d < main - 1e-9 && k < 10000; ++k) {
                 d = std::min(main, d + doc * pattern[k % 3]);
@@ -2021,6 +2037,8 @@ void applyFeedRates(Operation &op, const Tool &t) {
 
 }  // namespace
 
+std::vector<std::pair<double, double>> profileRecesses(const Profile &prof, bool outside) { return findGrooves(prof, outside); }
+
 Operation makeOperation(OpKind k, const Job &job) {
     Operation op;
     op.kind = k;
@@ -2123,6 +2141,54 @@ Operation makeOperation(OpKind k, const Job &job) {
     return op;
 }
 
+// İç (bara) işlemleri: delik içinde X'te çıkılmaz. Başta delik dışından Z ile girilir, sonda önce X'te
+// delik ortasına doğru (duvardan / kanaldan uzağa) çekilir, sonra Z ile delikten çıkılır.
+static void safeInternalEnds(Operation &op, const Job &job) {
+    if (op.moves.empty()) return;
+    const OpParams &p = op.p;
+    const double zOut = std::max(0.0, job.stock.faceAllow) + std::max(0.5, p.clearance);
+    const double inside = zOut - 1e-6;
+    // yolun delik içinde gittiği en küçük yarıçap (bu nokta zaten serbest)
+    double minMoveR = 1e30;
+    for (const Move &m : op.moves)
+        if (m.z < inside) minMoveR = std::min(minMoveR, m.r);
+    if (minMoveR > 1e29) return;  // hep delik dışında
+    // z0..zOut arasında delikteki en dar yarıçap (profil iç çapı ve kütük deliği)
+    auto boreMin = [&](double z0) {
+        double r = 1e30;
+        const Profile &pr = job.profile;
+        for (double z = std::min(z0, 0.0); z <= 0.0 + 1e-9; z += 0.1) {
+            const double v = pr.innerAt(std::min(z, -1e-4));
+            if (v > 0) r = std::min(r, v);
+        }
+        for (const QPointF &q : pr.inner)
+            if (q.x() >= z0 - 1e-9 && q.x() <= 0 && q.y() > 0) r = std::min(r, q.y());
+        return r;
+    };
+    auto exitR = [&](double z, double r) {
+        double rr = std::min(r, boreMin(z) - std::max(0.2, p.clearance));
+        return std::max(rr, std::min(r, minMoveR));
+    };
+    // giriş
+    const Move first = op.moves.front();
+    if (first.z < inside) {
+        const double r = exitR(first.z, first.r);
+        std::vector<Move> pre;
+        Move a; a.type = Move::Rapid; a.z = zOut; a.r = r;
+        pre.push_back(a);
+        if (std::abs(r - first.r) > 1e-6) { Move b = a; b.z = first.z; pre.push_back(b); }
+        op.moves.insert(op.moves.begin(), pre.begin(), pre.end());
+        for (Operation::NcCycle &c : op.cycles) { c.from += int(pre.size()); c.to += int(pre.size()); }
+    }
+    // çıkış
+    const Move last = op.moves.back();
+    if (last.z < inside) {
+        const double r = exitR(last.z, last.r);
+        if (std::abs(r - last.r) > 1e-6) rapid(op.moves, last.z, r);
+        rapid(op.moves, zOut, r);
+    }
+}
+
 bool compute(Operation &op, const Job &job, int index) {
     op.moves.clear();
     op.warnings.clear();
@@ -2162,6 +2228,7 @@ bool compute(Operation &op, const Job &job, int index) {
     case OpKind::CDrillAxial: case OpKind::CDrillRadial: computeCDrill(op, job, *t); break;
     default: break;
     }
+    if (t->isInternal()) safeInternalEnds(op, job);
     applyFeedRates(op, *t);
     if (op.moves.empty() && op.warnings.isEmpty()) op.warnings << QStringLiteral("Takım yolu boş");
     return !op.moves.empty();

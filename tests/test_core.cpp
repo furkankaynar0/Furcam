@@ -8,6 +8,8 @@
 #include "Geometry2D.h"
 #include "HeightMap.h"
 #include "Lathe.h"
+#include "Lathe3D.h"
+#include "LatheFeatures.h"
 #include "ImageRelief.h"
 #include "Material.h"
 #include "Mesh.h"
@@ -3851,6 +3853,168 @@ static void testLathe() {
 
 // EdgeCAM torna çevrimleri: düz (G90 / G94), dalgaformu, kaba profil (G73), diş profili (G32),
 // kanal (G75), finish kanal, yan kanal (G74), alından kaba (G72), G41 / G42, katalog
+
+// İç işlemler: bara delik içindeyken X'te çıkmamalı (önce X delik ortasına, sonra Z dışarı)
+static void testLatheInternalExit() {
+    using namespace lathe;
+    using lathe::Operation;
+    Poly outer{{0, 30}, {-60, 30}};
+    Poly inner{{0, 12}, {-20, 12}, {-20, 15}, {-25, 15}, {-25, 12}, {-40, 12}, {-40, 0}, {-60, 0}};
+    Mesh m = revolve(outer, inner, 64);
+    Job job;
+    job.setup.axis = 2;
+    QString err;
+    CHECK(extractProfile(m, job.setup, job.profile, &err));
+    if (qEnvironmentVariableIsSet("FURCAM_DUMP")) {
+        for (const QPointF &q : job.profile.outer) std::fprintf(stderr, "  dis %.3f %.3f\n", q.x(), q.y());
+        for (const QPointF &q : job.profile.inner) std::fprintf(stderr, "  ic %.3f %.3f\n", q.x(), q.y());
+    }
+    job.stock.diameter = 62; job.stock.length = 80; job.stock.faceAllow = 1; job.stock.boreDia = 20; job.stock.grip = 15;
+    job.tools = standardTools();
+    lathe::Tool ig;
+    ig.station = 13; ig.kind = ToolKind::IDGroove; ig.width = 3; ig.depthMax = 6; ig.name = "Ic kanal";
+    job.tools.push_back(ig);
+    auto add = [&](OpKind k) -> Operation & { job.ops.push_back(makeOperation(k, job)); return job.ops.back(); };
+    add(OpKind::RoughID);
+    { Operation &o = add(OpKind::FinishID); o.p.compMode = 1; }
+    { Operation &o = add(OpKind::GrooveID); o.p.station = 13; }
+    { Operation &o = add(OpKind::FinishGroove); o.p.station = 13; }
+    { Operation &o = add(OpKind::GrooveID); o.p.station = 13; o.p.autoGroove = false; o.p.grooveZ = -20; o.p.grooveWidth = 5; o.p.grooveDia = 30; o.p.useCycle = true; o.p.grooveFinishPass = false; }
+    { Operation &o = add(OpKind::ThreadID); o.p.autoThread = false; o.p.threadDia = 26; o.p.threadZ0 = 0; o.p.threadZ1 = -15; }
+    for (size_t i = 0; i < job.ops.size(); ++i) {
+        Operation &op = job.ops[i];
+        const bool okc = compute(op, job, int(i));
+        if (!okc) std::fprintf(stderr, "  %s: %s\n", qPrintable(op.title()), qPrintable(op.warnings.join("; ")));
+        CHECK(okc);
+        if (qEnvironmentVariableIsSet("FURCAM_DUMP")) for (const lathe::Move &mv : op.moves) std::fprintf(stderr, "    %s Z%.3f R%.3f\n", mv.type == lathe::Move::Rapid ? "G0" : "G1", mv.z, mv.r);
+        if (op.moves.empty()) continue;
+        const lathe::Move &a = op.moves.front(), &b = op.moves.back();
+        std::fprintf(stderr, "  %s: ilk Z%.2f R%.2f son Z%.2f R%.2f %s\n", qPrintable(op.title()), a.z, a.r, b.z, b.r, qPrintable(op.warnings.join("; ")));
+        CHECK(b.z >= job.stock.faceAllow - 1e-6);
+        CHECK(a.z >= job.stock.faceAllow - 1e-6);
+        // delik içinde son hareketler: önce yalnız X (r azalır), sonra yalnız Z
+        for (size_t k = 1; k < op.moves.size(); ++k) {
+            const lathe::Move &p0 = op.moves[k - 1], &p1 = op.moves[k];
+            if (p1.type == lathe::Move::Rapid && p0.z < -0.5 && p1.z < -0.5 && std::abs(p1.z - p0.z) > 1e-6 && std::abs(p1.r - p0.r) > 1e-6)
+                CHECK(false && "delik icinde capraz bosta hareket");
+        }
+        // çıkış yolunda r, deliğin en dar yerinden küçük
+        CHECK(b.r < 12 - 0.1);
+    }
+    // Terskesimleri yoksay: iç bitirme kanala (ters kesim) girmez; kapatılınca girer
+    {
+        auto maxIn = [&](bool ignore) {
+            Operation o = makeOperation(OpKind::FinishID, job);
+            o.p.ignoreUndercuts = ignore;
+            o.p.toolAngleLimit = false;
+            compute(o, job, 2);
+            if (o.moves.empty()) std::fprintf(stderr, "  %s\n", qPrintable(o.warnings.join("; ")));
+            double mx = 0;
+            for (size_t k = 1; k < o.moves.size(); ++k) {
+                const lathe::Move &m0 = o.moves[k - 1], &m1 = o.moves[k];
+                if (m1.type != lathe::Move::Feed) continue;
+                const double zq = -22.5;
+                if ((m0.z - zq) * (m1.z - zq) <= 0 && std::abs(m1.z - m0.z) > 1e-9)
+                    mx = std::max(mx, m0.r + (m1.r - m0.r) * (zq - m0.z) / (m1.z - m0.z));
+            }
+            return mx;
+        };
+        const double a = maxIn(true), b = maxIn(false);
+        std::fprintf(stderr, "  ters kesim: yoksay R%.2f, isle R%.2f\n", a, b);
+        CHECK(a < 12.2);
+        CHECK(b > 13.5);
+        Operation o = makeOperation(OpKind::RoughOD, job);
+        CHECK(o.p.ignoreUndercuts);
+    }
+    PostSettings ps;
+    const QString nc = postFanuc(job, ps);
+    const QStringList lines = nc.split('\n');
+    double z = 1e30;
+    int g28 = 0;
+    for (const QString &l : lines) {
+        const QRegularExpressionMatch mz = QRegularExpression(QStringLiteral("Z(-?[0-9.]+)")).match(l);
+        if (l.startsWith(QLatin1String("G28 U0."))) {
+            ++g28;
+            if (z < 1e29) CHECK(z >= 0);
+        }
+        if (mz.hasMatch() && !l.startsWith('(')) z = mz.captured(1).toDouble();
+    }
+    CHECK(g28 >= 6);
+}
+
+// Torna unsur bulma: test milinde profil, yüzeyler, kanallar, diş, eksen deliği; yapay C delikleri
+static void testLatheFeatures() {
+    using namespace lathe;
+    Mesh m = makeTestShaft();
+    Job job;
+    QString err;
+    CHECK(extractProfile(m, job.setup, job.profile, &err));
+    job.stock.diameter = 55; job.stock.length = 100; job.stock.faceAllow = 1; job.stock.grip = 12;
+    job.tools = standardTools();
+    LatheFeatureOptions o;
+    std::vector<LatheFeature> fs = findLatheFeatures(job, nullptr, o);
+    int prof = 0, face = 0, back = 0, groove = 0, thread = 0, hole = 0;
+    for (const LatheFeature &f : fs) {
+        std::fprintf(stderr, "  unsur %s: %s\n", qPrintable(f.typeName()), qPrintable(f.describe()));
+        if (f.type == LatheFeature::OuterProfile) ++prof;
+        if (f.type == LatheFeature::FrontFace) ++face;
+        if (f.type == LatheFeature::BackFace) ++back;
+        if (f.type == LatheFeature::Groove) ++groove;
+        if (f.type == LatheFeature::Thread) { ++thread; CHECK(near(f.dia, 30) && near(f.pitch, 3.5)); }
+        if (f.type == LatheFeature::CenterHole) { ++hole; CHECK(near(f.dia, 16, 0.05)); }
+    }
+    CHECK(prof == 1 && face == 1 && back == 1 && groove == 2 && thread == 1 && hole == 1);
+    // unsurdan işlem: kanal
+    for (const LatheFeature &f : fs)
+        if (f.type == LatheFeature::Groove && f.zFront < -50) {
+            lathe::Operation op = makeOperation(OpKind::GrooveOD, job);
+            applyFeature(op, f, job);
+            CHECK(compute(op, job, 0));
+            double zmin = 1e9, zmax = -1e9;
+            for (const lathe::Move &mv : op.moves) if (mv.type == lathe::Move::Feed) { zmin = std::min(zmin, mv.z); zmax = std::max(zmax, mv.z); }
+            CHECK(zmin > -64.5 && zmax < -59.5);
+        }
+    // Sadece arka
+    o.onlyBack = true;
+    for (const LatheFeature &f : findLatheFeatures(job, nullptr, o)) CHECK(f.back);
+    // yapay C delikleri: 4 eksenel (daire Ø40, Ø6, 10 derin) + 2 radyal (Z-40, Ø5): yüz numaralı iç silindirler
+    Mesh w;
+    auto cyl = [&](int face, QVector3D c, QVector3D d, double r, double len) {
+        QVector3D e1 = QVector3D::crossProduct(d, std::abs(d.x()) < 0.9f ? QVector3D(1, 0, 0) : QVector3D(0, 1, 0)).normalized();
+        QVector3D e2 = QVector3D::crossProduct(d, e1);
+        const int N = 24;
+        for (int k = 0; k < N; ++k) {
+            const double a0 = 2 * 3.14159265358979 * k / N, a1 = 2 * 3.14159265358979 * (k + 1) / N;
+            QVector3D p0 = c + (e1 * float(std::cos(a0)) + e2 * float(std::sin(a0))) * float(r), p1 = c + (e1 * float(std::cos(a1)) + e2 * float(std::sin(a1))) * float(r);
+            QVector3D q0 = p0 + d * float(len), q1 = p1 + d * float(len);
+            for (auto tri : {std::array<QVector3D, 3>{p0, q0, q1}, std::array<QVector3D, 3>{p0, q1, p1}}) {
+                Triangle t; t.v[0] = tri[0]; t.v[1] = tri[1]; t.v[2] = tri[2]; t.face = face;
+                QVector3D n = QVector3D::crossProduct(t.v[1] - t.v[0], t.v[2] - t.v[0]).normalized();
+                const QVector3D mid = (tri[0] + tri[1] + tri[2]) / 3;
+                const QVector3D axisPt = c + d * QVector3D::dotProduct(mid - c, d);
+                if (QVector3D::dotProduct(n, axisPt - mid) < 0) { std::swap(t.v[1], t.v[2]); n = -n; }
+                t.normal = n;
+                w.triangles.push_back(t);
+            }
+        }
+    };
+    for (int i = 0; i < 4; ++i) {
+        const double a = (45 + 90 * i) * 3.14159265358979 / 180;
+        cyl(10 + i, latheToWorld(0, 20 * std::cos(a), 20 * std::sin(a)), QVector3D(-1, 0, 0), 3, 10);
+    }
+    cyl(20, latheToWorld(-40, 25, 0), QVector3D(0, 0, -1), 2.5, 8);
+    cyl(21, latheToWorld(-40, -25, 0), QVector3D(0, 0, 1), 2.5, 8);
+    LatheFeatureOptions o2;
+    o2.findTurn = false;
+    int ax = 0, rad = 0;
+    for (const LatheFeature &f : findLatheFeatures(job, &w, o2)) {
+        std::fprintf(stderr, "  unsur %s: %s\n", qPrintable(f.typeName()), qPrintable(f.describe()));
+        if (f.type == LatheFeature::AxialHoles) { ++ax; CHECK(f.count == 4 && near(f.pcd, 40, 0.05) && near(f.dia, 6, 0.05) && near(f.depth, 10, 0.05) && near(f.angle, 45, 0.5)); }
+        if (f.type == LatheFeature::RadialHoles) { ++rad; CHECK(f.count == 2 && near(f.zFront, -40, 0.05) && near(f.dia, 5, 0.05)); }
+    }
+    CHECK(ax == 1 && rad == 1);
+}
+
 static void testLatheCycles() {
     using namespace lathe;
     using lathe::Operation;
@@ -3986,7 +4150,7 @@ int main() {
 #endif
     QTemporaryDir tmp;
     if (!tmp.isValid()) return 2;
-    if (qEnvironmentVariableIsSet("FURCAM_TEST_LATHE")) { testLathe(); testLatheCycles(); if (qEnvironmentVariableIsEmpty("FURCAM_TEST_LATHE_ONLY")) testCadImport(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_LATHE")) { testLathe(); testLatheInternalExit(); testLatheFeatures(); testLatheCycles(); if (qEnvironmentVariableIsEmpty("FURCAM_TEST_LATHE_ONLY")) testCadImport(); return g_fail ? 1 : 0; }
     testAsciiStl(tmp.path());
     testBinaryRoundTrip(tmp.path());
     testBadStl(tmp.path());
@@ -4018,6 +4182,8 @@ int main() {
     testScallopEc();
     testStandardTools();
     testLathe();
+    testLatheInternalExit();
+    testLatheFeatures();
     testLatheCycles();
     testRelativeDepth();
     testProjectFile();

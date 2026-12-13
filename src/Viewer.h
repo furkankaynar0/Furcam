@@ -45,6 +45,11 @@ public:
     void setPickPlane(bool on, double z = 0);
     // Görünümün üstünde gösterilen yönerge (boş = yok)
     void setHint(const QString &text);
+    // Torna görünümü: açık arka plan, ızgara ve G54 eksenleri yok; sol altta X / Z eksen işareti,
+    // sıfır noktasında torna eksenleri (dünya X = torna Z, dünya Z = torna X)
+    void setLatheMode(bool on);
+    bool latheMode() const { return m_lathe; }
+    // Kamerayı korur, yalnız ağı değiştirir (setMesh görünümü değiştirmez; ilk açılışta fitAll çağrılmalı)
     // Tanıtım / test: farenin bu model noktasının üstünde durduğunu varsay (yakalama işareti)
     void hoverAt(const QVector3D &p);
     bool hoverSnap(SnapPoint &out) const { out = m_hover; return m_hoverValid; }
@@ -101,6 +106,7 @@ private:
     Bounds m_stock;
     QVector3D m_origin;
     bool m_stockVisible = true;
+    bool m_lathe = false;
     bool m_meshDirty = false;
     bool m_linesDirty = true;
 

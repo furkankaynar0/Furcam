@@ -58,6 +58,8 @@ add_library(furcamcore STATIC
   src/Facing.cpp
   src/Lathe.cpp
   src/LathePost.cpp
+  src/Lathe3D.cpp
+  src/LatheFeatures.cpp
   src/DwgImport.cpp
   src/DwgImport.h
   src/Lathe.h

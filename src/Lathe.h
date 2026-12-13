@@ -51,6 +51,8 @@ int guessAxis(const Mesh &mesh);
 // 2D çizimden (yarım profil veya tam kesit) dönme profili. Alın: frontAtMax ise çizimin sağ ucu
 bool extractProfile2D(const Drawing2D &d, const ProfileSetup &setup, Profile &out, QString *error = nullptr,
                       double tolerance = 0.002);
+// Profildeki girintiler (kanal / alt kesim): (arka z, ön z) çiftleri, alından geriye
+std::vector<std::pair<double, double>> profileRecesses(const Profile &prof, bool outside);
 // Profili döndürerek üçgen ağ üretir (test parçası ve 3D görünüm)
 Mesh revolve(const Poly &outer, const Poly &inner, int segments = 72);
 // Test parçası: kademeli mil (pahlar, yay, kanal, delik). Eksen Z, alın üstte (z = 0)
@@ -278,6 +280,12 @@ struct OpParams {
     double grooveFinishAllow = 0.1; // Kaba kanal: bitirme payı
     bool grooveFinishPass = true;   // Kaba kanal: sonunda bitirme pasosu
     double fgInnerDia = 30, fgOuterDia = 40, fgDepth = 3, fgFaceZ = 0;  // Yan (alın) kanal
+    // Kesim Stratejileri (EdgeCAM)
+    bool ignoreUndercuts = true;  // Terskesimleri yoksay: takım geriye doğru inen (alt kesim) bölgelere girmez
+    int roughStrategy = 0;        // Strateji: 0 Standart, 1 Azalan paso
+    double docDecrement = 0.2;    // Azalma: her pasoda paso bu kadar azalır
+    double docMin = 0.5;          // Minimum paso miktarı (azalan pasoda)
+    bool avoidNotch = false;      // Çentikten kaçın: paso derinliği değişken (uçta çentik aşınması tek yerde olmaz)
 
     QJsonObject toJson() const;
     void fromJson(const QJsonObject &o);

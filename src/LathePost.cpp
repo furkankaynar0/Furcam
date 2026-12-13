@@ -651,6 +651,18 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
             }
             flushChain();
         }
+        if (t->isInternal()) {
+            // bara delik içindeyse önce X'te delik ortasına (yolun çıkış çapına), sonra Z ile dışarı; G28 U0. ondan sonra
+            const double zOut = std::max(0.0, job.stock.faceAllow) + std::max(0.5, p.clearance);
+            if (e.lastZ < zOut - 1e-3) {
+                double rr = op.moves.back().r;
+                for (const Move &m : op.moves)
+                    if (m.z < zOut - 1e-3) rr = std::min(rr, m.r);
+                rr = std::min(rr, e.lastX / 2);
+                e.move(QStringLiteral("G00"), e.lastZ, rr);
+                e.move(QStringLiteral("G00"), zOut, rr);
+            }
+        }
         if (p.coolant) e.add(QStringLiteral("M09"));
         toolChange(e, s);
         if (s.optionalStop && oi + 1 < job.ops.size()) e.add(QStringLiteral("M01"));
