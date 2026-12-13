@@ -2,5 +2,6 @@
   <qresource prefix="/">
     <file>furcam-icon.png</file>
     <file>furcam-logo.png</file>
+    <file>furcam-torna-icon.png</file>
   </qresource>
 </RCC>

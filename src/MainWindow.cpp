@@ -23,7 +23,6 @@
 #include "ToolLibraryDialog.h"
 #include "ToolPictures.h"
 #include "Viewer.h"
-#include "LatheWorkspace.h"
 #include "Ribbon.h"
 #include "DwgImport.h"
 #include <QStackedWidget>
@@ -67,23 +66,17 @@ constexpr int kRoleOp = Qt::UserRole + 1;    // İşlem indeksi
 }
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
-    setWindowTitle(QStringLiteral("FurCAM %1").arg(QApplication::applicationVersion()));
+    setWindowTitle(QStringLiteral("FurCam Freze %1").arg(QApplication::applicationVersion()));
     resize(1400, 860);
 
     {
-        m_centralStack = new QStackedWidget(this);
         auto *central = new QWidget;
         auto *cl = new QVBoxLayout(central);
         cl->setContentsMargins(0, 0, 0, 0);
         cl->setSpacing(0);
         m_viewer = new Viewer(central);
         cl->addWidget(m_viewer, 1);
-        m_centralStack->addWidget(central);
-        m_lathe = new LatheWorkspace;
-        m_centralStack->addWidget(m_lathe);
-        connect(m_lathe, &LatheWorkspace::message, this, [this](const QString &t) { statusBar()->showMessage(t, 8000); });
-        connect(m_lathe, &LatheWorkspace::switchToMill, this, [this] { m_ribbon->setCurrentPage(3); });
-        setCentralWidget(m_centralStack);
+        setCentralWidget(central);
         buildSimBar();
         cl->addWidget(m_simBar);
     }
@@ -306,7 +299,7 @@ void MainWindow::onStockChanged() {
 QProgressDialog &MainWindow::progressDialog() {
     if (!m_progressDlg) {
         m_progressDlg = new QProgressDialog(QString(), QStringLiteral("İptal"), 0, 0, this);
-        m_progressDlg->setWindowTitle(QStringLiteral("FurCAM hesaplıyor"));
+        m_progressDlg->setWindowTitle(QStringLiteral("FurCam Freze hesaplıyor"));
         m_progressDlg->setWindowModality(Qt::WindowModal);
         m_progressDlg->setAutoReset(false);
         m_progressDlg->setAutoClose(false);
@@ -968,14 +961,6 @@ int MainWindow::selfTest() {
     }
     step(QStringLiteral("TAMAM, hata %1").arg(failures));
     m_quiet = false;
-    // Torna modu: örnek mil, tüm stratejiler, simülasyon ve NC
-    step(QStringLiteral("torna"));
-    showRibbonPage(5);
-    m_lathe->demo(0.5);
-    QCoreApplication::processEvents();
-    for (const auto &op : m_lathe->job().ops)
-        if (op.moves.empty()) ++failures;
-    if (!m_lathe->ncText().contains(QStringLiteral("M30"))) ++failures;
     showRibbonPage(1);
     QCoreApplication::processEvents();
     return failures;
@@ -1307,10 +1292,10 @@ void MainWindow::toolLibraryChanged() {
 
 void MainWindow::onAbout() {
     QMessageBox box(this);
-    box.setWindowTitle(QStringLiteral("FurCAM hakkında"));
+    box.setWindowTitle(QStringLiteral("FurCam Freze hakkında"));
     box.setIconPixmap(QPixmap(QStringLiteral(":/furcam-logo.png"))
                           .scaled(160, 160, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-    box.setText(QStringLiteral("<b>FurCAM %1</b><br>Kalıp işleme odaklı CAM programı.<br><br>"
+    box.setText(QStringLiteral("<b>FurCam Freze %1</b><br>Kalıp işleme odaklı freze CAM programı.<br><br>"
                                       "2D/2.5D işlemler, pah, Z-seviye ve artık kaba işleme, paralel ve Z-sabit bitirme, simülasyon, Mitsubishi M80 G-code.<br><br>"
                                       "Üretilen G-code makinede çalıştırılmadan önce mutlaka simülasyonda ve havada denenmelidir.")
                     .arg(QApplication::applicationVersion()));

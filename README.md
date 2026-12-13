@@ -2,7 +2,10 @@
 
 # FurCAM
 
-Kalıp işleme odaklı, Windows için C++ ile yazılmış CAM programı.
+Kalıp işleme odaklı, Windows için C++ ile yazılmış CAM programı. İki ayrı programdan oluşur, tek kurulumla ikisi birden kurulur:
+
+- **FurCam Freze** (`FurCamFreze.exe`): 3 eksen freze, proje dosyası `.fcam`
+- **FurCam Torna** (`FurCamTorna.exe`): CNC torna (C ekseni dahil), proje dosyası `.tcam`
 
 Hedef makine: **Wellon VMC 1160, Mitsubishi M80 kontrol**, takım tutucu **BT40 ER32 pens**.
 
@@ -12,8 +15,8 @@ Hedef makine: **Wellon VMC 1160, Mitsubishi M80 kontrol**, takım tutucu **BT40 
 
 En son sürüm GitHub'daki **Releases (Yayınlar)** bölümündedir.
 
-- **Kurulum sihirbazı (önerilen):** `FurCAM-Setup-vX.Y.Z.exe` dosyasını indirip çalıştırın. Başlat menüsü ve isteğe bağlı masaüstü kısayolu oluşturur, Denetim Masası'ndan kaldırılabilir.
-- **Taşınabilir sürüm:** `FurCAM-vX.Y.Z-windows-x64.zip` dosyasını bir klasöre çıkarıp `FurCAM.exe`yi çalıştırın.
+- **Kurulum sihirbazı (önerilen):** `FurCAM-Setup-vX.Y.Z.exe` dosyasını indirip çalıştırın. FurCam Freze ve FurCam Torna birlikte kurulur; Başlat menüsünde ve (isteğe bağlı) masaüstünde iki kısayol oluşur. `.fcam` dosyaları FurCam Freze, `.tcam` dosyaları FurCam Torna ile açılır. Denetim Masası'ndan kaldırılabilir. Eski FurCAM kuruluysa üzerine güncellenir.
+- **Taşınabilir sürüm:** `FurCAM-vX.Y.Z-windows-x64.zip` dosyasını bir klasöre çıkarıp `FurCamFreze.exe` veya `FurCamTorna.exe`yi çalıştırın.
 
 Windows SmartScreen "tanınmayan uygulama" uyarısı verirse "Ek bilgi > Yine de çalıştır" deyin (program dijital olarak imzalı değil).
 
@@ -91,9 +94,16 @@ Gereksinim: Windows 10/11 64 bit, OpenGL 3.3 destekli ekran kartı sürücüsü.
 - **Fotoğraftan kabartma** (DOSYA > Fotoğraftan Kabartma, v0.15): JPG/PNG fotoğrafı gri tonlarına göre kabartma modeline çevirir (açık yer yüksek, koyu yer derin). Genişlik, derinlik, taban, çerçeve, gama, yumuşatma ayarlanır; önizleme anında güncellenir. İki hazır yöntem: küre uçla paralel bitirme (isteğe bağlı Z-seviye kaba ve çapraz paso) veya V uçla foto gravür (değişken derinlikte çizgiler). V uçlu gravür takımı artık 3D işlemlerde ve simülasyonda gerçek koni profiliyle hesaplanır.
 - **Mitsubishi M80 G-code** (Dosya > G-code kaydet, Ctrl+G): takım değişimi, G43 boy telafisi, M08, delik çevrimleri, G28 dönüş
 
-## Torna modu (v0.34)
+## FurCam Torna (v0.34, ayrı program v0.37)
 
-Şeritteki **TORNA** sekmesi torna moduna geçer (SMEC SL2500BM, Fanuc 0i-TF Plus).
+### v0.37: ayrı program ve .tcam proje dosyası
+
+- Torna artık ayrı bir program: **FurCam Torna**. Şeritte yalnız DOSYA ve TORNA sekmeleri var; FurCam Freze'de torna ile ilgili bir şey yok.
+- **.tcam proje dosyası** (DOSYA > Projeyi Kaydet, Ctrl+S): parça modeli (STEP / IGES aslı gömülü, STL üçgenleri) veya DXF / DWG çizimi, kütük, ayar (eksen, sıfırlama, döndürme, malzeme), taretteki takımlar, tüm işlemler ve ayarları, hesaplanmış takım yolları ve NC çevrim bilgileri, unsur bulma ayarları ve bulunan unsurlar, tezgah / post ayarları, NC kodu ve görünüm (sekme, 2D / 3D, seçili işlem). Açınca yeniden hesaplamadan aynı takım yolları ve NC kodu gelir.
+- Yeni (Ctrl+N), Proje Aç (Ctrl+O), Farklı Kaydet (Ctrl+Shift+S), Model Aç (Ctrl+M), Çizim Aç (Ctrl+I), NC Kodu Kaydet (Ctrl+G), Hesapla (F5), Simüle Et (Ctrl+R). Kapatırken kaydedilmemiş değişiklik sorulur.
+- Eski FurCAM'de torna işi içeren `.fcam` dosyası FurCam Torna'da Proje Aç ile açılabilir; sonra `.tcam` olarak kaydedin.
+
+Ekran: SMEC SL2500BM, Fanuc 0i-TF Plus.
 
 - **Parça:** STEP / IGES / STL modelden dönme ekseni otomatik bulunur ve profil (dış + iç / delik) çıkarılır. DXF / DWG çizimden de olur: yarım profil (eksen Y = 0 veya alt kenar) ya da tam kesit, alın sağda. DWG için ücretsiz ODA File Converter kurulu olmalı (FurCAM kendisi bulur).
 - **Kütük:** çap, boy, alın payı, boru iç çapı, aynada bağlama boyu. "Parçaya göre kütük" düğmesi.
@@ -142,7 +152,7 @@ Gereksinim: Windows 10/11 64 bit, OpenGL 3.3 destekli ekran kartı sürücüsü.
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=C:\Qt\6.8.3\msvc2022_64
 cmake --build build
 ctest --test-dir build
-build\FurCAM.exe --test 0
+build\FurCamFreze.exe --test 0
 ```
 
 ## Yeni sürüm yayınlama

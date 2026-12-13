@@ -10,6 +10,7 @@
 #include "Lathe.h"
 #include "Lathe3D.h"
 #include "LatheFeatures.h"
+#include "LatheProject.h"
 #include "ImageRelief.h"
 #include "Material.h"
 #include "Mesh.h"
@@ -4132,6 +4133,78 @@ static void testLatheFeatures() {
     }
 }
 
+// .tcam: torna projesi kaydet / aç (takım yolları, çevrimler, model yüz numaraları, ayarlar aynen geri gelmeli)
+static void testLatheProjectFile() {
+    using namespace lathe;
+    using lathe::Operation;
+    Mesh m = makeTestShaft();
+    m.name = QStringLiteral("Örnek Şaft.step");
+    for (size_t i = 0; i < m.triangles.size(); ++i) m.triangles[i].face = int(i % 7);
+    Job job;
+    QString err;
+    CHECK(extractProfile(m, job.setup, job.profile, &err));
+    job.stock.diameter = 55;
+    job.stock.length = 100;
+    job.stock.faceAllow = 1;
+    job.stock.grip = 12;
+    job.tools = standardTools();
+    for (OpKind k : {OpKind::Face, OpKind::Drill, OpKind::RoughOD, OpKind::FinishOD, OpKind::GrooveOD, OpKind::ThreadOD, OpKind::StraightTurn, OpKind::Part}) {
+        Operation op = makeOperation(k, job);
+        if (k == OpKind::ThreadOD) { op.p.threadDia = 30; op.p.threadZ0 = 0; op.p.threadZ1 = -26; }
+        if (k == OpKind::StraightTurn || k == OpKind::Face || k == OpKind::GrooveOD) op.p.useCycle = true;
+        job.ops.push_back(op);
+    }
+    for (int i = 0; i < int(job.ops.size()); ++i) compute(job.ops[size_t(i)], job, i);
+    PostSettings post;
+    const QString nc = postFanuc(job, post, nullptr);
+    CHECK(nc.contains(QStringLiteral("M30")));
+
+    ProjectFile pf;
+    pf.state = job.toJson();
+    pf.state["nc"] = nc;
+    pf.mesh = m;
+    pf.cadData = QByteArray("ISO-10303-21; deneme");
+    pf.cadSuffix = QStringLiteral("step");
+    pf.ops = job.ops;
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("Mil ş.tcam"));
+    CHECK(saveProjectFile(path, pf, &err));
+    CHECK(isProjectFile(path));
+    ProjectFile r;
+    CHECK(loadProjectFile(path, r, &err));
+    CHECK(r.mesh.name == m.name && r.mesh.triangles.size() == m.triangles.size());
+    bool facesOk = r.mesh.triangles.size() == m.triangles.size();
+    for (size_t i = 0; facesOk && i < m.triangles.size(); ++i)
+        facesOk = r.mesh.triangles[i].face == m.triangles[i].face && r.mesh.triangles[i].v[1] == m.triangles[i].v[1];
+    CHECK(facesOk);
+    CHECK(r.cadData == pf.cadData && r.cadSuffix == QStringLiteral("step"));
+    CHECK(r.state.value("nc").toString() == nc);
+    CHECK(r.ops.size() == job.ops.size());
+    // ayarlar JSON'dan, hesaplanmış veriler dosyadan: NC kodu bit bit aynı çıkmalı
+    Job j2;
+    j2.fromJson(r.state);
+    j2.profile = job.profile;
+    CHECK(j2.ops.size() == job.ops.size() && j2.tools.size() == job.tools.size());
+    bool same = j2.ops.size() == r.ops.size();
+    for (size_t i = 0; same && i < j2.ops.size(); ++i) {
+        copyComputed(r.ops[i], j2.ops[i]);
+        const Operation &a = job.ops[i], &b = j2.ops[i];
+        same = a.kind == b.kind && a.moves.size() == b.moves.size() && a.cycles.size() == b.cycles.size() &&
+               a.cycleContour.size() == b.cycleContour.size() && a.warnings == b.warnings && !b.dirty;
+        for (size_t k = 0; same && k < a.moves.size(); ++k)
+            same = a.moves[k].type == b.moves[k].type && a.moves[k].z == b.moves[k].z && a.moves[k].r == b.moves[k].r && a.moves[k].feedPct == b.moves[k].feedPct;
+    }
+    CHECK(same);
+    CHECK(postFanuc(j2, post, nullptr) == nc);
+    // .tcam olmayan dosya reddedilir
+    QFile bad(dir.filePath(QStringLiteral("bozuk.tcam")));
+    CHECK(bad.open(QIODevice::WriteOnly));
+    bad.write("FURCAMPJ...");
+    bad.close();
+    CHECK(!isProjectFile(bad.fileName()));
+    CHECK(!loadProjectFile(bad.fileName(), r, &err) && !err.isEmpty());
+}
+
 static void testLatheCycles() {
     using namespace lathe;
     using lathe::Operation;
@@ -4302,6 +4375,7 @@ int main() {
     testLatheInternalExit();
     testLatheFeatures();
     testLatheCycles();
+    testLatheProjectFile();
     testRelativeDepth();
     testProjectFile();
     testCadImport();

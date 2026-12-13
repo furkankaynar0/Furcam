@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.36.1 LANGUAGES CXX)
+project(FurCAM VERSION 0.37.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -60,6 +60,8 @@ add_library(furcamcore STATIC
   src/LathePost.cpp
   src/Lathe3D.cpp
   src/LatheFeatures.cpp
+  src/LatheProject.cpp
+  src/LatheProject.h
   src/DwgImport.cpp
   src/DwgImport.h
   src/Lathe.h
@@ -92,9 +94,8 @@ else()
   message(WARNING "OpenCASCADE bulunamadı: STEP/IGES açma kapalı")
 endif()
 
-# Uygulama
-add_executable(FurCAM WIN32
-  src/main.cpp
+# Arayüz kodu: iki program (FurCam Freze, FurCam Torna) bunu paylaşır
+add_library(furcamui STATIC
   src/OpDialogBase.h
   src/OpDialogFactory.cpp
   src/EcDialog.cpp
@@ -157,25 +158,37 @@ add_executable(FurCAM WIN32
   src/LatheDialogs.h
   src/LatheToolStore.cpp
   src/LatheFeatureDialog.cpp
-  src/MainWindowLathe.cpp
+  src/TornaWindow.cpp
+  src/TornaWindow.h
   src/MainWindow.h
   src/Viewer.h
   src/ToolLibraryDialog.h
   src/OperationDialog.h
-  resources/furcam.qrc
 )
+target_link_libraries(furcamui PUBLIC furcamcore Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets)
+target_compile_definitions(furcamui PUBLIC FURCAM_VERSION="${PROJECT_VERSION}")
+
+# Programlar: tek kurulum ikisini birden kurar (installer/FurCAM.iss)
+add_executable(FurCamFreze WIN32 src/main.cpp resources/furcam.qrc)
+add_executable(FurCamTorna WIN32 src/TornaMain.cpp resources/furcam.qrc)
 # Windows: exe dosyasının ikonu (Gezgin, masaüstü kısayolu, görev çubuğu)
 if(WIN32)
-  target_sources(FurCAM PRIVATE resources/furcam.rc)
+  target_sources(FurCamFreze PRIVATE resources/furcam.rc)
+  target_sources(FurCamTorna PRIVATE resources/furcam-torna.rc)
 endif()
+foreach(app FurCamFreze FurCamTorna)
+  target_link_libraries(${app} PRIVATE furcamui)
+  if(MSVC)
+    # Çökme raporunda fonksiyon adı için sembol bilgisi (PDB): programı yavaşlatmaz
+    target_compile_options(${app} PRIVATE /Zi)
+    target_link_options(${app} PRIVATE /DEBUG /OPT:REF /OPT:ICF)
+    target_link_libraries(${app} PRIVATE dbghelp)
+  endif()
+endforeach()
 if(MSVC)
-  # Çökme raporunda fonksiyon adı için sembol bilgisi (PDB): programı yavaşlatmaz
-  target_compile_options(FurCAM PRIVATE /Zi)
-  target_link_options(FurCAM PRIVATE /DEBUG /OPT:REF /OPT:ICF)
+  target_compile_options(furcamui PRIVATE /Zi)
   target_compile_options(furcamcore PRIVATE /Zi)
-  target_link_libraries(FurCAM PRIVATE dbghelp)
 endif()
-target_link_libraries(FurCAM PRIVATE furcamcore Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets)
 
 # Testler
 enable_testing()
@@ -187,6 +200,4 @@ if(OpenCASCADE_FOUND)
 endif()
 add_test(NAME furcam_tests COMMAND furcam_tests)
 
-target_compile_definitions(FurCAM PRIVATE FURCAM_VERSION="${PROJECT_VERSION}")
-
-install(TARGETS FurCAM RUNTIME DESTINATION .)
+install(TARGETS FurCamFreze FurCamTorna RUNTIME DESTINATION .)

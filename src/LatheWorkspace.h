@@ -86,10 +86,16 @@ public:
     void postSettingsDialog();
     QString ncText() const;
     int selectedOp() const { return m_sel; }
-    // Proje dosyasında saklanan ayarlar (model ana pencerenin projesinde)
+    // İş, post ve çizim ayarları (projectState'in parçası)
     QJsonObject toJson() const;
-    void fromJson(const QJsonObject &o, const Mesh *mesh);
     void setModelName(const QString &n) { m_modelName = n; }
+    // .tcam proje dosyası: tüm durum (iş, post, çizim, unsur ayarları ve bulunanlar, NC, görünüm)
+    QJsonObject projectState() const;
+    // Kayıtlı durumu yükler. computed: kayıtlı takım yolları (sayı eşleşirse yeniden hesaplanmaz)
+    void restoreProject(const QJsonObject &state, const Mesh *mesh, const std::vector<lathe::Operation> *computed);
+    void newProject();                        // boş iş (taret ve post ayarları korunur)
+    const Mesh &sourceMesh() const { return m_mesh; }
+    QString partName() const { return m_job.source == 1 ? m_drawingName : m_modelName; }
     // Ekran görüntüsü / test: örnek işlemler ekleyip hesaplar, simülasyonu sona götürür
     void demo(double simFraction = 1.0);
     void showTab(int i);
@@ -110,7 +116,6 @@ public:
 signals:
     void changed();
     void message(const QString &text);
-    void switchToMill();   // Ayar / Ortam: Frezeleme
 
 private:
     QWidget *buildPartTab();
@@ -128,6 +133,7 @@ private:
     void moveOp(int dir);
     void deleteOp();
     void simSeek(int globalMove);
+    void closeSim();
     void simUpdate();
     int simTotal() const;
     bool reextract();

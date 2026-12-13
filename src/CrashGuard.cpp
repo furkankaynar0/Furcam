@@ -131,11 +131,11 @@ LONG WINAPI onWinException(EXCEPTION_POINTERS *ep) {
 
 namespace CrashGuard {
 
-void install() {
+void install(const QString &prefix) {
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     QDir().mkpath(dir);
-    const QByteArray log = QDir::toNativeSeparators(dir + QStringLiteral("/last-session.log")).toLocal8Bit();
-    const QByteArray crash = QDir::toNativeSeparators(dir + QStringLiteral("/crash.log")).toLocal8Bit();
+    const QByteArray log = QDir::toNativeSeparators(dir + QLatin1Char('/') + prefix + QStringLiteral("last-session.log")).toLocal8Bit();
+    const QByteArray crash = QDir::toNativeSeparators(dir + QLatin1Char('/') + prefix + QStringLiteral("crash.log")).toLocal8Bit();
     std::snprintf(g_logPath, sizeof g_logPath, "%s", log.constData());
     std::snprintf(g_crashPath, sizeof g_crashPath, "%s", crash.constData());
     QFile::remove(QString::fromLocal8Bit(g_logPath));  // her oturum temiz başlar
