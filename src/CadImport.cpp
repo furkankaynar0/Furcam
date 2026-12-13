@@ -60,6 +60,17 @@ static bool writeBytes(const QByteArray &data, const QString &path, QString *err
 }
 
 #ifdef FURCAM_HAVE_OCCT
+// OCCT dosya adını UTF-8 bekler (Windows'ta içeride geniş karaktere çevirir). QFile::encodeName ise
+// Windows'ta ANSI (cp1254) verir: "Parça1.step" gibi Türkçe harfli yollar açılamıyordu.
+static QByteArray occtPath(const QString &path) {
+    return QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath()).toUtf8();
+}
+
+static bool isAscii(const QString &s) {
+    for (QChar c : s)
+        if (c.unicode() > 127) return false;
+    return true;
+}
 }  // namespace cadimport
 
 // Gerçek yüzeyler: her B-rep yüzü için Geom_Surface + konum. Geom_Surface değerlendirmesi const ve
@@ -316,14 +327,14 @@ bool saveAsStep(const QByteArray &data, const QString &suffix, const QString &ou
     if (!tmp.isValid() || !writeBytes(data, src, error)) return false;
     try {
         IGESControl_Reader rd;
-        if (rd.ReadFile(QFile::encodeName(src).constData()) != IFSelect_RetDone) {
+        if (rd.ReadFile(cadimport::occtPath(src).constData()) != IFSelect_RetDone) {
             if (error) *error = QStringLiteral("IGES verisi okunamadı.");
             return false;
         }
         rd.TransferRoots();
         STEPControl_Writer w;
         w.Transfer(rd.OneShape(), STEPControl_AsIs);
-        if (w.Write(QFile::encodeName(outPath).constData()) != IFSelect_RetDone) {
+        if (w.Write(cadimport::occtPath(outPath).constData()) != IFSelect_RetDone) {
             if (error) *error = QStringLiteral("STEP yazılamadı: %1").arg(outPath);
             return false;
         }
@@ -341,7 +352,6 @@ bool load(const QString &path, Mesh &out, double tolerance, QString *error, std:
     };
     const QString suf = QFileInfo(path).suffix().toLower();
     const bool iges = suf == QLatin1String("igs") || suf == QLatin1String("iges");
-    const QByteArray native = QFile::encodeName(QFileInfo(path).absoluteFilePath());
     TopoDS_Shape shape;
     try {
         // Birim: OCCT okurken dosyadaki birimi (inç dahil) mm'ye çevirir
@@ -349,7 +359,14 @@ bool load(const QString &path, Mesh &out, double tolerance, QString *error, std:
         std::unique_ptr<XSControl_Reader> rd;
         if (iges) rd = std::make_unique<IGESControl_Reader>();
         else rd = std::make_unique<STEPControl_Reader>();
-        if (rd->ReadFile(native.constData()) != IFSelect_RetDone)
+        IFSelect_ReturnStatus st = rd->ReadFile(occtPath(path).constData());
+        if (st != IFSelect_RetDone && !isAscii(QFileInfo(path).absoluteFilePath()) && QFileInfo::exists(path)) {
+            // Yedek yol: Türkçe/özel harfli yolu OCCT yine açamazsa dosyayı ASCII adla geçici klasöre kopyala
+            QTemporaryDir tmp;
+            const QString copy = tmp.filePath(QStringLiteral("model.") + suf);
+            if (tmp.isValid() && QFile::copy(path, copy)) st = rd->ReadFile(occtPath(copy).constData());
+        }
+        if (st != IFSelect_RetDone)
             return fail(QStringLiteral("%1 dosyası okunamadı: %2").arg(iges ? QStringLiteral("IGES") : QStringLiteral("STEP"), path));
         if (iges) static_cast<IGESControl_Reader *>(rd.get())->SetReadVisible(Standard_True);  // gizli yardımcı eğriler alınmaz
         rd->TransferRoots();

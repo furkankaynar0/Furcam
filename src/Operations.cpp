@@ -14,7 +14,9 @@
 #include <algorithm>
 #include <cmath>
 #include <QHash>
+#include <atomic>
 #include <deque>
+#include <thread>
 #include <functional>
 #include <unordered_map>
 
@@ -851,7 +853,8 @@ bool computeZConstFinish(Operation &op, const MachiningContext &ctx, const Tool 
         });
     }
     std::vector<std::vector<std::vector<QPointF>>> lvChains(lv.size());
-    for (size_t li = 0; li < lv.size(); ++li) {
+    // Her seviye bağımsız: seviyeler tüm işlemci çekirdeklerinde paralel hesaplanır (sonuç sırayla aynı)
+    auto processLevel = [&](size_t li) {
         const double z = lv[li].z;
         // Kenar ortası noktalarıyla parçalar üret
         std::vector<std::pair<QPointF, QPointF>> segs;
@@ -879,7 +882,7 @@ bool computeZConstFinish(Operation &op, const MachiningContext &ctx, const Tool 
                 case 10: segs.push_back({e0, e1}); segs.push_back({e3, e2}); break;
                 }
             }
-        if (segs.empty()) continue;
+        if (segs.empty()) return;
         // Parçaları zincirle (uç noktaları eşleştirerek)
         auto key = [&](QPointF q) { return Key{std::llround(q.x() * 1e4), std::llround(q.y() * 1e4)}; };
         struct KH { size_t operator()(const Key &k) const { return std::hash<long long>()(k.a * 1000003LL ^ k.b); } };
@@ -965,6 +968,23 @@ bool computeZConstFinish(Operation &op, const MachiningContext &ctx, const Tool 
             }
         }
         lvChains[li] = std::move(chains);
+    };
+    {
+        std::atomic<size_t> next{0}, done{0};
+        std::atomic<bool> cancel{false};
+        const int threads = std::max(1, std::min<int>(static_cast<int>(std::thread::hardware_concurrency()), static_cast<int>(lv.size())));
+        std::vector<std::thread> pool;
+        for (int t = 0; t < threads; ++t)
+            pool.emplace_back([&, t] {
+                for (size_t li; !cancel && (li = next++) < lv.size();) {
+                    processLevel(li);
+                    const size_t d = ++done;
+                    // İlerleme bildirimi yalnız bir iş parçacığından (arayüz geri çağrısı tek iş parçacıklı varsayar)
+                    if (t == 0 && ctx.progress && !ctx.progress(0.9 * double(d) / lv.size())) cancel = true;
+                }
+            });
+        for (auto &th : pool) th.join();
+        if (cancel) return false;
     }
     // Ara dilim: komşu ana seviyelerin konturlarına Z adımından yakın noktalar atılır (dik yerde basamak yok)
     if (p.interRough || p.scallopHeight > 1e-6) {
