@@ -3134,6 +3134,84 @@ static void testRelativeDepth() {
     CHECK(zAll < top - 10);
 }
 
+
+// STEP / IGES: OpenCASCADE ile kutu + silindir yazılır, FurCAM okur; boyut, birim ve yüzey yönü doğru olmalı
+#ifdef FURCAM_HAVE_OCCT
+#include "CadImport.h"
+#include <BRepPrimAPI_MakeBox.hxx>
+#include <BRepPrimAPI_MakeCylinder.hxx>
+#include <BRep_Builder.hxx>
+#include <IGESControl_Controller.hxx>
+#include <IGESControl_Writer.hxx>
+#include <STEPControl_Writer.hxx>
+#include <TopoDS_Compound.hxx>
+#include <gp_Ax2.hxx>
+static void testCadImport() {
+    TopoDS_Shape box = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, -30), 100, 60, 30).Shape();
+    TopoDS_Shape cyl = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(150, 30, -30), gp_Dir(0, 0, 1)), 10, 30).Shape();
+    TopoDS_Compound comp;
+    BRep_Builder bb;
+    bb.MakeCompound(comp);
+    bb.Add(comp, box);
+    bb.Add(comp, cyl);
+    const QString dir = QDir::tempPath();
+    const QString stp = dir + QStringLiteral("/furcam_test.step"), igs = dir + QStringLiteral("/furcam_test.igs");
+    {
+        STEPControl_Writer w;
+        w.Transfer(comp, STEPControl_AsIs);
+        CHECK(w.Write(stp.toLocal8Bit().constData()) == IFSelect_RetDone);
+    }
+    {
+        IGESControl_Controller::Init();
+        IGESControl_Writer w("MM", 1);
+        w.AddShape(comp);
+        w.ComputeModel();
+        CHECK(w.Write(igs.toLocal8Bit().constData()));
+    }
+    CHECK(cadimport::available());
+    CHECK(cadimport::isCadFile(QStringLiteral("a/B.STP")) && cadimport::isCadFile(QStringLiteral("x.iges")) && !cadimport::isCadFile(QStringLiteral("x.stl")));
+    for (const QString &p : {stp, igs}) {
+        Mesh m;
+        QString err;
+        const bool ok = cadimport::load(p, m, 0.01, &err);
+        CHECK(ok);
+        if (!ok) {
+            std::printf("  %s: %s\n", qPrintable(p), qPrintable(err));
+            continue;
+        }
+        const Bounds b = m.bounds();
+        CHECK(std::abs(b.min.x()) < 0.01 && std::abs(b.max.x() - 160) < 0.05);
+        CHECK(std::abs(b.min.z() + 30) < 0.01 && std::abs(b.max.z()) < 0.01);
+        CHECK(std::abs(b.max.y() - 60) < 0.01);
+        // İşaretli hacim: kutu 100*60*30 + silindir pi*100*30 (normaller dışa bakıyorsa pozitif)
+        double vol = 0;
+        for (const Triangle &t : m.triangles) vol += QVector3D::dotProduct(t.v[0], QVector3D::crossProduct(t.v[1], t.v[2])) / 6.0;
+        const double want = 100.0 * 60 * 30 + M_PI * 100 * 30;
+        CHECK(std::abs(vol - want) < want * 0.01);
+        std::printf("  %s: %zu üçgen, hacim %.0f (beklenen %.0f)\n", qPrintable(QFileInfo(p).fileName()), m.triangles.size(), vol, want);
+    }
+    // IGES'ten STEP'e kaydetme: yüzeyler korunur
+    {
+        QFile f(igs);
+        CHECK(f.open(QIODevice::ReadOnly));
+        const QByteArray data = f.readAll();
+        const QString out = dir + QStringLiteral("/furcam_test_out.step");
+        QString err;
+        CHECK(cadimport::saveAsStep(data, QStringLiteral("igs"), out, &err));
+        Mesh m;
+        CHECK(cadimport::load(out, m, 0.01, &err));
+        CHECK(std::abs(m.bounds().max.x() - 160) < 0.05);
+        QFile::remove(out);
+    }
+    QFile::remove(stp);
+    QFile::remove(igs);
+    Mesh bad;
+    CHECK(!cadimport::load(dir + QStringLiteral("/yok.step"), bad));
+}
+#else
+static void testCadImport() {}
+#endif
+
 static void testProjectFile() {
     // Proje dosyası: kaydet / aç sonrası ayarlar, takım yolları ve G-kod birebir aynı
     const Mesh m = makeTestPart(TestPart::HemisphereCavity, 1.0);
@@ -3401,6 +3479,7 @@ int main() {
     testStandardTools();
     testRelativeDepth();
     testProjectFile();
+    testCadImport();
     if (g_fail) {
         std::fprintf(stderr, "%d test başarısız\n", g_fail);
         return 1;

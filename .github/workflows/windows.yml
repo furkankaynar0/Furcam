@@ -32,8 +32,30 @@ jobs:
       - name: MSVC ortamı
         uses: ilammy/msvc-dev-cmd@v1
 
+      # STEP / IGES okuma için OpenCASCADE (vcpkg). İlk derleme uzun sürer, sonra önbellekten gelir.
+      - name: OpenCASCADE önbelleği
+        uses: actions/cache@v4
+        with:
+          path: C:\vcpkg-bin
+          key: occt-vcpkg-x64-windows-release-v1
+
+      - name: OpenCASCADE kur (STEP/IGES)
+        shell: pwsh
+        env:
+          VCPKG_DEFAULT_BINARY_CACHE: C:\vcpkg-bin
+        run: |
+          New-Item -ItemType Directory -Force -Path C:\vcpkg-bin | Out-Null
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install "opencascade[core]:x64-windows-release" --clean-after-build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Yapılandır
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
+            "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=x64-windows-release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Select-String -Path build/CMakeCache.txt -Pattern 'OpenCASCADE_DIR:PATH=.+opencascade' -Quiet)) { Write-Error 'OpenCASCADE bulunamadı'; exit 1 }
 
       - name: Derle
         run: cmake --build build
@@ -71,6 +93,8 @@ jobs:
           $name = if ($env:PUBLISH -eq 'true') { $env:TAG } else { "$($env:TAG)-dev-$($env:GITHUB_SHA.Substring(0,7))" }
           New-Item -ItemType Directory -Force -Path dist/FurCAM | Out-Null
           Copy-Item build/FurCAM.exe dist/FurCAM/
+          # OpenCASCADE ve bağımlı DLL'ler (vcpkg derleme klasörüne kopyalar)
+          Get-ChildItem build -Filter *.dll | Copy-Item -Destination dist/FurCAM/
           windeployqt --release --no-translations --compiler-runtime dist/FurCAM/FurCAM.exe
           Copy-Item README.md dist/FurCAM/BENIOKU.md
           Compress-Archive -Path dist/FurCAM -DestinationPath "dist/FurCAM-$name-windows-x64.zip"
