@@ -133,7 +133,7 @@ std::vector<HoleCyl> holeCylinders(const Mesh &m) {
         int oi = 0;
         for (int k = 0; k < 3; ++k) if (k != iMin) other[oi++] = val[k];
         if (val[iMin] > 0.02 * area || std::min(other[0], other[1]) < 0.08 * area) continue;  // silindir değil (düzlem vb.)
-        QVector3D d(float(vec[0][iMin]), float(vec[1][iMin]), float(vec[2][iMin]));
+        QVector3D d{float(vec[0][iMin]), float(vec[1][iMin]), float(vec[2][iMin])};
         d.normalize();
         // eksene dik düzlemde daire uydur (Kasa)
         QVector3D e1 = QVector3D::crossProduct(d, std::abs(d.x()) < 0.9f ? QVector3D(1, 0, 0) : QVector3D(0, 1, 0)).normalized();
