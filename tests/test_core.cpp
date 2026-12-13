@@ -3307,6 +3307,36 @@ static void testCadImport() {
                 errs[k] = std::max(errs[k], std::abs(mv.p.z() - want));
             }
         }
+        // Z-sabit bitirme: kontur noktaları seviyesinde ofset kürenin tam yarıçapında olmalı
+        {
+            double zerr[2] = {0, 0};
+            for (int k = 0; k < 2; ++k) {
+                const Mesh &mm = k == 0 ? m : plain;
+                const MachiningContext ctx = makeCtx(&mm, nullptr, &lib, mm.bounds(), 2);
+                Operation wl;
+                wl.type = OpType::ZConstFinish;
+                wl.p = defaultParams(OpType::ZConstFinish, ctx);
+                wl.p.toolNumber = 3;
+                wl.p.resolution = 0.25;
+                wl.p.zStep = 2;
+                wl.p.allowance = 0;
+                wl.p.useXYZAllowance = false;
+                CHECK(computeOperation(wl, ctx));
+                for (const Move &mv : wl.path.moves) {
+                    if (mv.type != Move::Feed) continue;
+                    const double zc = mv.p.z() + 5;  // küre merkezi
+                    if (zc > 45 - 35 * std::cos(0.7) || zc < 11) continue;  // kenara değmeyen bölge
+                    const double want = std::sqrt(35.0 * 35.0 - (45 - zc) * (45 - zc));
+                    const double d = std::hypot(mv.p.x() - 60, mv.p.y() - 60);
+                    if (std::abs(d - want) > 0.05) continue;  // giriş / çıkış ve bağlantı hareketleri (konturda değil)
+                    if (std::abs(d - want) > 0.01 && k == 0 && qEnvironmentVariableIsSet("FURCAM_DBG"))
+                        std::printf("    zc %.3f x %.3f y %.3f d %.4f want %.4f\n", zc, mv.p.x(), mv.p.y(), d, want);
+                    zerr[k] = std::max(zerr[k], std::abs(d - want));
+                }
+            }
+            std::printf("  küresel boşluk Z-sabit: yüzeyden en büyük hata %.4f mm, üçgenden %.4f mm\n", zerr[0], zerr[1]);
+            CHECK(zerr[0] < 2e-3);
+        }
         std::printf("  küresel boşluk paralel bitirme: yüzeyden en büyük hata %.4f mm (%.1f s), üçgenden %.4f mm (%.1f s)\n", errs[0], secs[0],
                     errs[1], secs[1]);
         CHECK(errs[0] < 2e-3);

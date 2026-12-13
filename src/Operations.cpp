@@ -939,6 +939,30 @@ bool computeZConstFinish(Operation &op, const MachiningContext &ctx, const Tool 
                 }
             }
             chn = std::move(fixed);
+            // STEP/IGES: kontur noktası gerçek yüzeye göre tam yerine oturtulur. Kesin CL'nin z'yi geçtiği yer
+            // eğim yönünde ikiye bölmeyle bulunur (her zaman CL <= z tarafı alınır, oyma olmaz).
+            if (ctx.mesh->hasSurface()) {
+                for (QPointF &q : chn) {
+                    const double e = res * 0.5;
+                    const double gx = cl.sample(q.x() + e, q.y()) - cl.sample(q.x() - e, q.y());
+                    const double gy = cl.sample(q.x(), q.y() + e) - cl.sample(q.x(), q.y() - e);
+                    const double gl = std::hypot(gx, gy);
+                    if (gl < 1e-9) continue;
+                    const QPointF dir(-gx / gl, -gy / gl);  // CL'nin azaldığı yön
+                    auto fz = [&](double t) {
+                        const QPointF r = q + dir * t;
+                        return clAtPoint(hm, tool, p.allowance, r.x(), r.y()) - z;
+                    };
+                    double lo = -res, hi = res;  // fz(lo) > 0, fz(hi) <= 0 olmalı
+                    if (!(fz(lo) > 0) || !(fz(hi) <= 0)) continue;
+                    for (int it = 0; it < 24; ++it) {
+                        const double m = 0.5 * (lo + hi);
+                        if (fz(m) > 0) lo = m;
+                        else hi = m;
+                    }
+                    q += dir * hi;
+                }
+            }
         }
         lvChains[li] = std::move(chains);
     }
