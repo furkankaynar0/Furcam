@@ -3138,7 +3138,10 @@ static void testRelativeDepth() {
 // STEP / IGES: OpenCASCADE ile kutu + silindir yazılır, FurCAM okur; boyut, birim ve yüzey yönü doğru olmalı
 #ifdef FURCAM_HAVE_OCCT
 #include "CadImport.h"
+#include <BRepAlgoAPI_Cut.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
+#include <BRepPrimAPI_MakeSphere.hxx>
+#include <QElapsedTimer>
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRep_Builder.hxx>
 #include <IGESControl_Controller.hxx>
@@ -3205,6 +3208,190 @@ static void testCadImport() {
     }
     QFile::remove(stp);
     QFile::remove(igs);
+    // Yüzeyden hesap: yatay silindir (R20, X ekseni boyunca) kaba üçgenlenir (0.5 mm); yükseklik haritası yine de
+    // gerçek yüzeyden gelmeli: z = sqrt(R² - y²)
+    {
+        TopoDS_Shape cy = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(1, 0, 0)), 20, 80).Shape();
+        const QString p = dir + QStringLiteral("/furcam_cyl.step");
+        STEPControl_Writer w;
+        w.Transfer(cy, STEPControl_AsIs);
+        CHECK(w.Write(p.toLocal8Bit().constData()) == IFSelect_RetDone);
+        Mesh m;
+        QString err;
+        CHECK(cadimport::load(p, m, 0.5, &err));
+        CHECK(m.hasSurface());
+        // Sıfır noktası taşıma gibi: modeli kaydır, yüzey de birlikte gitmeli
+        m.translate(QVector3D(5, 3, -20));
+        Mesh plain = m;
+        plain.surface.reset();
+        const HeightMap hs = HeightMap::fromMesh(m, 0.5, 0, -100);
+        const HeightMap ht = HeightMap::fromMesh(plain, 0.5, 0, -100);
+        double maxErrS = 0, maxErrT = 0;
+        for (int j = 0; j < hs.ny; ++j)
+            for (int i = 0; i < hs.nx; ++i) {
+                const double x = hs.xAt(i) - 5, y = hs.yAt(j) - 3;
+                if (x < 1 || x > 79 || std::abs(y) > 19) continue;
+                const double want = std::sqrt(400 - y * y) - 20;
+                maxErrS = std::max(maxErrS, std::abs(hs.at(i, j) - want));
+                maxErrT = std::max(maxErrT, std::abs(ht.at(i, j) - want));
+            }
+        std::printf("  silindir yüksekliği: yüzeyden en büyük hata %.5f mm, üçgenden %.3f mm\n", maxErrS, maxErrT);
+        CHECK(maxErrS < 2e-4);
+        CHECK(maxErrT > 1e-3);  // üçgenler gerçekten yaklaşık (açı sapması 0.25 rad)
+        // Takımın tam değmesi: küre D10 ve radyuslu D10 R1, CL ucu analitik değerle karşılaştırılır
+        Tool ball;
+        ball.type = ToolType::BallEndMill;
+        ball.diameter = 10;
+        Tool bull;
+        bull.type = ToolType::BullNose;
+        bull.diameter = 10;
+        bull.cornerRadius = 1;
+        double eBallS = 0, eBallT = 0, eBullS = 0;
+        for (double yy = -17; yy <= 17; yy += 0.37) {
+            const double x = 40 + 5, y = yy + 3;
+            const double wantBall = std::sqrt(625 - yy * yy) - 5 - 20;
+            eBallS = std::max(eBallS, std::abs(clAtPoint(hs, ball, 0, x, y) - wantBall));
+            eBallT = std::max(eBallT, std::abs(clAtPoint(ht, ball, 0, x, y) - wantBall));
+            if (std::abs(yy) > 5) {
+                const double wantBull = std::sqrt(441 - (std::abs(yy) - 4) * (std::abs(yy) - 4)) - 1 - 20;
+                eBullS = std::max(eBullS, std::abs(clAtPoint(hs, bull, 0, x, y) - wantBull));
+            }
+        }
+        std::printf("  tam değme: küre yüzeyden %.5f / üçgen ızgaradan %.4f mm, radyuslu yüzeyden %.5f mm\n", eBallS, eBallT, eBullS);
+        CHECK(eBallS < 1e-4);
+        CHECK(eBullS < 1e-4);
+        // Pay: 0.3 mm payla CL 0.3 yukarıda
+        CHECK(std::abs(clAtPoint(hs, ball, 0.3, 45, 3 + 8) - (std::sqrt(25.3 * 25.3 - 64) - 5 - 20)) < 1e-3);
+        QFile::remove(p);
+    }
+    // Bitirme yolu yüzeyden: kutu içinde küresel boşluk (R40, taban Z5). Paralel bitirme (D10 küre) noktaları
+    // analitik ofset yüzeyine tam oturmalı; aynı model yüzeysiz (STL gibi) hesaplanınca hata daha büyük.
+    {
+        TopoDS_Shape bx = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 120, 120, 20).Shape();
+        TopoDS_Shape sp = BRepPrimAPI_MakeSphere(gp_Pnt(60, 60, 45), 40).Shape();
+        TopoDS_Shape cav = BRepAlgoAPI_Cut(bx, sp).Shape();
+        const QString p = dir + QStringLiteral("/furcam_cav.step");
+        STEPControl_Writer w;
+        w.Transfer(cav, STEPControl_AsIs);
+        CHECK(w.Write(p.toLocal8Bit().constData()) == IFSelect_RetDone);
+        Mesh m;
+        QString err;
+        CHECK(cadimport::load(p, m, 0.01, &err));
+        QFile::remove(p);
+        Mesh plain = m;
+        plain.surface.reset();
+        ToolLibrary lib = ToolLibrary::defaults();
+        double errs[2] = {0, 0}, secs[2] = {0, 0};
+        for (int k = 0; k < 2; ++k) {
+            const Mesh &mm = k == 0 ? m : plain;
+            const MachiningContext ctx = makeCtx(&mm, nullptr, &lib, mm.bounds(), 2);
+            Operation fin;
+            fin.type = OpType::ParallelFinish;
+            fin.p = defaultParams(OpType::ParallelFinish, ctx);
+            fin.p.toolNumber = 3;  // D10 R5 küre
+            fin.p.resolution = 0.25;
+            fin.p.stepOverPct = 20;
+            fin.p.allowance = 0;
+            fin.p.useXYZAllowance = false;
+            QElapsedTimer tm;
+            tm.start();
+            CHECK(computeOperation(fin, ctx));
+            secs[k] = tm.elapsed() / 1000.0;
+            for (const Move &mv : fin.path.moves) {
+                if (mv.type != Move::Feed) continue;
+                const double d = std::hypot(mv.p.x() - 60, mv.p.y() - 60);
+                if (d > 24) continue;  // takım boşluğun üst kenarına değmeyen bölge (kenar R31.2)
+                const double want = 45 - std::sqrt(35.0 * 35.0 - d * d) - 5;
+                if (std::abs(mv.p.z() - want) > errs[k] && qEnvironmentVariableIsSet("FURCAM_DBG"))
+                    std::printf("    k%d %.3f %.3f %.4f want %.4f\n", k, mv.p.x(), mv.p.y(), mv.p.z(), want);
+                errs[k] = std::max(errs[k], std::abs(mv.p.z() - want));
+            }
+        }
+        // Z-sabit bitirme: kontur noktaları seviyesinde ofset kürenin tam yarıçapında olmalı
+        {
+            double zerr[2] = {0, 0};
+            for (int k = 0; k < 2; ++k) {
+                const Mesh &mm = k == 0 ? m : plain;
+                const MachiningContext ctx = makeCtx(&mm, nullptr, &lib, mm.bounds(), 2);
+                Operation wl;
+                wl.type = OpType::ZConstFinish;
+                wl.p = defaultParams(OpType::ZConstFinish, ctx);
+                wl.p.toolNumber = 3;
+                wl.p.resolution = 0.25;
+                wl.p.zStep = 2;
+                wl.p.allowance = 0;
+                wl.p.useXYZAllowance = false;
+                CHECK(computeOperation(wl, ctx));
+                for (const Move &mv : wl.path.moves) {
+                    if (mv.type != Move::Feed) continue;
+                    const double zc = mv.p.z() + 5;  // küre merkezi
+                    if (zc > 45 - 35 * std::cos(0.7) || zc < 11) continue;  // kenara değmeyen bölge
+                    const double want = std::sqrt(35.0 * 35.0 - (45 - zc) * (45 - zc));
+                    const double d = std::hypot(mv.p.x() - 60, mv.p.y() - 60);
+                    if (std::abs(d - want) > 0.05) continue;  // giriş / çıkış ve bağlantı hareketleri (konturda değil)
+                    if (std::abs(d - want) > 0.01 && k == 0 && qEnvironmentVariableIsSet("FURCAM_DBG"))
+                        std::printf("    zc %.3f x %.3f y %.3f d %.4f want %.4f\n", zc, mv.p.x(), mv.p.y(), d, want);
+                    zerr[k] = std::max(zerr[k], std::abs(d - want));
+                }
+            }
+            std::printf("  küresel boşluk Z-sabit: yüzeyden en büyük hata %.4f mm, üçgenden %.4f mm\n", zerr[0], zerr[1]);
+            CHECK(zerr[0] < 2e-3);
+        }
+        // Kaba işleme (D10 düz, 0.3 pay): takım tabanı hiçbir yerde gerçek yüzey + paydan aşağı inmemeli
+        {
+            const MachiningContext ctx = makeCtx(&m, nullptr, &lib, m.bounds(), 2);
+            Operation r;
+            r.type = OpType::ZLevelRough;
+            r.p = defaultParams(OpType::ZLevelRough, ctx);
+            r.p.toolNumber = 2;
+            r.p.resolution = 0.5;
+            r.p.stepDown = 2;
+            r.p.allowance = 0.3;
+            r.p.useXYZAllowance = false;
+            CHECK(computeOperation(r, ctx));
+            double worst = 1e9;
+            for (const Move &mv : r.path.moves) {
+                const double d = std::hypot(mv.p.x() - 60, mv.p.y() - 60);
+                if (d + 5 > 31) continue;
+                const double surf = 45 - std::sqrt(1600 - (d + 5) * (d + 5));
+                worst = std::min(worst, mv.p.z() - surf);
+            }
+            std::printf("  küresel boşluk kaba: gerçek yüzeye en yakın %.4f mm (pay 0.3)\n", worst);
+            CHECK(worst > 0.3 - 0.02);
+        }
+        std::printf("  küresel boşluk paralel bitirme: yüzeyden en büyük hata %.4f mm (%.1f s), üçgenden %.4f mm (%.1f s)\n", errs[0], secs[0],
+                    errs[1], secs[1]);
+        CHECK(errs[0] < 2e-3);
+        CHECK(errs[0] < errs[1]);
+    }
+    // Unsurlar gerçek yüzeyden: Ø8.437 boydan boya delik (23.71, 41.13), cep tabanı Z-7.333
+    {
+        TopoDS_Shape bx = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, -20), 100, 80, 20).Shape();
+        bx = BRepAlgoAPI_Cut(bx, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(23.71, 41.13, -30), gp_Dir(0, 0, 1)), 8.437 / 2, 40).Shape()).Shape();
+        bx = BRepAlgoAPI_Cut(bx, BRepPrimAPI_MakeBox(gp_Pnt(50, 20, -7.333), 30, 40, 10).Shape()).Shape();
+        const QString p = dir + QStringLiteral("/furcam_feat.step");
+        STEPControl_Writer w;
+        w.Transfer(bx, STEPControl_AsIs);
+        CHECK(w.Write(p.toLocal8Bit().constData()) == IFSelect_RetDone);
+        Mesh m;
+        CHECK(cadimport::load(p, m, 0.05));
+        QFile::remove(p);
+        m.translate(QVector3D(1, 2, 0));
+        const std::vector<Feature> fs = recognizeFeatures(m);
+        bool hole = false, pocket = false;
+        for (const Feature &ft : fs) {
+            if (ft.type == Feature::Hole) {
+                std::printf("  delik: Ø%.6f merkez %.6f %.6f\n", ft.diameter, ft.center.x(), ft.center.y());
+                hole = std::abs(ft.diameter - 8.437) < 1e-6 && std::abs(ft.center.x() - 24.71) < 1e-5 && std::abs(ft.center.y() - 43.13) < 1e-5;
+            }
+            if (ft.type == Feature::Pocket) {
+                std::printf("  cep tabanı Z%.6f\n", ft.bottomZ);
+                pocket = std::abs(ft.bottomZ + 7.333) < 1e-5;
+            }
+        }
+        CHECK(hole);
+        CHECK(pocket);
+    }
     Mesh bad;
     CHECK(!cadimport::load(dir + QStringLiteral("/yok.step"), bad));
 }

@@ -36,11 +36,15 @@ void Mesh::recomputeNormals() {
 void Mesh::translate(const QVector3D &d) {
     for (auto &t : triangles)
         for (auto &v : t.v) v += d;
+    QMatrix4x4 m;
+    m.translate(d);
+    surfaceXf = m * surfaceXf;
 }
 
 void Mesh::transform(const QMatrix4x4 &m) {
     for (auto &t : triangles)
         for (auto &v : t.v) v = m.map(v);
+    surfaceXf = m * surfaceXf;
     recomputeNormals();
 }
 

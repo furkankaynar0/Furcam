@@ -607,7 +607,9 @@ void MainWindow::updateSnaps() {
     if (!m_mesh.empty() && !m_cadSnaps.empty()) {
         std::vector<SnapPoint> exact;
         exact.reserve(m_cadSnaps.size() + pts.size());
-        for (const cadimport::CadPoint &c : m_cadSnaps) exact.push_back({c.p, static_cast<SnapPoint::Kind>(std::clamp(c.kind, 0, 3))});
+        // Noktalar dosya koordinatında tutulur; sıfır noktası taşıma / döndürme surfaceXf ile uygulanır
+        const QMatrix4x4 &X = m_mesh.surfaceXf;
+        for (const cadimport::CadPoint &c : m_cadSnaps) exact.push_back({X.map(c.p), static_cast<SnapPoint::Kind>(std::clamp(c.kind, 0, 3))});
         exact.insert(exact.end(), pts.begin(), pts.end());
         pts = std::move(exact);
     }
@@ -870,6 +872,34 @@ int MainWindow::selfTest() {
         QFile::remove(prj);
         m_projectPath.clear();
         updateWindowTitle();
+    }
+    // STEP proje: aç, taşı, kaydet, aç: gerçek yüzeyler ve konum korunmalı (FURCAM_STEPTEST=dosya.step)
+    if (const QString stp = qEnvironmentVariable("FURCAM_STEPTEST"); !stp.isEmpty() && cadimport::available()) {
+        step(QStringLiteral("STEP proje"));
+        auto fail = [&](const char *why) {
+            ++failures;
+            fprintf(stderr, "SELFTEST STEP: %s\n", why);
+        };
+        if (!openModel(stp) || !m_mesh.hasSurface() || m_cadSnaps.empty()) fail("açılamadı");
+        else {
+            moveSetup(QVector3D(7, -4, 2), true, true);
+            const QVector3D v0 = m_mesh.triangles[0].v[0];
+            const QString prj = QDir::temp().filePath(QStringLiteral("furcam_step.fcam"));
+            if (!saveProjectTo(prj)) fail("kaydedilemedi");
+            loadTestPart(0);
+            if (!openProject(prj)) fail("proje açılamadı");
+            else {
+                if (!m_mesh.hasSurface()) fail("yüzey yok");
+                if ((m_mesh.triangles[0].v[0] - v0).length() > 1e-3f) fail("konum farklı");
+                double z = 0;
+                const Triangle &t = m_mesh.triangles[0];
+                const QVector3D c = (t.v[0] + t.v[1] + t.v[2]) / 3.0f;
+                if (std::abs(t.normal.z()) > 0.1f && (!m_mesh.surfaceZ(t, c.x(), c.y(), z) || std::abs(z - c.z()) > 0.05)) fail("yüzey konumu");
+                if (m_cadSnaps.empty() || m_cadData.isEmpty()) fail("yakalama / veri yok");
+            }
+            QFile::remove(prj);
+            m_projectPath.clear();
+        }
     }
     // Geri al / yinele: sil, kopyala, taşı; kısayollar çakışmamalı
     {

@@ -379,6 +379,8 @@ std::vector<Feature> recognizeFeatures(const Mesh &mesh, double res) {
         if (std::abs(a.center.x() - b.center.x()) > 1e-6) return a.center.x() < b.center.x();
         return a.center.y() < b.center.y();
     });
+    // STEP/IGES: delik çapı / merkezi ve düz yüzey / taban yükseklikleri gerçek yüzeylerden kesinleştirilir
+    if (mesh.hasSurface()) refineFeaturesFromSurface(mesh, out);
     return out;
 }
 
