@@ -13,6 +13,11 @@
 //  - Delik: düz yüzeydeki dairesel, dik duvarlı açıklık (kör / boydan boya)
 //  - Cep: dairesel olmayan, dik duvarlı açıklık
 //  - Serbest form boşluk: duvarları eğimli / eğrisel açıklık (ör. kalıp gözü)
+struct Feature;
+class Mesh;
+// STEP/IGES yüzeyleriyle unsurları kesinleştirir (CadImport.cpp; OpenCASCADE yoksa bir şey yapmaz)
+void refineFeaturesFromSurface(const Mesh &mesh, std::vector<Feature> &features);
+
 struct Feature {
     enum Type { Hole, Pocket, Cavity, Flat, Island, OpenPocket, OuterContour };
     Type type = Flat;

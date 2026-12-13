@@ -1,4 +1,5 @@
 #include "CadImport.h"
+#include "Features.h"
 
 #include <QDir>
 #include <QFile>
@@ -7,6 +8,9 @@
 
 #ifdef FURCAM_HAVE_OCCT
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
+#include <gp_Cylinder.hxx>
+#include <gp_Pln.hxx>
 #include <BRepClass_FaceClassifier.hxx>
 #include <Geom_Surface.hxx>
 #include <gp_Vec.hxx>
@@ -224,6 +228,83 @@ bool Mesh::surfaceContact(const Triangle &t, double x, double y, double rc, doub
     return false;
 }
 
+void refineFeaturesFromSurface(const Mesh &mesh, std::vector<Feature> &features) {
+    if (!mesh.surface) return;
+    const QMatrix4x4 &M = mesh.surfaceXf;
+    auto mapP = [&](const gp_Pnt &p) { return M.map(QVector3D(float(p.X()), float(p.Y()), float(p.Z()))); };
+    auto mapD = [&](const gp_Dir &d) { return M.mapVector(QVector3D(float(d.X()), float(d.Y()), float(d.Z()))).normalized(); };
+    struct Cyl {
+        QPointF c;
+        double r, z0, z1;
+    };
+    std::vector<Cyl> cyls;
+    std::vector<double> planesZ;
+    for (const SurfaceModel::Face &f : mesh.surface->faces) {
+        try {
+            BRepAdaptor_Surface a(f.face);
+            Bnd_Box box;
+            BRepBndLib::Add(f.face, box);
+            if (box.IsVoid()) continue;
+            double x0, y0, z0, x1, y1, z1;
+            box.Get(x0, y0, z0, x1, y1, z1);
+            double zlo = 1e30, zhi = -1e30;
+            for (int k = 0; k < 8; ++k) {
+                const float z = mapP(gp_Pnt((k & 1) ? x1 : x0, (k & 2) ? y1 : y0, (k & 4) ? z1 : z0)).z();
+                zlo = std::min<double>(zlo, z);
+                zhi = std::max<double>(zhi, z);
+            }
+            if (a.GetType() == GeomAbs_Cylinder) {
+                const gp_Cylinder cy = a.Cylinder();
+                if (std::abs(mapD(cy.Axis().Direction()).z()) < 0.9999f) continue;
+                const QVector3D c = mapP(cy.Location());
+                cyls.push_back({QPointF(c.x(), c.y()), cy.Radius(), zlo, zhi});
+            } else if (a.GetType() == GeomAbs_Plane) {
+                const gp_Pln pl = a.Plane();
+                if (std::abs(mapD(pl.Axis().Direction()).z()) < 0.9999f) continue;
+                planesZ.push_back(mapP(pl.Location()).z());
+            }
+        } catch (const Standard_Failure &) {
+        }
+    }
+    auto snapZ = [&](double z) {
+        double best = z, bd = 0.05;
+        for (double pz : planesZ)
+            if (std::abs(pz - z) < bd) {
+                bd = std::abs(pz - z);
+                best = pz;
+            }
+        return best;
+    };
+    for (Feature &ft : features) {
+        if (ft.type == Feature::Hole || (ft.diameter > 0 && ft.type != Feature::Flat)) {
+            const Cyl *best = nullptr;
+            double bd = 1e30;
+            for (const Cyl &c : cyls) {
+                const double d = std::hypot(c.c.x() - ft.center.x(), c.c.y() - ft.center.y());
+                if (d > std::max(0.5, ft.diameter * 0.1) || std::abs(2 * c.r - ft.diameter) > std::max(0.3, ft.diameter * 0.05)) continue;
+                if (c.z1 < ft.bottomZ - 0.5 || c.z0 > ft.topZ + 0.5) continue;
+                if (d < bd) {
+                    bd = d;
+                    best = &c;
+                }
+            }
+            if (best) {
+                ft.center = best->c;
+                ft.diameter = 2 * best->r;
+                const int n = std::max<int>(64, static_cast<int>(ft.boundary.size()));
+                ft.boundary.clear();
+                for (int k = 0; k < n; ++k) {
+                    const double a = 2 * M_PI * k / n;
+                    ft.boundary.push_back(QPointF(best->c.x() + best->r * std::cos(a), best->c.y() + best->r * std::sin(a)));
+                }
+                ft.area = M_PI * best->r * best->r;
+            }
+        }
+        ft.topZ = snapZ(ft.topZ);
+        ft.bottomZ = ft.type == Feature::Flat ? ft.topZ : snapZ(ft.bottomZ);
+    }
+}
+
 namespace cadimport {
 bool available() { return true; }
 
@@ -404,4 +485,5 @@ bool load(const QString &path, Mesh &, double, QString *error, std::vector<CadPo
 #ifndef FURCAM_HAVE_OCCT
 bool Mesh::surfaceZ(const Triangle &, double, double, double &) const { return false; }
 bool Mesh::surfaceContact(const Triangle &, double, double, double, double, double &) const { return false; }
+void refineFeaturesFromSurface(const Mesh &, std::vector<Feature> &) {}
 #endif

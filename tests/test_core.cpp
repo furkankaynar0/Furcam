@@ -3342,6 +3342,34 @@ static void testCadImport() {
         CHECK(errs[0] < 2e-3);
         CHECK(errs[0] < errs[1]);
     }
+    // Unsurlar gerçek yüzeyden: Ø8.437 boydan boya delik (23.71, 41.13), cep tabanı Z-7.333
+    {
+        TopoDS_Shape bx = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, -20), 100, 80, 20).Shape();
+        bx = BRepAlgoAPI_Cut(bx, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(23.71, 41.13, -30), gp_Dir(0, 0, 1)), 8.437 / 2, 40).Shape()).Shape();
+        bx = BRepAlgoAPI_Cut(bx, BRepPrimAPI_MakeBox(gp_Pnt(50, 20, -7.333), 30, 40, 10).Shape()).Shape();
+        const QString p = dir + QStringLiteral("/furcam_feat.step");
+        STEPControl_Writer w;
+        w.Transfer(bx, STEPControl_AsIs);
+        CHECK(w.Write(p.toLocal8Bit().constData()) == IFSelect_RetDone);
+        Mesh m;
+        CHECK(cadimport::load(p, m, 0.05));
+        QFile::remove(p);
+        m.translate(QVector3D(1, 2, 0));
+        const std::vector<Feature> fs = recognizeFeatures(m);
+        bool hole = false, pocket = false;
+        for (const Feature &ft : fs) {
+            if (ft.type == Feature::Hole) {
+                std::printf("  delik: Ø%.6f merkez %.6f %.6f\n", ft.diameter, ft.center.x(), ft.center.y());
+                hole = std::abs(ft.diameter - 8.437) < 1e-6 && std::abs(ft.center.x() - 24.71) < 1e-5 && std::abs(ft.center.y() - 43.13) < 1e-5;
+            }
+            if (ft.type == Feature::Pocket) {
+                std::printf("  cep tabanı Z%.6f\n", ft.bottomZ);
+                pocket = std::abs(ft.bottomZ + 7.333) < 1e-5;
+            }
+        }
+        CHECK(hole);
+        CHECK(pocket);
+    }
     Mesh bad;
     CHECK(!cadimport::load(dir + QStringLiteral("/yok.step"), bad));
 }
