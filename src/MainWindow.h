@@ -91,6 +91,7 @@ private:
     class LatheWorkspace *m_lathe = nullptr;
     class QStackedWidget *m_centralStack = nullptr;
     bool m_latheMode = false;
+    QMenu *m_latheCycleMenu = nullptr;
     std::vector<QDockWidget *> m_latheHidden;
     std::vector<class QToolBar *> m_latheHiddenBars;
     void buildMenus();                          // Şeritli üst menü (MainWindowRibbon.cpp)

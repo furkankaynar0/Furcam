@@ -18,6 +18,8 @@
 #include <QTimer>
 #include <QApplication>
 #include <QDialog>
+#include <QPainter>
+#include <QTabWidget>
 
 using lathe::OpKind;
 
@@ -70,7 +72,10 @@ void MainWindow::buildLatheRibbon() {
         g->addLarge(act(cmdIcon(Cmd::StockSetup), QStringLiteral("Kütük"), QStringLiteral("Çubuk çapı, boyu, alın payı, bağlama boyu"),
                         [this] { m_lathe->showTab(0); }),
                     QStringLiteral("Kütük\n"));
-        g->addLarge(act(cmdIcon(Cmd::ToolLib), QStringLiteral("Taret"), QStringLiteral("Torna takımları: kesici uç, tutucu, istasyon"),
+        g->addLarge(act(cmdIcon(Cmd::ToolLib), QStringLiteral("Takım Deposu"), QStringLiteral("Torna takım deposu: ISO standart tutucu ve uçlar. Seçtiğiniz takım Takım No / Ofset ile tarete eklenir"),
+                        [this] { m_lathe->addFromLibrary(); }),
+                    QStringLiteral("Takım\nDeposu"));
+        g->addLarge(act(cmdIcon(Cmd::FeatTurn), QStringLiteral("Taret"), QStringLiteral("Taretteki torna takımları"),
                         [this] { m_lathe->editTools(); }),
                     QStringLiteral("Taret /\nTakımlar"));
         g->addLarge(act(cmdIcon(Cmd::Machine), QStringLiteral("Tezgah"), QStringLiteral("SMEC SL2500BM / Fanuc 0i-TF Plus post ayarları"),
@@ -78,13 +83,52 @@ void MainWindow::buildLatheRibbon() {
                     QStringLiteral("Tezgah\nAyarı"));
     }
     {
-        RibbonGroup *g = pg->addGroup(QStringLiteral("Dış İşleme"));
-        g->addLarge(opAct(OpKind::Face, QStringLiteral("Alın")), QStringLiteral("Alın\n"));
-        g->addLarge(opAct(OpKind::RoughOD, QStringLiteral("Dış Kaba")), QStringLiteral("Dış\nKaba"));
-        g->addLarge(opAct(OpKind::FinishOD, QStringLiteral("Dış Bitirme")), QStringLiteral("Dış\nBitirme"));
-        g->addLarge(opAct(OpKind::GrooveOD, QStringLiteral("Kanal")), QStringLiteral("Kanal\n"));
-        g->addLarge(opAct(OpKind::ThreadOD, QStringLiteral("Diş")), QStringLiteral("Diş\n(G76)"));
-        g->addLarge(opAct(OpKind::Part, QStringLiteral("Kesme")), QStringLiteral("Kesme\n"));
+        RibbonGroup *g = pg->addGroup(QStringLiteral("Torna Operasyonları"));
+        auto full = [](QToolButton *b) { b->setMinimumWidth(b->sizeHint().width()); };
+        full(g->addSmall(opAct(OpKind::RoughOD, QStringLiteral("Kaba Tornalama"))));
+        full(g->addSmall(opAct(OpKind::FinishOD, QStringLiteral("Finish Tornalama"))));
+        full(g->addSmall(opAct(OpKind::Part, QStringLiteral("Kesme"))));
+        full(g->addSmall(opAct(OpKind::GrooveOD, QStringLiteral("Kaba Kanal"))));
+        full(g->addSmall(opAct(OpKind::FinishGroove, QStringLiteral("Finish Kanal"))));
+        // Torna Çevrimi: tüm çevrimler (EdgeCAM menüsü)
+        auto *menu = new QMenu(this);
+        auto na = [this, menu](const QIcon &icon, const QString &text, const QString &why) {
+            QAction *a = menu->addAction(icon, text);
+            a->setEnabled(false);
+            a->setToolTip(why);
+            a->setStatusTip(text + QStringLiteral(": ") + why);
+            return a;
+        };
+        menu->setToolTipsVisible(true);
+        menu->addAction(opAct(OpKind::Drill, QStringLiteral("Delik")));
+        menu->addSeparator();
+        menu->addAction(opAct(OpKind::StraightTurn, QStringLiteral("Düz Tornalama")));
+        menu->addAction(opAct(OpKind::RoughOD, QStringLiteral("Kaba Tornalama")));
+        menu->addAction(opAct(OpKind::WaveTurn, QStringLiteral("Dalgaformu Tornalama")));
+        menu->addAction(opAct(OpKind::RoughProfile, QStringLiteral("Kaba Profil")));
+        na(latheCycleIcon(0, 32), QStringLiteral("B Eksen Kontür"), QStringLiteral("SL2500BM'de B ekseni yok"));
+        menu->addAction(opAct(OpKind::Part, QStringLiteral("Kesme")));
+        menu->addAction(opAct(OpKind::ThreadProfile, QStringLiteral("Diş Profili")));
+        menu->addAction(opAct(OpKind::FinishOD, QStringLiteral("Finish Tornalama")));
+        menu->addAction(opAct(OpKind::ThreadOD, QStringLiteral("Diş")));
+        menu->addSeparator();
+        menu->addAction(opAct(OpKind::GrooveOD, QStringLiteral("Kaba Kanal")));
+        menu->addAction(opAct(OpKind::FinishGroove, QStringLiteral("Finish Kanal")));
+        menu->addAction(opAct(OpKind::FaceGrooveRough, QStringLiteral("Yan Kaba Kanal")));
+        menu->addAction(opAct(OpKind::FaceGrooveFinish, QStringLiteral("Yan Finish Kanal")));
+        menu->addSeparator();
+        const QString twin = QStringLiteral("SL2500BM tek taretli: ikinci taret / karşı iş mili gerekir");
+        na(latheCycleIcon(1, 32), QStringLiteral("Dengeli Kaba Tornalama"), twin);
+        na(latheCycleIcon(2, 32), QStringLiteral("Dengeli Düz Tornalama"), twin);
+        na(latheCycleIcon(3, 32), QStringLiteral("Aynalı Kaba Tornalama"), twin);
+        na(latheCycleIcon(4, 32), QStringLiteral("Aynalı Düz Tornalama"), twin);
+        auto *cyc = new QAction(latheOpIcon(OpKind::FinishOD, 32), QStringLiteral("Torna Çevrimi"), this);
+        cyc->setToolTip(QStringLiteral("Tüm torna çevrimleri"));
+        full(g->addSmall(cyc, menu));
+        full(g->addSmall(opAct(OpKind::Face, QStringLiteral("Alın Tornalama"))));
+        full(g->addSmall(opAct(OpKind::StraightTurn, QStringLiteral("Düz Tornalama"))));
+        full(g->addSmall(opAct(OpKind::ThreadOD, QStringLiteral("Diş (G76)"))));
+        m_latheCycleMenu = menu;
     }
     {
         RibbonGroup *g = pg->addGroup(QStringLiteral("İç İşleme / Delik"));
@@ -161,16 +205,38 @@ void MainWindow::latheDemo(double simFraction, int tab) {
     const QStringList dlg = qEnvironmentVariable("FURCAM_LATHE_DLG").split(':');
     if (dlg.size() >= 3) {
         const int i = dlg[1].toInt();
-        const QString file = dlg.mid(2).join(':');
+        const QString file = dlg[0] == QLatin1String("newop") && dlg.size() >= 4 ? dlg.mid(3).join(':') : dlg.mid(2).join(':');
         QDialog *d = nullptr;
         static lathe::Operation op;
         static lathe::Tool tl;
-        if (dlg[0] == QLatin1String("op") && i < int(m_lathe->job().ops.size())) {
+        if (dlg[0] == QLatin1String("store")) {
+            d = new LatheToolStoreDialog(this, true);
+        } else if (dlg[0] == QLatin1String("menu")) {
+            m_latheCycleMenu->popup(mapToGlobal(QPoint(400, 120)));
+            QTimer::singleShot(1200, this, [this, file] {
+                QPixmap shot = grab();
+                QPainter pp(&shot);
+                const QPoint at = mapFromGlobal(m_latheCycleMenu->pos());
+                pp.drawPixmap(at, m_latheCycleMenu->grab());
+                pp.end();
+                shot.save(file);
+                QApplication::quit();
+            });
+            return;
+        } else if (dlg[0] == QLatin1String("newop")) {
+            op = lathe::makeOperation(lathe::OpKind(i), m_lathe->job());
+            lathe::compute(op, m_lathe->job(), int(m_lathe->job().ops.size()));
+            d = new LatheOpDialog(op, m_lathe->job(), this);
+            const int tab = dlg.size() >= 4 ? dlg[2].toInt() : 0;
+            if (dlg.size() >= 4) {
+                if (auto *tw = d->findChild<QTabWidget *>()) tw->setCurrentIndex(tab);
+            }
+        } else if (dlg[0] == QLatin1String("op") && i < int(m_lathe->job().ops.size())) {
             op = m_lathe->job().ops[i];
             d = new LatheOpDialog(op, m_lathe->job(), this);
         } else if (i < int(m_lathe->job().tools.size())) {
             tl = m_lathe->job().tools[i];
-            d = new LatheToolDialog(tl, this);
+            d = new LatheToolDialog(tl, this, &m_lathe->job().tools);
         }
         if (d) {
             d->show();

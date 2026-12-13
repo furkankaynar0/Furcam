@@ -71,6 +71,7 @@ public:
     void addOperation(lathe::OpKind k, bool showDialog = true);
     void editOperation(int i);
     void editTools();
+    void addFromLibrary();                    // takım deposundan seç, Takım No / Ofset ver, tarete ekle
     void computeAll();
     void generateNc();
     bool saveNc(const QString &path = QString());

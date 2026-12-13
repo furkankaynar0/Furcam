@@ -534,17 +534,18 @@ QWidget *LatheWorkspace::buildToolsTab() {
         for (const Tool &o : m_job.tools) st = std::max(st, o.station + 1);
         t.station = st;
         t.name = QStringLiteral("Yeni takım");
-        LatheToolDialog d(t, this);
+        LatheToolDialog d(t, this, &m_job.tools);
         if (d.exec() != QDialog::Accepted) return;
         m_job.tools.push_back(t);
         refreshTools();
     });
+    tb->addAction(QStringLiteral("Takım Deposu..."), this, [this] { addFromLibrary(); });
     tb->addAction(QStringLiteral("Düzenle"), this, [this] {
         auto *it = m_toolsTree->currentItem();
         if (!it) return;
         const int i = it->data(0, kRoleOp).toInt();
         if (i < 0 || i >= int(m_job.tools.size())) return;
-        LatheToolDialog d(m_job.tools[i], this);
+        LatheToolDialog d(m_job.tools[i], this, &m_job.tools);
         if (d.exec() == QDialog::Accepted) {
             for (Operation &o : m_job.ops) o.dirty = true;
             refreshTools();
@@ -572,7 +573,7 @@ QWidget *LatheWorkspace::buildToolsTab() {
     connect(m_toolsTree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *it) {
         const int i = it->data(0, kRoleOp).toInt();
         if (i < 0 || i >= int(m_job.tools.size())) return;
-        LatheToolDialog d(m_job.tools[i], this);
+        LatheToolDialog d(m_job.tools[i], this, &m_job.tools);
         if (d.exec() == QDialog::Accepted) {
             for (Operation &o : m_job.ops) o.dirty = true;
             refreshTools();
@@ -807,6 +808,41 @@ void LatheWorkspace::editOperation(int i) {
 
 void LatheWorkspace::editTools() { m_tabs->setCurrentIndex(2); }
 
+void LatheWorkspace::addFromLibrary() {
+    m_tabs->setCurrentIndex(2);
+    LatheToolStoreDialog store(this, true);
+    if (store.exec() != QDialog::Accepted || !store.hasSelection()) return;
+    Tool t = store.selectedTool();
+    t.library = t.name;
+    // ilk boş istasyon (12 istasyonlu taret)
+    int st = 0;
+    for (int s = 1; s <= 12 && !st; ++s)
+        if (!m_job.tool(s)) st = s;
+    if (!st) {
+        st = 1;
+        for (const Tool &o : m_job.tools) st = std::max(st, o.station + 1);
+    }
+    t.station = st;
+    t.offset = 0;
+    LatheToolDialog d(t, this, &m_job.tools);
+    if (d.exec() != QDialog::Accepted) return;
+    for (int i = 0; i < int(m_job.tools.size()); ++i)
+        if (m_job.tools[i].station == t.station) {
+            if (QMessageBox::question(this, QStringLiteral("Takım No"),
+                                      QStringLiteral("T%1 istasyonunda %2 var. Değiştirilsin mi?").arg(t.station).arg(m_job.tools[i].name)) != QMessageBox::Yes)
+                return;
+            m_job.tools.erase(m_job.tools.begin() + i);
+            break;
+        }
+    m_job.tools.push_back(t);
+    std::sort(m_job.tools.begin(), m_job.tools.end(), [](const Tool &a, const Tool &b) { return a.station < b.station; });
+    for (Operation &o : m_job.ops)
+        if (o.p.station == t.station) o.dirty = true;
+    refreshTools();
+    refreshOps();
+    emit message(QStringLiteral("%1 %2 tarete eklendi").arg(t.tCode(), t.name));
+}
+
 void LatheWorkspace::deleteOp() {
     if (m_sel < 0 || m_sel >= int(m_job.ops.size())) return;
     m_job.ops.erase(m_job.ops.begin() + m_sel);
@@ -1011,10 +1047,22 @@ void LatheWorkspace::fromJson(const QJsonObject &o, const Mesh *mesh) {
 void LatheWorkspace::demo(double frac) {
     if (!m_job.profile.valid()) loadTestPart();
     m_job.ops.clear();
-    for (OpKind k : {OpKind::Face, OpKind::CenterDrill, OpKind::Drill, OpKind::RoughOD, OpKind::FinishOD, OpKind::FinishID,
-                     OpKind::GrooveOD, OpKind::ThreadOD, OpKind::Part}) {
+    // FURCAM_LATHE_CYCLES: yeni çevrimlerle örnek (G94, G90, dalgaformu, G42, G75, finish kanal, G32)
+    const bool cycles = qEnvironmentVariableIsSet("FURCAM_LATHE_CYCLES");
+    const std::vector<OpKind> kinds = cycles ? std::vector<OpKind>{OpKind::Face, OpKind::CenterDrill, OpKind::Drill, OpKind::StraightTurn,
+                                                                   OpKind::WaveTurn, OpKind::FinishOD, OpKind::FinishID, OpKind::GrooveOD,
+                                                                   OpKind::FinishGroove, OpKind::ThreadProfile, OpKind::Part}
+                                             : std::vector<OpKind>{OpKind::Face, OpKind::CenterDrill, OpKind::Drill, OpKind::RoughOD, OpKind::FinishOD,
+                                                                   OpKind::FinishID, OpKind::GrooveOD, OpKind::ThreadOD, OpKind::Part};
+    for (OpKind k : kinds) {
         Operation op = makeOperation(k, m_job);
-        if (k == OpKind::ThreadOD) { op.p.threadDia = 30; op.p.threadZ0 = 0; op.p.threadZ1 = -26; }
+        if (k == OpKind::ThreadOD || k == OpKind::ThreadProfile) { op.p.threadDia = 30; op.p.threadZ0 = 0; op.p.threadZ1 = -26; }
+        if (cycles) {
+            if (k == OpKind::Face || k == OpKind::StraightTurn || k == OpKind::GrooveOD) op.p.useCycle = true;
+            if (k == OpKind::StraightTurn) { op.p.straightDia = 52; op.p.straightZ = -60; }
+            if (k == OpKind::FinishOD) { op.p.compMode = 1; op.p.leadInRadius = 1; }
+            if (k == OpKind::GrooveOD) op.p.grooveFinishPass = false;
+        }
         m_job.ops.push_back(op);
     }
     computeAll();
