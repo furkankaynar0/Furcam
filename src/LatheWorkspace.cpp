@@ -3,6 +3,13 @@
 
 #include "DwgImport.h"
 #include "LatheDialogs.h"
+#include "Lathe3D.h"
+#include "Viewer.h"
+#include <QButtonGroup>
+#include <QQuaternion>
+#include <QRadioButton>
+#include <QScrollArea>
+#include <QStackedWidget>
 
 #include <QAction>
 #include <QApplication>
@@ -224,7 +231,7 @@ void LatheView::paintEvent(QPaintEvent *) {
     p.setPen(QPen(QColor(200, 60, 60), 1, Qt::DashDotLine));
     p.drawLine(QPointF(0, m_oy), QPointF(width(), m_oy));
     {
-        const QPointF o = S(0, 0);
+        const QPointF o = S(datumZ(*m_job), 0);
         p.setPen(QPen(QColor(31, 95, 168), 2));
         p.drawLine(o, o + QPointF(40, 0));
         p.drawLine(o, o + QPointF(0, -40));
@@ -250,6 +257,14 @@ void LatheView::paintEvent(QPaintEvent *) {
             p.setPen(pen);
             p.drawLine(S(a.z, a.r), S(b.z, b.r));
         }
+    }
+
+    // seçili unsur
+    if (m_hl.size() >= 2) {
+        QPolygonF hp;
+        for (const QPointF &q : m_hl) hp << S(q.x(), q.y());
+        p.setPen(QPen(QColor(230, 20, 160, 200), 5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawPolyline(hp);
     }
 
     // takım
@@ -318,6 +333,7 @@ LatheWorkspace::LatheWorkspace(QWidget *parent) : QWidget(parent) {
     m_tabs->addTab(buildPartTab(), QStringLiteral("Parça"));
     m_tabs->addTab(buildOpsTab(), QStringLiteral("İşlemler"));
     m_tabs->addTab(buildToolsTab(), QStringLiteral("Takımlar"));
+    m_tabs->addTab(buildFeaturesTab(), QStringLiteral("Unsurlar"));
     m_tabs->setMinimumWidth(300);
     split->addWidget(m_tabs);
     // orta: görünüm + simülasyon çubuğu
@@ -326,9 +342,63 @@ LatheWorkspace::LatheWorkspace(QWidget *parent) : QWidget(parent) {
         auto *v = new QVBoxLayout(mid);
         v->setContentsMargins(0, 0, 0, 0);
         v->setSpacing(0);
+        // görünüm çubuğu: 2D / 3D ve 3D görünüm yönleri
+        auto *vbar = new QWidget;
+        auto *vb = new QHBoxLayout(vbar);
+        vb->setContentsMargins(6, 3, 6, 3);
+        m_b2d = new QToolButton;
+        m_b2d->setText(QStringLiteral("2D Kesit"));
+        m_b2d->setToolTip(QStringLiteral("2D kesit görünümü (simülasyon ayrıntılı)"));
+        m_b3d = new QToolButton;
+        m_b3d->setText(QStringLiteral("3D"));
+        m_b3d->setToolTip(QStringLiteral("3D gölgeli parça, kütük, ayna ve takım yolları"));
+        for (QToolButton *b : {m_b2d, m_b3d}) {
+            b->setCheckable(true);
+            b->setMinimumWidth(70);
+            vb->addWidget(b);
+        }
+        m_b2d->setChecked(true);
+        m_view3dBar = new QWidget;
+        auto *v3 = new QHBoxLayout(m_view3dBar);
+        v3->setContentsMargins(12, 0, 0, 0);
+        auto viewBtn = [&](const QString &t, const QString &tip, std::function<void()> fn) {
+            auto *b = new QToolButton;
+            b->setText(t);
+            b->setToolTip(tip);
+            connect(b, &QToolButton::clicked, this, fn);
+            v3->addWidget(b);
+        };
+        viewBtn(QStringLiteral("İzometrik"), QStringLiteral("3D izometrik görünüm"), [this] { m_view3d->setView(Viewer::View::Iso); });
+        viewBtn(QStringLiteral("Ön (X–Z)"), QStringLiteral("Torna düzlemi: Z sağa, X yukarı"), [this] { m_view3d->setView(Viewer::View::Front); });
+        viewBtn(QStringLiteral("Üst"), QStringLiteral("Üstten"), [this] { m_view3d->setView(Viewer::View::Top); });
+        viewBtn(QStringLiteral("Alın"), QStringLiteral("Alından (punta tarafından) bakış"), [this] { m_view3d->setView(Viewer::View::Right); });
+        viewBtn(QStringLiteral("Sığdır"), QStringLiteral("Tümünü göster"), [this] { m_view3d->fitAll(); });
+        m_view3dBar->setVisible(false);
+        vb->addWidget(m_view3dBar);
+        vb->addStretch(1);
+        auto *findBtn = new QToolButton;
+        findBtn->setText(QStringLiteral("Unsur Bul..."));
+        findBtn->setToolTip(QStringLiteral("Parçanın işlenebilecek yerlerini (profil, yüzey, kanal, diş, iç çap, delikler) unsur olarak bul"));
+        connect(findBtn, &QToolButton::clicked, this, [this] { findFeatures(true); });
+        vb->addWidget(findBtn);
+        v->addWidget(vbar);
+        m_viewStack = new QStackedWidget;
         m_view = new LatheView;
         m_view->setJob(&m_job);
-        v->addWidget(m_view, 1);
+        m_view3d = new Viewer;
+        m_view3d->setLatheMode(true);
+        m_view3d->setSnapEnabled(false);
+        m_viewStack->addWidget(m_view);
+        m_viewStack->addWidget(m_view3d);
+        v->addWidget(m_viewStack, 1);
+        connect(m_b2d, &QToolButton::clicked, this, [this] { set3D(false); });
+        connect(m_b3d, &QToolButton::clicked, this, [this] { set3D(true); });
+        connect(m_view3d, &Viewer::pointPicked, this, [this](QVector3D pt, bool) { if (m_pickFace) alignFaceAt(pt); });
+        connect(m_view3d, &Viewer::emptyPicked, this, [this](bool) {
+            if (!m_pickFace) return;
+            m_pickFace = false;
+            m_view3d->setHint(QString());
+        });
         auto *bar = new QWidget;
         auto *bl = new QHBoxLayout(bar);
         bl->setContentsMargins(6, 3, 6, 3);
@@ -391,6 +461,8 @@ LatheWorkspace::LatheWorkspace(QWidget *parent) : QWidget(parent) {
             m_view->setTool(nullptr, 0, 0);
             m_view->setPathLimit(-1, -1);
             m_simLabel->setText(QStringLiteral("Simülasyon kapalı"));
+            m_simTool = nullptr;
+            viewsChanged(true);
         });
     }
     split->addWidget(buildNcPanel());
@@ -407,6 +479,7 @@ QWidget *LatheWorkspace::buildPartTab() {
     auto *w = new QWidget;
     auto *v = new QVBoxLayout(w);
     v->setContentsMargins(6, 6, 6, 6);
+    v->addWidget(buildSetupPanel());
     auto *g = new QGroupBox(QStringLiteral("Parça profili"));
     auto *f = new QFormLayout(g);
     m_axis = new QComboBox;
@@ -463,7 +536,11 @@ QWidget *LatheWorkspace::buildPartTab() {
     v->addWidget(post);
     v->addStretch(1);
     syncStockToUi();
-    return w;
+    auto *sa = new QScrollArea;
+    sa->setWidgetResizable(true);
+    sa->setFrameShape(QFrame::NoFrame);
+    sa->setWidget(w);
+    return sa;
 }
 
 QWidget *LatheWorkspace::buildOpsTab() {
@@ -500,6 +577,7 @@ QWidget *LatheWorkspace::buildOpsTab() {
         while (it && it->parent()) it = it->parent();
         m_sel = it ? it->data(0, kRoleOp).toInt() : -1;
         m_view->setSelectedOp(m_sel);
+        viewsChanged();
     });
     connect(m_opsTree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *it) {
         while (it && it->parent()) it = it->parent();
@@ -623,6 +701,7 @@ void LatheWorkspace::syncStockToUi() {
     m_front->setCurrentIndex(m_job.setup.frontAtMax ? 0 : 1);
     m_drawAxis->setCurrentIndex(m_job.setup.drawAxis + 1);
     m_block = false;
+    syncSetupToUi();
 }
 
 void LatheWorkspace::syncStockFromUi() {
@@ -635,6 +714,7 @@ void LatheWorkspace::syncStockFromUi() {
     for (Operation &o : m_job.ops) o.dirty = true;
     m_view->fit();
     refreshOps();
+    viewsChanged(true);
     emit changed();
 }
 
@@ -653,14 +733,32 @@ void LatheWorkspace::stockFromProfile() {
 bool LatheWorkspace::reextract() {
     QString err;
     bool ok = false;
+    m_meshXf = Mesh();
     if (m_job.source == 1) ok = extractProfile2D(m_drawing, m_job.setup, m_job.profile, &err);
-    else if (!m_mesh.empty()) ok = extractProfile(m_mesh, m_job.setup, m_job.profile, &err);
-    else { m_job.profile = Profile(); err = QStringLiteral("Model yok"); }
+    else if (!m_mesh.empty()) {
+        m_meshXf = m_mesh;
+        if (m_job.setup.hasRotation()) m_meshXf.transform(m_job.setup.rotation());
+        ok = extractProfile(m_meshXf, m_job.setup, m_job.profile, &err);
+    } else { m_job.profile = Profile(); err = QStringLiteral("Model yok"); }
+    // 3D görünüm için parça: model veya (çizimden) döndürülmüş profil
+    m_partWorld = Mesh();
+    if (ok && m_job.source == 0 && !m_meshXf.empty()) m_partWorld = modelToWorld(m_meshXf, m_job.profile);
+    else if (ok && m_job.profile.valid()) m_partWorld = revolvedToWorld(revolve(m_job.profile.outer, m_job.profile.inner, 96));
+    m_3dFitted = false;
+    if (m_featuresFound) {
+        m_features = ok ? findLatheFeatures(m_job, m_job.source == 0 ? &m_partWorld : nullptr, m_featOpt) : std::vector<LatheFeature>();
+        m_selFeature = -1;
+        m_view->setHighlight({});
+        refreshFeatures();
+    }
     if (!ok && !err.isEmpty()) emit message(QStringLiteral("Profil: ") + err);
     for (Operation &o : m_job.ops) o.dirty = true;
     refreshInfo();
     refreshOps();
     m_view->fit();
+    if (m_setupModel) m_setupModel->setText(m_job.source == 1 ? m_drawingName : m_modelName);
+    viewsChanged(true);
+    if (is3D()) { m_view3d->setView(Viewer::View::Iso); m_3dFitted = true; }
     emit changed();
     return ok;
 }
@@ -773,16 +871,21 @@ void LatheWorkspace::refreshOps() {
     m_opsTree->blockSignals(false);
     m_sel = keep < int(m_job.ops.size()) ? keep : -1;
     m_view->setSelectedOp(m_sel);
-    m_view->update();
+    viewsChanged();
 }
 
 void LatheWorkspace::opsChanged() {
-    if (m_simOn) { m_simOn = false; m_simTimer->stop(); m_view->setRemaining(nullptr); m_view->setTool(nullptr, 0, 0); m_view->setPathLimit(-1, -1); }
+    if (m_simOn) { m_simOn = false; m_simTimer->stop(); m_view->setRemaining(nullptr); m_view->setTool(nullptr, 0, 0); m_view->setPathLimit(-1, -1); m_simTool = nullptr; m_3dMeshDirty = true; }
     refreshOps();
     emit changed();
 }
 
 void LatheWorkspace::addOperation(OpKind k, bool showDialog) {
+    // Unsurlar sekmesinde uygun bir unsur seçiliyse işlem ona göre açılır
+    if (m_tabs->currentIndex() == 3 && m_selFeature >= 0 && m_selFeature < int(m_features.size())) {
+        const std::vector<OpKind> ks = featureOps(m_features[size_t(m_selFeature)]);
+        if (std::find(ks.begin(), ks.end(), k) != ks.end()) { addOperationForFeature(m_selFeature, k, showDialog); return; }
+    }
     Operation op = makeOperation(k, m_job);
     if (showDialog) {
         LatheOpDialog d(op, m_job, this);
@@ -895,7 +998,16 @@ void LatheWorkspace::simSeek(int g) {
     m_view->setPathLimit(oi, mi);
     const Operation &op = m_job.ops[oi];
     const Tool *t = m_job.tool(op.p.station);
-    if (mi >= 0 && mi < int(op.moves.size())) m_view->setTool(t, op.moves[mi].z, op.moves[mi].r, op.moves[mi].c);
+    if (mi >= 0 && mi < int(op.moves.size())) {
+        m_view->setTool(t, op.moves[mi].z, op.moves[mi].r, op.moves[mi].c);
+        m_simTool = t;
+        m_simZ = op.moves[mi].z;
+        m_simR = op.moves[mi].r;
+        m_simC = op.moves[mi].c;
+    }
+    m_simOp = oi;
+    m_simMove = mi;
+    viewsChanged(true);
     m_simLabel->setText(QStringLiteral("N%1 %2  %3/%4%5").arg(oi + 1).arg(op.title()).arg(g + 1).arg(simTotal())
                             .arg(m_sim.warnings.isEmpty() ? QString() : QStringLiteral("  ⚠ %1").arg(m_sim.warnings.size())));
     m_simLabel->setToolTip(m_sim.warnings.join('\n'));
@@ -1072,4 +1184,551 @@ void LatheWorkspace::demo(double frac) {
         startSimulation();
         m_simSlider->setValue(int(frac * m_simSlider->maximum()));
     }
+}
+
+// ---------------- 3D görünüm ----------------
+
+bool LatheWorkspace::is3D() const { return m_viewStack && m_viewStack->currentIndex() == 1; }
+
+void LatheWorkspace::set3D(bool on) {
+    m_viewStack->setCurrentIndex(on ? 1 : 0);
+    m_b3d->setChecked(on);
+    m_b2d->setChecked(!on);
+    m_view3dBar->setVisible(on);
+    if (on) {
+        rebuild3DMesh();
+        rebuild3DOverlay();
+        if (!m_3dFitted) {
+            m_view3d->setView(Viewer::View::Iso);
+            m_3dFitted = true;
+        }
+    } else if (m_pickFace) {
+        m_pickFace = false;
+        m_view3d->setHint(QString());
+    }
+}
+
+void LatheWorkspace::viewsChanged(bool meshToo) {
+    if (m_view) m_view->update();
+    if (meshToo) m_3dMeshDirty = true;
+    if (!is3D()) return;
+    if (m_3dMeshDirty) rebuild3DMesh();
+    rebuild3DOverlay();
+}
+
+void LatheWorkspace::rebuild3DMesh() {
+    if (!m_view3d) return;
+    Mesh scene;
+    const QVector3D partCol(0.80f, 0.72f, 0.92f), stockCol(0.82f, 0.84f, 0.88f), chuckCol(0.52f, 0.55f, 0.60f);
+    if (m_simOn) appendColored(scene, revolveRegion(m_sim.remaining, 64), stockCol);
+    else if (!m_partWorld.empty()) appendColored(scene, m_partWorld, partCol);
+    appendColored(scene, chuckMesh(m_job.stock), chuckCol);
+    scene.name = m_modelName;
+    m_view3d->setMesh(scene);
+    m_view3d->setOrigin(latheToWorld(datumZ(m_job), 0, 0));
+    {
+        // sığdır: kütük ve aynanın önü (ayna gövdesi görünür kalır ama ölçeği belirlemez)
+        Bounds fb;
+        const double R = m_job.stock.diameter / 2 + 4;
+        fb.expand(latheToWorld(m_job.stock.faceAllow + 6, R, R));
+        fb.expand(latheToWorld(m_job.stock.faceAllow - m_job.stock.length - 10, -R, -R));
+        m_view3d->setFitBox(fb);
+    }
+    m_3dMeshDirty = false;
+}
+
+void LatheWorkspace::rebuild3DOverlay() {
+    if (!m_view3d) return;
+    std::vector<Viewer::Segment> segs;
+    auto add = [&](const QVector3D &a, const QVector3D &b, const QVector3D &c) { segs.push_back({a, b, c}); };
+    // kütük tel kafes (simülasyonda kalan malzeme gölgeli)
+    if (!m_simOn)
+        for (const auto &w : stockWire(m_job.stock)) add(w.first, w.second, QVector3D(0.85f, 0.52f, 0.1f));
+    // takım yolları: X yukarı düzleminde (C ekseni işlemlerinde C açısında)
+    auto P = [](const Move &m) {
+        const double c = m.c * 3.14159265358979 / 180.0;
+        return latheToWorld(m.z, m.r * std::cos(c), m.r * std::sin(c));
+    };
+    const int limOp = m_simOn ? m_simOp : -1, limMove = m_simOn ? m_simMove : -1;
+    for (int oi = 0; oi < int(m_job.ops.size()); ++oi) {
+        if (limOp >= 0 && oi > limOp) break;
+        const Operation &op = m_job.ops[size_t(oi)];
+        const bool sel = m_sel < 0 || oi == m_sel;
+        const int nm = (limOp == oi && limMove >= 0) ? std::min<int>(int(op.moves.size()), limMove + 1) : int(op.moves.size());
+        for (int i = 1; i < nm; ++i) {
+            const Move &a = op.moves[size_t(i - 1)], &b = op.moves[size_t(i)];
+            QVector3D col = b.type == Move::Rapid ? QVector3D(0.9f, 0.2f, 0.2f) : b.type == Move::Thread ? QVector3D(0.65f, 0.2f, 0.75f) : QVector3D(0.1f, 0.3f, 0.85f);
+            if (!sel) col = QVector3D(0.68f, 0.70f, 0.74f);
+            if (b.type == Move::Rapid) {
+                // kesikli
+                const QVector3D pa = P(a), pb = P(b);
+                const float L = (pb - pa).length();
+                const int n = std::max(1, int(L / 3.0f));
+                for (int k = 0; k < n; k += 2) add(pa + (pb - pa) * (float(k) / n), pa + (pb - pa) * (float(std::min(k + 1, n)) / n), col);
+            } else
+                add(P(a), P(b), col);
+        }
+    }
+    // seçili unsur
+    if (m_selFeature >= 0 && m_selFeature < int(m_features.size())) {
+        const LatheFeature &f = m_features[size_t(m_selFeature)];
+        const QVector3D hc(0.95f, 0.1f, 0.65f);
+        for (size_t i = 1; i < f.path.size(); ++i)
+            for (int k = 0; k < 16; ++k) {
+                const double t = 3.14159265358979 / 8 * k;
+                add(latheToWorld(f.path[i - 1].x(), f.path[i - 1].y() * std::cos(t), f.path[i - 1].y() * std::sin(t)),
+                    latheToWorld(f.path[i].x(), f.path[i].y() * std::cos(t), f.path[i].y() * std::sin(t)), hc);
+            }
+        // dönen unsurlar: uçlarda daireler
+        for (const QPointF &q : {f.path.empty() ? QPointF() : f.path.front(), f.path.empty() ? QPointF() : f.path.back()}) {
+            if (f.path.empty() || q.y() < 0.2) continue;
+            for (int k = 0; k < 48; ++k) {
+                const double t0 = 2 * 3.14159265358979 * k / 48, t1 = 2 * 3.14159265358979 * (k + 1) / 48;
+                add(latheToWorld(q.x(), q.y() * std::cos(t0), q.y() * std::sin(t0)), latheToWorld(q.x(), q.y() * std::cos(t1), q.y() * std::sin(t1)), hc);
+            }
+        }
+        for (const QVector3D &m : f.marks) {
+            const float r = float(std::max(1.5, f.dia * 0.8));
+            add(m - QVector3D(r, 0, 0), m + QVector3D(r, 0, 0), hc);
+            add(m - QVector3D(0, r, 0), m + QVector3D(0, r, 0), hc);
+            add(m - QVector3D(0, 0, r), m + QVector3D(0, 0, r), hc);
+        }
+    }
+    // simülasyonda takım: uç şekli X yukarı düzleminde
+    if (m_simOn && m_simTool) {
+        const Poly sh = m_simTool->shape2D();
+        const double c = m_simC * 3.14159265358979 / 180.0;
+        auto T = [&](const QPointF &q) { return latheToWorld(q.x() + m_simZ, (q.y() + m_simR) * std::cos(c), (q.y() + m_simR) * std::sin(c)); };
+        const QVector3D tc(0.85f, 0.6f, 0.05f);
+        for (size_t i = 0; i < sh.size(); ++i) add(T(sh[i]), T(sh[(i + 1) % sh.size()]), tc);
+    }
+    m_view3d->setOverlay(std::move(segs));
+}
+
+// ---------------- Ayar paneli ----------------
+
+namespace {
+// Taşı / Dön resmi: dört yönlü ok
+class MoveIcon : public QWidget {
+public:
+    MoveIcon() { setFixedSize(64, 64); }
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(QColor(70, 75, 85), 2));
+        p.setBrush(QColor(225, 230, 238));
+        const QPointF c(32, 32);
+        for (int k = 0; k < 4; ++k) {
+            p.save();
+            p.translate(c);
+            p.rotate(90 * k);
+            p.drawPolygon(QPolygonF{QPointF(4, -4), QPointF(18, -4), QPointF(18, -9), QPointF(29, 0), QPointF(18, 9), QPointF(18, 4), QPointF(4, 4)});
+            p.restore();
+        }
+        p.setPen(QPen(QColor(70, 75, 85), 2));
+        p.drawArc(QRectF(20, 20, 24, 24), 30 * 16, 300 * 16);
+    }
+};
+}  // namespace
+
+QWidget *LatheWorkspace::buildSetupPanel() {
+    auto *box = new QWidget;
+    auto *v = new QVBoxLayout(box);
+    v->setContentsMargins(0, 0, 0, 0);
+    v->setSpacing(4);
+    // Ortam / Tezgah tipi / Malzeme
+    auto *top = new QGroupBox;
+    auto *tf = new QFormLayout(top);
+    tf->setLabelAlignment(Qt::AlignRight);
+    auto *envMill = new QRadioButton(QStringLiteral("Frezeleme"));
+    auto *envLathe = new QRadioButton(QStringLiteral("Tornalama"));
+    envLathe->setChecked(true);
+    auto *envW = new QWidget;
+    auto *envL = new QVBoxLayout(envW);
+    envL->setContentsMargins(0, 0, 0, 0);
+    envL->setSpacing(0);
+    envL->addWidget(envMill);
+    envL->addWidget(envLathe);
+    connect(envMill, &QRadioButton::clicked, this, [this, envLathe] {
+        envLathe->setChecked(true);  // geri dönüldüğünde Tornalama seçili kalsın
+        emit switchToMill();
+    });
+    tf->addRow(QStringLiteral("Ortam"), envW);
+    auto *mt = new QLabel(QStringLiteral("Standart Torna"));
+    mt->setToolTip(QStringLiteral("SMEC SL2500BM, Fanuc 0i-TF Plus, C ekseni ve tahrikli takım, tek taret (B ekseni yok)"));
+    tf->addRow(QStringLiteral("Tezgah Tipi"), mt);
+    m_material = new QComboBox;
+    m_material->addItems(latheMaterials());
+    m_material->setToolTip(QStringLiteral("Yeni işlemlerde kesme hızı malzemeye göre ayarlanır; NC başlığına yazılır"));
+    connect(m_material, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int i) {
+        if (m_block) return;
+        m_job.material = i;
+        emit message(QStringLiteral("Malzeme: %1 (yeni işlemlerde kesme hızı ×%2)").arg(latheMaterials().value(i)).arg(materialVcFactor(i), 0, 'f', 2));
+        emit changed();
+    });
+    tf->addRow(QStringLiteral("Malzeme"), m_material);
+    v->addWidget(top);
+
+    // Ayar başlığı
+    auto *band = new QLabel(QStringLiteral("  Ayar"));
+    band->setStyleSheet(QStringLiteral("background:#8a8f98; color:white; font-weight:bold; font-size:15px; padding:4px;"));
+    v->addWidget(band);
+    auto *partHdr = new QWidget;
+    auto *ph = new QHBoxLayout(partHdr);
+    ph->setContentsMargins(4, 0, 4, 0);
+    auto *pl = new QLabel(QStringLiteral("▼ Parça"));
+    pl->setStyleSheet(QStringLiteral("color:#3a6ea5; font-weight:bold;"));
+    ph->addWidget(pl);
+    m_setupModel = new QLabel;
+    m_setupModel->setStyleSheet(QStringLiteral("color:#555;"));
+    ph->addWidget(m_setupModel, 1);
+    v->addWidget(partHdr);
+
+    // Sıfırlama
+    auto *sg = new QGroupBox(QStringLiteral("Sıfırlama"));
+    sg->setToolTip(QStringLiteral("NC programında Z0 noktası: parçanın / kütüğün ön (alın) veya arka ucu"));
+    auto *sgl = new QGridLayout(sg);
+    m_datumStock = new QRadioButton(QStringLiteral("Kütük"));
+    m_datumPart = new QRadioButton(QStringLiteral("Parça"));
+    m_datumFront = new QRadioButton(QStringLiteral("Ön"));
+    m_datumBack = new QRadioButton(QStringLiteral("Arka"));
+    auto *g1 = new QButtonGroup(sg), *g2 = new QButtonGroup(sg);
+    g1->addButton(m_datumStock);
+    g1->addButton(m_datumPart);
+    g2->addButton(m_datumFront);
+    g2->addButton(m_datumBack);
+    sgl->addWidget(m_datumStock, 0, 0);
+    sgl->addWidget(m_datumPart, 1, 0);
+    sgl->addWidget(m_datumFront, 0, 1);
+    sgl->addWidget(m_datumBack, 1, 1);
+    auto datumChanged = [this] {
+        if (m_block) return;
+        m_job.setup.datumRef = m_datumStock->isChecked() ? 1 : 0;
+        m_job.setup.datumEnd = m_datumBack->isChecked() ? 1 : 0;
+        viewsChanged(true);
+        if (!m_nc->toPlainText().isEmpty()) generateNc();
+        emit message(QStringLiteral("Z0 noktası: %1 %2 (Z%3 kaydırma)").arg(m_job.setup.datumRef ? QStringLiteral("kütük") : QStringLiteral("parça"),
+                                                                            m_job.setup.datumEnd ? QStringLiteral("arka") : QStringLiteral("ön")).arg(datumZ(m_job), 0, 'f', 3));
+        emit changed();
+    };
+    for (QRadioButton *r : {m_datumStock, m_datumPart, m_datumFront, m_datumBack}) connect(r, &QRadioButton::toggled, this, [datumChanged](bool on) { if (on) datumChanged(); });
+    v->addWidget(sg);
+
+    // Taşı / Dön
+    auto *tg = new QGroupBox(QStringLiteral("Taşı"));
+    auto *tgl = new QGridLayout(tg);
+    tgl->addWidget(new MoveIcon, 0, 0, 3, 1);
+    tgl->addWidget(new QLabel(QStringLiteral("Taşı/Dön")), 0, 1);
+    auto *cPart = new QCheckBox(QStringLiteral("Parça"));
+    cPart->setChecked(true);
+    cPart->setEnabled(false);
+    auto *cStock = new QCheckBox(QStringLiteral("Kütük"));
+    auto *cFix = new QCheckBox(QStringLiteral("Fikstür"));
+    cStock->setEnabled(false);
+    cFix->setEnabled(false);
+    tgl->addWidget(cPart, 1, 1);
+    tgl->addWidget(cStock, 2, 1);
+    tgl->addWidget(cFix, 3, 1);
+    m_moveStep = new QDoubleSpinBox;
+    m_moveStep->setRange(0.001, 1000);
+    m_moveStep->setDecimals(3);
+    m_moveStep->setValue(1);
+    m_moveStep->setSuffix(QStringLiteral(" mm"));
+    m_rotStep = new QDoubleSpinBox;
+    m_rotStep->setRange(0.01, 360);
+    m_rotStep->setDecimals(2);
+    m_rotStep->setValue(90);
+    m_rotStep->setSuffix(QStringLiteral(" derece"));
+    tgl->addWidget(m_moveStep, 1, 2);
+    tgl->addWidget(m_rotStep, 2, 2);
+    auto mkb = [&](const QString &t, const QString &tip, std::function<void()> fn) {
+        auto *b = new QToolButton;
+        b->setText(t);
+        b->setToolTip(tip);
+        connect(b, &QToolButton::clicked, this, fn);
+        return b;
+    };
+    auto *mv = new QHBoxLayout;
+    mv->addWidget(mkb(QStringLiteral("◀ Z−"), QStringLiteral("Parçayı kütük içinde aynaya doğru taşı (alın payı artar)"), [this] { movePart(-m_moveStep->value()); }));
+    mv->addWidget(mkb(QStringLiteral("Z+ ▶"), QStringLiteral("Parçayı kütük içinde alına doğru taşı (alın payı azalır)"), [this] { movePart(m_moveStep->value()); }));
+    tgl->addLayout(mv, 1, 3);
+    auto *rt = new QHBoxLayout;
+    rt->addWidget(mkb(QStringLiteral("⟲ X"), QStringLiteral("Parçayı radyal (X) eksen etrafında döndür: iş mili ekseni değişir"), [this] { rotateModel(0, m_rotStep->value()); }));
+    rt->addWidget(mkb(QStringLiteral("⟲ Z"), QStringLiteral("Parçayı iş mili (Z) ekseni etrafında döndür: C delik açıları değişir"), [this] { rotateModel(1, m_rotStep->value()); }));
+    rt->addWidget(mkb(QStringLiteral("Sıfırla"), QStringLiteral("Döndürmeleri kaldır"), [this] {
+        m_job.setup.setRotation(QMatrix4x4());
+        reextract();
+    }));
+    tgl->addLayout(rt, 2, 3);
+    auto *radial = new QPushButton(QStringLiteral("  Radyal Eksene Paralel Yüzey"));
+    radial->setIcon(style()->standardIcon(QStyle::SP_DialogApplyButton));
+    radial->setToolTip(QStringLiteral("3D görünümde düz bir yüzey tıklayın: o yüzey radyal eksene paralel (iş miline dik, alın gibi) olacak şekilde parça döner"));
+    connect(radial, &QPushButton::clicked, this, [this] { pickRadialFace(); });
+    auto *flip = new QPushButton(QStringLiteral("  Parçayı Ters Çevir"));
+    flip->setIcon(style()->standardIcon(QStyle::SP_BrowserReload));
+    flip->setToolTip(QStringLiteral("Alın ile arka yer değiştirir (ikinci bağlama)"));
+    connect(flip, &QPushButton::clicked, this, [this] { flipPart(); });
+    tgl->addWidget(radial, 4, 0, 1, 4);
+    tgl->addWidget(flip, 5, 0, 1, 4);
+    v->addWidget(tg);
+    auto *items = new QLabel;
+    items->setObjectName(QStringLiteral("setupItems"));
+    items->setStyleSheet(QStringLiteral("color:#3a4a5e; padding-left:8px;"));
+    v->addWidget(items);
+    return box;
+}
+
+void LatheWorkspace::syncSetupToUi() {
+    if (!m_material) return;
+    const bool b = m_block;
+    m_block = true;
+    m_material->setCurrentIndex(std::clamp(m_job.material, 0, m_material->count() - 1));
+    (m_job.setup.datumRef == 1 ? m_datumStock : m_datumPart)->setChecked(true);
+    (m_job.setup.datumEnd == 1 ? m_datumBack : m_datumFront)->setChecked(true);
+    m_block = b;
+    if (auto *items = findChild<QLabel *>(QStringLiteral("setupItems")))
+        items->setText(QStringLiteral("⚙ %1 Varsayılan<br>⚙ Ayna: 3 çeneli, bağlama %2 mm, ağız Z%3")
+                           .arg((m_job.source == 1 ? m_drawingName : m_modelName).toHtmlEscaped())
+                           .arg(m_job.stock.grip)
+                           .arg(m_job.stock.chuckZ(), 0, 'f', 1));
+}
+
+void LatheWorkspace::rotateModel(int axis, double deg) {
+    if (m_job.source != 0 || m_mesh.empty()) {
+        emit message(QStringLiteral("Döndürme yalnız 3D modelde (STEP / STL)"));
+        return;
+    }
+    const Profile &p = m_job.profile;
+    const int a = std::clamp(p.axis, 0, 2), u = (a + 1) % 3;
+    QVector3D ax;
+    ax[axis == 0 ? u : a] = 1;
+    const QVector3D c = m_meshXf.empty() ? QVector3D() : m_meshXf.bounds().center();
+    QMatrix4x4 r;
+    r.translate(c);
+    r.rotate(float(deg), ax);
+    r.translate(-c);
+    m_job.setup.axis = a;  // iş mili ekseni sabit: parça döner
+    m_job.setup.setRotation(r * m_job.setup.rotation());
+    syncStockToUi();
+    reextract();
+    emit message(QStringLiteral("Parça %1 ekseni etrafında %2° döndürüldü").arg(axis == 0 ? QStringLiteral("X (radyal)") : QStringLiteral("Z (iş mili)")).arg(deg));
+}
+
+void LatheWorkspace::movePart(double dz) {
+    m_job.stock.faceAllow = std::max(0.0, m_job.stock.faceAllow - dz);
+    syncStockToUi();
+    syncStockFromUi();
+    emit message(QStringLiteral("Alın payı %1 mm").arg(m_job.stock.faceAllow, 0, 'f', 3));
+}
+
+void LatheWorkspace::flipPart() {
+    m_job.setup.frontAtMax = !m_job.setup.frontAtMax;
+    syncStockToUi();
+    reextract();
+    emit message(QStringLiteral("Parça ters çevrildi (alın: eksenin %1 ucu)").arg(m_job.setup.frontAtMax ? QStringLiteral("+") : QStringLiteral("-")));
+}
+
+void LatheWorkspace::pickRadialFace() {
+    if (m_job.source != 0 || m_mesh.empty()) {
+        emit message(QStringLiteral("Radyal Eksene Paralel Yüzey yalnız 3D modelde (STEP / STL)"));
+        return;
+    }
+    set3D(true);
+    m_pickFace = true;
+    m_view3d->setHint(QStringLiteral("Radyal eksene paralel olacak düz yüzeyi tıklayın (boşluğa tıklama: iptal)"));
+}
+
+void LatheWorkspace::alignFaceAt(const QVector3D &pt) {
+    m_pickFace = false;
+    m_view3d->setHint(QString());
+    if (m_partWorld.triangles.size() != m_meshXf.triangles.size() || m_meshXf.empty()) return;
+    // tıklanan üçgen: noktaya en yakın (düzlem uzaklığı, üçgen içinde)
+    int best = -1;
+    double bd = 1e30;
+    for (int i = 0; i < int(m_partWorld.triangles.size()); ++i) {
+        const Triangle &t = m_partWorld.triangles[size_t(i)];
+        const QVector3D e0 = t.v[1] - t.v[0], e1 = t.v[2] - t.v[0], w = pt - t.v[0];
+        const QVector3D n = QVector3D::crossProduct(e0, e1);
+        const float nn = n.lengthSquared();
+        if (nn < 1e-12f) continue;
+        const double d = std::abs(QVector3D::dotProduct(w, n)) / std::sqrt(nn);
+        if (d > bd || d > 0.5) continue;
+        const float b1 = QVector3D::dotProduct(QVector3D::crossProduct(w, e1), n) / nn, b2 = QVector3D::dotProduct(QVector3D::crossProduct(e0, w), n) / nn;
+        if (b1 < -0.02f || b2 < -0.02f || b1 + b2 > 1.02f) continue;
+        bd = d;
+        best = i;
+    }
+    if (best < 0) return;
+    // yüz (aynı yüz numarası) ortalama normali, model koordinatında
+    const Triangle &tm = m_meshXf.triangles[size_t(best)];
+    QVector3D n;
+    double spread = 0;
+    {
+        QVector3D sum;
+        std::vector<QVector3D> ns;
+        for (const Triangle &t : m_meshXf.triangles)
+            if ((tm.face >= 0 && t.face == tm.face) || &t == &tm) {
+                const QVector3D c = QVector3D::crossProduct(t.v[1] - t.v[0], t.v[2] - t.v[0]);
+                sum += c;
+                if (!c.isNull()) ns.push_back(c.normalized());
+            }
+        n = sum.isNull() ? QVector3D::crossProduct(tm.v[1] - tm.v[0], tm.v[2] - tm.v[0]) : sum;
+        n.normalize();
+        for (const QVector3D &q : ns) spread = std::max(spread, double(1 - QVector3D::dotProduct(q, n)));
+    }
+    if (spread > 0.01) {
+        emit message(QStringLiteral("Seçilen yüzey düz değil: düz bir yüzey seçin"));
+        return;
+    }
+    const int a = std::clamp(m_job.profile.axis, 0, 2);
+    QVector3D target;
+    target[a] = m_job.setup.frontAtMax ? 1.0f : -1.0f;
+    const QQuaternion q = QQuaternion::rotationTo(n, target);
+    const QVector3D c = m_meshXf.bounds().center();
+    QMatrix4x4 r;
+    r.translate(c);
+    r.rotate(q);
+    r.translate(-c);
+    m_job.setup.axis = a;
+    m_job.setup.setRotation(r * m_job.setup.rotation());
+    syncStockToUi();
+    reextract();
+    emit message(QStringLiteral("Seçilen yüzey radyal eksene paralel (alın yönünde) yapıldı"));
+}
+
+// ---------------- Unsurlar ----------------
+
+QWidget *LatheWorkspace::buildFeaturesTab() {
+    {
+        const QByteArray b = QSettings().value(QStringLiteral("lathe/featureOptions")).toByteArray();
+        if (!b.isEmpty()) m_featOpt.fromJson(QJsonDocument::fromJson(b).object());
+    }
+    auto *w = new QWidget;
+    auto *v = new QVBoxLayout(w);
+    v->setContentsMargins(2, 2, 2, 2);
+    auto *tb = new QToolBar;
+    tb->addAction(QStringLiteral("Unsur Bul..."), this, [this] { findFeatures(true); });
+    tb->addAction(QStringLiteral("Yeniden bul"), this, [this] { findFeatures(false); });
+    auto *opBtn = new QToolButton;
+    opBtn->setText(QStringLiteral("İşlem ekle"));
+    opBtn->setPopupMode(QToolButton::InstantPopup);
+    auto *opMenu = new QMenu(opBtn);
+    opBtn->setMenu(opMenu);
+    connect(opMenu, &QMenu::aboutToShow, this, [this, opMenu] {
+        opMenu->clear();
+        if (m_selFeature < 0 || m_selFeature >= int(m_features.size())) {
+            opMenu->addAction(QStringLiteral("Önce bir unsur seçin"))->setEnabled(false);
+            return;
+        }
+        const LatheFeature &f = m_features[size_t(m_selFeature)];
+        for (OpKind k : featureOps(f)) {
+            QAction *a = opMenu->addAction(latheOpIcon(k, 20), opKindName(k), this, [this, k] { addOperationForFeature(m_selFeature, k); });
+            a->setEnabled(!f.back);
+        }
+        if (featureOps(f).empty()) opMenu->addAction(QStringLiteral("Bu unsura işlem yok"))->setEnabled(false);
+    });
+    tb->addWidget(opBtn);
+    v->addWidget(tb);
+    m_featTree = new QTreeWidget;
+    m_featTree->setHeaderLabels({QStringLiteral("Unsur"), QStringLiteral("Ölçüler")});
+    m_featTree->setRootIsDecorated(false);
+    m_featTree->setIconSize(QSize(24, 24));
+    m_featTree->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    m_featTree->setContextMenuPolicy(Qt::CustomContextMenu);
+    v->addWidget(m_featTree, 1);
+    m_featInfo = new QLabel(QStringLiteral("Şeritten veya buradan Unsur Bul ile parçanın işlenebilecek yerlerini bulun. "
+                                           "Unsura çift tıklayınca önerilen işlem, sağ tıklayınca diğer işlemler açılır."));
+    m_featInfo->setWordWrap(true);
+    m_featInfo->setStyleSheet(QStringLiteral("color:#555;"));
+    v->addWidget(m_featInfo);
+    connect(m_featTree, &QTreeWidget::itemSelectionChanged, this, [this] {
+        auto *it = m_featTree->currentItem();
+        selectFeature(it ? it->data(0, kRoleOp).toInt() : -1);
+    });
+    connect(m_featTree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *it) {
+        const int i = it->data(0, kRoleOp).toInt();
+        if (i < 0 || i >= int(m_features.size())) return;
+        const std::vector<OpKind> ks = featureOps(m_features[size_t(i)]);
+        if (m_features[size_t(i)].back) {
+            emit message(QStringLiteral("Arka bağlama unsuru: önce Ayar panelinde Parçayı Ters Çevir"));
+            return;
+        }
+        if (!ks.empty()) addOperationForFeature(i, ks.front());
+    });
+    connect(m_featTree, &QTreeWidget::customContextMenuRequested, this, [this, opMenu](const QPoint &pos) {
+        if (!m_featTree->itemAt(pos)) return;
+        opMenu->exec(m_featTree->viewport()->mapToGlobal(pos));
+    });
+    return w;
+}
+
+void LatheWorkspace::refreshFeatures() {
+    if (!m_featTree) return;
+    m_featTree->blockSignals(true);
+    m_featTree->clear();
+    for (int i = 0; i < int(m_features.size()); ++i) {
+        const LatheFeature &f = m_features[size_t(i)];
+        auto *it = new QTreeWidgetItem(m_featTree, {f.typeName(), f.describe()});
+        it->setData(0, kRoleOp, i);
+        const std::vector<OpKind> ks = featureOps(f);
+        if (!ks.empty()) it->setIcon(0, latheOpIcon(ks.front(), 24));
+        if (f.back || ks.empty()) {
+            it->setForeground(0, QColor(130, 130, 140));
+            it->setForeground(1, QColor(130, 130, 140));
+        }
+        it->setToolTip(1, f.describe());
+        if (i == m_selFeature) it->setSelected(true), m_featTree->setCurrentItem(it);
+    }
+    m_featTree->blockSignals(false);
+    if (m_featInfo && m_featuresFound)
+        m_featInfo->setText(m_features.empty() ? QStringLiteral("Unsur bulunamadı (profil yok veya seçenekler kapalı).")
+                                               : QStringLiteral("%1 unsur. Çift tık: önerilen işlem; sağ tık: diğer işlemler. Gri: arka bağlama veya işlenemez.").arg(m_features.size()));
+}
+
+void LatheWorkspace::findFeatures(bool showDialog) {
+    if (showDialog) {
+        LatheFeatureDialog d(m_featOpt, this);
+        if (d.exec() != QDialog::Accepted) return;
+        QSettings().setValue(QStringLiteral("lathe/featureOptions"), QJsonDocument(m_featOpt.toJson()).toJson(QJsonDocument::Compact));
+    }
+    m_features = findLatheFeatures(m_job, m_job.source == 0 && !m_partWorld.empty() ? &m_partWorld : nullptr, m_featOpt);
+    m_featuresFound = true;
+    m_selFeature = -1;
+    m_view->setHighlight({});
+    refreshFeatures();
+    m_tabs->setCurrentIndex(3);
+    viewsChanged();
+    emit message(QStringLiteral("%1 unsur bulundu").arg(m_features.size()));
+}
+
+void LatheWorkspace::selectFeature(int i) {
+    m_selFeature = i >= 0 && i < int(m_features.size()) ? i : -1;
+    m_view->setHighlight(m_selFeature >= 0 ? m_features[size_t(m_selFeature)].path : Poly());
+    if (m_featTree && m_selFeature >= 0) {
+        m_featTree->blockSignals(true);
+        for (int k = 0; k < m_featTree->topLevelItemCount(); ++k)
+            if (m_featTree->topLevelItem(k)->data(0, kRoleOp).toInt() == m_selFeature) m_featTree->setCurrentItem(m_featTree->topLevelItem(k));
+        m_featTree->blockSignals(false);
+    }
+    viewsChanged();
+}
+
+void LatheWorkspace::addOperationForFeature(int fi, OpKind k, bool showDialog) {
+    if (fi < 0 || fi >= int(m_features.size())) return;
+    const LatheFeature f = m_features[size_t(fi)];
+    Operation op = makeOperation(k, m_job);
+    applyFeature(op, f, m_job);
+    if (m_featOpt.profileIncludesGrooves && f.type == LatheFeature::OuterProfile) op.p.ignoreUndercuts = false;
+    if (m_featOpt.innerIncludesGrooves && f.type == LatheFeature::InnerProfile) op.p.ignoreUndercuts = false;
+    if (showDialog) {
+        LatheOpDialog d(op, m_job, this);
+        if (d.exec() != QDialog::Accepted) return;
+    }
+    const int at = m_sel >= 0 ? m_sel + 1 : int(m_job.ops.size());
+    m_job.ops.insert(m_job.ops.begin() + at, op);
+    m_sel = at;
+    compute(m_job.ops[size_t(at)], m_job, at);
+    opsChanged();
+    emit message(QStringLiteral("%1 eklendi (%2)").arg(op.title(), f.describe()));
 }

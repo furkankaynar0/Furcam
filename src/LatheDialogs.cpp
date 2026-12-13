@@ -533,6 +533,53 @@ bool isGrooveKind(OpKind k) {
 bool isThreadKind(OpKind k) { return k == OpKind::ThreadOD || k == OpKind::ThreadID || k == OpKind::ThreadProfile; }
 
 // "Düzenle..." ile açılan küçük ayar penceresi
+// Kesim Stratejileri resmi: kütük, ters kesimli parça ve pasolar
+class UndercutPicture : public QWidget {
+public:
+    bool ignore = true;
+    UndercutPicture() { setMinimumSize(300, 190); }
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter pa(this);
+        pa.setRenderHint(QPainter::Antialiasing);
+        pa.fillRect(rect(), QColor(250, 251, 253));
+        const double W = width(), H = height();
+        const double x0 = W * 0.12, x1 = W * 0.80, yTop = H * 0.18, yAx = H * 0.86;
+        auto P = [&](double u, double v) { return QPointF(x0 + (x1 - x0) * u, yAx - (yAx - yTop) * v); };  // u: 0 arka .. 1 alın, v: 0 eksen .. 1 kütük
+        pa.fillRect(QRectF(P(0, 1), P(1, 0)), QColor(120, 215, 235));
+        // parça: arkada flanş, sonra geriye inen konik (ters kesim), alında kademe
+        QPolygonF part{P(0, 0), P(0, 0.92), P(0.18, 0.9), P(0.2, 0.22), P(0.88, 0.42), P(0.9, 0.42), P(0.9, 0), P(0, 0)};
+        QLinearGradient g(P(0, 1), P(0, 0));
+        g.setColorAt(0, QColor(235, 238, 242));
+        g.setColorAt(1, QColor(90, 96, 106));
+        pa.setBrush(g);
+        pa.setPen(QPen(QColor(30, 30, 30), 1.5));
+        pa.drawPolygon(part);
+        // pasolar
+        pa.setPen(QPen(QColor(220, 30, 40), 2));
+        const int n = 9;
+        for (int i = 0; i < n; ++i) {
+            const double v = 0.97 - i * (0.97 - 0.25) / (n - 1);
+            double uEnd;
+            if (v > 0.9) uEnd = 0.0;
+            else if (v > 0.42) uEnd = 0.18;                       // flanşa kadar
+            else if (ignore) uEnd = 0.9;                          // ters kesim yoksayılır: alındaki kademeye kadar
+            else uEnd = 0.2 + (0.88 - 0.2) * (v - 0.22) / (0.42 - 0.22);  // koniğe kadar iner
+            pa.drawLine(P(1.08, v), P(std::max(uEnd, 0.0) + 0.005, v));
+        }
+        if (ignore) pa.drawLine(P(0.18, 0.42), P(0.9, 0.42));
+        else pa.drawPolyline(QPolygonF{P(0.18, 0.9), P(0.2, 0.22), P(0.88, 0.42), P(0.9, 0.42), P(0.9, 0.0)});
+        // takım
+        QPolygonF tool{P(1.08, 0.97), P(1.2, 1.25), P(1.3, 1.25)};
+        pa.setBrush(QColor(240, 200, 30));
+        pa.setPen(QPen(Qt::black, 1));
+        pa.drawPolygon(QPolygonF{P(1.08, 0.97), P(1.16, 1.22), P(1.25, 1.18)});
+        Q_UNUSED(tool);
+        pa.setPen(QColor(40, 52, 70));
+        pa.drawText(QRectF(0, H - 18, W, 16), Qt::AlignCenter, ignore ? QStringLiteral("Ters kesim işlenmez") : QStringLiteral("Ters kesim işlenir"));
+    }
+};
+
 void editSub(QWidget *parent, const QString &title, const std::function<void(QFormLayout *, Binder *)> &fill) {
     QDialog d(parent);
     d.setWindowTitle(title);
@@ -627,6 +674,16 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
                   QStringLiteral("Takım yolunu Fanuc %1 çevrimi ile yazar. İşaretli değilse açık (tek tek hareket) takım yolu yazılır.").arg(cycleName(k)));
     if (isRoughTurn(k) || k == OpKind::Face || k == OpKind::StraightTurn)
         B->dbl(f, QStringLiteral("Paso Miktarı"), p.doc, 0.05, 20, 2, QStringLiteral("mm"), QStringLiteral("Her pasoda alınan derinlik (yarıçapta; alından kesimde Z)"));
+    if (k == OpKind::RoughID) {
+        QCheckBox *solid = B->checkL(f, QStringLiteral("Delik Delmeden (Alından X Yönlü)"), p.idFromSolid,
+                                     QStringLiteral("Ön delik yokken: alından başlayıp her Z pasosunda X yönünde (merkez ↔ delik çapı) az az keser.\n"
+                                                    "Merkezden kesebilen takım gerekir."));
+        QComboBox *mode = B->combo(f, QStringLiteral("X Yönü"), p.idSolidMode, {QStringLiteral("Tek Yön (merkezden dışa)"), QStringLiteral("Zikzak (yukarı - aşağı)")});
+        QDoubleSpinBox *st = B->dbl(f, QStringLiteral("Z Pasosu"), p.idSolidStep, 0.05, 20, 2, QStringLiteral("mm"), QStringLiteral("Her X kesiminde Z'de ilerleme (az az)"));
+        auto sync = [solid, mode, st] { mode->setEnabled(solid->isChecked()); st->setEnabled(solid->isChecked()); };
+        connect(solid, &QCheckBox::toggled, this, sync);
+        sync();
+    }
     QDoubleSpinBox *zOf = nullptr, *xOf = nullptr;
     if (turning || isGrooveKind(k) || k == OpKind::Part) {
         zOf = B->dbl(f, QStringLiteral("Z Ofset"), p.allowZ, 0, 10, 3, QStringLiteral("mm"), QStringLiteral("Z yönünde bırakılan pay"));
@@ -657,11 +714,41 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
         f->addRow(QStringLiteral("Kesim Stratejileri"), b1);
         connect(b1, &QPushButton::clicked, this, [this, &p, k] {
             editSub(this, QStringLiteral("Kesim Stratejileri"), [&p, k](QFormLayout *sf, Binder *sb) {
-                sb->check(sf, QStringLiteral("Son paso profili izlesin"), p.profilePass, QStringLiteral("Kaba pasolardan sonra profil boyunca (payla) bir paso"));
+                auto *pic = new UndercutPicture;
+                pic->ignore = p.ignoreUndercuts;
+                QCheckBox *uc = sb->checkL(sf, QStringLiteral("Terskesimleri Yoksay"), p.ignoreUndercuts,
+                                           QStringLiteral("İşaretli: takım geriye doğru inen bölgelere (ters kesim / alt kesim) girmez, oralar dolu kabul edilir.\n"
+                                                          "İşaretsiz: ters kesimler de işlenir (Kontrol sekmesindeki Takım Açısına Göre İşle ile uç açısı kadar)."));
+                QObject::connect(uc, &QCheckBox::toggled, pic, [pic](bool on) { pic->ignore = on; pic->update(); });
                 if (k != OpKind::RoughProfile) {
-                    sb->check(sf, QStringLiteral("Pasoları eşit dağıt"), p.evenDoc, QStringLiteral("Toplam derinlik eşit pasolara bölünür (son paso ince kalmaz)"));
-                    sb->check(sf, QStringLiteral("Kademe temizle"), p.stepCleanup, QStringLiteral("Her paso sonunda omuz boyunca bir önceki pasoya kadar profili izler (basamak bırakmaz)"));
+                    int cs = p.evenDoc ? 1 : 0;
+                    auto *csC = new QComboBox;
+                    csC->addItems({QStringLiteral("Tüm Pasola"), QStringLiteral("Eşit Pasolarla")});
+                    csC->setCurrentIndex(cs);
+                    csC->setToolTip(QStringLiteral("Tüm Pasola: her paso tam paso miktarında, kalan son pasoda\nEşit Pasolarla: toplam derinlik eşit pasolara bölünür"));
+                    sf->addRow(QStringLiteral("Kesim Stratejisi"), csC);
+                    sb->apply.push_back([csC, &p] { p.evenDoc = csC->currentIndex() == 1; });
+                    QComboBox *st = sb->combo(sf, QStringLiteral("Strateji"), p.roughStrategy, {QStringLiteral("Standart"), QStringLiteral("Azalan Paso")});
+                    auto *zd = new QDoubleSpinBox;
+                    zd->setEnabled(false);
+                    zd->setSpecialValueText(QStringLiteral(" "));
+                    zd->setToolTip(QStringLiteral("Bu stratejide kullanılmaz"));
+                    sf->addRow(QStringLiteral("Z Mesafesi"), zd);
+                    QDoubleSpinBox *dec = sb->dbl(sf, QStringLiteral("Azalma"), p.docDecrement, 0, 20, 3, QStringLiteral("mm"), QStringLiteral("Azalan pasoda her paso bir öncekinden bu kadar az"));
+                    QDoubleSpinBox *mn = sb->dbl(sf, QStringLiteral("Minimum Paso Miktarı"), p.docMin, 0.01, 20, 3, QStringLiteral("mm"), QStringLiteral("Azalan pasoda paso bundan küçük olmaz"));
+                    auto syncSt = [st, dec, mn] { const bool on = st->currentIndex() == 1; dec->setEnabled(on); mn->setEnabled(on); };
+                    QObject::connect(st, qOverload<int>(&QComboBox::currentIndexChanged), st, syncSt);
+                    syncSt();
+                    sb->checkL(sf, QStringLiteral("Çentikten Kaçın"), p.avoidNotch, QStringLiteral("Paso derinliği pasodan pasoya değişir (%100 / %80 / %90): uçta çentik aşınması tek çizgide olmaz"));
+                    bool noShift = !p.stepCleanup;
+                    auto *ns = new QCheckBox;
+                    ns->setChecked(noShift);
+                    ns->setToolTip(QStringLiteral("İşaretsiz: her paso sonunda omuz boyunca bir önceki pasoya kadar profil izlenir (basamak kalmaz)"));
+                    sf->addRow(QStringLiteral("Yana Kayma Düzeltmesi Olmasın"), ns);
+                    sb->apply.push_back([ns, &p] { p.stepCleanup = !ns->isChecked(); });
                 }
+                sb->check(sf, QStringLiteral("Son paso profili izlesin"), p.profilePass, QStringLiteral("Kaba pasolardan sonra profil boyunca (payla) bir paso"));
+                sf->addRow(pic);
                 if (k == OpKind::WaveTurn) {
                     sb->dbl(sf, QStringLiteral("Rampa açısı"), p.rampAngle, 2, 89, 1, QStringLiteral("°"), QStringLiteral("Pasoya rampa ile girer (darbe ve çentik aşınması azalır)"));
                     sb->dbl(sf, QStringLiteral("En küçük paso"), p.docMinPct, 10, 100, 0, QStringLiteral("%"), QStringLiteral("Paso derinliği bu oran ile paso miktarı arasında dalgalanır (çentik aşınması tek yerde olmaz)"));
@@ -839,15 +926,17 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
     });
     if (!live) {
         if (!fixedRpm) {
-            auto *css = B->check(fr, QStringLiteral("Sabit kesme hızı (G96)"), p.css, QStringLiteral("İşaretli değilse G97 sabit devir"));
-            auto *vc = B->dbl(fr, QStringLiteral("Devir (Metre/dk)"), p.vc, 1, 2000, 0);
+            // tüm işlemler G97 sabit devir: kesme hızı girilince devir referans çaptan hesaplanır
+            if (p.css) { p.rpm = rpmFromVc(p.vc, rpmRefDia(m_work, job), p.maxRpm); p.css = false; }
+            const double refD = rpmRefDia(m_work, job);
+            auto *vc = B->dbl(fr, QStringLiteral("Kesme Hızı (Metre/dk)"), p.vc, 1, 2000, 0, QString(),
+                              QStringLiteral("Değiştirince devir Ø%1 çapa göre yeniden hesaplanır").arg(refD, 0, 'f', 1));
             auto *rpm = B->integer(fr, QStringLiteral("Devir (dev/dk, G97)"), p.rpm, 1, 10000);
-            auto sync = [css, vc, rpm] { vc->setEnabled(css->isChecked()); rpm->setEnabled(!css->isChecked()); };
-            connect(css, &QCheckBox::toggled, this, sync);
-            sync();
+            rpm->setToolTip(QStringLiteral("NC: G97 S%1 (G50 / G96 kullanılmaz)").arg(p.rpm));
+            connect(vc, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [rpm, refD, &p](double v) { rpm->setValue(rpmFromVc(v, refD, std::max(10, p.maxRpm))); });
         } else
-            B->dbl(fr, QStringLiteral("Devir (Metre/dk)"), p.vc, 1, 2000, 0, QString(), QStringLiteral("Devir bu kesme hızından hesaplanır (G97)"));
-        B->integer(fr, QStringLiteral("En Yüksek Devir (G50)"), p.maxRpm, 100, 10000);
+            B->dbl(fr, QStringLiteral("Kesme Hızı (Metre/dk)"), p.vc, 1, 2000, 0, QString(), QStringLiteral("Devir bu kesme hızından hesaplanır (G97)"));
+        B->integer(fr, QStringLiteral("En Yüksek Devir"), p.maxRpm, 100, 10000);
     }
     gv->addStretch(1);
     auto *genScroll = new QScrollArea;
@@ -963,6 +1052,9 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
     auto *ch = new QHBoxLayout(ct);
     auto *cf = newForm();
     ch->addLayout(cf, 1);
+    if (isProfileTurn(k) && !isRoughTurn(k))
+        B->checkL(cf, QStringLiteral("Terskesimleri Yoksay"), p.ignoreUndercuts,
+                  QStringLiteral("İşaretli: geriye doğru inen bölgeler (ters kesim) işlenmez. İşaretsiz: ters kesimler de işlenir"));
     if (isProfileTurn(k))
         B->checkL(cf, QStringLiteral("Takım Açısına Göre İşle"), p.toolAngleLimit,
                   QStringLiteral("Takım (uç ve tutucu) açısının inemediği yere (alt kesim) girilmez; işaretsizse profil tam izlenir"));

@@ -743,9 +743,9 @@ void Tool::fromJson(const QJsonObject &o) {
     dia = o.value("dia").toDouble(dia); pointAngle = o.value("pointAngle").toDouble(pointAngle);
     holder = o.value("holder").toString(holder);
     if (o.contains("edgeLen")) edgeLen = o.value("edgeLen").toDouble(edgeLen);
-    else {  // eski kayıt: kenar uzunluğu ISO koddan
+    {  // eski kayıt (kenar uzunluğu yok veya eski varsayılan 12): ISO koddan
         Tool tmp;
-        if (tmp.applyIsoInsert(insert)) edgeLen = tmp.edgeLen;
+        if ((!o.contains("edgeLen") || std::abs(edgeLen - 12) < 1e-9) && tmp.applyIsoInsert(insert)) edgeLen = tmp.edgeLen;
     } ic = o.value("ic").toDouble(ic); refLeft = o.value("refLeft").toBool(refLeft);
     vc = o.value("vc").toDouble(vc); feed = o.value("feed").toDouble(feed); doc = o.value("doc").toDouble(doc);
     orient = o.value("orient").toInt(orient); orientAngle = o.value("orientAngle").toDouble(orientAngle);
@@ -987,7 +987,7 @@ QJsonObject OpParams::toJson() const {
     J(radialZ) J(liveRpm) J(liveFeed)
     J(useConstOffset) J(constOffset) J(evenDoc) J(stepCleanup) J(stockMode) J(compMode) J(approachType) J(feedPct)
     J(plungePct) J(leadRadiusAsDoc) J(leadInAngle) J(leadInLen) J(leadInRadius) J(leadOutAngle) J(leadOutRadius)
-    J(retractAngle) J(extStartStock) J(extEndStock) J(extStart) J(extEnd) J(linkType) J(toolAngleLimit)
+    J(retractAngle) J(extStartStock) J(extEndStock) J(extStart) J(extEnd) J(linkType) J(toolAngleLimit) J(ignoreUndercuts) J(roughStrategy) J(docDecrement) J(docMin) J(avoidNotch) J(idFromSolid) J(idSolidMode) J(idSolidStep)
     J(toolWidthOverride) J(cutDir) J(minCutLen) J(lastDoc) J(limitX) J(xMin) J(xMax) J(straightDia) J(straightZ)
     J(rampAngle) J(docMinPct) J(profileShiftX) J(profileShiftZ) J(threadDia2) J(threadStarts) J(flankInfeed)
     J(grooveFinishAllow) J(grooveFinishPass) J(fgInnerDia) J(fgOuterDia) J(fgDepth) J(fgFaceZ)
@@ -1007,7 +1007,7 @@ void OpParams::fromJson(const QJsonObject &o) {
     JB(fullDiaDepth) JD(dwell) JD(pcd) JI(holeCount) JD(startAngle) JD(radialZ) JI(liveRpm) JD(liveFeed)
     JB(useConstOffset) JD(constOffset) JB(evenDoc) JB(stepCleanup) JI(stockMode) JI(compMode) JI(approachType) JD(feedPct)
     JD(plungePct) JB(leadRadiusAsDoc) JD(leadInAngle) JD(leadInLen) JD(leadInRadius) JD(leadOutAngle) JD(leadOutRadius)
-    JD(retractAngle) JB(extStartStock) JB(extEndStock) JD(extStart) JD(extEnd) JI(linkType) JB(toolAngleLimit)
+    JD(retractAngle) JB(extStartStock) JB(extEndStock) JD(extStart) JD(extEnd) JI(linkType) JB(toolAngleLimit) JB(ignoreUndercuts) JI(roughStrategy) JD(docDecrement) JD(docMin) JB(avoidNotch) JB(idFromSolid) JI(idSolidMode) JD(idSolidStep)
     JD(toolWidthOverride) JI(cutDir) JD(minCutLen) JD(lastDoc) JB(limitX) JD(xMin) JD(xMax) JD(straightDia) JD(straightZ)
     JD(rampAngle) JD(docMinPct) JD(profileShiftX) JD(profileShiftZ) JD(threadDia2) JI(threadStarts) JB(flankInfeed)
     JD(grooveFinishAllow) JB(grooveFinishPass) JD(fgInnerDia) JD(fgOuterDia) JD(fgDepth) JD(fgFaceZ)
@@ -1042,7 +1042,14 @@ QJsonObject Job::toJson() const {
     s["axis"] = setup.axis; s["frontAtMax"] = setup.frontAtMax; s["autoCenter"] = setup.autoCenter;
     s["centerA"] = setup.centerA; s["centerB"] = setup.centerB;
     s["drawAxis"] = setup.drawAxis;
+    s["datumRef"] = setup.datumRef; s["datumEnd"] = setup.datumEnd;
+    if (setup.hasRotation()) {
+        QJsonArray ra;
+        for (double v : setup.rot) ra.append(v);
+        s["rot"] = ra;
+    }
     o["setup"] = s;
+    o["material"] = material;
     o["source"] = source;
     o["stock"] = stock.toJson();
     QJsonArray ta, oa;
@@ -1060,6 +1067,13 @@ void Job::fromJson(const QJsonObject &o) {
     setup.autoCenter = s.value("autoCenter").toBool(setup.autoCenter);
     setup.centerA = s.value("centerA").toDouble(); setup.centerB = s.value("centerB").toDouble();
     setup.drawAxis = s.value("drawAxis").toInt(setup.drawAxis);
+    setup.datumRef = s.value("datumRef").toInt(0);
+    setup.datumEnd = s.value("datumEnd").toInt(0);
+    setup.setRotation(QMatrix4x4());
+    const QJsonArray ra = s.value("rot").toArray();
+    if (ra.size() == 16)
+        for (int i = 0; i < 16; ++i) setup.rot[size_t(i)] = ra[i].toDouble();
+    material = o.value("material").toInt(material);
     source = o.value("source").toInt(source);
     stock.fromJson(o.value("stock").toObject());
     if (o.contains("tools")) {
@@ -1239,6 +1253,82 @@ void addLeads(Poly &cp, const OpParams &p, bool outside) {
     }
 }
 
+// İç kaba, delik delmeden: alından başlayıp her Z pasosunda X yönünde (radyal) keser.
+// Zikzak: bir pasoda merkezden dışa (X yukarı), sonrakinde dıştan merkeze (X aşağı).
+// Tek yön: hep merkezden dışa, sonra geri çekilip merkeze döner.
+void computeIdFromSolid(Operation &op, const Job &job, const Tool &t) {
+    const OpParams &p = op.p;
+    const Profile &prof = job.profile;
+    if (prof.inner.empty()) {
+        op.warnings << QStringLiteral("Parçada delik yok: iç işlem gerekmiyor");
+        return;
+    }
+    const double ax = p.useConstOffset ? p.constOffset : p.allowX / 2;
+    const double az = p.useConstOffset ? p.constOffset : p.allowZ;
+    // delik dibi (en derin, r > 0) ve her z için ulaşılabilir en büyük yarıçap (alından itibaren en dar yer: ters kesim yok)
+    double deepest = 0;
+    for (const QPointF &q : prof.inner) if (q.y() > 0.01) deepest = std::min(deepest, q.x());
+    if (deepest > -1e-6) { op.warnings << QStringLiteral("Delik bulunamadı"); return; }
+    auto rTarget = [&](double z) {
+        double r = 1e30;
+        for (double zz = -1e-4; zz >= z - 1e-9; zz -= 0.05) {
+            const double v = prof.innerAt(zz);
+            if (v < 0) continue;
+            r = std::min(r, v);
+        }
+        for (const QPointF &q : prof.inner) if (q.x() <= 0 && q.x() >= z) r = std::min(r, q.y());
+        return r < 1e29 ? r - ax : -1.0;
+    };
+    const double zTop = job.stock.faceAllow;
+    const double zBot = deepest + az;
+    double zLim = zBot;
+    if (p.limitZ) zLim = std::max(zLim, p.zTo);
+    const double step = std::clamp(p.idSolidStep, 0.05, 50.0);
+    const int n = std::max(1, int(std::ceil((zTop - zLim) / step - 1e-9)));
+    const double dz = (zTop - zLim) / n;
+    const double plunge = std::clamp(p.plungePct, 1.0, 1000.0);
+    const double zAir = zTop + p.clearance;
+    const double ret = std::max(0.2, p.retract);
+    rapid(op.moves, zAir, 0);
+    double minRt = 1e30;
+    bool outer = false;  // takım dışta mı (zikzak)
+    double curR = 0, curZ = zAir;
+    for (int k = 1; k <= n; ++k) {
+        const double z = zTop - dz * k;
+        const double rt = rTarget(z);
+        if (rt < 0.05) break;  // delik bu derinlikte bitti
+        minRt = std::min(minRt, rt);
+        if (p.idSolidMode == 1 && outer) {
+            // zikzak: dışta, önce yeni pasonun yarıçapına (daralıyorsa) çek, Z'de dal, merkeze doğru kes
+            if (curR > rt) feed(op.moves, curZ, rt);
+            feed(op.moves, z, std::min(curR, rt), plunge);
+            feed(op.moves, z, 0);
+            curR = 0;
+            outer = false;
+        } else {
+            if (p.idSolidMode == 0 && k > 1) {
+                // tek yön: geri çekil, merkeze boşta dön
+                feed(op.moves, curZ + ret, std::max(0.0, curR - ret));  // 45° duvardan uzaklaş
+                rapid(op.moves, curZ + ret, 0);
+                curR = 0;
+            }
+            feed(op.moves, z, 0, plunge);
+            feed(op.moves, z, rt);
+            curR = rt;
+            outer = true;
+        }
+        curZ = z;
+    }
+    // geri çekil (delik ortasına doğru, sonra Z ile dışarı: güvenli çıkış compute() sonunda)
+    if (!op.moves.empty()) {
+        rapid(op.moves, curZ + ret, std::max(0.0, curR - ret));
+        rapid(op.moves, curZ + ret, 0);
+        rapid(op.moves, zAir, 0);
+    }
+    if (minRt < 1e29 && t.dia > 2 * minRt + 1e-6)
+        op.warnings << QStringLiteral("Bara çapı (Ø%1) delikten (Ø%2) büyük: merkezden kesebilen takım seçin").arg(t.dia).arg(2 * (minRt + ax), 0, 'f', 2);
+}
+
 // Kaba / bitirme / dalgaformu / kaba profil (profil tabanlı tornalama)
 void computeTurn(Operation &op, const Job &job, const Tool &t, int index) {
     const OpParams &p = op.p;
@@ -1257,7 +1347,8 @@ void computeTurn(Operation &op, const Job &job, const Tool &t, int index) {
     const double sg = outside ? 1.0 : -1.0;
     const double ax = p.useConstOffset ? p.constOffset : p.allowX / 2;
     const double az = p.useConstOffset ? p.constOffset : p.allowZ;
-    const double descent = p.toolAngleLimit ? t.maxDescentDeg() : 88.0;
+    // Terskesimleri yoksay: profil geriye doğru hiç inmez (alt kesimler doldurulur)
+    const double descent = p.ignoreUndercuts ? 0.0 : p.toolAngleLimit ? t.maxDescentDeg() : 88.0;
     const double zFront = job.stock.faceAllow + p.clearance + rn;
     double zEnd = prof.zMin;  // merkez yolu sonu
     if (p.limitZ) zEnd = std::max(p.zTo + rn, zEnd - 50);
@@ -1445,6 +1536,21 @@ void computeTurn(Operation &op, const Job &job, const Tool &t, int index) {
         if (wave) {
             const double m = std::clamp(p.docMinPct, 10.0, 100.0) / 100.0;
             const double pattern[3] = {1.0, m, 0.5 * (1.0 + m)};
+            double d = 0;
+            for (int k = 0; d < main - 1e-9 && k < 10000; ++k) {
+                d = std::min(main, d + doc * pattern[k % 3]);
+                depthList.push_back(d);
+            }
+        } else if (p.roughStrategy == 1) {  // azalan paso
+            double d = 0, cur = doc;
+            const double mn = std::clamp(p.docMin, 0.01, doc);
+            for (int k = 0; d < main - 1e-9 && k < 10000; ++k) {
+                d = std::min(main, d + cur);
+                depthList.push_back(d);
+                cur = std::max(mn, cur - std::max(0.0, p.docDecrement));
+            }
+        } else if (p.avoidNotch) {  // çentikten kaçın: paso derinliği dalgalanır
+            const double pattern[3] = {1.0, 0.8, 0.9};
             double d = 0;
             for (int k = 0; d < main - 1e-9 && k < 10000; ++k) {
                 d = std::min(main, d + doc * pattern[k % 3]);
@@ -2021,6 +2127,8 @@ void applyFeedRates(Operation &op, const Tool &t) {
 
 }  // namespace
 
+std::vector<std::pair<double, double>> profileRecesses(const Profile &prof, bool outside) { return findGrooves(prof, outside); }
+
 Operation makeOperation(OpKind k, const Job &job) {
     Operation op;
     op.kind = k;
@@ -2055,7 +2163,7 @@ Operation makeOperation(OpKind k, const Job &job) {
     case OpKind::FinishOD: case OpKind::FinishID: p.allowX = 0; p.allowZ = 0; break;
     case OpKind::RoughID: p.allowX = 0.4; p.allowZ = 0.1; break;
     case OpKind::GrooveOD: case OpKind::GrooveID: case OpKind::Part:
-        p.css = true; p.allowX = 0; p.allowZ = 0; p.maxRpm = 2000;
+        p.allowX = 0; p.allowZ = 0; p.maxRpm = 2000;
         p.grooveZ = prof.valid() ? prof.zMin / 2 : -20;
         p.grooveDia = prof.valid() ? prof.maxR * 2 - 4 : 40;
         if (k == OpKind::Part) { p.peck = 0; }
@@ -2120,7 +2228,118 @@ Operation makeOperation(OpKind k, const Job &job) {
         break;
     default: break;
     }
+    // malzemeye göre kesme hızı
+    const double mf = materialVcFactor(job.material);
+    p.vc = std::round(p.vc * mf);
+    if (k == OpKind::CDrillAxial || k == OpKind::CDrillRadial) p.liveRpm = int(std::round(p.liveRpm * mf));
+    // tüm işlemler G97 sabit devir (G50 / G96 yok): devir kesme hızı ve referans çaptan
+    p.css = false;
+    p.rpm = rpmFromVc(p.vc, rpmRefDia(op, job), p.maxRpm);
     return op;
+}
+
+int rpmFromVc(double vc, double dia, int cap) {
+    const double n = vc * 1000.0 / (3.14159265358979 * std::max(1.0, dia));
+    return std::clamp(int(std::round(n / 10.0) * 10), 10, std::max(10, cap));
+}
+
+double rpmRefDia(const Operation &op, const Job &job) {
+    const OpParams &p = op.p;
+    const Tool *t = job.tool(p.station);
+    const bool internal = t ? t->isInternal() : (op.kind == OpKind::RoughID || op.kind == OpKind::FinishID || op.kind == OpKind::GrooveID);
+    switch (op.kind) {
+    case OpKind::GrooveOD: case OpKind::GrooveID: case OpKind::FinishGroove:
+        if (!p.autoGroove) return std::max(1.0, p.grooveDia);
+        break;
+    case OpKind::FaceGrooveRough: case OpKind::FaceGrooveFinish: return std::max(1.0, p.fgOuterDia);
+    case OpKind::StraightTurn: return std::max(p.straightDia, job.stock.diameter);
+    default: break;
+    }
+    if (internal) {
+        double r = 0;
+        for (const QPointF &q : job.profile.inner) r = std::max(r, q.y());
+        return std::max(10.0, 2 * r);
+    }
+    return std::max(1.0, job.stock.diameter);
+}
+
+QStringList latheMaterials() {
+    return {QStringLiteral("< Yok >"), QStringLiteral("Yapı çeliği (St37, C45)"), QStringLiteral("Alaşımlı çelik (42CrMo4)"),
+            QStringLiteral("Paslanmaz (304 / 316)"), QStringLiteral("Dökme demir (GG25)"), QStringLiteral("Alüminyum"),
+            QStringLiteral("Pirinç / bronz"), QStringLiteral("Plastik (POM, PA)"), QStringLiteral("Takım çeliği (1.2379, sertleştirilmemiş)")};
+}
+
+double materialVcFactor(int m) {
+    static const double f[] = {1.0, 1.0, 0.8, 0.7, 0.9, 2.5, 1.8, 2.0, 0.6};
+    return m >= 0 && m < int(sizeof(f) / sizeof(f[0])) ? f[m] : 1.0;
+}
+
+double datumZ(const Job &job) {
+    const double z = job.setup.datumRef == 1 ? (job.setup.datumEnd == 1 ? job.stock.faceAllow - job.stock.length : job.stock.faceAllow)
+                                             : (job.setup.datumEnd == 1 ? job.profile.zMin : 0.0);
+    return z;
+}
+
+QMatrix4x4 ProfileSetup::rotation() const {
+    QMatrix4x4 m;
+    for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 4; ++c) m(r, c) = float(rot[size_t(r * 4 + c)]);
+    return m;
+}
+
+void ProfileSetup::setRotation(const QMatrix4x4 &m) {
+    for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 4; ++c) rot[size_t(r * 4 + c)] = m(r, c);
+}
+
+bool ProfileSetup::hasRotation() const { return !rotation().isIdentity(); }
+
+// İç (bara) işlemleri: delik içinde X'te çıkılmaz. Başta delik dışından Z ile girilir, sonda önce X'te
+// delik ortasına doğru (duvardan / kanaldan uzağa) çekilir, sonra Z ile delikten çıkılır.
+static void safeInternalEnds(Operation &op, const Job &job) {
+    if (op.moves.empty()) return;
+    const OpParams &p = op.p;
+    const double zOut = std::max(0.0, job.stock.faceAllow) + std::max(0.5, p.clearance);
+    const double inside = zOut - 1e-6;
+    // yolun delik içinde gittiği en küçük yarıçap (bu nokta zaten serbest)
+    double minMoveR = 1e30;
+    for (const Move &m : op.moves)
+        if (m.z < inside) minMoveR = std::min(minMoveR, m.r);
+    if (minMoveR > 1e29) return;  // hep delik dışında
+    // z0..zOut arasında delikteki en dar yarıçap (profil iç çapı ve kütük deliği)
+    auto boreMin = [&](double z0) {
+        double r = 1e30;
+        const Profile &pr = job.profile;
+        for (double z = std::min(z0, 0.0); z <= 0.0 + 1e-9; z += 0.1) {
+            const double v = pr.innerAt(std::min(z, -1e-4));
+            if (v > 0) r = std::min(r, v);
+        }
+        for (const QPointF &q : pr.inner)
+            if (q.x() >= z0 - 1e-9 && q.x() <= 0 && q.y() > 0) r = std::min(r, q.y());
+        return r;
+    };
+    auto exitR = [&](double z, double r) {
+        double rr = std::min(r, boreMin(z) - std::max(0.2, p.clearance));
+        return std::max(rr, std::min(r, minMoveR));
+    };
+    // giriş
+    const Move first = op.moves.front();
+    if (first.z < inside) {
+        const double r = exitR(first.z, first.r);
+        std::vector<Move> pre;
+        Move a; a.type = Move::Rapid; a.z = zOut; a.r = r;
+        pre.push_back(a);
+        if (std::abs(r - first.r) > 1e-6) { Move b = a; b.z = first.z; pre.push_back(b); }
+        op.moves.insert(op.moves.begin(), pre.begin(), pre.end());
+        for (Operation::NcCycle &c : op.cycles) { c.from += int(pre.size()); c.to += int(pre.size()); }
+    }
+    // çıkış
+    const Move last = op.moves.back();
+    if (last.z < inside) {
+        const double r = exitR(last.z, last.r);
+        if (std::abs(r - last.r) > 1e-6) rapid(op.moves, last.z, r);
+        rapid(op.moves, zOut, r);
+    }
 }
 
 bool compute(Operation &op, const Job &job, int index) {
@@ -2148,7 +2367,11 @@ bool compute(Operation &op, const Job &job, int index) {
     }
     switch (op.kind) {
     case OpKind::Face: computeFace(op, job, *t); break;
-    case OpKind::RoughOD: case OpKind::FinishOD: case OpKind::RoughID: case OpKind::FinishID:
+    case OpKind::RoughID:
+        if (op.p.idFromSolid) computeIdFromSolid(op, job, *t);
+        else computeTurn(op, job, *t, index);
+        break;
+    case OpKind::RoughOD: case OpKind::FinishOD: case OpKind::FinishID:
     case OpKind::WaveTurn: case OpKind::RoughProfile: computeTurn(op, job, *t, index); break;
     case OpKind::StraightTurn: computeStraight(op, job, *t, index); break;
     case OpKind::GrooveOD: case OpKind::GrooveID: computeGroove(op, job, *t, false); break;
@@ -2162,6 +2385,7 @@ bool compute(Operation &op, const Job &job, int index) {
     case OpKind::CDrillAxial: case OpKind::CDrillRadial: computeCDrill(op, job, *t); break;
     default: break;
     }
+    if (t->isInternal()) safeInternalEnds(op, job);
     applyFeedRates(op, *t);
     if (op.moves.empty() && op.warnings.isEmpty()) op.warnings << QStringLiteral("Takım yolu boş");
     return !op.moves.empty();

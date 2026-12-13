@@ -162,6 +162,70 @@ void Viewer::setOrigin(const QVector3D &origin) {
     update();
 }
 
+namespace {
+// Torna eksen işareti (sol alt): X yukarı (kırmızı), Z (mavi), iş miline dik mavi halka. GL üstünde ayrı saydam katman
+class TriadOverlay : public QWidget {
+public:
+    explicit TriadOverlay(Viewer *v) : QWidget(v), m_v(v) {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setAttribute(Qt::WA_NoSystemBackground);
+        setFixedSize(130, 130);
+    }
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter pa(this);
+        pa.setRenderHint(QPainter::Antialiasing);
+        const QMatrix4x4 view = m_v->currentView();
+        const QPointF c0(62, height() - 62);
+        auto proj = [&](const QVector3D &d) { const QVector3D v = view.mapVector(d); return QPointF(c0.x() + v.x() * 42, c0.y() - v.y() * 42); };
+        QPolygonF ring;
+        for (int k = 0; k <= 48; ++k) {
+            const double t = 2 * 3.14159265358979 * k / 48;
+            ring << proj(QVector3D(0, float(0.55 * std::cos(t)), float(0.55 * std::sin(t))));
+        }
+        pa.setPen(QPen(QColor(25, 40, 200), 3));
+        pa.setBrush(Qt::NoBrush);
+        pa.drawPolyline(ring);
+        auto arrow = [&](const QVector3D &d, const QColor &col, const QString &lab) {
+            const QPointF e = proj(d);
+            pa.setPen(QPen(col, 3));
+            pa.drawLine(c0, e);
+            const QPointF dv = e - c0;
+            const double L = std::hypot(dv.x(), dv.y());
+            if (L > 4) {
+                const QPointF u = dv / L, n(-u.y(), u.x());
+                pa.setBrush(col);
+                pa.setPen(Qt::NoPen);
+                pa.drawPolygon(QPolygonF{e + u * 4, e - u * 8 + n * 5, e - u * 8 - n * 5});
+            }
+            QFont f = pa.font();
+            f.setPointSizeF(11);
+            f.setBold(true);
+            pa.setFont(f);
+            pa.setPen(QColor(20, 20, 20));
+            const QPointF lp = L > 4 ? e + dv / L * 12 : e + QPointF(8, -8);
+            pa.drawText(QRectF(lp.x() - 8, lp.y() - 9, 16, 18), Qt::AlignCenter, lab);
+        };
+        arrow(QVector3D(0, 0, 1), QColor(220, 40, 40), QStringLiteral("X"));
+        arrow(QVector3D(1, 0, 0), QColor(25, 60, 210), QStringLiteral("Z"));
+        pa.setBrush(QColor(200, 200, 200));
+        pa.setPen(QPen(QColor(80, 80, 80), 1));
+        pa.drawEllipse(c0, 4, 4);
+    }
+private:
+    Viewer *m_v;
+};
+}  // namespace
+
+void Viewer::setLatheMode(bool on) {
+    m_lathe = on;
+    if (on) { m_yaw = -30.0f; m_pitch = 25.0f; }
+    if (on && !m_triad) m_triad = new TriadOverlay(this);
+    if (m_triad) { m_triad->setVisible(on); m_triad->move(0, height() - m_triad->height()); }
+    m_linesDirty = true;
+    update();
+}
+
 void Viewer::setOverlay(std::vector<Segment> segs) {
     m_overlay = std::move(segs);
     m_linesDirty = true;
@@ -176,7 +240,7 @@ void Viewer::setStockVisible(bool v) {
 
 void Viewer::setView(Viewer::View v) {
     switch (v) {
-    case View::Iso: m_yaw = -45; m_pitch = 35; break;
+    case View::Iso: m_yaw = m_lathe ? -30 : -45; m_pitch = m_lathe ? 25 : 35; break;
     case View::Top: m_yaw = 0; m_pitch = 90; break;
     case View::Front: m_yaw = 0; m_pitch = 0; break;
     case View::Right: m_yaw = -90; m_pitch = 0; break;
@@ -185,6 +249,7 @@ void Viewer::setView(Viewer::View v) {
 }
 
 Bounds Viewer::sceneBounds() const {
+    if (m_fitBox.valid) return m_fitBox;
     Bounds b = m_mesh.bounds();
     if (m_stock.valid) {
         b.expand(m_stock.min);
@@ -275,8 +340,10 @@ void Viewer::rebuildLines() {
     const float gz = sb.min.z();
     const float gx0 = std::floor((c.x() - ext) / step) * step, gy0 = std::floor((c.y() - ext) / step) * step;
     const QVector3D grid(0.24f, 0.27f, 0.31f);
-    for (float x = gx0; x <= c.x() + ext; x += step) line({x, gy0, gz}, {x, c.y() + ext, gz}, grid);
-    for (float y = gy0; y <= c.y() + ext; y += step) line({gx0, y, gz}, {c.x() + ext, y, gz}, grid);
+    if (!m_lathe) {
+        for (float x = gx0; x <= c.x() + ext; x += step) line({x, gy0, gz}, {x, c.y() + ext, gz}, grid);
+        for (float y = gy0; y <= c.y() + ext; y += step) line({gx0, y, gz}, {c.x() + ext, y, gz}, grid);
+    }
 
     // Ham parça tel kafes
     if (m_stockVisible && m_stock.valid) {
@@ -291,9 +358,17 @@ void Viewer::rebuildLines() {
 
     // G54 eksenleri: X kırmızı, Y yeşil, Z mavi
     const float axLen = std::max(15.0f, sb.size().length() * 0.15f);
-    line(m_origin, m_origin + QVector3D(axLen, 0, 0), {0.95f, 0.3f, 0.3f});
-    line(m_origin, m_origin + QVector3D(0, axLen, 0), {0.3f, 0.9f, 0.3f});
-    line(m_origin, m_origin + QVector3D(0, 0, axLen), {0.35f, 0.55f, 1.0f});
+    if (m_lathe) {
+        // torna: Z (dünya X) mavi, X (dünya Z) kırmızı; dönme ekseni kesikli çizgi
+        line(m_origin, m_origin + QVector3D(axLen, 0, 0), {0.1f, 0.25f, 0.85f});
+        line(m_origin, m_origin + QVector3D(0, 0, axLen), {0.85f, 0.15f, 0.15f});
+        const float x0 = sb.min.x() - 20, x1 = sb.max.x() + 20;
+        for (float x = x0; x < x1; x += 6) line({x, 0, 0}, {std::min(x + 3.5f, x1), 0, 0}, {0.75f, 0.25f, 0.25f});
+    } else {
+        line(m_origin, m_origin + QVector3D(axLen, 0, 0), {0.95f, 0.3f, 0.3f});
+        line(m_origin, m_origin + QVector3D(0, axLen, 0), {0.3f, 0.9f, 0.3f});
+        line(m_origin, m_origin + QVector3D(0, 0, axLen), {0.35f, 0.55f, 1.0f});
+    }
 
     m_lineVertexCount = static_cast<int>(v.size());
     m_lineVao.bind();
@@ -307,7 +382,9 @@ void Viewer::rebuildLines() {
     m_linesDirty = false;
 }
 
-void Viewer::resizeGL(int, int) {}
+void Viewer::resizeGL(int, int) {
+    if (m_triad) m_triad->move(0, height() - m_triad->height());
+}
 
 QMatrix4x4 Viewer::viewMatrix() const {
     // Z yukarı CNC koordinatları. Kamera hedefin etrafında yaw/pitch ile döner.
@@ -331,6 +408,8 @@ QMatrix4x4 Viewer::projMatrix() const {
 void Viewer::paintGL() {
     glEnable(GL_DEPTH_TEST);  // QPainter (yakalama işareti) durumu değiştirebilir
     glDisable(GL_BLEND);
+    if (m_lathe) glClearColor(0.93f, 0.94f, 0.96f, 1.0f);
+    else glClearColor(0.16f, 0.18f, 0.21f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     if (m_meshDirty) uploadMesh();
     if (m_linesDirty) rebuildLines();
@@ -376,6 +455,7 @@ void Viewer::paintGL() {
         m_lineProg->release();
     }
 
+    if (m_triad) m_triad->update();
     if (m_hoverValid || !m_hint.isEmpty()) {
         QPainter pa(this);
         pa.setRenderHint(QPainter::Antialiasing);

@@ -100,7 +100,16 @@ Gereksinim: Windows 10/11 64 bit, OpenGL 3.3 destekli ekran kartı sürücüsü.
 - **Taret:** 12 istasyonluk örnek takım listesi (CNMG / DNMG, kanal, diş, kesme, matkap, punta, bara, tahrikli takımlar). Uç şekli ve yaklaşma açısından kopyalama inme açısı hesaplanır.
 - **Stratejiler:** alın tornalama, dış / iç kaba (isteğe bağlı G71 Tip I / II), dış / iç bitirme (uç radyusu telafisi CAM'de, hayali uç noktası yazılır), dış / iç kanal (profildeki kanallar otomatik bulunur), kesme, dış / iç diş (G76), delme (G74), punta, C ekseniyle alından ve yandan delik (M13 / M15, fren M68 / M67).
 - **Simülasyon:** 2D talaş kaldırma, oynatma çubuğu; hızlı harekette malzemeye çarpma ve parçaya dalma uyarıları.
-- **NC:** Fanuc 0i-TF Plus (G-kod sistemi A, G96 / G50 / G99), takım değişiminde G28 U0. / G28 W0. Ofset sayfasında uç radyusu R ve T sıfır olmalı.
+- **NC:** Fanuc 0i-TF Plus (G-kod sistemi A, tüm işlemlerde G97 sabit devir, G99), takım değişiminde G28 U0. / G28 W0. Ofset sayfasında uç radyusu R ve T sıfır olmalı.
+
+### v0.36: 3D torna görünümü, Ayar paneli, Unsur Bul
+
+- **3D görünüm:** STEP parçası gölgeli katı olarak (2D Kesit / 3D düğmeleri), sol altta X / Z eksen işareti, 3 çeneli ayna, kütük tel kafesi, takım yolları; simülasyonda kalan malzeme 3D. Görünümler: İzometrik, Ön (X–Z), Üst, Alın.
+- **Ayar paneli (Parça sekmesi):** Ortam (Frezeleme / Tornalama), Tezgah Tipi, Malzeme (yeni işlemlerde kesme hızı), Sıfırlama (Z0: Parça / Kütük, Ön / Arka; NC'deki tüm Z'ler buna göre), Taşı / Dön (parçayı Z'de taşı, X veya iş mili ekseni etrafında döndür), Radyal Eksene Paralel Yüzey (3D'de yüzey tıkla), Parçayı Ters Çevir.
+- **Unsur Bul:** Torna / Freze / Seçenekler sekmeleri ve Torna Seçenekleri. Torna profili, ön / arka yüzey, kanallar, diş (standart metrik çaptan tahmini), iç çap profili, eksen deliği, C ekseni eksenel / radyal delikleri (STEP silindir yüzeylerinden, eşit aralıklılar tek unsur). Unsurlar sekmesinde çift tık: önerilen işlem, sağ tık: diğer işlemler; işlem unsurun Z aralığı ve ölçüleriyle açılır.
+- **Kesim Stratejileri:** Terskesimleri Yoksay (varsayılan açık: ters kesim / alt kesim işlenmez), Kesim Stratejisi (Tüm Pasola / Eşit Pasolarla), Strateji (Standart / Azalan Paso, Azalma, Minimum Paso), Çentikten Kaçın, Yana Kayma Düzeltmesi Olmasın.
+- **İç kaba, delik delmeden:** alından X yönünde (zikzak veya tek yön) az az Z pasolarıyla.
+- **Düzeltmeler:** iç işlemlerde (iç kanal, iç kaba / bitirme, iç diş) takım delikteyken X'te çıkmaz: önce delik ortasına, sonra Z ile dışarı. Devir tüm işlemlerde G97 (G50 / G96 yazılmaz).
 
 ### v0.35: takım deposu ve tüm torna çevrimleri (EdgeCAM düzeni)
 
