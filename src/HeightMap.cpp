@@ -34,7 +34,13 @@ HeightMap HeightMap::fromMesh(const Mesh &mesh, double res, double margin, doubl
     h.z.assign(static_cast<size_t>(h.nx) * h.ny, static_cast<float>(floorZ));
 
     // Her üçgeni ızgaraya yansıt; hücre merkezinin üçgen içinde kaldığı yerlerde en yüksek Z'yi tut.
-    for (const Triangle &t : mesh.triangles) {
+    const bool useSurface = mesh.hasSurface();
+    if (useSurface) {
+        h.src = std::make_shared<const Mesh>(mesh);
+        h.cellTri.assign(h.z.size(), -1);
+    }
+    for (size_t ti = 0; ti < mesh.triangles.size(); ++ti) {
+        const Triangle &t = mesh.triangles[ti];
         const QVector3D &a = t.v[0], &bb = t.v[1], &c = t.v[2];
         const double minx = std::min({a.x(), bb.x(), c.x()}), maxx = std::max({a.x(), bb.x(), c.x()});
         const double miny = std::min({a.y(), bb.y(), c.y()}), maxy = std::max({a.y(), bb.y(), c.y()});
@@ -66,8 +72,17 @@ HeightMap HeightMap::fromMesh(const Mesh &mesh, double res, double margin, doubl
                 const double l2 = ((c.y() - a.y()) * (x - c.x()) + (a.x() - c.x()) * (y - c.y())) / det;
                 const double l3 = 1.0 - l1 - l2;
                 if (l1 < -1e-9 || l2 < -1e-9 || l3 < -1e-9) continue;
-                const float zz = static_cast<float>(l1 * a.z() + l2 * bb.z() + l3 * c.z());
-                if (zz > h.at(i, j)) h.at(i, j) = zz;
+                double zd = l1 * a.z() + l2 * bb.z() + l3 * c.z();
+                // STEP/IGES: üçgen düzlemi yerine gerçek yüzeyin bu noktadaki yüksekliği
+                if (useSurface && zd > h.at(i, j) - 0.05) {
+                    double zs;
+                    if (mesh.surfaceZ(t, x, y, zs)) zd = zs;
+                }
+                const float zz = static_cast<float>(zd);
+                if (zz > h.at(i, j)) {
+                    h.at(i, j) = zz;
+                    if (useSurface) h.cellTri[static_cast<size_t>(j) * h.nx + i] = static_cast<int>(ti);
+                }
             }
     }
     return h;
@@ -118,6 +133,8 @@ HeightMap computeClMap(const HeightMap &h, const Tool &tool, double allowance) {
         }
 
     HeightMap cl = h;
+    cl.src.reset();  // CL haritası model değil; tam değme bilgisi taşımaz
+    cl.cellTri.clear();
     const int threads = std::max(1u, std::thread::hardware_concurrency());
     std::vector<std::thread> pool;
     for (int t = 0; t < threads; ++t) {
@@ -148,6 +165,7 @@ double clAtPoint(const HeightMap &h, const Tool &tool, double allowance, double 
     const int i0 = static_cast<int>(std::floor((x - R - h.x0) / h.res)), i1 = static_cast<int>(std::ceil((x + R - h.x0) / h.res));
     const int j0 = static_cast<int>(std::floor((y - R - h.y0) / h.res)), j1 = static_cast<int>(std::ceil((y + R - h.y0) / h.res));
     double best = -1e30;
+    int bi = -1, bj = -1;
     for (int j = j0; j <= j1; ++j)
         for (int i = i0; i <= i1; ++i) {
             const double dx = h.xAt(i) - x, dy = h.yAt(j) - y;
@@ -160,7 +178,41 @@ double clAtPoint(const HeightMap &h, const Tool &tool, double allowance, double 
                 up = rc - std::sqrt(std::max(0.0, rc * rc - u * u));
             }
             const double zz = h.inside(i, j) ? h.at(i, j) : h.floorZ;
-            best = std::max(best, zz - (up - allowance));
+            const double cand = zz - (up - allowance);
+            if (cand > best) {
+                best = cand;
+                bi = i;
+                bj = j;
+            }
         }
+    // STEP/IGES: ızgara örnekleri yüzeyin gerçek noktalarıdır, ama takımın değdiği nokta iki örnek arasında
+    // olabilir. Değen üçgenin gerçek yüzeyinde tam değme noktası çözülür. Her geçerli yüzey noktası CL için
+    // alt sınırdır, bu yüzden en büyüğü alınır (oyma olmaz).
+    if (!vt.on && rc > 1e-6 && h.src && !h.cellTri.empty() && h.inside(bi, bj)) {
+        const size_t c0 = static_cast<size_t>(bj) * h.nx + bi;
+        std::vector<int> tris;
+        tris.push_back(h.cellTri[c0]);
+        // Komşu hücrelerin üçgenleri: değme noktası yandaki üçgende olabilir
+        for (int dj = -1; dj <= 1; ++dj)
+            for (int di = -1; di <= 1; ++di)
+                if (h.inside(bi + di, bj + dj)) {
+                    const int t = h.cellTri[static_cast<size_t>(bj + dj) * h.nx + bi + di];
+                    if (std::find(tris.begin(), tris.end(), t) == tris.end()) tris.push_back(t);
+                }
+        // Değen hücrenin ve komşularının üçgenleri (değme noktası komşu üçgende / yüzde olabilir)
+        int doneFaces[9];
+        int nDone = 0;
+        for (int t : tris) {
+            if (t < 0 || t >= static_cast<int>(h.src->triangles.size())) continue;
+            // Aynı gerçek yüzde Newton aynı değme noktasına iner: her yüz bir kez
+            const int fid = h.src->triangles[static_cast<size_t>(t)].face;
+            if (std::find(doneFaces, doneFaces + nDone, fid) != doneFaces + nDone) continue;
+            if (nDone < 9) doneFaces[nDone++] = fid;
+            double tip;
+            if (h.src->surfaceContact(h.src->triangles[static_cast<size_t>(t)], x, y, rc, flat, tip)) {
+                best = std::max(best, tip + allowance);
+            }
+        }
+    }
     return best;
 }

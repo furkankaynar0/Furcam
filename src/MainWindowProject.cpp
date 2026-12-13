@@ -1,5 +1,9 @@
 // Proje dosyası (.fcam): model, çizim, kütük / sıfır, takımlar, işlemler ve takım yolları tek dosyada.
 #include "MainWindow.h"
+#include "CadImport.h"
+#include <QFile>
+#include <QTemporaryDir>
+#include <QJsonArray>
 #include <cstring>
 #include "ProjectIO.h"
 #include "Viewer.h"
@@ -59,6 +63,10 @@ bool MainWindow::saveProjectTo(const QString &path) {
         // Asıl STEP/IGES yüzeyleri projede saklanır (sıkıştırılmış)
         d.settings[QStringLiteral("cadSuffix")] = m_cadSuffix;
         d.settings[QStringLiteral("cadData")] = QString::fromLatin1(qCompress(m_cadData, 6).toBase64());
+        QJsonArray xf;
+        const float *mm = m_mesh.surfaceXf.constData();  // sütun sıralı
+        for (int k = 0; k < 16; ++k) xf.append(double(mm[k]));
+        d.settings[QStringLiteral("cadXf")] = xf;
     }
     QString err;
     if (!saveProject(path, d, &err)) {
@@ -109,8 +117,33 @@ bool MainWindow::openProject(const QString &path) {
     m_cadSuffix = d.settings.value(QStringLiteral("cadSuffix")).toString();
     m_cadData = m_cadSuffix.isEmpty() ? QByteArray() : qUncompress(QByteArray::fromBase64(d.settings.value(QStringLiteral("cadData")).toString().toLatin1()));
     if (m_cadData.isEmpty()) m_cadSuffix.clear();
+    // Gerçek yüzeyler: kaynak STEP/IGES yeniden okunur, kaydedilen konum dönüşümü uygulanır
+    if (!m_cadData.isEmpty() && cadimport::available()) {
+        QTemporaryDir tmp;
+        const QString src = tmp.filePath(QStringLiteral("model.") + m_cadSuffix);
+        QFile f(src);
+        Mesh cm;
+        std::vector<cadimport::CadPoint> pts;
+        if (tmp.isValid() && f.open(QIODevice::WriteOnly) && f.write(m_cadData) == m_cadData.size()) {
+            f.close();
+            if (cadimport::load(src, cm, 0.01, nullptr, &pts)) {
+                const QJsonArray xf = d.settings.value(QStringLiteral("cadXf")).toArray();
+                if (xf.size() == 16) {
+                    float v[16];
+                    for (int k = 0; k < 16; ++k) v[k] = float(xf[k].toDouble());
+                    const QMatrix4x4 M = QMatrix4x4(v).transposed();  // v sütun sıralı kaydedildi
+                    cm.transform(M);
+                }
+                cm.name = m_mesh.name;
+                if (cm.triangles.size() == m_mesh.triangles.size()) {
+                    m_mesh = std::move(cm);
+                    m_cadSnaps = std::move(pts);  // dosya koordinatında; ekranda surfaceXf ile taşınır
+                }
+            }
+        }
+    }
     {
-        const QByteArray b = QByteArray::fromBase64(d.settings.value(QStringLiteral("cadSnaps")).toString().toLatin1());
+        const QByteArray b = m_cadSnaps.empty() ? QByteArray::fromBase64(d.settings.value(QStringLiteral("cadSnaps")).toString().toLatin1()) : QByteArray();
         for (int i = 0; i + 16 <= b.size(); i += 16) {
             float v[4];
             std::memcpy(v, b.constData() + i, sizeof v);

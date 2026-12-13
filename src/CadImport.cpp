@@ -7,6 +7,9 @@
 
 #ifdef FURCAM_HAVE_OCCT
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepClass_FaceClassifier.hxx>
+#include <Geom_Surface.hxx>
+#include <gp_Vec.hxx>
 #include <BRepBndLib.hxx>
 #include <TopExp.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
@@ -53,6 +56,175 @@ static bool writeBytes(const QByteArray &data, const QString &path, QString *err
 }
 
 #ifdef FURCAM_HAVE_OCCT
+}  // namespace cadimport
+
+// Gerçek yüzeyler: her B-rep yüzü için Geom_Surface + konum. Geom_Surface değerlendirmesi const ve
+// iş parçacığı güvenlidir (önbellek adaptörde, burada kullanılmıyor).
+class SurfaceModel {
+public:
+    struct Face {
+        Handle(Geom_Surface) s;
+        gp_Trsf loc;
+        TopoDS_Face face;  // kırpma sınırı denetimi için
+        bool rev = false;  // yüz ters yönlü: normal çevrilir
+    };
+    std::vector<Face> faces;
+};
+
+// Newton: S(u,v).xy = (x,y) çözülür; başlangıç üçgenin (u,v) değerlerinden barisentrik ara değer.
+bool Mesh::surfaceZ(const Triangle &t, double x, double y, double &z) const {
+    if (!surface || t.face < 0 || t.face >= static_cast<int>(surface->faces.size())) return false;
+    const SurfaceModel::Face &f = surface->faces[static_cast<size_t>(t.face)];
+    const QVector3D &a = t.v[0], &b = t.v[1], &c = t.v[2];
+    const double det = (b.y() - c.y()) * (a.x() - c.x()) + (c.x() - b.x()) * (a.y() - c.y());
+    if (std::abs(det) < 1e-14) return false;
+    const double l1 = ((b.y() - c.y()) * (x - c.x()) + (c.x() - b.x()) * (y - c.y())) / det;
+    const double l2 = ((c.y() - a.y()) * (x - c.x()) + (a.x() - c.x()) * (y - c.y())) / det;
+    const double l3 = 1.0 - l1 - l2;
+    double u = l1 * t.uv[0] + l2 * t.uv[2] + l3 * t.uv[4];
+    double v = l1 * t.uv[1] + l2 * t.uv[3] + l3 * t.uv[5];
+    const double umin = std::min({t.uv[0], t.uv[2], t.uv[4]}), umax = std::max({t.uv[0], t.uv[2], t.uv[4]});
+    const double vmin = std::min({t.uv[1], t.uv[3], t.uv[5]}), vmax = std::max({t.uv[1], t.uv[3], t.uv[5]});
+    const double du = std::max(umax - umin, 1e-9), dv = std::max(vmax - vmin, 1e-9);
+    const double zTri = l1 * a.z() + l2 * b.z() + l3 * c.z();
+    // Toplam dönüşüm: mesh konumu (QMatrix4x4) * yüz konumu (gp_Trsf)
+    const QMatrix4x4 &M = surfaceXf;
+    auto worldD = [&](const gp_Vec &d) {
+        gp_Vec q = d.Transformed(f.loc);
+        return M.mapVector(QVector3D(float(q.X()), float(q.Y()), float(q.Z())));
+    };
+    for (int it = 0; it < 12; ++it) {
+        gp_Pnt P;
+        gp_Vec Du, Dv;
+        try {
+            f.s->D1(u, v, P, Du, Dv);
+        } catch (...) {
+            return false;
+        }
+        // Tam çift duyarlıkla dünya noktası
+        const gp_Pnt Pl = P.Transformed(f.loc);
+        const double px = M(0, 0) * Pl.X() + M(0, 1) * Pl.Y() + M(0, 2) * Pl.Z() + M(0, 3);
+        const double py = M(1, 0) * Pl.X() + M(1, 1) * Pl.Y() + M(1, 2) * Pl.Z() + M(1, 3);
+        const double pz = M(2, 0) * Pl.X() + M(2, 1) * Pl.Y() + M(2, 2) * Pl.Z() + M(2, 3);
+        const double rx = x - px, ry = y - py;
+        if (rx * rx + ry * ry < 1e-12) {
+            // Üçgen bölgesinin dışına kaçmışsa başka bir yüz parçasına (veya kırpılmış alana) düşmüş olabilir
+            if (u < umin - du || u > umax + du || v < vmin - dv || v > vmax + dv) return false;
+            if (std::abs(pz - zTri) > 0.5) return false;
+            z = pz;
+            return true;
+        }
+        const QVector3D a1 = worldD(Du), b1 = worldD(Dv);
+        const double J = double(a1.x()) * b1.y() - double(a1.y()) * b1.x();
+        if (std::abs(J) < 1e-12) return false;  // dik yüzey: XY'den çözülemez
+        u += (rx * b1.y() - ry * b1.x()) / J;
+        v += (a1.x() * ry - a1.y() * rx) / J;
+    }
+    return false;
+}
+
+// Yüzey noktası ve birim normali, dünya koordinatında (çift duyarlık)
+static bool evalWorld(const SurfaceModel::Face &f, const QMatrix4x4 &M, double u, double v, gp_Pnt &P, gp_Dir &N) {
+    gp_Pnt p;
+    gp_Vec du, dv;
+    try {
+        f.s->D1(u, v, p, du, dv);
+    } catch (...) {
+        return false;
+    }
+    gp_Vec n = du.Crossed(dv);
+    if (n.Magnitude() < 1e-14) return false;
+    if (f.rev) n.Reverse();
+    p.Transform(f.loc);
+    n.Transform(f.loc);
+    auto mp = [&](double x, double y, double z, bool pt, double &ox, double &oy, double &oz) {
+        ox = M(0, 0) * x + M(0, 1) * y + M(0, 2) * z + (pt ? M(0, 3) : 0.0);
+        oy = M(1, 0) * x + M(1, 1) * y + M(1, 2) * z + (pt ? M(1, 3) : 0.0);
+        oz = M(2, 0) * x + M(2, 1) * y + M(2, 2) * z + (pt ? M(2, 3) : 0.0);
+    };
+    double a, b, c;
+    mp(p.X(), p.Y(), p.Z(), true, a, b, c);
+    P.SetCoord(a, b, c);
+    mp(n.X(), n.Y(), n.Z(), false, a, b, c);
+    const double len = std::sqrt(a * a + b * b + c * c);
+    if (len < 1e-14) return false;
+    N.SetCoord(a / len, b / len, c / len);
+    return true;
+}
+
+// Takım ekseninin geçtiği XY: S + rc·n + f·n_yatay/|n_yatay| (torus / küre değme koşulu)
+static bool axisAt(const SurfaceModel::Face &fc, const QMatrix4x4 &M, double u, double v, double rc, double f, double &ax, double &ay,
+                   double &tip) {
+    gp_Pnt P;
+    gp_Dir N;
+    if (!evalWorld(fc, M, u, v, P, N)) return false;
+    if (N.Z() < -1e-9) return false;  // aşağı bakan yüz: üstten değilemez
+    ax = P.X() + rc * N.X();
+    ay = P.Y() + rc * N.Y();
+    if (f > 1e-9) {
+        const double h = std::hypot(N.X(), N.Y());
+        if (h < 1e-9) return false;  // düz bölgede değme: ızgara örneği zaten tam
+        ax += f * N.X() / h;
+        ay += f * N.Y() / h;
+    }
+    tip = P.Z() + rc * N.Z() - rc;
+    return true;
+}
+
+bool Mesh::surfaceContact(const Triangle &t, double x, double y, double rc, double f, double &tipZ) const {
+    if (!surface || t.face < 0 || t.face >= static_cast<int>(surface->faces.size())) return false;
+    const SurfaceModel::Face &fc = surface->faces[static_cast<size_t>(t.face)];
+    double u = (t.uv[0] + t.uv[2] + t.uv[4]) / 3.0, v = (t.uv[1] + t.uv[3] + t.uv[5]) / 3.0;
+    const double span = std::max({double(std::abs(t.uv[0] - t.uv[2])), double(std::abs(t.uv[0] - t.uv[4])), double(std::abs(t.uv[1] - t.uv[3])),
+                                  double(std::abs(t.uv[1] - t.uv[5])), 1e-6});
+    const double hstep = span * 1e-4;
+    for (int it = 0; it < 25; ++it) {
+        double ax, ay, tip;
+        if (!axisAt(fc, surfaceXf, u, v, rc, f, ax, ay, tip)) return false;
+        const double rx = x - ax, ry = y - ay;
+        if (rx * rx + ry * ry < 1e-14) {
+            // Değme noktası yüzün gerçek (kırpılmış) alanında mı? Üçgenin kendi (u,v) üçgeni içindeyse kesin içeride.
+            {
+                const double x0 = t.uv[0], y0 = t.uv[1], x1 = t.uv[2], y1 = t.uv[3], x2 = t.uv[4], y2 = t.uv[5];
+                const double dd = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2);
+                if (std::abs(dd) > 1e-20) {
+                    const double b0 = ((y1 - y2) * (u - x2) + (x2 - x1) * (v - y2)) / dd;
+                    const double b1 = ((y2 - y0) * (u - x2) + (x0 - x2) * (v - y2)) / dd;
+                    if (b0 >= -1e-9 && b1 >= -1e-9 && 1 - b0 - b1 >= -1e-9) {
+                        tipZ = tip;
+                        return true;
+                    }
+                }
+            }
+            try {
+                BRepClass_FaceClassifier cls(fc.face, gp_Pnt2d(u, v), 1e-7);
+                if (cls.State() != TopAbs_IN && cls.State() != TopAbs_ON) return false;
+            } catch (...) {
+                return false;
+            }
+            tipZ = tip;
+            return true;
+        }
+        double axu, ayu, axv, ayv, d;
+        if (!axisAt(fc, surfaceXf, u + hstep, v, rc, f, axu, ayu, d) || !axisAt(fc, surfaceXf, u, v + hstep, rc, f, axv, ayv, d)) return false;
+        const double j11 = (axu - ax) / hstep, j21 = (ayu - ay) / hstep, j12 = (axv - ax) / hstep, j22 = (ayv - ay) / hstep;
+        const double J = j11 * j22 - j12 * j21;
+        if (std::abs(J) < 1e-14) return false;
+        double su = (rx * j22 - ry * j12) / J, sv = (j11 * ry - j21 * rx) / J;
+        // Adımı sınırla: üçgen boyunun birkaç katından fazla sıçramasın
+        const double lim = span * 4;
+        const double sl = std::hypot(su, sv);
+        if (sl > lim) {
+            su *= lim / sl;
+            sv *= lim / sl;
+        }
+        u += su;
+        v += sv;
+    }
+    return false;
+}
+
+namespace cadimport {
 bool available() { return true; }
 
 bool saveAsStep(const QByteArray &data, const QString &suffix, const QString &outPath, QString *error) {
@@ -118,6 +290,7 @@ bool load(const QString &path, Mesh &out, double tolerance, QString *error, std:
     }
 
     Mesh m;
+    auto model = std::make_shared<SurfaceModel>();
     size_t missing = 0;
     for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next()) {
         const TopoDS_Face face = TopoDS::Face(ex.Current());
@@ -129,6 +302,16 @@ bool load(const QString &path, Mesh &out, double tolerance, QString *error, std:
         }
         const gp_Trsf tr = loc.Transformation();
         const bool rev = face.Orientation() == TopAbs_REVERSED;
+        // Yüzün gerçek yüzeyi (kendi konumuyla); üçgen (u,v) değerleri bu yüzeyin parametreleridir
+        int faceId = -1;
+        {
+            TopLoc_Location sl;
+            Handle(Geom_Surface) gs = BRep_Tool::Surface(face, sl);
+            if (!gs.IsNull() && tri->HasUVNodes()) {
+                faceId = static_cast<int>(model->faces.size());
+                model->faces.push_back({gs, sl.Transformation(), face, rev});
+            }
+        }
         for (int i = 1; i <= tri->NbTriangles(); ++i) {
             int a, b, c;
             tri->Triangle(i).Get(a, b, c);
@@ -139,7 +322,13 @@ bool load(const QString &path, Mesh &out, double tolerance, QString *error, std:
                 gp_Pnt p = tri->Node(idx[k]);
                 p.Transform(tr);
                 t.v[k] = QVector3D(float(p.X()), float(p.Y()), float(p.Z()));
+                if (faceId >= 0) {
+                    const gp_Pnt2d q = tri->UVNode(idx[k]);
+                    t.uv[2 * k] = float(q.X());
+                    t.uv[2 * k + 1] = float(q.Y());
+                }
             }
+            t.face = faceId;
             const QVector3D n = QVector3D::crossProduct(t.v[1] - t.v[0], t.v[2] - t.v[0]);
             if (n.lengthSquared() <= 0) continue;  // dejenere
             t.normal = n.normalized();
@@ -149,6 +338,7 @@ bool load(const QString &path, Mesh &out, double tolerance, QString *error, std:
     if (m.triangles.empty())
         return fail(missing ? QStringLiteral("Yüzeyler üçgenlere çevrilemedi.") : QStringLiteral("Dosyada katı veya yüzey bulunamadı."));
     m.name = QFileInfo(path).completeBaseName();
+    if (!model->faces.empty()) m.surface = std::move(model);
     if (points) {
         points->clear();
         auto q = [](const gp_Pnt &p) { return QVector3D(float(p.X()), float(p.Y()), float(p.Z())); };
@@ -210,3 +400,8 @@ bool load(const QString &path, Mesh &, double, QString *error, std::vector<CadPo
 #endif
 
 }  // namespace cadimport
+
+#ifndef FURCAM_HAVE_OCCT
+bool Mesh::surfaceZ(const Triangle &, double, double, double &) const { return false; }
+bool Mesh::surfaceContact(const Triangle &, double, double, double, double, double &) const { return false; }
+#endif

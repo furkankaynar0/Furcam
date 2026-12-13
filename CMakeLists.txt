@@ -168,7 +168,7 @@ enable_testing()
 add_executable(furcam_tests tests/test_core.cpp)
 target_link_libraries(furcam_tests PRIVATE furcamcore)
 if(OpenCASCADE_FOUND)
-  target_link_libraries(furcam_tests PRIVATE TKPrim)  # testte STEP/IGES kutu üretmek için
+  target_link_libraries(furcam_tests PRIVATE TKPrim TKBO)  # testte STEP/IGES kutu üretmek için
   target_include_directories(furcam_tests PRIVATE ${OpenCASCADE_INCLUDE_DIR})
 endif()
 add_test(NAME furcam_tests COMMAND furcam_tests)

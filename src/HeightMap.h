@@ -1,6 +1,7 @@
 #pragma once
 #include "Mesh.h"
 #include "Tool.h"
+#include <memory>
 #include <vector>
 
 // Modelin üstten görünen yüzeyinin yükseklik haritası (Z-map).
@@ -12,6 +13,9 @@ public:
     int nx = 0, ny = 0;
     double floorZ = 0;      // Modelin olmadığı yerlerde kullanılan alt seviye
     std::vector<float> z;
+    // STEP/IGES: her hücrenin en üstteki üçgeni (gerçek yüzeye tam değme hesabı için). STL'de boş.
+    std::shared_ptr<const Mesh> src;
+    std::vector<int> cellTri;
 
     float at(int i, int j) const { return z[static_cast<size_t>(j) * nx + i]; }
     float &at(int i, int j) { return z[static_cast<size_t>(j) * nx + i]; }
