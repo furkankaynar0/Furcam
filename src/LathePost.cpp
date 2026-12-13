@@ -1,0 +1,557 @@
+// Torna: 2D malzeme simülasyonu, çevrim süresi ve Fanuc 0i-TF Plus postu (SMEC SL2500BM)
+#include "Lathe.h"
+
+#include "clipper2/clipper.h"
+
+#include <QDateTime>
+#include <QJsonObject>
+#include <algorithm>
+#include <cmath>
+
+using namespace Clipper2Lib;
+
+namespace lathe {
+
+namespace {
+constexpr double kPi = 3.14159265358979323846;
+
+PathsD toPaths(const Region &r) {
+    PathsD out;
+    for (const Poly &p : r) {
+        PathD q;
+        for (const QPointF &pt : p) q.emplace_back(pt.x(), pt.y());
+        out.push_back(std::move(q));
+    }
+    return out;
+}
+Region fromPaths(const PathsD &ps) {
+    Region out;
+    for (const PathD &p : ps) {
+        Poly q;
+        for (const PointD &pt : p) q.emplace_back(pt.x, pt.y);
+        out.push_back(std::move(q));
+    }
+    return out;
+}
+
+Poly hull(std::vector<QPointF> s) {
+    std::sort(s.begin(), s.end(), [](const QPointF &p, const QPointF &q) { return p.x() < q.x() || (p.x() == q.x() && p.y() < q.y()); });
+    s.erase(std::unique(s.begin(), s.end()), s.end());
+    if (s.size() < 3) return s;
+    Poly h;
+    auto cr = [](const QPointF &o, const QPointF &a, const QPointF &b) { return (a.x() - o.x()) * (b.y() - o.y()) - (a.y() - o.y()) * (b.x() - o.x()); };
+    for (int pass = 0; pass < 2; ++pass) {
+        const size_t st = h.size();
+        for (size_t i = 0; i < s.size(); ++i) {
+            const QPointF &p = pass == 0 ? s[i] : s[s.size() - 1 - i];
+            while (h.size() >= st + 2 && cr(h[h.size() - 2], h.back(), p) <= 0) h.pop_back();
+            h.push_back(p);
+        }
+        h.pop_back();
+    }
+    return h;
+}
+
+bool isCAxis(OpKind k) { return k == OpKind::CDrillAxial || k == OpKind::CDrillRadial; }
+
+QString num(double v, int dec = 3) {
+    if (dec <= 0) return QString::number(std::llround(v));
+    if (std::abs(v) < 0.5 * std::pow(10.0, -dec)) v = 0;
+    QString s = QString::number(v, 'f', dec);
+    while (s.endsWith('0')) s.chop(1);
+    if (s == QLatin1String("-0.")) s = QStringLiteral("0.");
+    return s;
+}
+
+// Yarıçap ve devir: CSS'te r'ye göre, sınırla
+double rpmAt(const OpParams &p, double r, int machineMax) {
+    const int cap = std::min(machineMax, p.maxRpm > 0 ? p.maxRpm : machineMax);
+    if (!p.css) return std::min<double>(cap, std::max(1, p.rpm));
+    const double d = std::max(1.0, 2 * std::abs(r));
+    return std::min<double>(cap, p.vc * 1000.0 / (kPi * d));
+}
+
+int threadRpm(const OpParams &p, int machineMax) {
+    const double d = std::max(1.0, p.threadDia);
+    return int(std::min<double>(std::min(machineMax, p.maxRpm > 0 ? p.maxRpm : machineMax), p.vc * 1000.0 / (kPi * d)));
+}
+
+int drillRpm(const OpParams &p, const Tool *t, int machineMax) {
+    const double d = t ? std::max(1.0, t->dia) : 10.0;
+    return int(std::min<double>(std::min(machineMax, p.maxRpm > 0 ? p.maxRpm : machineMax), p.vc * 1000.0 / (kPi * d)));
+}
+
+}  // namespace
+
+Region stockRegion(const Stock &s) {
+    const double z1 = s.faceAllow, z0 = s.faceAllow - s.length;
+    const double r0 = std::max(0.0, s.boreDia / 2), r1 = s.diameter / 2;
+    return {{{z0, r0}, {z1, r0}, {z1, r1}, {z0, r1}}};
+}
+
+Region partRegion(const Profile &p) {
+    if (!p.valid()) return {};
+    const PathsD u = Union(toPaths({p.section()}), FillRule::NonZero, 4);
+    return fromPaths(u);
+}
+
+Poly sweep(const Poly &shape, const Move &a, const Move &b) {
+    std::vector<QPointF> pts;
+    pts.reserve(shape.size() * 2);
+    for (const QPointF &q : shape) {
+        pts.emplace_back(q.x() + a.z, q.y() + a.r);
+        pts.emplace_back(q.x() + b.z, q.y() + b.r);
+    }
+    return hull(std::move(pts));
+}
+
+SimResult simulate(const Job &job, int upToOp, int upToMove) {
+    SimResult res;
+    PathsD stock = toPaths(stockRegion(job.stock));
+    PathsD part = toPaths(partRegion(job.profile));
+    // parçayı 0.01 küçült: ucu değen bitirme pasoları dalma sayılmasın
+    PathsD partIn = part.empty() ? part : InflatePaths(part, -0.01, JoinType::Miter, EndType::Polygon, 2.0, 4);
+    const int nOps = upToOp < 0 ? int(job.ops.size()) : std::min(int(job.ops.size()), upToOp + 1);
+    int rapidHits = 0;
+    for (int oi = 0; oi < nOps; ++oi) {
+        const Operation &op = job.ops[oi];
+        if (isCAxis(op.kind)) continue;
+        const bool threadOp = op.kind == OpKind::ThreadOD || op.kind == OpKind::ThreadID;  // diş modelde yok: dalma sayılmaz
+        const Tool *t = job.tool(op.p.station);
+        if (!t || op.moves.empty()) continue;
+        const Poly shape = t->shape2D();
+        // takımın kesmeyen gövdesi (bitirme ucu dışındaki kısım) da sayılır: basit model
+        const int nm = (oi == nOps - 1 && upToMove >= 0) ? std::min<int>(int(op.moves.size()), upToMove + 1) : int(op.moves.size());
+        PathsD batch, rapids;
+        PathsD gouge;
+        Move prev = op.moves.front();
+        prev.type = Move::Rapid;
+        auto flush = [&]() {
+            if (batch.empty()) return;
+            const PathsD cut = Union(batch, FillRule::NonZero, 4);
+            if (!partIn.empty() && !threadOp) {
+                const PathsD g = Intersect(cut, partIn, FillRule::NonZero, 4);
+                const double a = std::abs(Area(g));
+                if (a > 0.01) {
+                    res.gougeArea += a;
+                    for (const PathD &q : g) gouge.push_back(q);
+                }
+            }
+            stock = Difference(stock, cut, FillRule::NonZero, 4);
+            batch.clear();
+        };
+        for (int i = 1; i < nm; ++i) {
+            const Move &m = op.moves[i];
+            const Poly sw = sweep(shape, prev, m);
+            PathD q, qm;
+            bool neg = false;
+            for (const QPointF &pt : sw) {
+                q.emplace_back(pt.x(), pt.y());
+                qm.emplace_back(pt.x(), -pt.y());  // eksenin öbür yarısı (dönel parça: aynı malzeme)
+                neg = neg || pt.y() < 0;
+            }
+            if (neg) {
+                std::reverse(qm.begin(), qm.end());
+                PathsD both = Union(PathsD{q, qm}, FillRule::NonZero, 4);
+                q.clear();
+                if (m.type != Move::Rapid) {
+                    for (PathD &b : both) batch.push_back(std::move(b));
+                    if (batch.size() > 150) flush();
+                    prev = m;
+                    continue;
+                }
+                flush();
+                const PathsD hit = Intersect(both, stock, FillRule::NonZero, 4);
+                if (std::abs(Area(hit)) > 0.05 && rapidHits < 5) {
+                    ++rapidHits;
+                    res.warnings << QStringLiteral("%1: hızlı hareket malzemeye çarpıyor (Z%2 X%3)")
+                                        .arg(op.title()).arg(m.z, 0, 'f', 2).arg(2 * m.r, 0, 'f', 2);
+                }
+                prev = m;
+                continue;
+            }
+            if (m.type == Move::Rapid) {
+                flush();
+                const PathsD hit = Intersect(PathsD{q}, stock, FillRule::NonZero, 4);
+                if (std::abs(Area(hit)) > 0.05 && rapidHits < 5) {
+                    ++rapidHits;
+                    res.warnings << QStringLiteral("%1: hızlı hareket malzemeye çarpıyor (Z%2 X%3)")
+                                        .arg(op.title()).arg(m.z, 0, 'f', 2).arg(2 * m.r, 0, 'f', 2);
+                }
+            } else {
+                batch.push_back(std::move(q));
+                if (batch.size() > 150) flush();
+            }
+            prev = m;
+        }
+        flush();
+        if (!gouge.empty())
+            res.warnings << QStringLiteral("%1: parçaya dalma (%2 mm²)").arg(op.title()).arg(std::abs(Area(gouge)), 0, 'f', 2);
+    }
+    res.remaining = fromPaths(stock);
+    return res;
+}
+
+double cycleMinutes(const Job &job, double rapidMmMin) {
+    double min = 0;
+    for (const Operation &op : job.ops) {
+        for (size_t i = 1; i < op.moves.size(); ++i) {
+            const Move &a = op.moves[i - 1], &b = op.moves[i];
+            const double L = std::hypot(b.z - a.z, b.r - a.r);
+            if (b.type == Move::Rapid) { min += L / rapidMmMin; continue; }
+            if (isCAxis(op.kind)) { min += L / std::max(1.0, op.p.liveFeed); continue; }
+            double rpm;
+            double f = op.p.feed * b.feedPct / 100.0;
+            if (b.type == Move::Thread) { rpm = threadRpm(op.p, 4000); f = op.p.pitch; }
+            else if (op.kind == OpKind::Drill || op.kind == OpKind::CenterDrill) rpm = drillRpm(op.p, job.tool(op.p.station), 4000);
+            else rpm = rpmAt(op.p, 0.5 * (a.r + b.r), 4000);
+            min += L / std::max(1.0, f * rpm);
+        }
+        min += 0.05;  // takım değişimi
+    }
+    return min;
+}
+
+QJsonObject PostSettings::toJson() const {
+    QJsonObject o;
+    o["programNumber"] = programNumber; o["programName"] = programName; o["shopName"] = shopName;
+    o["maxRpm"] = maxRpm; o["spindleCCW"] = spindleCCW; o["g28Home"] = g28Home; o["toolChangeX"] = toolChangeX;
+    o["toolChangeZ"] = toolChangeZ; o["optionalStop"] = optionalStop; o["chipConveyor"] = chipConveyor;
+    o["arcs"] = arcs; o["tolerance"] = tolerance; o["cAxisOn"] = cAxisOn; o["cAxisOff"] = cAxisOff; o["liveDir"] = liveDir;
+    return o;
+}
+void PostSettings::fromJson(const QJsonObject &o) {
+    programNumber = o.value("programNumber").toInt(programNumber);
+    programName = o.value("programName").toString(programName);
+    shopName = o.value("shopName").toString(shopName);
+    maxRpm = o.value("maxRpm").toInt(maxRpm);
+    spindleCCW = o.value("spindleCCW").toBool(spindleCCW);
+    g28Home = o.value("g28Home").toBool(g28Home);
+    toolChangeX = o.value("toolChangeX").toDouble(toolChangeX);
+    toolChangeZ = o.value("toolChangeZ").toDouble(toolChangeZ);
+    optionalStop = o.value("optionalStop").toBool(optionalStop);
+    chipConveyor = o.value("chipConveyor").toBool(chipConveyor);
+    arcs = o.value("arcs").toBool(arcs);
+    tolerance = o.value("tolerance").toDouble(tolerance);
+    cAxisOn = o.value("cAxisOn").toString(cAxisOn);
+    cAxisOff = o.value("cAxisOff").toString(cAxisOff);
+    liveDir = o.value("liveDir").toInt(liveDir);
+}
+
+namespace {
+
+struct Emitter {
+    QStringList lines;
+    QString lastG;  // modal hareket
+    double lastZ = 1e30, lastX = 1e30;
+    QString lastF;
+    void add(const QString &s) { lines << s; }
+    void move(const QString &g, double z, double r, const QString &f = QString()) {
+        const double x = 2 * r;
+        const bool cx = std::abs(x - lastX) > 5e-4, cz = std::abs(z - lastZ) > 5e-4;
+        if (!cx && !cz) return;
+        QStringList w;
+        if (g != lastG) w << g;
+        if (cx) w << QStringLiteral("X") + num(x);
+        if (cz) w << QStringLiteral("Z") + num(z);
+        if (!f.isEmpty() && f != lastF && g != QLatin1String("G00")) { w << QStringLiteral("F") + f; lastF = f; }
+        lastG = g;
+        lastX = x;
+        lastZ = z;
+        lines << w.join(' ');
+    }
+    void arc(bool cw, double z, double r, double R, const QString &f) {
+        QString s = cw ? QStringLiteral("G02") : QStringLiteral("G03");
+        s += QStringLiteral(" X") + num(2 * r) + QStringLiteral(" Z") + num(z) + QStringLiteral(" R") + num(R);
+        if (!f.isEmpty() && f != lastF) { s += QStringLiteral(" F") + f; lastF = f; }
+        lastG = cw ? "G02" : "G03";
+        lastX = 2 * r;
+        lastZ = z;
+        lines << s;
+    }
+    void reset() { lastG.clear(); lastZ = lastX = 1e30; lastF.clear(); }
+};
+
+// Ardışık ilerleme noktalarında doğru ve yay (G02/G03) bul
+struct Piece { bool arc = false; bool cw = false; double R = 0; QPointF p; };
+std::vector<Piece> fitChain(const std::vector<QPointF> &pts, double tol, bool arcs) {
+    std::vector<Piece> out;
+    size_t i = 0;
+    const size_t n = pts.size();
+    auto onLine = [&](size_t a, size_t b) {
+        const QPointF A = pts[a], B = pts[b];
+        const double dx = B.x() - A.x(), dy = B.y() - A.y(), L = std::hypot(dx, dy);
+        for (size_t k = a + 1; k < b; ++k) {
+            const double d = L < 1e-12 ? std::hypot(pts[k].x() - A.x(), pts[k].y() - A.y()) : std::abs((pts[k].x() - A.x()) * dy - (pts[k].y() - A.y()) * dx) / L;
+            if (d > tol) return false;
+            // geri dönüş yok
+            if (L > 1e-12 && ((pts[k].x() - A.x()) * dx + (pts[k].y() - A.y()) * dy) < -tol) return false;
+        }
+        return true;
+    };
+    auto circle = [&](size_t a, size_t b, QPointF &c, double &R) {
+        const size_t m = (a + b) / 2;
+        const QPointF A = pts[a], B = pts[m], C = pts[b];
+        const double d = 2 * (A.x() * (B.y() - C.y()) + B.x() * (C.y() - A.y()) + C.x() * (A.y() - B.y()));
+        if (std::abs(d) < 1e-12) return false;
+        const double a2 = A.x() * A.x() + A.y() * A.y(), b2 = B.x() * B.x() + B.y() * B.y(), c2 = C.x() * C.x() + C.y() * C.y();
+        c = QPointF((a2 * (B.y() - C.y()) + b2 * (C.y() - A.y()) + c2 * (A.y() - B.y())) / d,
+                    (a2 * (C.x() - B.x()) + b2 * (A.x() - C.x()) + c2 * (B.x() - A.x())) / d);
+        R = std::hypot(A.x() - c.x(), A.y() - c.y());
+        if (R > 500 || R < 0.05) return false;
+        for (size_t k = a; k <= b; ++k) {
+            if (std::abs(std::hypot(pts[k].x() - c.x(), pts[k].y() - c.y()) - R) > tol) return false;
+            if (k < b) {  // kirişin ortası da yayda olmalı (seyrek noktalar arasında köprü kurulmasın)
+                const QPointF m = 0.5 * (pts[k] + pts[k + 1]);
+                if (std::abs(std::hypot(m.x() - c.x(), m.y() - c.y()) - R) > tol) return false;
+            }
+        }
+        // tek yönlü ve 180°'den küçük
+        double sum = 0;
+        for (size_t k = a; k < b; ++k) {
+            const double t0 = std::atan2(pts[k].y() - c.y(), pts[k].x() - c.x()), t1 = std::atan2(pts[k + 1].y() - c.y(), pts[k + 1].x() - c.x());
+            double dt = t1 - t0;
+            while (dt > kPi) dt -= 2 * kPi;
+            while (dt < -kPi) dt += 2 * kPi;
+            if (k > a && dt * sum < 0) return false;
+            sum += dt;
+        }
+        return std::abs(sum) < kPi * 0.95;
+    };
+    while (i + 1 < n) {
+        size_t j = i + 1;
+        while (j + 1 < n && onLine(i, j + 1)) ++j;
+        if (arcs && j < i + 3) {
+            size_t k = i + 3, best = 0;
+            QPointF c;
+            double R = 0, bestR = 0;
+            QPointF bc;
+            while (k < n && circle(i, k, c, R)) { best = k; bestR = R; bc = c; ++k; }
+            if (best) {
+                const QPointF A = pts[i], B = pts[i + 1];
+                const double cross = (A.x() - bc.x()) * (B.y() - bc.y()) - (A.y() - bc.y()) * (B.x() - bc.x());
+                Piece pc;
+                pc.arc = true;
+                pc.cw = cross < 0;  // z sağa, X yukarı: saat yönü = G02 (arka taret)
+                pc.R = bestR;
+                pc.p = pts[best];
+                out.push_back(pc);
+                i = best;
+                continue;
+            }
+        }
+        Piece pc;
+        pc.p = pts[j];
+        out.push_back(pc);
+        i = j;
+    }
+    return out;
+}
+
+void toolChange(Emitter &e, const PostSettings &s) {
+    if (s.g28Home) {
+        e.add(QStringLiteral("G28 U0."));
+        e.add(QStringLiteral("G28 W0."));
+    } else {
+        e.add(QStringLiteral("G00 X%1 Z%2").arg(num(s.toolChangeX), num(s.toolChangeZ)));
+    }
+    e.reset();
+}
+
+QString up(const QString &s) {
+    QString t = s.toUpper();
+    const QString a = QStringLiteral("ÇĞİIÖŞÜ"), b = QStringLiteral("CGIIOSU");
+    for (int i = 0; i < a.size(); ++i) t.replace(a[i], b[i]);
+    t.replace('(', '[').replace(')', ']');
+    return t;
+}
+
+}  // namespace
+
+QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) {
+    Emitter e;
+    const QString M3 = s.spindleCCW ? QStringLiteral("M04") : QStringLiteral("M03");
+    e.add(QStringLiteral("%"));
+    e.add(QStringLiteral("O%1 (%2)").arg(s.programNumber, 4, 10, QChar('0')).arg(up(s.programName)));
+    e.add(QStringLiteral("(SMEC SL2500BM - FANUC 0I-TF PLUS)"));
+    if (!s.shopName.isEmpty()) e.add(QStringLiteral("(%1)").arg(up(s.shopName)));
+    e.add(QStringLiteral("(FURCAM %1)").arg(QDateTime::currentDateTime().toString(QStringLiteral("dd.MM.yyyy HH:mm"))));
+    e.add(QStringLiteral("(KUTUK D%1 L%2 ALIN PAYI %3)").arg(num(job.stock.diameter), num(job.stock.length), num(job.stock.faceAllow)));
+    e.add(QStringLiteral("(SURE YAKLASIK %1 DK)").arg(cycleMinutes(job), 0, 'f', 1));
+    e.add(QStringLiteral("(UC TELAFISI CAM: OFSET R=0 T=0)"));
+    // takım listesi
+    std::vector<int> listed;
+    for (const Operation &op : job.ops) {
+        if (std::find(listed.begin(), listed.end(), op.p.station) != listed.end()) continue;
+        listed.push_back(op.p.station);
+        if (const Tool *t = job.tool(op.p.station))
+            e.add(QStringLiteral("(%1 %2 %3%4)").arg(t->tCode(), up(t->name), up(t->insert),
+                                                    t->isTurning() ? QStringLiteral(" R") + num(t->noseR) : QString()));
+    }
+    e.add(QStringLiteral("G21 G40 G97 G99 G18"));
+    toolChange(e, s);
+    if (s.chipConveyor) e.add(QStringLiteral("M33"));
+    int nBlock = 0;
+    int seqNo = 100;  // G71 P/Q blok numaraları
+    for (size_t oi = 0; oi < job.ops.size(); ++oi) {
+        const Operation &op = job.ops[oi];
+        const Tool *t = job.tool(op.p.station);
+        if (!t || op.moves.empty()) {
+            if (warnings) *warnings << QStringLiteral("%1: takım yolu yok, atlandı").arg(op.title());
+            continue;
+        }
+        const OpParams &p = op.p;
+        e.add(QString());
+        e.add(QStringLiteral("N%1 (%2)").arg(++nBlock).arg(up(op.title())));
+        if (!p.comment.isEmpty()) e.add(QStringLiteral("(%1)").arg(up(p.comment)));
+        e.add(QStringLiteral("(%1 %2)").arg(t->tCode(), up(t->name)));
+        e.reset();
+        const QString F = num(p.feed, 3);
+        const Move &first = op.moves.front();
+        const bool cAxis = isCAxis(op.kind);
+        if (cAxis) {
+            // ---- C ekseni: tahrikli takım ----
+            e.add(t->tCode());
+            e.add(QStringLiteral("M05"));
+            if (!s.cAxisOn.isEmpty()) e.add(s.cAxisOn);
+            e.add(QStringLiteral("G28 H0."));
+            e.add(QStringLiteral("G98"));
+            e.add(QStringLiteral("G97 S%1 M%2").arg(std::max(1, p.liveRpm)).arg(s.liveDir));
+            const QString LF = num(p.liveFeed, 1);
+            double lastC = 1e30;
+            for (size_t i = 0; i < op.moves.size(); ++i) {
+                const Move &m = op.moves[i];
+                if (std::abs(m.c - lastC) > 1e-6) {
+                    if (lastC < 1e29) e.add(QStringLiteral("M67"));
+                    e.add(QStringLiteral("G00 C%1").arg(num(m.c)));
+                    e.add(QStringLiteral("M68"));
+                    if (lastC > 1e29 && p.coolant) e.add(QStringLiteral("M08"));
+                    lastC = m.c;
+                }
+                e.move(m.type == Move::Rapid ? QStringLiteral("G00") : QStringLiteral("G01"), m.z, m.r, m.type == Move::Rapid ? QString() : LF);
+            }
+            e.add(QStringLiteral("M67"));
+            e.add(QStringLiteral("M15"));
+            if (p.coolant) e.add(QStringLiteral("M09"));
+            if (!s.cAxisOff.isEmpty()) e.add(s.cAxisOff);
+            e.add(QStringLiteral("G99"));
+            toolChange(e, s);
+            if (s.optionalStop) e.add(QStringLiteral("M01"));
+            continue;
+        }
+        e.add(t->tCode());
+        const bool threadOp = op.kind == OpKind::ThreadOD || op.kind == OpKind::ThreadID;
+        const bool drillOp = op.kind == OpKind::Drill || op.kind == OpKind::CenterDrill;
+        if (threadOp || drillOp || !p.css) {
+            const int rpm = threadOp ? threadRpm(p, s.maxRpm) : drillOp ? drillRpm(p, t, s.maxRpm) : std::min(p.rpm, s.maxRpm);
+            e.add(QStringLiteral("G97 S%1 %2").arg(std::max(1, rpm)).arg(M3));
+        } else {
+            e.add(QStringLiteral("G50 S%1").arg(std::min(p.maxRpm, s.maxRpm)));
+            e.add(QStringLiteral("G96 S%1 %2").arg(num(p.vc, 0)).arg(M3));
+        }
+        // yaklaşma: dış işlemde parça boyu içindeyse önce kütük çapının dışında Z'ye, sonra X'e
+        const bool insideLen = first.z < job.stock.faceAllow + 0.5 && first.r > 0 && !t->isInternal();
+        if (insideLen) {
+            e.lines << QStringLiteral("G00 X%1 Z%2%3").arg(num(job.stock.diameter + 2 * p.clearance), num(first.z), p.coolant ? QStringLiteral(" M08") : QString());
+            if (std::abs(job.stock.diameter + 2 * p.clearance - 2 * first.r) > 1e-3) e.lines << QStringLiteral("X%1").arg(num(2 * first.r));
+        } else
+            e.lines << QStringLiteral("G00 X%1 Z%2%3").arg(num(2 * first.r), num(first.z), p.coolant ? QStringLiteral(" M08") : QString());
+        e.lastG = QStringLiteral("G00");
+        e.lastX = 2 * first.r;
+        e.lastZ = first.z;
+        if (threadOp) {
+            // G76 iki bloklu
+            const bool outside = op.kind == OpKind::ThreadOD;
+            const double P = p.pitch;
+            const int mm = std::clamp(1 + p.springPasses, 1, 99);
+            const int rr = std::clamp(int(std::lround(p.chamferOut * 10)), 0, 99);
+            const double zs = p.threadZ0 + std::max(3 * P, 2.0);
+            const double xStart = outside ? 2 * (op.threadMajorR + 1) : 2 * (op.threadMajorR - op.threadHeight - 1);
+            if (std::abs(xStart - 2 * first.r) > 1e-3 || std::abs(zs - first.z) > 1e-3) e.lines << QStringLiteral("G00 X%1 Z%2").arg(num(xStart), num(zs));
+            e.add(QStringLiteral("G76 P%1%2%3 Q%4 R%5").arg(mm, 2, 10, QChar('0')).arg(rr, 2, 10, QChar('0')).arg(p.infeedAngle, 2, 10, QChar('0'))
+                      .arg(int(std::lround(p.minCut * 1000))).arg(num(p.finishAllow)));
+            e.add(QStringLiteral("G76 X%1 Z%2 P%3 Q%4 F%5").arg(num(2 * op.threadRootR), num(p.threadZ1))
+                      .arg(int(std::lround(op.threadHeight * 1000))).arg(int(std::lround(p.firstCut * 1000))).arg(num(P, 4)));
+            e.lines << QStringLiteral("G00 X%1").arg(num(xStart));
+            e.lines << QStringLiteral("Z%1").arg(num(zs + 5));
+        } else if (op.kind == OpKind::Drill && p.peck > 0) {
+            const double zEnd = op.moves[op.moves.size() - 3].z;
+            e.add(QStringLiteral("Z%1").arg(num(job.stock.faceAllow + p.clearance)));
+            e.add(QStringLiteral("G74 R0.5"));
+            e.add(QStringLiteral("G74 Z%1 Q%2 F%3").arg(num(zEnd)).arg(int(std::lround(p.peck * 1000))).arg(F));
+            e.add(QStringLiteral("G00 Z%1").arg(num(job.stock.faceAllow + p.clearance + 10)));
+        } else if ((op.kind == OpKind::RoughOD || op.kind == OpKind::RoughID) && p.useCycle && op.cycleContour.size() >= 2) {
+            const bool outside = op.kind == OpKind::RoughOD;
+            const double sx = outside ? job.stock.diameter + 2 * p.clearance : std::max(0.0, 2 * (op.moves.front().r));
+            const double sz = job.stock.faceAllow + p.clearance;
+            const int ns = seqNo, nf = seqNo + 1;
+            seqNo += 2;
+            e.add(QStringLiteral("G00 X%1 Z%2").arg(num(sx), num(sz)));
+            e.add(QStringLiteral("G71 U%1 R%2").arg(num(p.doc), num(std::max(0.1, p.retract))));
+            e.add(QStringLiteral("G71 P%1 Q%2 U%3 W%4 F%5").arg(ns).arg(nf).arg(num(outside ? p.allowX : -p.allowX)).arg(num(p.allowZ)).arg(F));
+            std::vector<QPointF> pts = op.cycleContour;
+            const std::vector<Piece> pcs = fitChain(pts, s.tolerance, s.arcs);
+            // Tip I: X tek yönlü; değilse Tip II (ilk blokta X ve Z, ceplere de girer)
+            bool mono = true;
+            for (size_t i = 1; i < pts.size(); ++i) {
+                const double d = pts[i].y() - pts[i - 1].y();
+                if (outside ? d < -1e-4 : d > 1e-4) mono = false;
+            }
+            if (mono) e.add(QStringLiteral("N%1 G00 X%2").arg(ns).arg(num(2 * pts.front().y())));
+            else e.add(QStringLiteral("N%1 G00 X%2 Z%3").arg(ns).arg(num(2 * pts.front().y()), num(pts.front().x())));
+            e.reset();
+            e.lastX = 2 * pts.front().y();
+            e.move(QStringLiteral("G01"), pts.front().x(), pts.front().y(), F);
+            for (const Piece &pc : pcs) {
+                if (pc.arc) e.arc(pc.cw, pc.p.x(), pc.p.y(), pc.R, F);
+                else e.move(QStringLiteral("G01"), pc.p.x(), pc.p.y(), F);
+            }
+            e.lines.last() = QStringLiteral("N%1 ").arg(nf) + e.lines.last();
+            e.add(QStringLiteral("G00 X%1").arg(num(sx)));
+            e.add(QStringLiteral("Z%1").arg(num(sz)));
+        } else {
+            // açık yol
+            std::vector<QPointF> chain;
+            auto flushChain = [&]() {
+                if (chain.size() < 2) { chain.clear(); return; }
+                const std::vector<Piece> pcs = fitChain(chain, s.tolerance, s.arcs);
+                for (const Piece &pc : pcs) {
+                    if (pc.arc) e.arc(pc.cw, pc.p.x(), pc.p.y(), pc.R, F);
+                    else e.move(QStringLiteral("G01"), pc.p.x(), pc.p.y(), F);
+                }
+                chain.clear();
+            };
+            for (size_t i = 1; i < op.moves.size(); ++i) {
+                const Move &m = op.moves[i];
+                if (m.type == Move::Rapid) {
+                    flushChain();
+                    e.move(QStringLiteral("G00"), m.z, m.r);
+                    continue;
+                }
+                if (std::abs(m.feedPct - 100) > 0.5) {
+                    flushChain();
+                    e.move(QStringLiteral("G01"), m.z, m.r, num(p.feed * m.feedPct / 100.0, 3));
+                    continue;
+                }
+                if (chain.empty()) chain.emplace_back(op.moves[i - 1].z, op.moves[i - 1].r);
+                chain.emplace_back(m.z, m.r);
+                if (op.kind == OpKind::CenterDrill && i + 1 < op.moves.size() && op.moves[i + 1].type == Move::Rapid && p.dwell > 0) {
+                    flushChain();
+                    e.add(QStringLiteral("G04 U%1").arg(num(p.dwell, 2)));
+                }
+            }
+            flushChain();
+        }
+        if (p.coolant) e.add(QStringLiteral("M09"));
+        toolChange(e, s);
+        if (s.optionalStop && oi + 1 < job.ops.size()) e.add(QStringLiteral("M01"));
+    }
+    e.add(QString());
+    e.add(QStringLiteral("M05"));
+    if (s.chipConveyor) e.add(QStringLiteral("M34"));
+    e.add(QStringLiteral("M30"));
+    e.add(QStringLiteral("%"));
+    return e.lines.join('\n') + '\n';
+}
+
+}  // namespace lathe

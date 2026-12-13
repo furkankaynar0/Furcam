@@ -7,6 +7,7 @@
 #include "Features.h"
 #include "Geometry2D.h"
 #include "HeightMap.h"
+#include "Lathe.h"
 #include "ImageRelief.h"
 #include "Material.h"
 #include "Mesh.h"
@@ -3186,6 +3187,8 @@ static void testRelativeDepth() {
 #include "CadImport.h"
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
+#include <BRepAlgoAPI_Fuse.hxx>
+#include <BRepAlgoAPI_Cut.hxx>
 #include <BRepPrimAPI_MakeSphere.hxx>
 #include <QElapsedTimer>
 #include <BRepPrimAPI_MakeCylinder.hxx>
@@ -3279,6 +3282,31 @@ static void testCadImport() {
     }
     QFile::remove(stp);
     QFile::remove(igs);
+    // Torna: X ekseni boyunca kademeli, kör delikli mil STEP'ten dönme profili
+    {
+        TopoDS_Shape big = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 10, 7), gp_Dir(1, 0, 0)), 20, 50).Shape();
+        TopoDS_Shape small = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(50, 10, 7), gp_Dir(1, 0, 0)), 12.5, 30).Shape();
+        TopoDS_Shape hole = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(40, 10, 7), gp_Dir(1, 0, 0)), 5, 41).Shape();
+        TopoDS_Shape sh = BRepAlgoAPI_Cut(BRepAlgoAPI_Fuse(big, small).Shape(), hole).Shape();
+        const QString lp = dir + QStringLiteral("/furcam_torna.step");
+        STEPControl_Writer w;
+        w.Transfer(sh, STEPControl_AsIs);
+        CHECK(w.Write(lp.toLocal8Bit().constData()) == IFSelect_RetDone);
+        Mesh m;
+        QString err;
+        CHECK(cadimport::load(lp, m, 0.01, &err));
+        lathe::Profile pr;
+        lathe::ProfileSetup su;
+        CHECK(lathe::guessAxis(m) == 0);
+        CHECK(lathe::extractProfile(m, su, pr, &err));
+        CHECK(std::abs(pr.zMin + 80) < 0.01);
+        CHECK(std::abs(pr.outerAt(-10) - 12.5) < 0.02);
+        CHECK(std::abs(pr.outerAt(-60) - 20) < 0.02);
+        CHECK(std::abs(pr.innerAt(-20) - 5) < 0.02);
+        CHECK(pr.innerAt(-60) < 0.01);
+        std::printf("  torna STEP: dis %zu, ic %zu nokta, Ø%.3f\n", pr.outer.size(), pr.inner.size(), 2 * pr.maxR);
+        QFile::remove(lp);
+    }
     // Yüzeyden hesap: yatay silindir (R20, X ekseni boyunca) kaba üçgenlenir (0.5 mm); yükseklik haritası yine de
     // gerçek yüzeyden gelmeli: z = sqrt(R² - y²)
     {
@@ -3694,6 +3722,133 @@ static void testStandardTools() {
     std::fprintf(stderr, "  standart takımlar: %zu takım, %zu tip\n", lib.tools.size(), types.size());
 }
 
+
+static double regionArea(const lathe::Region &r) {
+    double a = 0;
+    for (const lathe::Poly &p : r) {
+        double s = 0;
+        for (size_t i = 0; i < p.size(); ++i) {
+            const QPointF &A = p[i], &B = p[(i + 1) % p.size()];
+            s += A.x() * B.y() - B.x() * A.y();
+        }
+        a += 0.5 * s;
+    }
+    return std::abs(a);
+}
+
+static void testLathe() {
+    using namespace lathe;
+    using lathe::Operation;
+    using lathe::SimResult;
+    Mesh m = makeTestShaft();
+    CHECK(guessAxis(m) == 2);
+    Job job;
+    QString err;
+    CHECK(extractProfile(m, job.setup, job.profile, &err));
+    const Profile &pr = job.profile;
+    CHECK(near(pr.zMin, -80, 1e-3));
+    CHECK(near(pr.maxR, 25, 0.01));
+    CHECK(near(pr.outerAt(-10), 15, 0.01));
+    CHECK(near(pr.outerAt(-62), 21, 0.01));
+    CHECK(!pr.inner.empty());
+    CHECK(near(pr.innerAt(-10), 8, 0.01));
+    CHECK(near(pr.innerAt(-60), 0, 0.01));
+    std::fprintf(stderr, "torna profil: dis %zu nokta, ic %zu nokta\n", pr.outer.size(), pr.inner.size());
+    // 2D çizimden (yarım profil, eksen Y=0, alın sağda) aynı profil
+    {
+        Drawing2D d;
+        Polyline2D pl;
+        pl.closed = true;
+        for (const QPointF &q : pr.section()) pl.pts.emplace_back(q.x() + 100, q.y());
+        d.items.push_back(pl);
+        Profile p2;
+        ProfileSetup su;
+        su.drawAxis = 0;
+        CHECK(extractProfile2D(d, su, p2, &err));
+        CHECK(near(p2.zMin, -80, 1e-3));
+        CHECK(near(p2.outerAt(-10), 15, 0.01));
+        CHECK(near(p2.innerAt(-10), 8, 0.01));
+        // tam kesit (simetrik, eksen ortada, 50 yukarıda)
+        Drawing2D d2;
+        Polyline2D up, dn;
+        for (const QPointF &q : pr.outer) { up.pts.emplace_back(q.x(), 50 + q.y()); dn.pts.emplace_back(q.x(), 50 - q.y()); }
+        d2.items.push_back(up);
+        d2.items.push_back(dn);
+        Polyline2D l1, l2;
+        l1.pts = {QPointF(0, 50 + pr.outer.front().y()), QPointF(0, 50 - pr.outer.front().y())};
+        l2.pts = {QPointF(-80, 50 + pr.outer.back().y()), QPointF(-80, 50 - pr.outer.back().y())};
+        d2.items.push_back(l1);
+        d2.items.push_back(l2);
+        Profile p3;
+        ProfileSetup s3;
+        CHECK(extractProfile2D(d2, s3, p3, &err));
+        CHECK(near(p3.outerAt(-40), pr.outerAt(-40), 0.01));
+        CHECK(p3.inner.empty());
+    }
+    job.stock.diameter = 55;
+    job.stock.length = 100;
+    job.stock.faceAllow = 1;
+    job.stock.grip = 12;
+    job.tools = standardTools();
+    for (OpKind k : {OpKind::Face, OpKind::CenterDrill, OpKind::Drill, OpKind::RoughOD, OpKind::FinishOD, OpKind::RoughID,
+                     OpKind::FinishID, OpKind::GrooveOD, OpKind::ThreadOD, OpKind::Part, OpKind::CDrillAxial})
+        job.ops.push_back(makeOperation(k, job));
+    for (size_t i = 0; i < job.ops.size(); ++i) {
+        Operation &op = job.ops[i];
+        if (op.kind == OpKind::ThreadOD) { op.p.threadDia = 30; op.p.threadZ0 = 0; op.p.threadZ1 = -26; }
+        const bool ok = compute(op, job, int(i));
+        std::fprintf(stderr, "  %s: %zu hareket %s\n", qPrintable(op.title()), op.moves.size(), qPrintable(op.warnings.join("; ")));
+        CHECK(ok);
+        if (qEnvironmentVariableIsSet("FURCAM_TEST_LATHE") && op.kind == OpKind::GrooveOD)
+            for (const lathe::Move &m : op.moves) std::fprintf(stderr, "    %d z%.2f r%.2f\n", int(m.type), m.z, m.r);
+    }
+    // G71 çevrimi
+    job.ops[3].p.useCycle = true;
+    compute(job.ops[3], job, 3);
+    const SimResult sim = simulate(job);
+    for (const QString &w : sim.warnings) std::fprintf(stderr, "  sim: %s\n", qPrintable(w));
+    CHECK(sim.gougeArea < 0.05);
+    // kalan malzeme ≈ parça (pay yok); parçanın kendisi kesitten büyük olamaz
+    const double partA = regionArea(partRegion(job.profile));
+    lathe::Region remPart;
+    for (const Poly &p : sim.remaining) {
+        double zmax = -1e9;
+        for (const QPointF &q : p) zmax = std::max(zmax, q.x());
+        if (zmax > job.profile.zMin + 0.01) remPart.push_back(p);
+    }
+    const double remA = regionArea(remPart);
+    std::fprintf(stderr, "  parca alani %.2f kalan %.2f\n", partA, remA);
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_LATHE"))
+        for (const Poly &p : sim.remaining) {
+            std::fprintf(stderr, "   kalan poligon %zu:", p.size());
+            for (const QPointF &q : p) std::fprintf(stderr, " (%.2f,%.2f)", q.x(), q.y());
+            std::fprintf(stderr, "\n");
+        }
+    CHECK(remA < partA + 0.01 * partA);
+    CHECK(remA > partA - 0.02 * partA);  // diş kesimi modelde yok
+    CHECK(sim.warnings.isEmpty());
+    PostSettings ps;
+    QStringList warns;
+    const QString nc = postFanuc(job, ps, &warns);
+    CHECK(nc.contains("G76 P"));
+    CHECK(nc.contains("G74 Z"));
+    CHECK(nc.contains("G71 P"));
+    CHECK(nc.contains("T0101"));
+    CHECK(nc.contains("G96 S"));
+    CHECK(nc.contains("M68"));
+    CHECK(nc.contains("M30"));
+    CHECK(!nc.contains("nan") && !nc.contains("inf"));
+    QFile f(QDir::tempPath() + "/furcam_torna.nc");
+    if (f.open(QIODevice::WriteOnly)) f.write(nc.toUtf8());
+    // proje JSON gidiş-dönüş
+    Job j2;
+    j2.fromJson(job.toJson());
+    CHECK(j2.ops.size() == job.ops.size());
+    CHECK(j2.tools.size() == job.tools.size());
+    CHECK(near(j2.stock.diameter, 55));
+    CHECK(j2.ops[3].p.useCycle);
+}
+
 int main() {
     testFastClMapExact();
 #ifndef _WIN32
@@ -3706,6 +3861,7 @@ int main() {
 #endif
     QTemporaryDir tmp;
     if (!tmp.isValid()) return 2;
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_LATHE")) { testLathe(); testCadImport(); return g_fail ? 1 : 0; }
     testAsciiStl(tmp.path());
     testBinaryRoundTrip(tmp.path());
     testBadStl(tmp.path());
@@ -3736,6 +3892,7 @@ int main() {
     testParallelEc();
     testScallopEc();
     testStandardTools();
+    testLathe();
     testRelativeDepth();
     testProjectFile();
     testCadImport();

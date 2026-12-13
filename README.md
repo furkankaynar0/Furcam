@@ -91,6 +91,17 @@ Gereksinim: Windows 10/11 64 bit, OpenGL 3.3 destekli ekran kartı sürücüsü.
 - **Fotoğraftan kabartma** (DOSYA > Fotoğraftan Kabartma, v0.15): JPG/PNG fotoğrafı gri tonlarına göre kabartma modeline çevirir (açık yer yüksek, koyu yer derin). Genişlik, derinlik, taban, çerçeve, gama, yumuşatma ayarlanır; önizleme anında güncellenir. İki hazır yöntem: küre uçla paralel bitirme (isteğe bağlı Z-seviye kaba ve çapraz paso) veya V uçla foto gravür (değişken derinlikte çizgiler). V uçlu gravür takımı artık 3D işlemlerde ve simülasyonda gerçek koni profiliyle hesaplanır.
 - **Mitsubishi M80 G-code** (Dosya > G-code kaydet, Ctrl+G): takım değişimi, G43 boy telafisi, M08, delik çevrimleri, G28 dönüş
 
+## Torna modu (v0.34)
+
+Şeritteki **TORNA** sekmesi torna moduna geçer (SMEC SL2500BM, Fanuc 0i-TF Plus).
+
+- **Parça:** STEP / IGES / STL modelden dönme ekseni otomatik bulunur ve profil (dış + iç / delik) çıkarılır. DXF / DWG çizimden de olur: yarım profil (eksen Y = 0 veya alt kenar) ya da tam kesit, alın sağda. DWG için ücretsiz ODA File Converter kurulu olmalı (FurCAM kendisi bulur).
+- **Kütük:** çap, boy, alın payı, boru iç çapı, aynada bağlama boyu. "Parçaya göre kütük" düğmesi.
+- **Taret:** 12 istasyonluk örnek takım listesi (CNMG / DNMG, kanal, diş, kesme, matkap, punta, bara, tahrikli takımlar). Uç şekli ve yaklaşma açısından kopyalama inme açısı hesaplanır.
+- **Stratejiler:** alın tornalama, dış / iç kaba (isteğe bağlı G71 Tip I / II), dış / iç bitirme (uç radyusu telafisi CAM'de, hayali uç noktası yazılır), dış / iç kanal (profildeki kanallar otomatik bulunur), kesme, dış / iç diş (G76), delme (G74), punta, C ekseniyle alından ve yandan delik (M13 / M15, fren M68 / M67).
+- **Simülasyon:** 2D talaş kaldırma, oynatma çubuğu; hızlı harekette malzemeye çarpma ve parçaya dalma uyarıları.
+- **NC:** Fanuc 0i-TF Plus (G-kod sistemi A, G96 / G50 / G99), takım değişiminde G28 U0. / G28 W0. Ofset sayfasında uç radyusu R ve T sıfır olmalı.
+
 ## Yol haritası
 
 1. **Faz 1 – Temel:** model, ham parça, G54, takım kütüphanesi (v0.1, tamamlandı)
