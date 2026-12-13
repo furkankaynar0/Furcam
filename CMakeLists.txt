@@ -56,6 +56,9 @@ add_library(furcamcore STATIC
   src/LeadLink.cpp
   src/RoughExtras.cpp
   src/Facing.cpp
+  src/Lathe.cpp
+  src/LathePost.cpp
+  src/Lathe.h
   src/Roughing.h
   src/Strategies.h
   src/Mesh.h
