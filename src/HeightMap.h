@@ -16,6 +16,12 @@ public:
     // STEP/IGES: her hücrenin en üstteki üçgeni (gerçek yüzeye tam değme hesabı için). STL'de boş.
     std::shared_ptr<const Mesh> src;
     std::vector<int> cellTri;
+    // clAtPoint hızlandırma indeksi: 8x8 hücre bloklarının en yükseği. fromMesh kurar; z sonradan değiştirilirse
+    // buildIndex() yeniden çağrılmalı ya da blockMax temizlenmeli (boşsa clAtPoint tüm hücreleri tarar).
+    static constexpr int kBlock = 8;
+    int nbx = 0, nby = 0;
+    std::vector<float> blockMax;
+    void buildIndex();
 
     float at(int i, int j) const { return z[static_cast<size_t>(j) * nx + i]; }
     float &at(int i, int j) { return z[static_cast<size_t>(j) * nx + i]; }
@@ -32,6 +38,8 @@ public:
 // Takım ucunun (alt noktası) her hücrede inebileceği en düşük Z: modeli oymadan.
 // allowance > 0 ise model yüzeyinden bu kadar pay bırakılır (takım büyütülmüş gibi hesaplanır).
 HeightMap computeClMap(const HeightMap &h, const Tool &tool, double allowance);
+// Aynı sonuç, eski kaba kuvvet yöntemiyle (yalnız testlerde karşılaştırma için)
+HeightMap computeClMapReference(const HeightMap &h, const Tool &tool, double allowance);
 
 // Tek bir (x, y) noktası için kesin CL değeri: ızgara ara değeri yerine takım tabanındaki tüm
 // hücreler gerçek uzaklıklarıyla değerlendirilir. Küre ucun kenarı dik olduğundan keskin kenarlarda

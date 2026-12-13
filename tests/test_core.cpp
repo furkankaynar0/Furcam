@@ -221,6 +221,52 @@ static Tool ballTool(int n, double d) {
     return t;
 }
 
+// Hızlı CL haritası eski kaba kuvvet yöntemiyle bit bit aynı olmalı: düz, küre, radyuslu, V uç; paylı / paysız
+static void testFastClMapExact() {
+    const Mesh mold = makeTestPart(TestPart::MoldPlate, 0.5);
+    const Mesh cav = makeTestPart(TestPart::HemisphereCavity, 0.5);
+    std::vector<Tool> tools(5);
+    tools[0].type = ToolType::FlatEndMill;
+    tools[0].diameter = 10;
+    tools[1].type = ToolType::BallEndMill;
+    tools[1].diameter = 6;
+    tools[2].type = ToolType::BullNose;
+    tools[2].diameter = 12;
+    tools[2].cornerRadius = 2;
+    tools[3].type = ToolType::Engraver;
+    tools[3].diameter = 6;
+    tools[3].pointAngle = 60;
+    tools[3].smallDiameter = 0.2;
+    tools[4].type = ToolType::FlatEndMill;
+    tools[4].diameter = 0.4;  // ızgaradan küçük takım
+    int bad = 0;
+    for (const Mesh *m : {&mold, &cav})
+        for (double res : {0.25, 0.4})
+            for (const Tool &t : tools)
+                for (double al : {0.0, 0.3, -0.05}) {
+                    const HeightMap h = HeightMap::fromMesh(*m, res, t.diameter / 2 + 1, m->bounds().min.z() - 1);
+                    const HeightMap a = computeClMap(h, t, al), b = computeClMapReference(h, t, al);
+                    if (a.z != b.z) ++bad;
+                }
+    CHECK(bad == 0);
+    // clAtPoint blok indeksiyle (hızlı) ve indekssiz (tüm hücreler) aynı değeri vermeli
+    int badP = 0;
+    for (const Mesh *m : {&mold, &cav})
+        for (const Tool &t : tools)
+            for (double al : {0.0, 0.3}) {
+                const HeightMap h = HeightMap::fromMesh(*m, 0.1, t.diameter / 2 + 1, m->bounds().min.z() - 1);
+                HeightMap plain = h;
+                plain.blockMax.clear();
+                const Bounds b = m->bounds();
+                for (int k = 0; k < 400; ++k) {
+                    const double x = b.min.x() + (b.max.x() - b.min.x()) * ((k * 37) % 400) / 400.0;
+                    const double y = b.min.y() + (b.max.y() - b.min.y()) * ((k * 91) % 400) / 400.0;
+                    if (clAtPoint(h, t, al, x, y) != clAtPoint(plain, t, al, x, y)) ++badP;
+                }
+            }
+    CHECK(badP == 0);
+}
+
 static void testHeightMapAndCl() {
     const Mesh m = makeTestPart(TestPart::HemisphereCavity, 0.5);
     const HeightMap h = HeightMap::fromMesh(m, 0.25, 6, 0);
@@ -3649,6 +3695,7 @@ static void testStandardTools() {
 }
 
 int main() {
+    testFastClMapExact();
 #ifndef _WIN32
     // Yazı tipi sistemi (yazı gravürü testleri) için ekransız Qt uygulaması
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", "offscreen");
