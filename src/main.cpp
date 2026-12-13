@@ -20,6 +20,7 @@ int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("FurCAM"));
     QApplication::setOrganizationName(QStringLiteral("FurCAM"));
+    QApplication::setApplicationDisplayName(QStringLiteral("FurCam Freze"));
     QApplication::setApplicationVersion(QStringLiteral(FURCAM_VERSION));
     app.setStyle(QStringLiteral("Fusion"));
     app.setWindowIcon(QIcon(QStringLiteral(":/furcam-icon.png")));
@@ -33,7 +34,7 @@ int main(int argc, char *argv[]) {
     // Önceki oturum çökmüşse nedenini göster
     const QString crash = CrashGuard::pendingReport();
     if (!crash.isEmpty() && !selftest) {
-        QMessageBox box(QMessageBox::Warning, QStringLiteral("FurCAM önceki oturumda beklenmedik şekilde kapandı"),
+        QMessageBox box(QMessageBox::Warning, QStringLiteral("FurCam Freze önceki oturumda beklenmedik şekilde kapandı"),
                         QStringLiteral("Çökme kaydı aşağıda. 'Ayrıntılar'ı açıp kopyalayarak geliştiriciye iletirseniz sorunu bulabilirim.\n\n"
                                        "Kayıt dosyası: %LOCALAPPDATA%\\FurCAM\\FurCAM\\crash.log.eski"),
                         QMessageBox::Ok, &w);
@@ -41,7 +42,7 @@ int main(int argc, char *argv[]) {
         box.exec();
     }
 
-    // Komut satırı: FurCAM.exe model.stl  veya  FurCAM.exe --test 0
+    // Komut satırı: FurCamFreze.exe model.stl  veya  FurCAM.exe --test 0
     const QStringList args = app.arguments();
     if (args.size() >= 2 && args[1] == QLatin1String("--selftest"))
         return w.selfTest();
@@ -59,10 +60,6 @@ int main(int argc, char *argv[]) {
         w.openPhotoRelief(args[2], true);
     } else if (args.size() >= 3 && args[1] == QLatin1String("--relief-auto")) {
         w.openPhotoRelief(args[2], false);
-    } else if (args.size() >= 2 && args[1] == QLatin1String("--lathe-demo")) {
-        // Torna tanıtımı: örnek mil + tüm stratejiler; --lathe-demo [simülasyon oranı] [sol sekme]
-        w.latheDemo(args.size() >= 3 && !args[2].startsWith(QLatin1String("--")) ? args[2].toDouble() : -1,
-                    args.size() >= 4 && !args[3].startsWith(QLatin1String("--")) ? args[3].toInt() : 1);
     } else if (args.size() >= 2 && args[1].endsWith(QLatin1String(".fcam"), Qt::CaseInsensitive))
         w.openProject(args[1]);
     else if (args.size() >= 2 && args[1].endsWith(QLatin1String(".dxf"), Qt::CaseInsensitive))

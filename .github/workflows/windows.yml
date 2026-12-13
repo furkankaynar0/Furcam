@@ -92,28 +92,45 @@ jobs:
         run: |
           $name = if ($env:PUBLISH -eq 'true') { $env:TAG } else { "$($env:TAG)-dev-$($env:GITHUB_SHA.Substring(0,7))" }
           New-Item -ItemType Directory -Force -Path dist/FurCAM | Out-Null
-          Copy-Item build/FurCAM.exe dist/FurCAM/
+          Copy-Item build/FurCamFreze.exe dist/FurCAM/
+          Copy-Item build/FurCamTorna.exe dist/FurCAM/
           # OpenCASCADE ve bağımlı DLL'ler (vcpkg derleme klasörüne kopyalar)
           Get-ChildItem build -Filter *.dll | Copy-Item -Destination dist/FurCAM/
-          windeployqt --release --no-translations --compiler-runtime dist/FurCAM/FurCAM.exe
+          windeployqt --release --no-translations --compiler-runtime dist/FurCAM/FurCamFreze.exe
+          windeployqt --release --no-translations --compiler-runtime dist/FurCAM/FurCamTorna.exe
           Copy-Item README.md dist/FurCAM/BENIOKU.md
           Compress-Archive -Path dist/FurCAM -DestinationPath "dist/FurCAM-$name-windows-x64.zip"
           "ZIP=dist/FurCAM-$name-windows-x64.zip" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-      - name: Arayüz akışı sınaması (kaba işlem, düzenleme, otomatik delik)
+      - name: Arayüz akışı sınaması (FurCam Freze)
         shell: pwsh
         continue-on-error: true
         run: |
           # Kullanıcı akışını paketlenmiş exe ile çalıştırır (yazılım OpenGL). Çökerse crash.log yazdırılır.
           $env:QT_OPENGL = 'software'
-          Copy-Item build/FurCAM.pdb dist/FurCAM/ -ErrorAction SilentlyContinue
-          $p = Start-Process -FilePath dist/FurCAM/FurCAM.exe -ArgumentList '--selftest' -PassThru
+          Copy-Item build/FurCamFreze.pdb dist/FurCAM/ -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath dist/FurCAM/FurCamFreze.exe -ArgumentList '--selftest' -PassThru
           if (-not $p.WaitForExit(600000)) { $p.Kill(); Write-Host 'ZAMAN AŞIMI' }
           Write-Host "Çıkış kodu: $($p.ExitCode)"
           $dir = Join-Path $env:LOCALAPPDATA 'FurCAM\FurCAM'
           if (Test-Path "$dir\last-session.log") { Write-Host '--- last-session.log'; Get-Content -Encoding UTF8 "$dir\last-session.log" }
           if (Test-Path "$dir\crash.log") { Write-Host '--- crash.log'; Get-Content -Encoding UTF8 "$dir\crash.log" }
-          Remove-Item dist/FurCAM/FurCAM.pdb -ErrorAction SilentlyContinue
+          Remove-Item dist/FurCAM/FurCamFreze.pdb -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { exit 1 }
+
+      - name: Arayüz akışı sınaması (FurCam Torna, .tcam kaydet / aç)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $env:QT_OPENGL = 'software'
+          Copy-Item build/FurCamTorna.pdb dist/FurCAM/ -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath dist/FurCAM/FurCamTorna.exe -ArgumentList '--selftest' -PassThru
+          if (-not $p.WaitForExit(300000)) { $p.Kill(); Write-Host 'ZAMAN AŞIMI' }
+          Write-Host "Çıkış kodu: $($p.ExitCode)"
+          $dir = Join-Path $env:LOCALAPPDATA 'FurCAM\FurCAM'
+          if (Test-Path "$dir\torna-last-session.log") { Write-Host '--- torna-last-session.log'; Get-Content -Encoding UTF8 "$dir\torna-last-session.log" }
+          if (Test-Path "$dir\torna-crash.log") { Write-Host '--- torna-crash.log'; Get-Content -Encoding UTF8 "$dir\torna-crash.log" }
+          Remove-Item dist/FurCAM/FurCamTorna.pdb -ErrorAction SilentlyContinue
           if ($p.ExitCode -ne 0) { exit 1 }
 
       - name: Kurulum sihirbazını derle

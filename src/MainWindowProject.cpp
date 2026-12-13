@@ -24,11 +24,11 @@
 #include <set>
 
 namespace {
-const QString kFilter = QStringLiteral("FurCAM projesi (*.fcam)");
+const QString kFilter = QStringLiteral("FurCam Freze projesi (*.fcam)");
 }
 
 void MainWindow::updateWindowTitle() {
-    QString t = QStringLiteral("FurCAM %1").arg(QApplication::applicationVersion());
+    QString t = QStringLiteral("FurCam Freze %1").arg(QApplication::applicationVersion());
     if (!m_projectPath.isEmpty()) t = QFileInfo(m_projectPath).fileName() + QStringLiteral(" - ") + t;
     setWindowTitle(t);
 }
@@ -50,8 +50,6 @@ bool MainWindow::saveProjectTo(const QString &path) {
     for (const Tool &t : m_tools.tools)
         if (used.count(t.number)) d.tools.tools.push_back(t);
     d.settings[QStringLiteral("activeTool")] = m_activeTool;
-    if (m_lathe && (m_lathe->job().profile.valid() || !m_lathe->job().ops.empty()))
-        d.settings[QStringLiteral("lathe")] = m_lathe->toJson();
     if (!m_cadSnaps.empty()) {
         // STEP/IGES tam yakalama noktaları: x y z tür, float dizisi (base64)
         QByteArray b;
@@ -171,10 +169,6 @@ bool MainWindow::openProject(const QString &path) {
     m_ops = std::move(d.ops);
     clearUndo();  // yeni proje: geçmiş sıfırlanır
     m_activeTool = d.settings.value(QStringLiteral("activeTool")).toInt();
-    if (m_lathe && d.settings.contains(QStringLiteral("lathe"))) {
-        const QJsonObject lo = d.settings.value(QStringLiteral("lathe")).toObject();
-        m_lathe->fromJson(lo, (lo.value(QStringLiteral("source")).toInt() == 0 && !m_mesh.empty()) ? &m_mesh : nullptr);
-    }
     m_selectedOp = -1;
 
     // Unsurlar aynı seçeneklerle yeniden bulunur (işlemlerdeki unsur numaraları aynı kalır)
@@ -228,6 +222,9 @@ bool MainWindow::openProject(const QString &path) {
     statusBar()->showMessage(QStringLiteral("Proje açıldı: %1 — %2 işlem, %3 tanesi hesaplı (NC kodu doğrudan kaydedilebilir)")
                                  .arg(QFileInfo(path).fileName())
                                  .arg(m_ops.size())
-                                 .arg(ready));
+                                 .arg(ready) +
+                             (d.settings.contains(QStringLiteral("lathe"))
+                                  ? QStringLiteral(". Bu dosyadaki torna işi FurCam Torna'da açılır (Proje Aç ile bu .fcam dosyasını seçin).")
+                                  : QString()));
     return true;
 }

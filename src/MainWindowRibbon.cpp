@@ -50,7 +50,7 @@ constexpr int kRoleOp = Qt::UserRole + 1;    // İşlem indeksi (MainWindow.cpp 
 constexpr int kRoleFeat = Qt::UserRole + 2;  // Unsur indeksi
 constexpr int kRoleTool = Qt::UserRole + 3;  // Takım değiştir düğümü: T numarası
 
-enum Page { PageFile, PageSetup, PageFeatures, PageMachining, PageNc, PageLathe };
+enum Page { PageFile, PageSetup, PageFeatures, PageMachining, PageNc };
 
 Pic opPic(OpType t) {
     switch (t) {
@@ -203,7 +203,7 @@ void MainWindow::buildMenus() {
     // ---- Ortak eylemler ----
     QAction *aOpen = act(Cmd::Open, QStringLiteral("Model Aç"), QStringLiteral("Model aç: STL, STEP (.step .stp) veya IGES (.igs .iges)"), &MainWindow::onOpen);
     aOpen->setShortcut(QKeySequence::Open);
-    QAction *aOpenPrj = act(Cmd::Open, QStringLiteral("Proje Aç"), QStringLiteral("Kaydedilmiş FurCAM projesini aç (.fcam): model, çizim, işlemler ve takım yolları (Ctrl+Shift+O)"),
+    QAction *aOpenPrj = act(Cmd::Open, QStringLiteral("Proje Aç"), QStringLiteral("Kaydedilmiş FurCam Freze projesini aç (.fcam): model, çizim, işlemler ve takım yolları (Ctrl+Shift+O)"),
                             &MainWindow::onOpenProject);
     aOpenPrj->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+O")));
     QAction *aSavePrj = act(Cmd::SaveStl, QStringLiteral("Projeyi Kaydet"),
@@ -239,7 +239,7 @@ void MainWindow::buildMenus() {
     aGcode->setShortcut(QKeySequence(QStringLiteral("Ctrl+G")));
     QAction *aQuit = act(Cmd::Exit, QStringLiteral("Çıkış"), QStringLiteral("Programı kapat"), [] { QApplication::quit(); });
     aQuit->setShortcut(QKeySequence::Quit);
-    QAction *aAbout = act(Cmd::About, QStringLiteral("Hakkında"), QStringLiteral("FurCAM hakkında"), &MainWindow::onAbout);
+    QAction *aAbout = act(Cmd::About, QStringLiteral("Hakkında"), QStringLiteral("FurCam Freze hakkında"), &MainWindow::onAbout);
     QAction *aToolLib = act(Cmd::ToolLib, QStringLiteral("Takım Deposu"), QStringLiteral("Takım kütüphanesini aç: takım ekle, düzenle"),
                             &MainWindow::onToolLibrary);
     QAction *aRecompute = act(Cmd::Recompute, QStringLiteral("Tümünü Hesapla"), QStringLiteral("Tüm işlemleri yeniden hesapla"),
@@ -535,7 +535,6 @@ void MainWindow::buildMenus() {
         u->addSmall(disabled(Cmd::FeatMixed, QStringLiteral("Karma")));
         u->addSmall(disabled(Cmd::FeatSurface, QStringLiteral("Yüzey")));
         u->addSmall(disabled(Cmd::FeatSpiral, QStringLiteral("Sarmal")));
-        u->addSmall(disabled(Cmd::FeatTurn, QStringLiteral("Torna")));
         QAction *aGroup = new QAction(cmdIcon(Cmd::FeatGroupHoles), QStringLiteral("Delik Unsurlarını Grupla"), this);
         aGroup->setCheckable(true);
         aGroup->setChecked(m_featOpts.groupSimilarHoles);
@@ -627,7 +626,6 @@ void MainWindow::buildMenus() {
                     QStringLiteral("Sonuçları\nTemizle"));
     }
 
-    buildLatheRibbon();
     buildEditActions();
     buildShortcutPanel();
     applyTheme(QSettings().value(QStringLiteral("ui/theme"), 0).toInt());
@@ -640,8 +638,6 @@ void MainWindow::showRibbonPage(int page) { m_ribbon->setCurrentPage(page); }
 
 void MainWindow::onRibbonPage(int page) {
     if (!m_setupDock) return;
-    setLatheMode(page == PageLathe);
-    if (page == PageLathe) return;
     QDockWidget *d = m_opsDock;
     if (page == PageSetup) d = m_setupDock;
     else if (page == PageFeatures) d = m_featDock;

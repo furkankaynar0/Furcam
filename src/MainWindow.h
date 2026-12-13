@@ -56,9 +56,6 @@ public:
     int selfTest();
     // Şerit sekmesini seç (0 DOSYA, 1 AYAR, 2 UNSURLAR, 3 İŞLEME, 4 NC KOD); ekran görüntüsü ve testler için
     void showRibbonPage(int page);
-    // Torna modu (MainWindowLathe.cpp)
-    void latheDemo(double simFraction, int tab);
-    class LatheWorkspace *lathe() const { return m_lathe; }
 
 private slots:
     void onOpen();
@@ -85,15 +82,6 @@ private slots:
     void onFindFeatures();
 
 private:
-    void buildLatheRibbon();                    // TORNA şerit sekmesi
-    void setLatheMode(bool on);
-    void latheUseModel();
-    class LatheWorkspace *m_lathe = nullptr;
-    class QStackedWidget *m_centralStack = nullptr;
-    bool m_latheMode = false;
-    QMenu *m_latheCycleMenu = nullptr;
-    std::vector<QDockWidget *> m_latheHidden;
-    std::vector<class QToolBar *> m_latheHiddenBars;
     void buildMenus();                          // Şeritli üst menü (MainWindowRibbon.cpp)
     void populateStrategyMenu(QMenu *menu, QToolBar *tb);
     void buildSetupPanel();                     // Sol paneller: Ayar, Unsurlar, İşlem, NC Kod

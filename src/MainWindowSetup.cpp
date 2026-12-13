@@ -125,13 +125,7 @@ QWidget *MainWindow::buildAyarWidget() {
         auto *el = new QVBoxLayout(env);
         el->setContentsMargins(0, 0, 0, 0);
         el->setSpacing(2);
-        auto *mill = new QRadioButton(QStringLiteral("Frezeleme"));
-        auto *turn = new QRadioButton(QStringLiteral("Tornalama"));
-        mill->setChecked(true);
-        turn->setEnabled(false);
-        turn->setToolTip(QStringLiteral("Tornalama bu sürümde yok"));
-        el->addWidget(mill);
-        el->addWidget(turn);
+        el->addWidget(new QLabel(QStringLiteral("Frezeleme")));
         sf->addRow(bold(QStringLiteral("Ortam")), env);
     }
     {

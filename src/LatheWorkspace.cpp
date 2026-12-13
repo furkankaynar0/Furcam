@@ -1,5 +1,6 @@
 // Torna modu ekranı
 #include "LatheWorkspace.h"
+#include "LatheProject.h"
 
 #include "DwgImport.h"
 #include "LatheDialogs.h"
@@ -453,17 +454,7 @@ LatheWorkspace::LatheWorkspace(QWidget *parent) : QWidget(parent) {
         });
         connect(startBtn, &QToolButton::clicked, this, [this] { if (!m_simOn) startSimulation(); m_simSlider->setValue(0); });
         connect(endBtn, &QToolButton::clicked, this, [this] { if (!m_simOn) startSimulation(); m_simSlider->setValue(m_simSlider->maximum()); });
-        connect(closeBtn, &QToolButton::clicked, this, [this] {
-            m_simTimer->stop();
-            m_simOn = false;
-            m_playBtn->setText(QStringLiteral("▶"));
-            m_view->setRemaining(nullptr);
-            m_view->setTool(nullptr, 0, 0);
-            m_view->setPathLimit(-1, -1);
-            m_simLabel->setText(QStringLiteral("Simülasyon kapalı"));
-            m_simTool = nullptr;
-            viewsChanged(true);
-        });
+        connect(closeBtn, &QToolButton::clicked, this, [this] { closeSim(); });
     }
     split->addWidget(buildNcPanel());
     split->setStretchFactor(0, 0);
@@ -943,6 +934,7 @@ void LatheWorkspace::addFromLibrary() {
         if (o.p.station == t.station) o.dirty = true;
     refreshTools();
     refreshOps();
+    emit changed();
     emit message(QStringLiteral("%1 %2 tarete eklendi").arg(t.tCode(), t.name));
 }
 
@@ -1113,6 +1105,7 @@ void LatheWorkspace::postSettingsDialog() {
     m_post.liveDir = live->currentIndex() == 1 ? 14 : 13;
     QSettings().setValue(QStringLiteral("lathe/post"), QJsonDocument(m_post.toJson()).toJson(QJsonDocument::Compact));
     if (!m_nc->toPlainText().isEmpty()) generateNc();
+    emit changed();
 }
 
 QJsonObject LatheWorkspace::toJson() const {
@@ -1134,7 +1127,41 @@ QJsonObject LatheWorkspace::toJson() const {
     return o;
 }
 
-void LatheWorkspace::fromJson(const QJsonObject &o, const Mesh *mesh) {
+void LatheWorkspace::closeSim() {
+    m_simTimer->stop();
+    m_simOn = false;
+    m_playBtn->setText(QStringLiteral("▶"));
+    m_view->setRemaining(nullptr);
+    m_view->setTool(nullptr, 0, 0);
+    m_view->setPathLimit(-1, -1);
+    m_simLabel->setText(QStringLiteral("Simülasyon kapalı"));
+    m_simTool = nullptr;
+    m_3dMeshDirty = true;
+    viewsChanged(true);
+}
+
+QJsonObject LatheWorkspace::projectState() const {
+    QJsonObject o = toJson();
+    if (m_job.source == 0) o.remove("drawing");
+    o["modelName"] = m_modelName;
+    o["featOpt"] = m_featOpt.toJson();
+    o["featuresFound"] = m_featuresFound;
+    QJsonArray fa;  // bulunan unsurlar (açınca aynı model ve ayarlarla aynen yeniden bulunur; burada okunur liste)
+    for (const LatheFeature &f : m_features)
+        fa.append(QJsonObject{{"type", int(f.type)}, {"name", f.typeName()}, {"text", f.describe()}, {"back", f.back},
+                              {"zFront", f.zFront}, {"zBack", f.zBack}, {"dia", f.dia}, {"dia2", f.dia2}, {"depth", f.depth},
+                              {"pitch", f.pitch}, {"pcd", f.pcd}, {"angle", f.angle}, {"count", f.count}});
+    o["features"] = fa;
+    o["selFeature"] = m_selFeature;
+    o["nc"] = m_nc->toPlainText();
+    o["ncInfo"] = m_ncInfo->text();
+    o["ui"] = QJsonObject{{"tab", m_tabs->currentIndex()}, {"view3d", is3D()}, {"selOp", m_sel}};
+    return o;
+}
+
+void LatheWorkspace::restoreProject(const QJsonObject &o, const Mesh *mesh, const std::vector<Operation> *computed) {
+    closeSim();
+    m_job = Job();
     m_job.fromJson(o);
     if (o.contains("post")) m_post.fromJson(o.value("post").toObject());
     m_drawing = Drawing2D();
@@ -1146,14 +1173,69 @@ void LatheWorkspace::fromJson(const QJsonObject &o, const Mesh *mesh) {
         m_drawing.items.push_back(pl);
     }
     m_drawingName = o.value("drawingName").toString();
-    if (mesh) { m_mesh = *mesh; m_modelName = mesh->name; }
+    m_mesh = mesh ? *mesh : Mesh();
+    m_modelName = o.value("modelName").toString(m_mesh.name);
+    if (o.contains("featOpt")) m_featOpt.fromJson(o.value("featOpt").toObject());
+    m_featuresFound = o.value("featuresFound").toBool();
+    m_features.clear();
+    m_selFeature = -1;
+    m_sel = -1;
     syncStockToUi();
-    if (o.contains("tools")) refreshTools();
-    reextract();
-    if (m_job.profile.valid() || !m_job.ops.empty()) {
-        for (int i = 0; i < int(m_job.ops.size()); ++i) compute(m_job.ops[i], m_job, i);
-        refreshOps();
+    refreshTools();
+    reextract();  // profil, 3D parça ve (bulunmuşsa) unsurlar
+    // Takım yolları: kayıtlı olanlar aynen (yeniden hesaplanmaz); eşleşmezse hesaplanır
+    bool restored = computed && computed->size() == m_job.ops.size();
+    for (size_t i = 0; restored && i < m_job.ops.size(); ++i) restored = (*computed)[i].kind == m_job.ops[i].kind;
+    for (int i = 0; i < int(m_job.ops.size()); ++i) {
+        if (restored) copyComputed((*computed)[size_t(i)], m_job.ops[size_t(i)]);
+        else compute(m_job.ops[size_t(i)], m_job, i);
     }
+    const QJsonObject ui = o.value("ui").toObject();
+    const int sel = ui.value("selOp").toInt(-1);
+    m_sel = sel >= 0 && sel < int(m_job.ops.size()) ? sel : -1;
+    refreshOps();
+    m_nc->setPlainText(o.value("nc").toString());
+    m_ncInfo->setText(o.value("ncInfo").toString());
+    if (m_featuresFound) {
+        refreshFeatures();
+        selectFeature(o.value("selFeature").toInt(-1));
+    }
+    m_tabs->setCurrentIndex(std::clamp(ui.value("tab").toInt(1), 0, m_tabs->count() - 1));
+    set3D(ui.value("view3d").toBool());
+    m_view->fit();
+}
+
+void LatheWorkspace::newProject() {
+    closeSim();
+    std::vector<Tool> tools = std::move(m_job.tools);  // taret kalır
+    m_job = Job();
+    m_job.tools = std::move(tools);
+    m_mesh = Mesh();
+    m_meshXf = Mesh();
+    m_partWorld = Mesh();
+    m_drawing = Drawing2D();
+    m_modelName.clear();
+    m_drawingName.clear();
+    m_features.clear();
+    m_featuresFound = false;
+    m_selFeature = -1;
+    m_sel = -1;
+    m_view->setHighlight({});
+    m_nc->clear();
+    m_ncInfo->clear();
+    syncStockToUi();
+    refreshTools();
+    refreshOps();
+    refreshInfo();
+    refreshFeatures();
+    if (m_featInfo) m_featInfo->setText(QStringLiteral("Şeritten veya buradan Unsur Bul ile parçanın işlenebilecek yerlerini bulun."));
+    if (m_setupModel) m_setupModel->clear();
+    m_3dMeshDirty = true;
+    m_3dFitted = false;
+    m_tabs->setCurrentIndex(0);
+    set3D(false);
+    m_view->fit();
+    viewsChanged(true);
 }
 
 void LatheWorkspace::demo(double frac) {
@@ -1341,20 +1423,7 @@ QWidget *LatheWorkspace::buildSetupPanel() {
     auto *top = new QGroupBox;
     auto *tf = new QFormLayout(top);
     tf->setLabelAlignment(Qt::AlignRight);
-    auto *envMill = new QRadioButton(QStringLiteral("Frezeleme"));
-    auto *envLathe = new QRadioButton(QStringLiteral("Tornalama"));
-    envLathe->setChecked(true);
-    auto *envW = new QWidget;
-    auto *envL = new QVBoxLayout(envW);
-    envL->setContentsMargins(0, 0, 0, 0);
-    envL->setSpacing(0);
-    envL->addWidget(envMill);
-    envL->addWidget(envLathe);
-    connect(envMill, &QRadioButton::clicked, this, [this, envLathe] {
-        envLathe->setChecked(true);  // geri dönüldüğünde Tornalama seçili kalsın
-        emit switchToMill();
-    });
-    tf->addRow(QStringLiteral("Ortam"), envW);
+    tf->addRow(QStringLiteral("Ortam"), new QLabel(QStringLiteral("Tornalama")));
     auto *mt = new QLabel(QStringLiteral("Standart Torna"));
     mt->setToolTip(QStringLiteral("SMEC SL2500BM, Fanuc 0i-TF Plus, C ekseni ve tahrikli takım, tek taret (B ekseni yok)"));
     tf->addRow(QStringLiteral("Tezgah Tipi"), mt);
