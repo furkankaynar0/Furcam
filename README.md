@@ -102,6 +102,13 @@ Gereksinim: Windows 10/11 64 bit, OpenGL 3.3 destekli ekran kartı sürücüsü.
 - **Simülasyon:** 2D talaş kaldırma, oynatma çubuğu; hızlı harekette malzemeye çarpma ve parçaya dalma uyarıları.
 - **NC:** Fanuc 0i-TF Plus (G-kod sistemi A, G96 / G50 / G99), takım değişiminde G28 U0. / G28 W0. Ofset sayfasında uç radyusu R ve T sıfır olmalı.
 
+### v0.35: takım deposu ve tüm torna çevrimleri (EdgeCAM düzeni)
+
+- **Takım Deposu:** Torna / Delik / Tahrikli sekmeleri; Takım Tanımı, Sembol (C, D, V, W, T, S, R), Uç Radyusu, Kenar Uzunluğu, İç Teğet Çember, Kenar Açısı sütunları; alt sırada takım tipi filtre simgeleri; Oluştur / Düzenle / Sil / Kopyala, arama, İnç / Milimetre. ISO standart katalog (PCLNL, PDJNL, SVJBL, SVLBL, MWLNL, MTJNL, CSKPR, SRGCL, S..-PCLNR / SDUCR / SVUCR baralar, MGEHL kanal, eksenel (yan) kanal, SPB kesme, SER / SIR diş, matkap, U-drill, punta, tahrikli takımlar). ISO uç kodundan (ör. CNMG 120408) sembol, kenar ve radyus otomatik.
+- **Torna Takımı penceresi:** depodan takım seçince açılır: Takım No, Ofset, Bağlama Tanımı, Grup Kodu, Kod No, Açıklama, Merkezçizgisi Yönü, Sembol, Uç Açısı, Kenar Uzunluğu, İç Teğet Çember, Kenar Açısı, Uç Radyusu, Birimler, Oryantasyon (Eksenel / Radyal / Ters Eksenel / Açı / Ters Radyal), Takım Yönü, İlerleme Tipi; 12 istasyonlu taret resminde seçilen istasyon.
+- **Torna Çevrimi menüsü:** Delik, Düz Tornalama (G90 / G94), Kaba Tornalama (G71, alından G72), Dalgaformu Tornalama, Kaba Profil (G73), Kesme, Diş Profili (G32, konik / çok ağızlı), Finish Tornalama, Diş (G76), Kaba Kanal (G75), Finish Kanal, Yan Kaba Kanal (G74), Yan Finish Kanal. B Eksen Kontür, Dengeli ve Aynalı tornalama tezgahta B ekseni / ikinci taret olmadığından soluk.
+- **Strateji pencereleri:** Genel (Çevrim Kullan, Paso Miktarı, Z / X Ofset, Sabit Ofset, Kesim Stratejileri, Kütük Seçenekleri, Radyus Telafisi: Telafi / Kontrol G41-G42 / Kapalı, İlerleme, Takım No, Devir), Yaklaşma/Bağlantı (Yaklaşma Tipi, İlerleme ve Dalma Yüzdesi, Giriş / Çıkış açı-uzunluk-yarıçap, Geri Çekilme açısı ve mesafesi, Profil Uzat, Bağlantı Tipi, Güvenlik Mesafesi), Kontrol (Takım Açısına Göre İşle, Takım Genişliğini Değiştir, Kesim Yönü, Gelişmiş Seçenekler, Kısmi İşleme). Her alan takım yoluna ve NC koduna işler.
+
 ## Yol haritası
 
 1. **Faz 1 – Temel:** model, ham parça, G54, takım kütüphanesi (v0.1, tamamlandı)

@@ -116,7 +116,7 @@ SimResult simulate(const Job &job, int upToOp, int upToMove) {
     for (int oi = 0; oi < nOps; ++oi) {
         const Operation &op = job.ops[oi];
         if (isCAxis(op.kind)) continue;
-        const bool threadOp = op.kind == OpKind::ThreadOD || op.kind == OpKind::ThreadID;  // diş modelde yok: dalma sayılmaz
+        const bool threadOp = op.kind == OpKind::ThreadOD || op.kind == OpKind::ThreadID || op.kind == OpKind::ThreadProfile;  // diş modelde yok
         const Tool *t = job.tool(op.p.station);
         if (!t || op.moves.empty()) continue;
         const Poly shape = t->shape2D();
@@ -363,6 +363,7 @@ QString up(const QString &s) {
     const QString a = QStringLiteral("ÇĞİIÖŞÜ"), b = QStringLiteral("CGIIOSU");
     for (int i = 0; i < a.size(); ++i) t.replace(a[i], b[i]);
     t.replace('(', '[').replace(')', ']');
+    t.replace(QChar(0xD8), QLatin1Char('D'));
     return t;
 }
 
@@ -378,7 +379,13 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
     e.add(QStringLiteral("(FURCAM %1)").arg(QDateTime::currentDateTime().toString(QStringLiteral("dd.MM.yyyy HH:mm"))));
     e.add(QStringLiteral("(KUTUK D%1 L%2 ALIN PAYI %3)").arg(num(job.stock.diameter), num(job.stock.length), num(job.stock.faceAllow)));
     e.add(QStringLiteral("(SURE YAKLASIK %1 DK)").arg(cycleMinutes(job), 0, 'f', 1));
-    e.add(QStringLiteral("(UC TELAFISI CAM: OFSET R=0 T=0)"));
+    bool anyCtl = false, anyCam = false;
+    for (const Operation &op : job.ops) {
+        if ((op.kind == OpKind::FinishOD || op.kind == OpKind::FinishID) && op.p.compMode == 1) anyCtl = true;
+        else anyCam = true;
+    }
+    if (anyCam) e.add(QStringLiteral("(UC TELAFISI CAM: OFSET R=0 T=0)"));
+    if (anyCtl) e.add(QStringLiteral("(G41/G42 KONTROL TELAFISI: OFSET R=UC RADYUSU, T=3 DIS / T=2 IC)"));
     // takım listesi
     std::vector<int> listed;
     for (const Operation &op : job.ops) {
@@ -440,7 +447,7 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
             continue;
         }
         e.add(t->tCode());
-        const bool threadOp = op.kind == OpKind::ThreadOD || op.kind == OpKind::ThreadID;
+        const bool threadOp = op.kind == OpKind::ThreadOD || op.kind == OpKind::ThreadID || op.kind == OpKind::ThreadProfile;
         const bool drillOp = op.kind == OpKind::Drill || op.kind == OpKind::CenterDrill;
         if (threadOp || drillOp || !p.css) {
             const int rpm = threadOp ? threadRpm(p, s.maxRpm) : drillOp ? drillRpm(p, t, s.maxRpm) : std::min(p.rpm, s.maxRpm);
@@ -459,7 +466,21 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
         e.lastG = QStringLiteral("G00");
         e.lastX = 2 * first.r;
         e.lastZ = first.z;
-        if (threadOp) {
+        if (op.kind == OpKind::ThreadProfile) {
+            // G32 pasoları (konik / çok ağızlı)
+            const QString lead = num(p.pitch * std::clamp(p.threadStarts, 1, 8), 4);
+            for (size_t i = 1; i < op.moves.size(); ++i) {
+                const Move &m = op.moves[i];
+                if (m.type == Move::Thread) {
+                    e.lines << QStringLiteral("G32 X%1 Z%2 F%3").arg(num(2 * m.r), num(m.z), lead);
+                    e.lastG = QStringLiteral("G32");
+                    e.lastX = 2 * m.r;
+                    e.lastZ = m.z;
+                    e.lastF.clear();
+                } else
+                    e.move(QStringLiteral("G00"), m.z, m.r);
+            }
+        } else if (threadOp) {
             // G76 iki bloklu
             const bool outside = op.kind == OpKind::ThreadOD;
             const double P = p.pitch;
@@ -480,27 +501,49 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
             e.add(QStringLiteral("G74 R0.5"));
             e.add(QStringLiteral("G74 Z%1 Q%2 F%3").arg(num(zEnd)).arg(int(std::lround(p.peck * 1000))).arg(F));
             e.add(QStringLiteral("G00 Z%1").arg(num(job.stock.faceAllow + p.clearance + 10)));
-        } else if ((op.kind == OpKind::RoughOD || op.kind == OpKind::RoughID) && p.useCycle && op.cycleContour.size() >= 2) {
-            const bool outside = op.kind == OpKind::RoughOD;
-            const double sx = outside ? job.stock.diameter + 2 * p.clearance : std::max(0.0, 2 * (op.moves.front().r));
-            const double sz = job.stock.faceAllow + p.clearance;
+        } else if ((op.kind == OpKind::RoughOD || op.kind == OpKind::RoughID || op.kind == OpKind::RoughProfile) && p.useCycle &&
+                   op.cycleContour.size() >= 2) {
+            const bool outside = op.kind == OpKind::RoughOD || (op.kind == OpKind::RoughProfile && !t->isInternal());
+            const bool g73 = op.kind == OpKind::RoughProfile;
+            const bool g72 = !g73 && op.facingCycle;
+            const double sgn = outside ? 1.0 : -1.0;
+            const double U = p.useConstOffset ? 2 * p.constOffset : p.allowX;
+            const double W = p.useConstOffset ? p.constOffset : p.allowZ;
+            double sx = outside ? job.stock.diameter + 2 * p.clearance : std::max(0.0, 2 * (op.moves.front().r));
+            double sz = job.stock.faceAllow + p.clearance;
+            if (g73) {
+                double rx = outside ? -1e30 : 1e30, zx = -1e30;
+                for (const QPointF &q : op.cycleContour) { rx = outside ? std::max(rx, q.y()) : std::min(rx, q.y()); zx = std::max(zx, q.x()); }
+                sx = std::max(0.0, 2 * (rx + sgn * (op.cycleShiftX + U / 2 + p.clearance)));
+                sz = std::max(sz, zx + op.cycleShiftZ + W + p.clearance);
+            }
             const int ns = seqNo, nf = seqNo + 1;
             seqNo += 2;
+            const QString code = g73 ? QStringLiteral("G73") : g72 ? QStringLiteral("G72") : QStringLiteral("G71");
             e.add(QStringLiteral("G00 X%1 Z%2").arg(num(sx), num(sz)));
-            e.add(QStringLiteral("G71 U%1 R%2").arg(num(p.doc), num(std::max(0.1, p.retract))));
-            e.add(QStringLiteral("G71 P%1 Q%2 U%3 W%4 F%5").arg(ns).arg(nf).arg(num(outside ? p.allowX : -p.allowX)).arg(num(p.allowZ)).arg(F));
+            if (g73)
+                e.add(QStringLiteral("G73 U%1 W%2 R%3").arg(num(sgn * op.cycleShiftX), num(op.cycleShiftZ)).arg(std::max(1, op.cyclePasses)));
+            else if (g72)
+                e.add(QStringLiteral("G72 W%1 R%2").arg(num(p.doc), num(std::max(0.1, p.retract))));
+            else
+                e.add(QStringLiteral("G71 U%1 R%2").arg(num(p.doc), num(std::max(0.1, p.retract))));
+            const QString FF = num(p.feed * std::clamp(p.feedPct, 1.0, 1000.0) / 100.0, 3);
+            e.add(QStringLiteral("%1 P%2 Q%3 U%4 W%5 F%6").arg(code).arg(ns).arg(nf).arg(num(sgn * U)).arg(num(W)).arg(FF));
             std::vector<QPointF> pts = op.cycleContour;
+            if (g72) std::reverse(pts.begin(), pts.end());  // G72: arkadan alına
             const std::vector<Piece> pcs = fitChain(pts, s.tolerance, s.arcs);
-            // Tip I: X tek yönlü; değilse Tip II (ilk blokta X ve Z, ceplere de girer)
             bool mono = true;
             for (size_t i = 1; i < pts.size(); ++i) {
                 const double d = pts[i].y() - pts[i - 1].y();
                 if (outside ? d < -1e-4 : d > 1e-4) mono = false;
             }
-            if (mono) e.add(QStringLiteral("N%1 G00 X%2").arg(ns).arg(num(2 * pts.front().y())));
+            if (g72) e.add(QStringLiteral("N%1 G00 Z%2").arg(ns).arg(num(pts.front().x())));
+            else if (mono && !g73) e.add(QStringLiteral("N%1 G00 X%2").arg(ns).arg(num(2 * pts.front().y())));
             else e.add(QStringLiteral("N%1 G00 X%2 Z%3").arg(ns).arg(num(2 * pts.front().y()), num(pts.front().x())));
             e.reset();
-            e.lastX = 2 * pts.front().y();
+            if (g72) e.lastZ = pts.front().x();
+            else e.lastX = 2 * pts.front().y();
+            if (!g72 && !(mono && !g73)) e.lastZ = pts.front().x();
             e.move(QStringLiteral("G01"), pts.front().x(), pts.front().y(), F);
             for (const Piece &pc : pcs) {
                 if (pc.arc) e.arc(pc.cw, pc.p.x(), pc.p.y(), pc.R, F);
@@ -509,6 +552,32 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
             e.lines.last() = QStringLiteral("N%1 ").arg(nf) + e.lines.last();
             e.add(QStringLiteral("G00 X%1").arg(num(sx)));
             e.add(QStringLiteral("Z%1").arg(num(sz)));
+        } else if ((op.kind == OpKind::FinishOD || op.kind == OpKind::FinishID) && p.compMode != 0 && op.compContour.size() >= 2) {
+            // Radyus telafisi kontrolde (G41 / G42) veya kapalı: parça profili yazılır
+            const bool outside = op.kind == OpKind::FinishOD;
+            const double sgn = outside ? 1.0 : -1.0;
+            const QPointF c0 = op.compContour.front();
+            const QString on = p.compMode == 1 ? (outside ? QStringLiteral("G42 ") : QStringLiteral("G41 ")) : QString();
+            const double zA = std::min(job.stock.faceAllow + p.clearance, c0.x() + p.clearance);
+            e.move(QStringLiteral("G00"), std::max(zA, c0.x()), c0.y() + sgn * p.clearance);
+            e.lines << QStringLiteral("%1G01 X%2 Z%3 F%4").arg(on, num(2 * c0.y()), num(c0.x()), F);
+            e.lastG = QStringLiteral("G01");
+            e.lastX = 2 * c0.y();
+            e.lastZ = c0.x();
+            e.lastF = F;
+            const std::vector<Piece> pcs = fitChain(op.compContour, s.tolerance, s.arcs);
+            for (const Piece &pc : pcs) {
+                if (pc.arc) e.arc(pc.cw, pc.p.x(), pc.p.y(), pc.R, F);
+                else e.move(QStringLiteral("G01"), pc.p.x(), pc.p.y(), F);
+            }
+            const QPointF ce = op.compContour.back();
+            const double tz = p.retract / std::tan(std::clamp(p.retractAngle, 5.0, 90.0) * kPi / 180.0);
+            e.lines << QStringLiteral("%1G01 X%2 Z%3").arg(p.compMode == 1 ? QStringLiteral("G40 ") : QString(),
+                                                          num(2 * (ce.y() + sgn * p.retract)), num(ce.x() + tz));
+            e.lastX = 2 * (ce.y() + sgn * p.retract);
+            e.lastZ = ce.x() + tz;
+            const double safe = outside ? std::max(job.stock.diameter / 2, ce.y()) + p.clearance : std::max(0.0, std::min(ce.y(), op.moves.back().r));
+            e.move(QStringLiteral("G00"), e.lastZ, safe);
         } else {
             // açık yol
             std::vector<QPointF> chain;
@@ -521,7 +590,47 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
                 }
                 chain.clear();
             };
+            size_t ci = 0;
             for (size_t i = 1; i < op.moves.size(); ++i) {
+                while (ci < op.cycles.size() && op.cycles[ci].to <= int(i)) ++ci;
+                if (ci < op.cycles.size() && op.cycles[ci].from <= int(i)) {
+                    flushChain();
+                    const Operation::NcCycle &cy = op.cycles[ci];
+                    e.move(QStringLiteral("G00"), cy.zA, cy.rA);
+                    const QString FF = num(p.feed * std::clamp(p.feedPct, 1.0, 1000.0) / 100.0, 3);
+                    auto um = [](double v) { return QString::number(std::max<long>(1, std::lround(std::abs(v) * 1000))); };
+                    if (cy.type == 0) {        // G75 kanal
+                        const double depth = std::abs(cy.rA - cy.rB);
+                        e.add(QStringLiteral("G75 R0.5"));
+                        e.add(QStringLiteral("G75 X%1 Z%2 P%3 Q%4 F%5").arg(num(2 * cy.rB), num(cy.zB), um(cy.peck > 0 ? cy.peck : depth), um(cy.step), FF));
+                    } else if (cy.type == 1) { // G74 alın kanalı
+                        const double depth = std::abs(cy.zA - cy.zB);
+                        e.add(QStringLiteral("G74 R0.5"));
+                        e.add(QStringLiteral("G74 X%1 Z%2 P%3 Q%4 F%5").arg(num(2 * cy.rB), num(cy.zB), um(cy.step), um(cy.peck > 0 ? cy.peck : depth), FF));
+                    } else if (cy.type == 2) { // G90
+                        for (size_t k = 0; k < cy.pts.size(); ++k) {
+                            const QPointF q = cy.pts[k];
+                            if (k == 0) e.add(QStringLiteral("G90 X%1 Z%2 F%3").arg(num(2 * q.y()), num(q.x()), FF));
+                            else if (std::abs(q.x() - cy.pts[k - 1].x()) > 1e-4) e.add(QStringLiteral("X%1 Z%2").arg(num(2 * q.y()), num(q.x())));
+                            else e.add(QStringLiteral("X%1").arg(num(2 * q.y())));
+                        }
+                    } else {                   // G94
+                        for (size_t k = 0; k < cy.pts.size(); ++k) {
+                            const QPointF q = cy.pts[k];
+                            if (k == 0) e.add(QStringLiteral("G94 X%1 Z%2 F%3").arg(num(2 * q.y()), num(q.x()), FF));
+                            else if (std::abs(q.y() - cy.pts[k - 1].y()) > 1e-4) e.add(QStringLiteral("X%1 Z%2").arg(num(2 * q.y()), num(q.x())));
+                            else e.add(QStringLiteral("Z%1").arg(num(q.x())));
+                        }
+                    }
+                    // çevrim başlangıç noktasında biter; modal G kodu yeniden yazılsın
+                    e.lastG = QStringLiteral("G80");
+                    e.lastF.clear();
+                    e.lastX = 2 * cy.rA;
+                    e.lastZ = cy.zA;
+                    i = size_t(std::max(cy.to, cy.from + 1)) - 1;
+                    ++ci;
+                    continue;
+                }
                 const Move &m = op.moves[i];
                 if (m.type == Move::Rapid) {
                     flushChain();

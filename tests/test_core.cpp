@@ -3849,6 +3849,131 @@ static void testLathe() {
     CHECK(j2.ops[3].p.useCycle);
 }
 
+// EdgeCAM torna çevrimleri: düz (G90 / G94), dalgaformu, kaba profil (G73), diş profili (G32),
+// kanal (G75), finish kanal, yan kanal (G74), alından kaba (G72), G41 / G42, katalog
+static void testLatheCycles() {
+    using namespace lathe;
+    using lathe::Operation;
+    using lathe::SimResult;
+    // ISO uç kodu
+    {
+        lathe::Tool t;
+        CHECK(t.applyIsoInsert("DCMT 11T304"));
+        CHECK(t.shape == 'D' && near(t.edgeLen, 11) && near(t.noseR, 0.4));
+        CHECK(near(t.icDia(), 11 * std::sin(55 * 3.14159265358979 / 180), 1e-6));
+        CHECK(t.applyIsoInsert("CNMG120408") && near(t.noseR, 0.8) && t.shape == 'C');
+        CHECK(!t.applyIsoInsert("XX"));
+        const std::vector<lathe::Tool> cat = standardCatalog();
+        CHECK(cat.size() > 40);
+        int turn = 0;
+        for (const lathe::Tool &c : cat) if (c.isTurning()) ++turn;
+        CHECK(turn >= 20);
+    }
+    Mesh m = makeTestShaft();
+    Job job;
+    QString err;
+    CHECK(extractProfile(m, job.setup, job.profile, &err));
+    job.stock.diameter = 55;
+    job.stock.length = 100;
+    job.stock.faceAllow = 1;
+    job.stock.grip = 12;
+    job.tools = standardTools();
+    // alın kanalı için eksenel kanal takımı
+    lathe::Tool fg;
+    fg.station = 12; fg.kind = ToolKind::ODGroove; fg.orient = 1; fg.width = 3; fg.depthMax = 8; fg.name = "Eksenel kanal";
+    for (lathe::Tool &t : job.tools) if (t.station == 12) t = fg;
+    if (!job.tool(12)) job.tools.push_back(fg);
+    auto add = [&](OpKind k) -> Operation & { job.ops.push_back(makeOperation(k, job)); return job.ops.back(); };
+    add(OpKind::Face).p.useCycle = true;                // G94
+    add(OpKind::CenterDrill);
+    add(OpKind::Drill);
+    { Operation &o = add(OpKind::StraightTurn); o.p.straightDia = 52; o.p.straightZ = -40; }  // G90
+    { Operation &o = add(OpKind::RoughOD); o.p.stepCleanup = true; o.p.approachType = 0; o.p.feedPct = 80; o.p.plungePct = 50; }
+    add(OpKind::WaveTurn);
+    { Operation &o = add(OpKind::RoughProfile); o.p.useCycle = true; }  // G73
+    { Operation &o = add(OpKind::FinishOD); o.p.compMode = 1; o.p.leadInRadius = 1; o.p.leadOutRadius = 0.5; }  // G42
+    { Operation &o = add(OpKind::GrooveOD); o.p.grooveFinishPass = false; o.p.useCycle = true; }
+    add(OpKind::FinishGroove);
+    { Operation &o = add(OpKind::ThreadProfile); o.p.threadDia = 30; o.p.threadDia2 = 29; o.p.threadZ0 = 0; o.p.threadZ1 = -26; o.p.threadStarts = 2; }
+    for (size_t i = 0; i < job.ops.size(); ++i) {
+        Operation &op = job.ops[i];
+        const bool ok = compute(op, job, int(i));
+        std::fprintf(stderr, "  %s: %zu hareket %s\n", qPrintable(op.title()), op.moves.size(), qPrintable(op.warnings.join("; ")));
+        CHECK(ok);
+    }
+    // ilerleme yüzdesi uygulandı
+    {
+        const Operation &r = job.ops[4];
+        bool pctSeen = false, plungeSeen = false;
+        for (const lathe::Move &mv : r.moves) {
+            if (mv.type == lathe::Move::Feed && near(mv.feedPct, 80, 1e-6)) pctSeen = true;
+            if (mv.type == lathe::Move::Feed && near(mv.feedPct, 40, 1e-6)) plungeSeen = true;
+        }
+        CHECK(pctSeen);
+        CHECK(plungeSeen);
+    }
+    SimResult sim = simulate(job);
+    for (const QString &w : sim.warnings) std::fprintf(stderr, "  sim: %s\n", qPrintable(w));
+    std::fprintf(stderr, "  dalma alani %.3f\n", sim.gougeArea);
+    CHECK(sim.gougeArea < 0.05);
+    // alından kaba (G72): basamaklı flanş (kısa, büyük çaplı)
+    {
+        Job j2;
+        j2.tools = job.tools;
+        const Poly outer = {QPointF(0, 6), QPointF(-4, 6), QPointF(-4, 20), QPointF(-8, 20), QPointF(-8, 30), QPointF(-14, 30)};
+        Mesh fl = revolve(outer, Poly{}, 72);
+        CHECK(extractProfile(fl, j2.setup, j2.profile, &err));
+        j2.stock.diameter = 64; j2.stock.length = 40; j2.stock.faceAllow = 1; j2.stock.grip = 15;
+        Operation o = makeOperation(OpKind::RoughOD, j2);
+        o.p.useCycle = true;
+        j2.ops.push_back(o);
+        CHECK(compute(j2.ops[0], j2, 0));
+        std::fprintf(stderr, "  alından kaba: %zu hareket %s\n", j2.ops[0].moves.size(), qPrintable(j2.ops[0].warnings.join("; ")));
+        CHECK(j2.ops[0].facingCycle);  // otomatik kesim yönü: alından
+        const SimResult s2 = simulate(j2);
+        for (const QString &w : s2.warnings) std::fprintf(stderr, "  sim: %s\n", qPrintable(w));
+        CHECK(s2.gougeArea < 0.05);
+        const QString nc2 = postFanuc(j2, PostSettings());
+        CHECK(nc2.contains("G72 W"));
+        CHECK(nc2.contains("G72 P"));
+    }
+    // yan kanal (parçada yok: yalnız yol ve G74)
+    {
+        Job j3 = job;
+        j3.ops.clear();
+        Operation a = makeOperation(OpKind::FaceGrooveRough, j3);
+        a.p.useCycle = true;
+        a.p.fgInnerDia = 30; a.p.fgOuterDia = 40; a.p.fgDepth = 4;
+        j3.ops.push_back(a);
+        Operation b = makeOperation(OpKind::FaceGrooveFinish, j3);
+        b.p.fgInnerDia = 30; b.p.fgOuterDia = 40; b.p.fgDepth = 4;
+        j3.ops.push_back(b);
+        for (int i = 0; i < 2; ++i) {
+            CHECK(compute(j3.ops[i], j3, i));
+            CHECK(j3.ops[i].p.station == 12);
+            std::fprintf(stderr, "  %s: %s\n", qPrintable(j3.ops[i].title()), qPrintable(j3.ops[i].warnings.join("; ")));
+        }
+        const QString nc3 = postFanuc(j3, PostSettings());
+        CHECK(nc3.contains("G74 X"));
+        // kanal 15..20 yarıçap, z 0..-4 arası boşalmalı
+        const SimResult s3 = simulate(j3);
+        (void)s3;
+    }
+    PostSettings ps;
+    const QString nc = postFanuc(job, ps);
+    for (const char *code : {"G94 X", "G90 X", "G73 U", "G73 P", "G42 G01", "G40 G01", "G32 X", "G75 X"})
+        if (!nc.contains(code)) { std::fprintf(stderr, "  NC'de yok: %s\n", code); CHECK(false); }
+    CHECK(!nc.contains("nan") && !nc.contains("inf"));
+    QFile f(QDir::tempPath() + "/furcam_torna_cevrim.nc");
+    if (f.open(QIODevice::WriteOnly)) f.write(nc.toUtf8());
+    // JSON: yeni alanlar
+    Job j4;
+    j4.fromJson(job.toJson());
+    CHECK(j4.ops[7].p.compMode == 1);
+    CHECK(j4.ops[10].p.threadStarts == 2);
+    CHECK(j4.tool(12) && j4.tool(12)->orient == 1);
+}
+
 int main() {
     testFastClMapExact();
 #ifndef _WIN32
@@ -3861,7 +3986,7 @@ int main() {
 #endif
     QTemporaryDir tmp;
     if (!tmp.isValid()) return 2;
-    if (qEnvironmentVariableIsSet("FURCAM_TEST_LATHE")) { testLathe(); testCadImport(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_LATHE")) { testLathe(); testLatheCycles(); if (qEnvironmentVariableIsEmpty("FURCAM_TEST_LATHE_ONLY")) testCadImport(); return g_fail ? 1 : 0; }
     testAsciiStl(tmp.path());
     testBinaryRoundTrip(tmp.path());
     testBadStl(tmp.path());
@@ -3893,6 +4018,7 @@ int main() {
     testScallopEc();
     testStandardTools();
     testLathe();
+    testLatheCycles();
     testRelativeDepth();
     testProjectFile();
     testCadImport();

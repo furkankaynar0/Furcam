@@ -1,7 +1,12 @@
 // Torna işlem ve takım pencereleri, strateji simgeleri
 #include "LatheDialogs.h"
 
+#include <QButtonGroup>
 #include <QCheckBox>
+#include <QRadioButton>
+#include <QScrollArea>
+#include <QStyle>
+#include <QToolButton>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QPushButton>
@@ -14,6 +19,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QSpinBox>
+#include <QSignalBlocker>
 #include <QTabWidget>
 #include <QVBoxLayout>
 #include <cmath>
@@ -147,7 +153,112 @@ QIcon latheOpIcon(OpKind k, int size) {
         p.drawText(QRectF(42, 32, 14, 14), Qt::AlignCenter, QStringLiteral("C"));
         break;
     }
+    case OpKind::StraightTurn:
+        for (int i = 0; i < 2; ++i) p.drawLine(QPointF(60, 12 + i * 5), QPointF(6, 12 + i * 5));
+        drawInsert(p, QPointF(6, 17), 9, 80, 85, kGold);
+        break;
+    case OpKind::WaveTurn: {
+        for (int i = 0; i < 3; ++i) {
+            QPainterPath w;
+            w.moveTo(60, 10 + i * 4.5);
+            for (int x = 58; x >= 30; x -= 2) w.lineTo(x, 10 + i * 4.5 + 1.3 * std::sin(x * 0.6 + i));
+            p.drawPath(w);
+        }
+        drawInsert(p, QPointF(30, 20), 9, 80, 85, kGold);
+        break;
+    }
+    case OpKind::RoughProfile:
+        for (int i = 0; i < 3; ++i) {
+            QPolygonF pl;
+            const double o = i * 4;
+            pl << QPointF(60, 20 - o) << QPointF(56.5, 25.5 - o) << QPointF(29 + o * 0.3, 25.5 - o) << QPointF(29 + o * 0.3, 13 - o) << QPointF(4, 13 - o);
+            p.drawPolyline(pl);
+        }
+        drawInsert(p, QPointF(29, 5), 8, 55, 87, kGold);
+        break;
+    case OpKind::ThreadProfile: {
+        p.setPen(QPen(kMetalDark, 1));
+        for (int i = 0; i < 6; ++i) {
+            QPolygonF t;
+            const double y = 28 + i * 0.8;
+            t << QPointF(30 + i * 5, y) << QPointF(32.5 + i * 5, y + 3) << QPointF(35 + i * 5, y);
+            p.drawPolyline(t);
+        }
+        p.setPen(path);
+        p.drawLine(QPointF(60, 24), QPointF(28, 20));
+        p.setBrush(kGold);
+        p.setPen(QPen(kMetalDark, 1));
+        QPolygonF tri;
+        tri << QPointF(26, 26) << QPointF(22, 14) << QPointF(30, 14);
+        p.drawPolygon(tri);
+        break;
+    }
+    case OpKind::FinishGroove: {
+        p.setPen(QPen(kMetalDark, 1));
+        p.setBrush(Qt::white);
+        p.drawRect(QRectF(30, 30, 10, 7));
+        p.setPen(path);
+        QPolygonF u;
+        u << QPointF(40, 22) << QPointF(40, 36) << QPointF(30, 36) << QPointF(30, 22);
+        p.drawPolyline(u);
+        p.setBrush(kGold);
+        p.setPen(QPen(kMetalDark, 1));
+        p.drawRect(QRectF(31, 6, 5, 18));
+        break;
+    }
+    case OpKind::FaceGrooveRough: case OpKind::FaceGrooveFinish: {
+        p.setPen(QPen(kMetalDark, 1));
+        p.setBrush(Qt::white);
+        p.drawRect(QRectF(51, ax - 30, 7, 8));
+        p.setBrush(kGold);
+        p.drawRect(QRectF(58, ax - 30, 6, 7));
+        p.setPen(path);
+        if (k == OpKind::FaceGrooveRough)
+            for (int i = 0; i < 3; ++i) p.drawLine(QPointF(63, ax - 29 + i * 2.5), QPointF(51, ax - 29 + i * 2.5));
+        else {
+            QPolygonF u;
+            u << QPointF(63, ax - 30) << QPointF(51, ax - 30) << QPointF(51, ax - 22) << QPointF(63, ax - 22);
+            p.drawPolyline(u);
+        }
+        break;
+    }
     default: break;
+    }
+    p.end();
+    return QIcon(pm);
+}
+
+QIcon latheCycleIcon(int which, int size) {
+    // 0 B eksen kontür, 1 dengeli kaba, 2 dengeli düz, 3 aynalı kaba, 4 aynalı düz
+    QPixmap pm(size * 2, size * 2);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.scale(2.0 * size / 64.0, 2.0 * size / 64.0);
+    QPen path(kPath, 2.2);
+    if (which == 0) {
+        drawShaft(p, QRectF(2, 6, 60, 52), false);
+        QPolygonF pl;
+        pl << QPointF(60, 20) << QPointF(56.5, 25.5) << QPointF(29, 25.5) << QPointF(29, 13) << QPointF(4, 13);
+        p.setPen(path);
+        p.drawPolyline(pl);
+        drawInsert(p, QPointF(29, 13), 9, 35, 60, kGold);
+        drawInsert(p, QPointF(48, 25), 9, 35, 120, kGold);
+    } else {
+        p.setPen(QPen(kMetalDark, 1));
+        p.setBrush(kMetal);
+        p.drawRect(QRectF(4, 22, 56, 20));
+        p.setPen(QPen(QColor(200, 60, 60), 1, Qt::DashDotLine));
+        p.drawLine(QPointF(0, 32), QPointF(64, 32));
+        p.setPen(path);
+        const bool rough = which == 1 || which == 3;
+        for (int i = 0; i < (rough ? 2 : 1); ++i) {
+            p.drawLine(QPointF(60, 18 - i * 4), QPointF(26, 18 - i * 4));
+            if (which <= 2) p.drawLine(QPointF(60, 46 + i * 4), QPointF(26, 46 + i * 4));
+            else p.drawLine(QPointF(4, 46 + i * 4), QPointF(38, 46 + i * 4));
+        }
+        drawInsert(p, QPointF(26, 18), 8, 80, 85, kGold);
+        drawInsert(p, which <= 2 ? QPointF(26, 46) : QPointF(38, 46), 8, 80, which <= 2 ? -85 : -95, kGold);
     }
     p.end();
     return QIcon(pm);
@@ -210,6 +321,23 @@ struct Binder {
         apply.push_back([c, &v] { v = c->isChecked(); });
         return c;
     }
+    // Etiket solda, yalın onay kutusu (EdgeCAM düzeni)
+    QCheckBox *checkL(QFormLayout *f, const QString &label, bool &v, const QString &tip = QString()) {
+        auto *c = new QCheckBox;
+        c->setChecked(v);
+        if (!tip.isEmpty()) c->setToolTip(tip);
+        f->addRow(label, c);
+        apply.push_back([c, &v] { v = c->isChecked(); });
+        return c;
+    }
+    QComboBox *combo(QFormLayout *f, const QString &label, int &v, const QStringList &items) {
+        auto *c = new QComboBox;
+        c->addItems(items);
+        c->setCurrentIndex(std::clamp(v, 0, int(items.size()) - 1));
+        f->addRow(label, c);
+        apply.push_back([c, &v] { v = c->currentIndex(); });
+        return c;
+    }
     void run() { for (auto &a : apply) a(); }
 };
 
@@ -236,167 +364,686 @@ QString helpFor(OpKind k) {
     case OpKind::CenterDrill: return QStringLiteral("Punta deliği: G01 ile iner, dipte bekler (G04).");
     case OpKind::CDrillAxial: return QStringLiteral("Tahrikli takımla alından delik: C ekseniyle her açıya döner, fren (M68) takılır, gagalayarak deler. Tahrikli takım M13 / M15.");
     case OpKind::CDrillRadial: return QStringLiteral("Tahrikli takımla yandan (radyal) delik: C ekseniyle döner, fren takılır, X yönünde deler.");
+    case OpKind::StraightTurn: return QStringLiteral("Düz tornalama: kütüğü verilen çapa ve boya (veya alından verilen Z'ye) düz pasolarla indirir. Çevrimle G90 / G94 yazılır.");
+    case OpKind::WaveTurn: return QStringLiteral("Dalgaformu tornalama: kaba pasolara rampa ile girer ve paso derinliğini dalgalandırır; darbe ve çentik aşınması azalır.");
+    case OpKind::RoughProfile: return QStringLiteral("Kaba profil: profili X / Z'de kaydırarak profil boyunca kabalar (dövme / döküm parçalar için). Çevrimle G73 yazılır.");
+    case OpKind::ThreadProfile: return QStringLiteral("Diş profili: G32 ile paso paso diş; konik diş, çok ağızlı diş ve yanaktan dalma.");
+    case OpKind::FinishGroove: return QStringLiteral("Finish kanal: kanalın sağ duvarı, dibi ve sol duvarı tek pasoda bitirilir.");
+    case OpKind::FaceGrooveRough: return QStringLiteral("Yan kaba kanal: alında (eksenel) kanalı eksenel kanal takımıyla dalmalarla açar. Çevrimle G74 yazılır.");
+    case OpKind::FaceGrooveFinish: return QStringLiteral("Yan finish kanal: alın kanalının iç duvarı, dibi ve dış duvarı bitirilir.");
     default: return {};
     }
 }
 
 }  // namespace
 
-LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : QDialog(parent), m_op(op), m_work(op) {
-    setWindowTitle(QStringLiteral("Torna işlemi: %1").arg(opKindName(op.kind)));
-    setWindowIcon(latheOpIcon(op.kind));
-    auto *v = new QVBoxLayout(this);
-    // başlık: büyük simge + açıklama
-    {
-        auto *h = new QHBoxLayout;
-        auto *pic = new QLabel;
-        pic->setPixmap(latheOpIcon(op.kind, 64).pixmap(96, 96));
-        pic->setFixedSize(100, 100);
-        pic->setStyleSheet(QStringLiteral("QLabel { background: white; border: 1px solid #c9d3e0; border-radius: 4px; }"));
-        pic->setAlignment(Qt::AlignCenter);
-        h->addWidget(pic);
-        auto *txt = new QLabel(QStringLiteral("<b style='font-size:15px'>%1</b><br>%2").arg(opKindName(op.kind), helpFor(op.kind)));
-        txt->setWordWrap(true);
-        txt->setMinimumWidth(380);
-        h->addWidget(txt, 1);
-        v->addLayout(h);
+namespace {
+
+// Başlıklı ayırıcı çizgi: "—İlerleme————"
+QWidget *sectionLine(const QString &title) {
+    auto *w = new QWidget;
+    auto *h = new QHBoxLayout(w);
+    h->setContentsMargins(0, 8, 0, 2);
+    auto *l = new QLabel(title);
+    l->setStyleSheet(QStringLiteral("color:#3c4656;"));
+    auto *line = new QFrame;
+    line->setFrameShape(QFrame::HLine);
+    line->setStyleSheet(QStringLiteral("color:#b8c2d0;"));
+    auto *d = new QFrame;
+    d->setFrameShape(QFrame::HLine);
+    d->setFixedWidth(12);
+    d->setStyleSheet(QStringLiteral("color:#b8c2d0;"));
+    h->addWidget(d);
+    h->addWidget(l);
+    h->addWidget(line, 1);
+    return w;
+}
+
+QFormLayout *newForm() {
+    auto *f = new QFormLayout;
+    f->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    f->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
+    f->setHorizontalSpacing(10);
+    f->setVerticalSpacing(6);
+    return f;
+}
+
+// Yaklaşma resmi: profil, takım, kesikli yaklaşma oku
+class ApproachPicture : public QWidget {
+public:
+    explicit ApproachPicture(bool internal, QWidget *parent = nullptr) : QWidget(parent), m_in(internal) { setFixedSize(250, 190); }
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        // parça (açık mavi pay ile)
+        QPainterPath part;
+        part.moveTo(30, 175);
+        part.lineTo(30, 70);
+        part.lineTo(55, 70);
+        part.lineTo(55, 100);
+        part.lineTo(100, 130);
+        part.lineTo(160, 130);
+        part.lineTo(160, 175);
+        part.closeSubpath();
+        p.setPen(QPen(QColor(110, 200, 230), 9));
+        p.setBrush(Qt::NoBrush);
+        p.drawPath(part);
+        QLinearGradient g(0, 70, 0, 175);
+        g.setColorAt(0, QColor(250, 250, 252));
+        g.setColorAt(0.5, QColor(185, 190, 198));
+        g.setColorAt(1, QColor(235, 236, 240));
+        p.setPen(QPen(QColor(40, 40, 45), 1.5));
+        p.setBrush(g);
+        p.drawPath(part);
+        // takım
+        QPolygonF holder;
+        holder << QPointF(200, 20) << QPointF(240, 20) << QPointF(240, 55) << QPointF(200, 62);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(20, 20, 22));
+        p.drawPolygon(holder);
+        QPolygonF ins;
+        ins << QPointF(192, 40) << QPointF(214, 34) << QPointF(218, 60) << QPointF(196, 66);
+        p.setBrush(QColor(240, 196, 40));
+        p.setPen(QPen(QColor(120, 90, 10), 1));
+        p.drawPolygon(ins);
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(QPointF(205, 50), 5, 5);
+        // kesikli yaklaşma
+        QPen dash(QColor(30, 80, 220), 3, Qt::DashLine);
+        p.setPen(dash);
+        p.drawLine(QPointF(198, 70), QPointF(198, 140));
+        p.drawLine(QPointF(198, 140), QPointF(185, 140));
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(30, 80, 220));
+        QPolygonF arrow;
+        arrow << QPointF(165, 140) << QPointF(185, 130) << QPointF(185, 150);
+        p.drawPolygon(arrow);
+        if (m_in) {
+            p.setPen(QColor(60, 70, 85));
+            p.drawText(QRectF(0, 0, width(), 16), Qt::AlignLeft, QStringLiteral("İç işleme: yön tersine"));
+        }
     }
+private:
+    bool m_in;
+};
+
+// Kesim yönü resmi: takım ve oklar
+class DirectionPicture : public QWidget {
+public:
+    explicit DirectionPicture(QWidget *parent = nullptr) : QWidget(parent) { setFixedSize(250, 190); }
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        QPolygonF holder;
+        holder << QPointF(150, 30) << QPointF(185, 18) << QPointF(215, 85) << QPointF(170, 110) << QPointF(140, 100);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(20, 20, 22));
+        p.drawPolygon(holder);
+        QPolygonF ins;
+        ins << QPointF(140, 100) << QPointF(160, 92) << QPointF(168, 112) << QPointF(148, 120);
+        p.setBrush(QColor(240, 196, 40));
+        p.setPen(QPen(QColor(120, 90, 10), 1));
+        p.drawPolygon(ins);
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(QPointF(154, 106), 5, 5);
+        p.setPen(QPen(QColor(30, 80, 220), 4));
+        p.drawLine(QPointF(140, 135), QPointF(60, 135));
+        p.drawLine(QPointF(140, 135), QPointF(140, 165));
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(30, 80, 220));
+        QPolygonF a1, a2;
+        a1 << QPointF(45, 135) << QPointF(65, 125) << QPointF(65, 145);
+        a2 << QPointF(140, 182) << QPointF(130, 162) << QPointF(150, 162);
+        p.drawPolygon(a1);
+        p.drawPolygon(a2);
+        p.setPen(QColor(60, 70, 85));
+        p.drawText(QPointF(40, 125), QStringLiteral("-Z boyuna"));
+        p.drawText(QPointF(150, 180), QStringLiteral("-X alından"));
+    }
+};
+
+bool hasCycle(OpKind k) {
+    switch (k) {
+    case OpKind::Face: case OpKind::RoughOD: case OpKind::RoughID: case OpKind::RoughProfile: case OpKind::StraightTurn:
+    case OpKind::GrooveOD: case OpKind::GrooveID: case OpKind::FaceGrooveRough:
+        return true;
+    default: return false;
+    }
+}
+QString cycleName(OpKind k) {
+    switch (k) {
+    case OpKind::Face: return QStringLiteral("G94");
+    case OpKind::RoughOD: case OpKind::RoughID: return QStringLiteral("G71 / G72");
+    case OpKind::RoughProfile: return QStringLiteral("G73");
+    case OpKind::StraightTurn: return QStringLiteral("G90 / G94");
+    case OpKind::GrooveOD: case OpKind::GrooveID: return QStringLiteral("G75");
+    case OpKind::FaceGrooveRough: return QStringLiteral("G74");
+    default: return {};
+    }
+}
+bool isRoughTurn(OpKind k) {
+    return k == OpKind::RoughOD || k == OpKind::RoughID || k == OpKind::WaveTurn || k == OpKind::RoughProfile;
+}
+bool isProfileTurn(OpKind k) { return isRoughTurn(k) || k == OpKind::FinishOD || k == OpKind::FinishID; }
+bool isGrooveKind(OpKind k) {
+    return k == OpKind::GrooveOD || k == OpKind::GrooveID || k == OpKind::FinishGroove || k == OpKind::FaceGrooveRough || k == OpKind::FaceGrooveFinish;
+}
+bool isThreadKind(OpKind k) { return k == OpKind::ThreadOD || k == OpKind::ThreadID || k == OpKind::ThreadProfile; }
+
+// "Düzenle..." ile açılan küçük ayar penceresi
+void editSub(QWidget *parent, const QString &title, const std::function<void(QFormLayout *, Binder *)> &fill) {
+    QDialog d(parent);
+    d.setWindowTitle(title);
+    auto *v = new QVBoxLayout(&d);
+    auto *f = newForm();
+    Binder b;
+    fill(f, &b);
+    v->addLayout(f);
+    auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    bb->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Tamam"));
+    bb->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("İptal"));
+    v->addWidget(bb);
+    QObject::connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
+    QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+    if (d.exec() == QDialog::Accepted) b.run();
+}
+
+QPushButton *editButton() {
+    auto *b = new QPushButton(QStringLiteral("Düzenle..."));
+    b->setMinimumWidth(170);
+    return b;
+}
+
+}  // namespace
+
+LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : QDialog(parent), m_op(op), m_work(op) {
+    setWindowTitle(opKindName(op.kind));
+    setWindowIcon(latheOpIcon(op.kind));
+    setStyleSheet(QStringLiteral("QDialog { background:#f4f6f9; }"));
+    auto *v = new QVBoxLayout(this);
+    v->setContentsMargins(0, 0, 0, 0);
+    v->setSpacing(0);
+    auto *titleL = new QLabel(opKindName(op.kind));
+    titleL->setStyleSheet(QStringLiteral("font-size:22px; color:#202833; padding:8px 12px 6px 12px;"));
+    v->addWidget(titleL);
+    // koyu şerit: sekme kısayolları (EdgeCAM düzeni)
+    auto *band = new QFrame;
+    band->setStyleSheet(QStringLiteral("QFrame { background:#111; } QToolButton { background:#2a2a2a; border:none; border-bottom:3px solid #2a2a2a; color:white; padding:6px; }"
+                                       "QToolButton:checked { background:#f2b705; border-bottom:3px solid #fff3c4; color:#111; }"));
+    auto *bh = new QHBoxLayout(band);
+    bh->setContentsMargins(10, 6, 10, 6);
+    bh->setSpacing(2);
     auto *tabs = new QTabWidget;
-    v->addWidget(tabs, 1);
+    tabs->setDocumentMode(true);
+    const QStringList bandNames = {QStringLiteral("Genel"), QStringLiteral("Yaklaşma"), QStringLiteral("Kontrol")};
+    QList<QToolButton *> bandBtns;
+    for (int i = 0; i < 3; ++i) {
+        auto *b = new QToolButton;
+        b->setCheckable(true);
+        b->setChecked(i == 0);
+        b->setIcon(i == 0 ? latheOpIcon(op.kind, 32) : i == 1 ? style()->standardIcon(QStyle::SP_ArrowRight) : style()->standardIcon(QStyle::SP_FileDialogDetailedView));
+        b->setIconSize(QSize(36, 36));
+        b->setToolTip(bandNames[i]);
+        b->setFixedSize(64, 52);
+        bh->addWidget(b);
+        bandBtns << b;
+        connect(b, &QToolButton::clicked, this, [tabs, i] { tabs->setCurrentIndex(i); });
+    }
+    bh->addStretch(1);
+    v->addWidget(band);
+    connect(tabs, &QTabWidget::currentChanged, this, [bandBtns](int i) {
+        for (int k = 0; k < bandBtns.size(); ++k) bandBtns[k]->setChecked(k == i);
+    });
+    auto *tabWrap = new QWidget;
+    auto *tw = new QVBoxLayout(tabWrap);
+    tw->setContentsMargins(10, 6, 10, 6);
+    tw->addWidget(tabs);
+    v->addWidget(tabWrap, 1);
+
     auto *B = new Binder;
     OpParams &p = m_work.p;
     const OpKind k = op.kind;
-
-    // ---- Genel ----
-    QFormLayout *f;
-    tabs->addTab(page(f), QStringLiteral("Genel"));
-    auto *name = new QLineEdit(m_work.name);
-    name->setPlaceholderText(opKindName(k));
-    f->addRow(QStringLiteral("Ad"), name);
-    auto *tool = new QComboBox;
-    int ti = -1;
-    for (const Tool &t : job.tools) {
-        if (!toolFits(k, t.kind)) continue;
-        tool->addItem(latheToolIcon(t, 16), QStringLiteral("%1  %2  (%3)").arg(t.tCode(), t.name, t.insert), t.station);
-        if (t.station == p.station) ti = tool->count() - 1;
-    }
-    if (tool->count() == 0) tool->addItem(QStringLiteral("Uygun takım yok: Takımlar sekmesinden ekleyin"), p.station);
-    tool->setCurrentIndex(std::max(0, ti));
-    f->addRow(QStringLiteral("Takım"), tool);
     const bool live = k == OpKind::CDrillAxial || k == OpKind::CDrillRadial;
-    const bool fixedRpm = k == OpKind::ThreadOD || k == OpKind::ThreadID || k == OpKind::Drill || k == OpKind::CenterDrill;
-    if (live) {
-        B->integer(f, QStringLiteral("Tahrikli devir"), p.liveRpm, 1, 12000, QStringLiteral("dev/dk"));
-        B->dbl(f, QStringLiteral("İlerleme"), p.liveFeed, 1, 5000, 1, QStringLiteral("mm/dk"));
-    } else {
-        QCheckBox *css = nullptr;
-        if (!fixedRpm) css = B->check(f, QStringLiteral("Sabit kesme hızı (G96)"), p.css, QStringLiteral("İşaretli değilse G97 sabit devir"));
-        B->dbl(f, fixedRpm ? QStringLiteral("Kesme hızı (devir buradan)") : QStringLiteral("Kesme hızı Vc"), p.vc, 1, 2000, 0, QStringLiteral("m/dk"));
-        if (!fixedRpm) B->integer(f, QStringLiteral("Sabit devir (G97)"), p.rpm, 1, 10000, QStringLiteral("dev/dk"));
-        B->integer(f, QStringLiteral("En yüksek devir (G50)"), p.maxRpm, 100, 10000, QStringLiteral("dev/dk"));
-        if (k != OpKind::ThreadOD && k != OpKind::ThreadID)
-            B->dbl(f, QStringLiteral("İlerleme"), p.feed, 0.005, 2, 3, QStringLiteral("mm/dev"));
-        (void)css;
-    }
-    B->check(f, QStringLiteral("Soğutma (M08)"), p.coolant);
-    auto *comment = new QLineEdit(p.comment);
-    f->addRow(QStringLiteral("Açıklama (NC'ye)"), comment);
+    const bool hole = k == OpKind::Drill || k == OpKind::CenterDrill || live;
+    const bool fixedRpm = isThreadKind(k) || k == OpKind::Drill || k == OpKind::CenterDrill;
+    const bool faceGroove = k == OpKind::FaceGrooveRough || k == OpKind::FaceGrooveFinish;
+    const bool turning = isProfileTurn(k) || k == OpKind::StraightTurn || k == OpKind::Face;
+    const Tool *curTool = job.tool(p.station);
+    const bool internal = !opIsOutside(k, curTool);
 
-    // ---- Kesme ----
-    tabs->addTab(page(f), QStringLiteral("Kesme"));
+    // ================= Genel =================
+    auto *gen = new QWidget;
+    auto *gv = new QVBoxLayout(gen);
+    auto *top = new QHBoxLayout;
+    gv->addLayout(top);
+    auto *f = newForm();
+    top->addLayout(f, 1);
+    auto *right = new QVBoxLayout;
+    top->addLayout(right);
+    if (hasCycle(k))
+        B->checkL(f, QStringLiteral("Çevrim Kullan"), p.useCycle,
+                  QStringLiteral("Takım yolunu Fanuc %1 çevrimi ile yazar. İşaretli değilse açık (tek tek hareket) takım yolu yazılır.").arg(cycleName(k)));
+    if (isRoughTurn(k) || k == OpKind::Face || k == OpKind::StraightTurn)
+        B->dbl(f, QStringLiteral("Paso Miktarı"), p.doc, 0.05, 20, 2, QStringLiteral("mm"), QStringLiteral("Her pasoda alınan derinlik (yarıçapta; alından kesimde Z)"));
+    QDoubleSpinBox *zOf = nullptr, *xOf = nullptr;
+    if (turning || isGrooveKind(k) || k == OpKind::Part) {
+        zOf = B->dbl(f, QStringLiteral("Z Ofset"), p.allowZ, 0, 10, 3, QStringLiteral("mm"), QStringLiteral("Z yönünde bırakılan pay"));
+        if (k != OpKind::Face && k != OpKind::Part)
+            xOf = B->dbl(f, QStringLiteral("X Ofset (çap)"), p.allowX, 0, 20, 3, QStringLiteral("mm"), QStringLiteral("X yönünde bırakılan pay (çapta)"));
+    }
+    if (turning || isGrooveKind(k)) {
+        auto *h = new QHBoxLayout;
+        auto *cb = new QCheckBox;
+        cb->setChecked(p.useConstOffset);
+        cb->setToolTip(QStringLiteral("Her yöne eşit pay (X ve Z ofset yerine)"));
+        auto *sv = new QDoubleSpinBox;
+        sv->setRange(0, 10); sv->setDecimals(3); sv->setValue(p.constOffset); sv->setSuffix(QStringLiteral(" mm")); sv->setSingleStep(0.05);
+        h->addWidget(sv);
+        h->addWidget(cb);
+        f->addRow(QStringLiteral("Sabit Ofset"), h);
+        auto sync = [cb, sv, zOf, xOf] {
+            sv->setEnabled(cb->isChecked());
+            if (zOf) zOf->setEnabled(!cb->isChecked());
+            if (xOf) xOf->setEnabled(!cb->isChecked());
+        };
+        connect(cb, &QCheckBox::toggled, this, sync);
+        sync();
+        B->apply.push_back([cb, sv, &p] { p.useConstOffset = cb->isChecked(); p.constOffset = sv->value(); });
+    }
+    if (isRoughTurn(k)) {
+        auto *b1 = editButton();
+        f->addRow(QStringLiteral("Kesim Stratejileri"), b1);
+        connect(b1, &QPushButton::clicked, this, [this, &p, k] {
+            editSub(this, QStringLiteral("Kesim Stratejileri"), [&p, k](QFormLayout *sf, Binder *sb) {
+                sb->check(sf, QStringLiteral("Son paso profili izlesin"), p.profilePass, QStringLiteral("Kaba pasolardan sonra profil boyunca (payla) bir paso"));
+                if (k != OpKind::RoughProfile) {
+                    sb->check(sf, QStringLiteral("Pasoları eşit dağıt"), p.evenDoc, QStringLiteral("Toplam derinlik eşit pasolara bölünür (son paso ince kalmaz)"));
+                    sb->check(sf, QStringLiteral("Kademe temizle"), p.stepCleanup, QStringLiteral("Her paso sonunda omuz boyunca bir önceki pasoya kadar profili izler (basamak bırakmaz)"));
+                }
+                if (k == OpKind::WaveTurn) {
+                    sb->dbl(sf, QStringLiteral("Rampa açısı"), p.rampAngle, 2, 89, 1, QStringLiteral("°"), QStringLiteral("Pasoya rampa ile girer (darbe ve çentik aşınması azalır)"));
+                    sb->dbl(sf, QStringLiteral("En küçük paso"), p.docMinPct, 10, 100, 0, QStringLiteral("%"), QStringLiteral("Paso derinliği bu oran ile paso miktarı arasında dalgalanır (çentik aşınması tek yerde olmaz)"));
+                }
+                if (k == OpKind::RoughProfile) {
+                    sb->dbl(sf, QStringLiteral("X kaydırma (yarıçap, 0 = otomatik)"), p.profileShiftX, 0, 200, 2, QStringLiteral("mm"), QStringLiteral("G73 U: profilin ilk kopyasının X kaydırması"));
+                    sb->dbl(sf, QStringLiteral("Z kaydırma"), p.profileShiftZ, 0, 200, 2, QStringLiteral("mm"), QStringLiteral("G73 W"));
+                }
+            });
+        });
+        auto *b2 = editButton();
+        f->addRow(QStringLiteral("Kütük Seçenekleri"), b2);
+        connect(b2, &QPushButton::clicked, this, [this, &p, k] {
+            editSub(this, QStringLiteral("Kütük Seçenekleri"), [&p, k](QFormLayout *sf, Binder *sb) {
+                auto *c = sb->combo(sf, QStringLiteral("Kütük"), p.stockMode, {QStringLiteral("Kütük (çubuk)"), QStringLiteral("Önceki işlemlerden kalan malzeme")});
+                c->setToolTip(QStringLiteral("Kalan malzeme seçilirse önceki işlemlerin kestiği yerde havada kesme yapılmaz"));
+                if (k == OpKind::RoughID) sb->dbl(sf, QStringLiteral("Başlangıç çapı (0 = ön delik)"), p.startDia, 0, 1000, 2, QStringLiteral("mm"));
+            });
+        });
+    }
+    // ---- işleme özgü alanlar ----
     switch (k) {
     case OpKind::Face:
-        B->dbl(f, QStringLiteral("Paso (Z)"), p.doc, 0.05, 20, 2, QStringLiteral("mm"));
-        B->dbl(f, QStringLiteral("Z payı"), p.allowZ, 0, 5, 2, QStringLiteral("mm"));
-        B->dbl(f, QStringLiteral("Bitiş çapı (-1 = merkez)"), p.faceToDia, -1, 1000, 2, QStringLiteral("mm"));
-        break;
-    case OpKind::RoughOD: case OpKind::RoughID:
-        B->dbl(f, QStringLiteral("Paso (yarıçapta)"), p.doc, 0.05, 20, 2, QStringLiteral("mm"));
-        B->dbl(f, QStringLiteral("X payı (çapta)"), p.allowX, 0, 10, 2, QStringLiteral("mm"));
-        B->dbl(f, QStringLiteral("Z payı"), p.allowZ, 0, 5, 2, QStringLiteral("mm"));
-        B->check(f, QStringLiteral("Son paso profili izlesin"), p.profilePass);
-        B->check(f, QStringLiteral("G71 çevrimi yaz (Tip I / II)"), p.useCycle, QStringLiteral("Profil Z yönünde tek yönlüyse G71 yazılır; simülasyon açık yolu gösterir"));
-        if (k == OpKind::RoughID) B->dbl(f, QStringLiteral("Başlangıç çapı (0 = ön delik)"), p.startDia, 0, 1000, 2, QStringLiteral("mm"));
+        B->dbl(f, QStringLiteral("Bitiş Çapı (-1 = merkez)"), p.faceToDia, -1, 1000, 2, QStringLiteral("mm"));
         break;
     case OpKind::FinishOD: case OpKind::FinishID:
-        B->integer(f, QStringLiteral("Paso sayısı"), p.finishPasses, 1, 5);
-        B->dbl(f, QStringLiteral("X payı (çapta)"), p.allowX, 0, 5, 3, QStringLiteral("mm"));
-        B->dbl(f, QStringLiteral("Z payı"), p.allowZ, 0, 5, 3, QStringLiteral("mm"));
+        B->integer(f, QStringLiteral("Paso Sayısı"), p.finishPasses, 1, 5);
         if (k == OpKind::FinishID) B->dbl(f, QStringLiteral("Ön delik çapı (0 = otomatik)"), p.startDia, 0, 1000, 2, QStringLiteral("mm"));
         break;
-    case OpKind::GrooveOD: case OpKind::GrooveID:
+    case OpKind::StraightTurn:
+        B->dbl(f, QStringLiteral("Hedef Çap"), p.straightDia, 0, 2000, 3, QStringLiteral("mm"), QStringLiteral("Boyuna: bu çapa kadar tornalar. Alından: bu çapa kadar iner"));
+        B->dbl(f, QStringLiteral("Hedef Z"), p.straightZ, -2000, 100, 3, QStringLiteral("mm"), QStringLiteral("Boyuna: tornalama boyu sonu. Alından: alın bu Z'ye iner"));
+        break;
+    case OpKind::GrooveOD: case OpKind::GrooveID: case OpKind::FinishGroove:
         B->check(f, QStringLiteral("Kanalları profilden bul"), p.autoGroove);
         B->dbl(f, QStringLiteral("Kanal sağ kenarı Z (elle)"), p.grooveZ, -2000, 100, 3, QStringLiteral("mm"));
         B->dbl(f, QStringLiteral("Kanal genişliği (elle)"), p.grooveWidth, 0.1, 200, 3, QStringLiteral("mm"));
         B->dbl(f, QStringLiteral("Kanal dip çapı (elle)"), p.grooveDia, 0, 2000, 3, QStringLiteral("mm"));
-        B->dbl(f, QStringLiteral("Yan kayma"), p.stepPct, 10, 100, 0, QStringLiteral("% uç genişliği"));
-        B->dbl(f, QStringLiteral("Gagalama (0 = yok)"), p.peck, 0, 50, 2, QStringLiteral("mm"));
-        B->dbl(f, QStringLiteral("X payı (çapta)"), p.allowX, 0, 5, 3, QStringLiteral("mm"));
-        B->dbl(f, QStringLiteral("Z payı"), p.allowZ, 0, 5, 3, QStringLiteral("mm"));
+        if (k != OpKind::FinishGroove) {
+            B->dbl(f, QStringLiteral("Yan Kayma"), p.stepPct, 10, 100, 0, QStringLiteral("% uç genişliği"));
+            B->dbl(f, QStringLiteral("Gagalama (0 = yok)"), p.peck, 0, 50, 2, QStringLiteral("mm"));
+            B->dbl(f, QStringLiteral("Bitirme Payı"), p.grooveFinishAllow, 0, 2, 3, QStringLiteral("mm"), QStringLiteral("Duvarlarda ve dipte Finish Kanal'a bırakılan pay"));
+            B->check(f, QStringLiteral("Sonunda bitirme pasosu"), p.grooveFinishPass);
+        }
+        break;
+    case OpKind::FaceGrooveRough: case OpKind::FaceGrooveFinish:
+        B->dbl(f, QStringLiteral("Kanal İç Çapı"), p.fgInnerDia, 0, 2000, 3, QStringLiteral("mm"));
+        B->dbl(f, QStringLiteral("Kanal Dış Çapı"), p.fgOuterDia, 0, 2000, 3, QStringLiteral("mm"));
+        B->dbl(f, QStringLiteral("Kanal Derinliği"), p.fgDepth, 0.01, 200, 3, QStringLiteral("mm"));
+        B->dbl(f, QStringLiteral("Alın Z"), p.fgFaceZ, -2000, 100, 3, QStringLiteral("mm"));
+        if (k == OpKind::FaceGrooveRough) {
+            B->dbl(f, QStringLiteral("Yan Kayma"), p.stepPct, 10, 100, 0, QStringLiteral("% uç genişliği"));
+            B->dbl(f, QStringLiteral("Gagalama (0 = yok)"), p.peck, 0, 50, 2, QStringLiteral("mm"));
+            B->dbl(f, QStringLiteral("Bitirme Payı"), p.grooveFinishAllow, 0, 2, 3, QStringLiteral("mm"));
+            B->check(f, QStringLiteral("Sonunda bitirme pasosu"), p.grooveFinishPass);
+        }
         break;
     case OpKind::Part:
-        B->dbl(f, QStringLiteral("Bitiş çapı (-1 = merkez)"), p.partDia, -1, 1000, 2, QStringLiteral("mm"));
+        B->dbl(f, QStringLiteral("Bitiş Çapı (-1 = merkez)"), p.partDia, -1, 1000, 2, QStringLiteral("mm"));
         B->dbl(f, QStringLiteral("Gagalama (0 = yok)"), p.peck, 0, 50, 2, QStringLiteral("mm"));
-        B->dbl(f, QStringLiteral("Yavaşlama mesafesi"), p.slowDist, 0, 50, 2, QStringLiteral("mm"));
-        B->dbl(f, QStringLiteral("Yavaş ilerleme"), p.slowPct, 5, 100, 0, QStringLiteral("%"));
-        B->dbl(f, QStringLiteral("Boy payı (Z)"), p.allowZ, 0, 5, 2, QStringLiteral("mm"));
+        B->dbl(f, QStringLiteral("Yavaşlama Mesafesi"), p.slowDist, 0, 50, 2, QStringLiteral("mm"));
+        B->dbl(f, QStringLiteral("Yavaş İlerleme"), p.slowPct, 5, 100, 0, QStringLiteral("%"));
         break;
-    case OpKind::ThreadOD: case OpKind::ThreadID:
+    case OpKind::ThreadOD: case OpKind::ThreadID: case OpKind::ThreadProfile:
         B->dbl(f, QStringLiteral("Adım (hatve)"), p.pitch, 0.2, 10, 3, QStringLiteral("mm"));
-        B->dbl(f, k == OpKind::ThreadOD ? QStringLiteral("Diş çapı (nominal)") : QStringLiteral("Diş çapı (nominal, dip)"), p.threadDia, 1, 1000, 3, QStringLiteral("mm"));
+        B->dbl(f, internal ? QStringLiteral("Diş Çapı (nominal, dip)") : QStringLiteral("Diş Çapı (nominal)"), p.threadDia, 1, 1000, 3, QStringLiteral("mm"));
+        if (k == OpKind::ThreadProfile) {
+            B->dbl(f, QStringLiteral("Bitişteki Çap (0 = silindirik)"), p.threadDia2, 0, 1000, 3, QStringLiteral("mm"), QStringLiteral("Konik diş: bitiş Z'deki nominal çap"));
+            B->integer(f, QStringLiteral("Ağız Sayısı"), p.threadStarts, 1, 8);
+            B->check(f, QStringLiteral("Yanaktan dalma"), p.flankInfeed, QStringLiteral("Her pasoda yanak açısı boyunca kayar (tek kenarla keser)"));
+        }
         B->dbl(f, QStringLiteral("Başlangıç Z"), p.threadZ0, -2000, 100, 3, QStringLiteral("mm"));
         B->dbl(f, QStringLiteral("Bitiş Z"), p.threadZ1, -2000, 100, 3, QStringLiteral("mm"));
-        B->dbl(f, QStringLiteral("Diş yüksekliği (0 = ISO)"), p.threadDepth, 0, 10, 3, QStringLiteral("mm"));
-        B->dbl(f, QStringLiteral("İlk paso (Q)"), p.firstCut, 0.02, 2, 3, QStringLiteral("mm"));
-        B->dbl(f, QStringLiteral("En küçük paso"), p.minCut, 0.005, 1, 3, QStringLiteral("mm"));
-        B->dbl(f, QStringLiteral("Bitirme payı (R)"), p.finishAllow, 0, 0.5, 3, QStringLiteral("mm"));
-        B->integer(f, QStringLiteral("Boş paso sayısı"), p.springPasses, 0, 5);
-        B->dbl(f, QStringLiteral("Çıkış pahı"), p.chamferOut, 0, 9.9, 1, QStringLiteral("x adım"));
-        B->integer(f, QStringLiteral("Uç açısı"), p.infeedAngle, 0, 80, QStringLiteral("°"));
+        B->dbl(f, QStringLiteral("Diş Yüksekliği (0 = ISO)"), p.threadDepth, 0, 10, 3, QStringLiteral("mm"));
+        B->dbl(f, QStringLiteral("İlk Paso"), p.firstCut, 0.02, 2, 3, QStringLiteral("mm"));
+        B->dbl(f, QStringLiteral("En Küçük Paso"), p.minCut, 0.005, 1, 3, QStringLiteral("mm"));
+        B->dbl(f, QStringLiteral("Bitirme Payı"), p.finishAllow, 0, 0.5, 3, QStringLiteral("mm"));
+        B->integer(f, QStringLiteral("Boş Paso Sayısı"), p.springPasses, 0, 5);
+        if (k != OpKind::ThreadProfile) B->dbl(f, QStringLiteral("Çıkış Pahı"), p.chamferOut, 0, 9.9, 1, QStringLiteral("x adım"));
+        B->integer(f, QStringLiteral("Uç Açısı"), p.infeedAngle, 0, 80, QStringLiteral("°"));
         break;
     case OpKind::Drill: case OpKind::CenterDrill:
         B->dbl(f, QStringLiteral("Derinlik (alından)"), p.depth, 0.1, 2000, 2, QStringLiteral("mm"));
         B->check(f, QStringLiteral("Derinlik tam çapta (uç konisi eklenir)"), p.fullDiaDepth);
         if (k == OpKind::Drill) B->dbl(f, QStringLiteral("Gagalama (G74 Q, 0 = yok)"), p.peck, 0, 100, 2, QStringLiteral("mm"));
-        B->dbl(f, QStringLiteral("Dipte bekleme"), p.dwell, 0, 10, 2, QStringLiteral("sn"));
+        B->dbl(f, QStringLiteral("Dipte Bekleme"), p.dwell, 0, 10, 2, QStringLiteral("sn"));
         break;
     case OpKind::CDrillAxial: case OpKind::CDrillRadial:
-        if (k == OpKind::CDrillAxial) B->dbl(f, QStringLiteral("Delik daire çapı (PCD)"), p.pcd, 0, 2000, 3, QStringLiteral("mm"));
-        else B->dbl(f, QStringLiteral("Delik Z konumu"), p.radialZ, -2000, 0, 3, QStringLiteral("mm"));
-        B->integer(f, QStringLiteral("Delik sayısı"), p.holeCount, 1, 360);
-        B->dbl(f, QStringLiteral("Başlangıç açısı (C)"), p.startAngle, -360, 360, 2, QStringLiteral("°"));
+        if (k == OpKind::CDrillAxial) B->dbl(f, QStringLiteral("Delik Daire Çapı (PCD)"), p.pcd, 0, 2000, 3, QStringLiteral("mm"));
+        else B->dbl(f, QStringLiteral("Delik Z Konumu"), p.radialZ, -2000, 0, 3, QStringLiteral("mm"));
+        B->integer(f, QStringLiteral("Delik Sayısı"), p.holeCount, 1, 360);
+        B->dbl(f, QStringLiteral("Başlangıç Açısı (C)"), p.startAngle, -360, 360, 2, QStringLiteral("°"));
         B->dbl(f, QStringLiteral("Derinlik"), p.depth, 0.1, 500, 2, QStringLiteral("mm"));
         B->dbl(f, QStringLiteral("Gagalama (0 = yok)"), p.peck, 0, 100, 2, QStringLiteral("mm"));
         break;
     default: break;
     }
-
-    // ---- Yaklaşma ----
-    tabs->addTab(page(f), QStringLiteral("Yaklaşma / Sınır"));
-    B->dbl(f, QStringLiteral("Güvenlik mesafesi"), p.clearance, 0.2, 50, 2, QStringLiteral("mm"));
-    if (k == OpKind::Face || k == OpKind::RoughOD || k == OpKind::RoughID || k == OpKind::FinishOD || k == OpKind::FinishID)
-        B->dbl(f, QStringLiteral("Geri çekilme (45°)"), p.retract, 0.1, 10, 2, QStringLiteral("mm"));
-    if (k == OpKind::RoughOD || k == OpKind::RoughID || k == OpKind::FinishOD || k == OpKind::FinishID) {
-        B->check(f, QStringLiteral("İşleme Z aralığını sınırla"), p.limitZ);
-        B->dbl(f, QStringLiteral("Başlangıç Z"), p.zFrom, -2000, 100, 3, QStringLiteral("mm"));
-        B->dbl(f, QStringLiteral("Bitiş Z"), p.zTo, -2000, 100, 3, QStringLiteral("mm"));
+    // sağ sütun: yardım, resim, açıklama
+    {
+        auto *hh = new QHBoxLayout;
+        auto *help = new QToolButton;
+        help->setText(QStringLiteral("?"));
+        help->setStyleSheet(QStringLiteral("QToolButton { font-size:20px; font-weight:bold; color:#1f5fb0; border:2px solid #9cc3ee; border-radius:16px; background:white; }"));
+        help->setFixedSize(34, 34);
+        help->setToolTip(helpFor(k));
+        hh->addWidget(help);
+        hh->addStretch(1);
+        right->addLayout(hh);
+        auto *pic = new QLabel;
+        pic->setPixmap(latheOpIcon(k, 96).pixmap(190, 190));
+        pic->setFixedSize(220, 200);
+        pic->setAlignment(Qt::AlignCenter);
+        pic->setStyleSheet(QStringLiteral("QLabel { background:white; border:1px solid #c9d3e0; }"));
+        right->addWidget(pic);
+        auto *helpText = new QLabel(helpFor(k));
+        helpText->setWordWrap(true);
+        helpText->setMaximumWidth(220);
+        helpText->setStyleSheet(QStringLiteral("color:#4a5566; font-size:11px;"));
+        helpText->setVisible(false);
+        right->addWidget(helpText);
+        connect(help, &QToolButton::clicked, this, [helpText] { helpText->setVisible(!helpText->isVisible()); });
+        right->addStretch(1);
     }
+    auto *desc = new QLineEdit(p.comment);
+    desc->setMinimumWidth(220);
+    auto *name = new QLineEdit(m_work.name);
+    name->setPlaceholderText(opKindName(k));
+    name->setMinimumWidth(220);
+    {
+        auto *df = newForm();
+        df->addRow(QStringLiteral("İşlem Adı"), name);
+        df->addRow(QStringLiteral("Açıklama"), desc);
+        right->addLayout(df);
+    }
+    // ---- İlerleme ----
+    gv->addWidget(sectionLine(QStringLiteral("İlerleme")));
+    auto *low = new QHBoxLayout;
+    gv->addLayout(low);
+    auto *fl = newForm(), *fr = newForm();
+    low->addLayout(fl, 1);
+    low->addLayout(fr, 1);
+    if (k == OpKind::FinishOD || k == OpKind::FinishID) {
+        auto *c = B->combo(fl, QStringLiteral("Radyus Telafisi"), p.compMode,
+                           {QStringLiteral("Telafi (CAM)"), QStringLiteral("Kontrol (G41 / G42)"), QStringLiteral("Kapalı")});
+        c->setToolTip(QStringLiteral("Telafi: uç radyusu yolda hesaplanır (ofset R=0, T=0).\nKontrol: parça profili G41/G42 ile yazılır (ofsette R ve T=3 dış / T=2 iç girilmeli).\nKapalı: parça profili telafisiz yazılır."));
+    }
+    if (live) {
+        B->integer(fl, QStringLiteral("Tahrikli Devir"), p.liveRpm, 1, 12000, QStringLiteral("dev/dk"));
+        B->dbl(fl, QStringLiteral("İlerleme (mm/dk)"), p.liveFeed, 1, 5000, 1);
+    } else if (!isThreadKind(k)) {
+        B->dbl(fl, QStringLiteral("İlerleme (mm/tur)"), p.feed, 0.005, 2, 3);
+    }
+    B->check(fl, QStringLiteral("Soğutma (M08)"), p.coolant);
+    // takım
+    auto *tool = new QComboBox;
+    int ti = -1;
+    for (const Tool &t : job.tools) {
+        if (!toolFits(k, t.kind) && !toolFits(sideVariant(k, !opIsOutside(k, &t)), t.kind)) continue;
+        tool->addItem(latheToolIcon(t, 16), QStringLiteral("%1  %2").arg(t.tCode(), t.name), t.station);
+        if (t.station == p.station) ti = tool->count() - 1;
+    }
+    if (tool->count() == 0) tool->addItem(QStringLiteral("Uygun takım yok: Takım Deposu'ndan ekleyin"), p.station);
+    tool->setCurrentIndex(std::max(0, ti));
+    tool->setMinimumWidth(200);
+    fr->addRow(QStringLiteral("Takım No"), tool);
+    connect(tool, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, tool, &job, titleL] {
+        const Tool *t = job.tool(tool->currentData().toInt());
+        if (!t) return;
+        const OpKind nk = sideVariant(m_work.kind, t->isInternal());
+        if (nk != m_work.kind) {
+            m_work.kind = nk;
+            titleL->setText(opKindName(nk));
+            setWindowTitle(opKindName(nk));
+        }
+    });
+    if (!live) {
+        if (!fixedRpm) {
+            auto *css = B->check(fr, QStringLiteral("Sabit kesme hızı (G96)"), p.css, QStringLiteral("İşaretli değilse G97 sabit devir"));
+            auto *vc = B->dbl(fr, QStringLiteral("Devir (Metre/dk)"), p.vc, 1, 2000, 0);
+            auto *rpm = B->integer(fr, QStringLiteral("Devir (dev/dk, G97)"), p.rpm, 1, 10000);
+            auto sync = [css, vc, rpm] { vc->setEnabled(css->isChecked()); rpm->setEnabled(!css->isChecked()); };
+            connect(css, &QCheckBox::toggled, this, sync);
+            sync();
+        } else
+            B->dbl(fr, QStringLiteral("Devir (Metre/dk)"), p.vc, 1, 2000, 0, QString(), QStringLiteral("Devir bu kesme hızından hesaplanır (G97)"));
+        B->integer(fr, QStringLiteral("En Yüksek Devir (G50)"), p.maxRpm, 100, 10000);
+    }
+    gv->addStretch(1);
+    auto *genScroll = new QScrollArea;
+    genScroll->setWidget(gen);
+    genScroll->setWidgetResizable(true);
+    genScroll->setFrameShape(QFrame::NoFrame);
+    tabs->addTab(genScroll, QStringLiteral("Genel"));
 
-    auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    bb->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Tamam"));
-    bb->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("İptal"));
-    v->addWidget(bb);
-    connect(bb, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    connect(bb, &QDialogButtonBox::accepted, this, [this, B, name, tool, comment] {
+    // ================= Yaklaşma / Bağlantı =================
+    auto *ap = new QWidget;
+    auto *av = new QVBoxLayout(ap);
+    auto *atop = new QHBoxLayout;
+    av->addLayout(atop);
+    auto *af = newForm();
+    atop->addLayout(af, 1);
+    if (isProfileTurn(k)) {
+        auto *grp = new QWidget;
+        auto *gl = new QVBoxLayout(grp);
+        gl->setContentsMargins(0, 0, 0, 0);
+        gl->setSpacing(2);
+        const QStringList types = {QStringLiteral("İlerleme Hızında"), QStringLiteral("Boşta Güvenli"), QStringLiteral("Boşta Direk"), QStringLiteral("Yüksek Hızda Direk")};
+        auto *bg = new QButtonGroup(grp);
+        for (int i = 0; i < types.size(); ++i) {
+            auto *r = new QRadioButton(types[i]);
+            bg->addButton(r, i);
+            gl->addWidget(r);
+            if (i == p.approachType) r->setChecked(true);
+        }
+        af->addRow(QStringLiteral("Yaklaşma Tipi"), grp);
+        B->apply.push_back([bg, &p] { p.approachType = std::max(0, bg->checkedId()); });
+    }
+    if (!isThreadKind(k) && !live) {
+        B->dbl(af, QStringLiteral("İlerleme Yüzdesi"), p.feedPct, 1, 1000, 0, QStringLiteral("%"), QStringLiteral("Kesme ilerlemesi bu yüzde ile çarpılır"));
+        B->dbl(af, QStringLiteral("Dalma İlerlemesi Yüzdesi"), p.plungePct, 1, 1000, 0, QStringLiteral("%"), QStringLiteral("Malzemeye dalan (X'te inen) hareketlerde ilerleme yüzdesi"));
+    }
+    QCheckBox *sameAsDoc = nullptr;
+    if (isProfileTurn(k)) sameAsDoc = B->checkL(af, QStringLiteral("Yaklaşma Yarıçapı Kesme\nDerinliği ile Aynı"), p.leadRadiusAsDoc);
+    {
+        auto *pic = new ApproachPicture(internal);
+        auto *pv = new QVBoxLayout;
+        pv->addWidget(pic);
+        pv->addStretch(1);
+        atop->addLayout(pv);
+    }
+    auto twoCol = [&](const QString &title) {
+        av->addWidget(sectionLine(title));
+        auto *h = new QHBoxLayout;
+        av->addLayout(h);
+        auto *l = newForm(), *r = newForm();
+        h->addLayout(l, 1);
+        h->addLayout(r, 1);
+        return std::make_pair(l, r);
+    };
+    if (isProfileTurn(k)) {
+        auto g = twoCol(QStringLiteral("Giriş"));
+        B->dbl(g.first, QStringLiteral("Açı"), p.leadInAngle, 0, 180, 1, QStringLiteral("°"), QStringLiteral("90: profile dik girer, 0: profil yönünde"));
+        B->dbl(g.first, QStringLiteral("Uzunluk"), p.leadInLen, 0, 50, 2, QStringLiteral("mm"));
+        auto *rin = B->dbl(g.second, QStringLiteral("Yaklaşma Yarıçapı"), p.leadInRadius, 0, 50, 2, QStringLiteral("mm"), QStringLiteral("Profile teğet yay ile gir"));
+        if (sameAsDoc) {
+            auto s = [sameAsDoc, rin] { rin->setEnabled(!sameAsDoc->isChecked()); };
+            connect(sameAsDoc, &QCheckBox::toggled, this, s);
+            s();
+        }
+        auto c = twoCol(QStringLiteral("Çıkış"));
+        B->dbl(c.first, QStringLiteral("Açı"), p.leadOutAngle, 0, 180, 1, QStringLiteral("°"), QStringLiteral("0: çıkış hareketi yok (uzunluk = giriş uzunluğu)"));
+        B->dbl(c.second, QStringLiteral("Yaklaşma Yarıçapı"), p.leadOutRadius, 0, 50, 2, QStringLiteral("mm"));
+    }
+    if (turning) {
+        auto g = twoCol(QStringLiteral("Geri Çekilme"));
+        B->dbl(g.first, QStringLiteral("Geri Çekilme Açısı"), p.retractAngle, 5, 90, 1, QStringLiteral("°"), QStringLiteral("Paso sonunda geri çekilme açısı (Z eksenine göre)"));
+        B->dbl(g.second, QStringLiteral("Geri Çekilme Mesafesi"), p.retract, 0.1, 10, 2, QStringLiteral("mm"));
+    }
+    if (isProfileTurn(k)) {
+        auto g = twoCol(QStringLiteral("Profil Uzat"));
+        auto *c1 = B->checkL(g.first, QStringLiteral("Kütükten Başlangıç"), p.extStartStock);
+        auto *c2 = B->checkL(g.first, QStringLiteral("Kütükten Bitiş"), p.extEndStock);
+        auto *s1 = B->dbl(g.second, QStringLiteral("Başlangıç"), p.extStart, 0, 100, 2, QStringLiteral("mm"), QStringLiteral("Profil alından bu kadar önce başlar"));
+        auto *s2 = B->dbl(g.second, QStringLiteral("Bitiş"), p.extEnd, 0, 100, 2, QStringLiteral("mm"), QStringLiteral("Profil sonunda radyal olarak bu kadar uzatılır"));
+        auto s = [c1, c2, s1, s2] { s1->setEnabled(!c1->isChecked()); s2->setEnabled(!c2->isChecked()); };
+        connect(c1, &QCheckBox::toggled, this, s);
+        connect(c2, &QCheckBox::toggled, this, s);
+        s();
+    }
+    {
+        auto g = twoCol(QStringLiteral("Bağlantılar"));
+        if (turning) {
+            auto *grp = new QWidget;
+            auto *gl = new QVBoxLayout(grp);
+            gl->setContentsMargins(0, 0, 0, 0);
+            gl->setSpacing(2);
+            auto *bg = new QButtonGroup(grp);
+            const QStringList types = {QStringLiteral("İlerleme"), QStringLiteral("Boşta")};
+            for (int i = 0; i < 2; ++i) {
+                auto *r = new QRadioButton(types[i]);
+                bg->addButton(r, i);
+                gl->addWidget(r);
+                if (i == p.linkType) r->setChecked(true);
+            }
+            g.first->addRow(QStringLiteral("Bağlantı Tipi"), grp);
+            B->apply.push_back([bg, &p] { p.linkType = std::max(0, bg->checkedId()); });
+        }
+        B->dbl(g.second, QStringLiteral("Güvenlik Mesafesi"), p.clearance, 0.2, 50, 2, QStringLiteral("mm"));
+    }
+    av->addStretch(1);
+    auto *apScroll = new QScrollArea;
+    apScroll->setWidget(ap);
+    apScroll->setWidgetResizable(true);
+    apScroll->setFrameShape(QFrame::NoFrame);
+    tabs->addTab(apScroll, QStringLiteral("Yaklaşma/Bağlantı"));
+
+    // ================= Kontrol =================
+    auto *ct = new QWidget;
+    auto *ch = new QHBoxLayout(ct);
+    auto *cf = newForm();
+    ch->addLayout(cf, 1);
+    if (isProfileTurn(k))
+        B->checkL(cf, QStringLiteral("Takım Açısına Göre İşle"), p.toolAngleLimit,
+                  QStringLiteral("Takım (uç ve tutucu) açısının inemediği yere (alt kesim) girilmez; işaretsizse profil tam izlenir"));
+    if (isGrooveKind(k))
+        B->dbl(cf, QStringLiteral("Takım Genişliğini Değiştir"), p.toolWidthOverride, 0, 50, 3, QStringLiteral("mm"), QStringLiteral("0 = takımdaki genişlik"));
+    if (isRoughTurn(k) || k == OpKind::StraightTurn) {
+        auto *c = B->combo(cf, QStringLiteral("Kesim Yönü"), p.cutDir, {QStringLiteral("Otomatik"), QStringLiteral("Boyuna (-Z)"), QStringLiteral("Alından (-X)")});
+        c->setToolTip(QStringLiteral("Otomatik: radyal derinlik boydan çok büyükse alından keser (G72)"));
+    }
+    if (isRoughTurn(k) || k == OpKind::FinishOD || k == OpKind::FinishID) {
+        auto *b = editButton();
+        cf->addRow(QStringLiteral("Gelişmiş Seçenekler"), b);
+        connect(b, &QPushButton::clicked, this, [this, &p, k] {
+            editSub(this, QStringLiteral("Gelişmiş Seçenekler"), [&p, k](QFormLayout *sf, Binder *sb) {
+                if (isRoughTurn(k)) {
+                    sb->dbl(sf, QStringLiteral("En kısa paso boyu"), p.minCutLen, 0, 100, 2, QStringLiteral("mm"), QStringLiteral("Bundan kısa kaba pasolar atlanır"));
+                    sb->dbl(sf, QStringLiteral("Son paso derinliği (0 = eşit)"), p.lastDoc, 0, 10, 2, QStringLiteral("mm"), QStringLiteral("Son kaba paso bu derinlikte (ince) alınır"));
+                }
+                if (k == OpKind::FinishOD || k == OpKind::FinishID)
+                    sb->integer(sf, QStringLiteral("Bitirme paso sayısı"), p.finishPasses, 1, 5);
+            });
+        });
+    }
+    if (turning || isGrooveKind(k)) {
+        auto *b = editButton();
+        cf->addRow(QStringLiteral("Kısmi İşleme"), b);
+        connect(b, &QPushButton::clicked, this, [this, &p] {
+            editSub(this, QStringLiteral("Kısmi İşleme"), [&p](QFormLayout *sf, Binder *sb) {
+                sb->check(sf, QStringLiteral("Z aralığını sınırla"), p.limitZ);
+                sb->dbl(sf, QStringLiteral("Başlangıç Z"), p.zFrom, -2000, 100, 3, QStringLiteral("mm"));
+                sb->dbl(sf, QStringLiteral("Bitiş Z"), p.zTo, -2000, 100, 3, QStringLiteral("mm"));
+                sb->check(sf, QStringLiteral("Çap aralığını sınırla"), p.limitX);
+                sb->dbl(sf, QStringLiteral("En küçük çap"), p.xMin, 0, 5000, 3, QStringLiteral("mm"));
+                sb->dbl(sf, QStringLiteral("En büyük çap"), p.xMax, 0, 5000, 3, QStringLiteral("mm"));
+            });
+        });
+    }
+    if (cf->rowCount() == 0) cf->addRow(new QLabel(QStringLiteral("Bu işlemde ek kontrol ayarı yok.")));
+    {
+        auto *pv = new QVBoxLayout;
+        pv->addWidget(new DirectionPicture);
+        pv->addStretch(1);
+        ch->addLayout(pv);
+    }
+    tabs->addTab(ct, QStringLiteral("Kontrol"));
+    (void)hole;
+    (void)faceGroove;
+
+    // ---- alt şerit ----
+    auto *foot = new QFrame;
+    foot->setStyleSheet(QStringLiteral("QFrame { background:#111; } QPushButton#ok { background:#1446e0; color:white; border:2px solid #9db4ff; min-width:150px; min-height:30px; font-size:14px; }"
+                                       "QPushButton#cancel { background:#111; color:white; border:2px solid white; min-width:150px; min-height:30px; font-size:14px; }"
+                                       "QToolButton { color:#3d8bfd; background:white; border-radius:14px; font-weight:bold; font-size:18px; }"));
+    auto *fh = new QHBoxLayout(foot);
+    fh->setContentsMargins(12, 8, 12, 8);
+    auto *q = new QToolButton;
+    q->setText(QStringLiteral("?"));
+    q->setFixedSize(28, 28);
+    q->setToolTip(helpFor(k));
+    fh->addWidget(q);
+    fh->addStretch(1);
+    auto *ok = new QPushButton(QStringLiteral("TAMAM"));
+    ok->setObjectName(QStringLiteral("ok"));
+    ok->setDefault(true);
+    auto *cancel = new QPushButton(QStringLiteral("İptal"));
+    cancel->setObjectName(QStringLiteral("cancel"));
+    fh->addWidget(ok);
+    fh->addWidget(cancel);
+    v->addWidget(foot);
+    connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
+    connect(ok, &QPushButton::clicked, this, [this, B, name, tool, desc] {
         B->run();
         m_work.name = name->text().trimmed();
         m_work.p.station = tool->currentData().toInt();
-        m_work.p.comment = comment->text().trimmed();
+        m_work.p.comment = desc->text().trimmed();
         m_work.dirty = true;
         m_op = m_work;
         accept();
     });
     connect(this, &QObject::destroyed, [B] { delete B; });
+    resize(880, 800);
 }
 
 // ============================================================================
@@ -442,93 +1089,402 @@ private:
 };
 }  // namespace
 
-LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent) : QDialog(parent), m_tool(tool), m_work(tool) {
-    setWindowTitle(QStringLiteral("Torna takımı"));
-    auto *h = new QHBoxLayout(this);
-    auto *left = new QVBoxLayout;
-    h->addLayout(left, 1);
-    auto *pic = new ToolPicture(&m_work);
-    auto *right = new QVBoxLayout;
-    right->addWidget(pic);
-    right->addStretch(1);
-    h->addLayout(right);
-    auto *f = new QFormLayout;
-    f->setLabelAlignment(Qt::AlignRight);
-    left->addLayout(f);
-    auto *st = new QSpinBox; st->setRange(1, 99); st->setValue(m_work.station);
-    auto *of = new QSpinBox; of->setRange(0, 99); of->setValue(m_work.offset); of->setSpecialValueText(QStringLiteral("istasyonla aynı"));
-    auto *name = new QLineEdit(m_work.name);
-    auto *kind = new QComboBox; kind->addItems(toolKindNames()); kind->setCurrentIndex(int(m_work.kind));
-    auto *ins = new QLineEdit(m_work.insert);
-    auto *holder = new QLineEdit(m_work.holder);
-    auto *shape = new QComboBox;
-    const QString shapes = QStringLiteral("CDVWTSR");
-    const QStringList shapeNames = {QStringLiteral("C (80° eşkenar dörtgen)"), QStringLiteral("D (55°)"), QStringLiteral("V (35°)"),
-                                    QStringLiteral("W (80° trigon)"), QStringLiteral("T (60° üçgen)"), QStringLiteral("S (90° kare)"), QStringLiteral("R (yuvarlak)")};
-    shape->addItems(shapeNames);
-    shape->setCurrentIndex(std::max(0, int(shapes.indexOf(m_work.shape))));
-    auto dbl = [](double v, double lo, double hi, int dec, const QString &suf) {
-        auto *s = new QDoubleSpinBox; s->setRange(lo, hi); s->setDecimals(dec); s->setValue(v); s->setSuffix(QStringLiteral(" ") + suf); return s;
+namespace {
+// 12 istasyonlu taret: dolu istasyonlar koyu, seçili istasyon sarı ve "#" ile
+class TurretPicture : public QWidget {
+public:
+    TurretPicture(const std::vector<Tool> *turret, const int *station, QWidget *parent = nullptr)
+        : QWidget(parent), m_turret(turret), m_station(station) { setFixedSize(230, 210); }
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const QPointF c(100, 112);
+        const int n = 12;
+        const double R = 82;
+        // gövde (12 köşe)
+        QPolygonF body;
+        for (int i = 0; i < n; ++i) {
+            const double a = 2 * 3.14159265358979 * (i + 0.5) / n;
+            body << c + QPointF(R * std::cos(a), R * std::sin(a));
+        }
+        QRadialGradient g(c - QPointF(20, 25), 120);
+        g.setColorAt(0, QColor(150, 155, 165));
+        g.setColorAt(1, QColor(80, 84, 92));
+        p.setPen(QPen(QColor(50, 52, 58), 1.5));
+        p.setBrush(g);
+        p.drawPolygon(body);
+        p.setBrush(QColor(120, 124, 132));
+        p.drawEllipse(c, 26, 26);
+        p.setBrush(QColor(60, 62, 68));
+        p.drawEllipse(c, 12, 12);
+        const int cur = m_station ? *m_station : 0;
+        QPointF curPt;
+        for (int i = 0; i < n; ++i) {
+            const int st = i + 1;
+            const double a = -3.14159265358979 / 2 + 2 * 3.14159265358979 * i / n;  // 1 üstte, saat yönünde
+            const QPointF dir(std::cos(a), std::sin(a));
+            const QPointF slot = c + dir * (R - 16);
+            bool used = false;
+            if (m_turret)
+                for (const Tool &t : *m_turret) used = used || t.station == st;
+            p.save();
+            p.translate(slot);
+            p.rotate(a * 180 / 3.14159265358979 + 90);
+            p.setPen(QPen(QColor(40, 42, 48), 1));
+            p.setBrush(st == cur ? QColor(245, 196, 40) : used ? QColor(55, 58, 66) : QColor(170, 174, 182));
+            p.drawRoundedRect(QRectF(-6, -14, 12, 28), 3, 3);
+            p.restore();
+            p.setPen(QColor(235, 238, 242));
+            p.drawText(QRectF(c + dir * (R - 40) - QPointF(10, 8), QSizeF(20, 16)), Qt::AlignCenter, QString::number(st));
+            if (st == cur) curPt = c + dir * (R + 4);
+        }
+        if (cur >= 1 && cur <= n) {
+            p.setPen(QPen(QColor(30, 80, 220), 4));
+            const QPointF from = curPt + (curPt - c) / std::hypot(curPt.x() - c.x(), curPt.y() - c.y()) * 28;
+            p.drawLine(from, curPt);
+            QFont f = p.font();
+            f.setPointSize(18);
+            f.setBold(true);
+            p.setFont(f);
+            p.setPen(QColor(30, 80, 220));
+            const QPointF u = (from - c) / std::hypot(from.x() - c.x(), from.y() - c.y());
+            p.drawText(QRectF(from + u * 14 - QPointF(14, 14), QSizeF(28, 28)), Qt::AlignCenter, QStringLiteral("#"));
+        }
+    }
+private:
+    const std::vector<Tool> *m_turret;
+    const int *m_station;
+};
+}  // namespace
+
+LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, const std::vector<Tool> *turret, bool libraryMode)
+    : QDialog(parent), m_tool(tool), m_work(tool) {
+    setWindowTitle(libraryMode ? QStringLiteral("Torna Takımı (Takım Deposu)") : QStringLiteral("Torna Takımı"));
+    setStyleSheet(QStringLiteral("QDialog { background:#f4f6f9; }"));
+    auto *v = new QVBoxLayout(this);
+    v->setContentsMargins(0, 0, 0, 0);
+    v->setSpacing(0);
+    auto *titleL = new QLabel(QStringLiteral("Torna Takımı"));
+    titleL->setStyleSheet(QStringLiteral("font-size:22px; color:#202833; padding:8px 12px 6px 12px;"));
+    v->addWidget(titleL);
+    auto *tabs = new QTabWidget;
+    tabs->setDocumentMode(true);
+    auto *tw = new QWidget;
+    auto *twl = new QVBoxLayout(tw);
+    twl->setContentsMargins(10, 4, 10, 6);
+    twl->addWidget(tabs);
+    v->addWidget(tw, 1);
+
+    auto dbl = [](double val, double lo, double hi, int dec, const QString &suf = QString()) {
+        auto *s = new QDoubleSpinBox;
+        s->setRange(lo, hi); s->setDecimals(dec); s->setValue(val);
+        if (!suf.isEmpty()) s->setSuffix(QStringLiteral(" ") + suf);
+        s->setMinimumWidth(150);
+        return s;
     };
-    auto *rn = dbl(m_work.noseR, 0, 5, 2, QStringLiteral("mm"));
-    auto *kap = dbl(m_work.kappa, 30, 120, 1, QStringLiteral("°"));
-    auto *w = dbl(m_work.width, 0.2, 30, 2, QStringLiteral("mm"));
-    auto *dm = dbl(m_work.depthMax, 1, 200, 1, QStringLiteral("mm"));
-    auto *dia = dbl(m_work.dia, 0, 200, 2, QStringLiteral("mm"));
-    auto *pa = dbl(m_work.pointAngle, 60, 180, 0, QStringLiteral("°"));
+    // ---------------- Genel ----------------
+    auto *gen = new QWidget;
+    auto *gv = new QVBoxLayout(gen);
+    auto *top = new QHBoxLayout;
+    gv->addLayout(top);
+    auto *f1 = newForm(), *f2 = newForm();
+    top->addLayout(f1, 1);
+    top->addLayout(f2, 1);
+    auto *libName = new QLineEdit(m_work.library.isEmpty() ? m_work.holder + QStringLiteral(" ") + m_work.name : m_work.library);
+    libName->setReadOnly(true);
+    libName->setMinimumWidth(220);
+    auto *find = new QPushButton(QStringLiteral("Bul..."));
+    find->setToolTip(QStringLiteral("Takım deposundan takım seç (geometri buraya kopyalanır, Takım No ve Ofset kalır)"));
+    {
+        auto *h = new QHBoxLayout;
+        h->addWidget(libName, 1);
+        f1->addRow(QStringLiteral("TakımDeposu"), h);
+        f2->addRow(QString(), find);
+    }
+    auto *clamp = new QLineEdit(m_work.clampDesc);
+    f1->addRow(QStringLiteral("Bağlama Tanımı"), clamp);
+    auto *fromModel = new QCheckBox;
+    fromModel->setEnabled(false);
+    fromModel->setToolTip(QStringLiteral("Takım geometrisi bu pencereden girilir"));
+    f2->addRow(QStringLiteral("Modelden Al"), fromModel);
+    auto *st = new QSpinBox; st->setRange(1, 99); st->setValue(m_work.station);
+    auto *of = new QSpinBox; of->setRange(0, 99); of->setValue(m_work.offset); of->setSpecialValueText(QStringLiteral("0 (Takım No ile aynı)"));
+    st->setMinimumWidth(150);
+    of->setMinimumWidth(150);
+    f1->addRow(QStringLiteral("Takım No"), st);
+    f2->addRow(QStringLiteral("Ofset"), of);
+    if (libraryMode) { st->setEnabled(false); of->setEnabled(false); }
+    auto *grp = new QLineEdit(m_work.groupCode);
+    auto *code = new QLineEdit(m_work.codeNo);
+    f1->addRow(QStringLiteral("Grup Kodu"), grp);
+    f2->addRow(QStringLiteral("Kod No"), code);
+    auto *name = new QLineEdit(m_work.name);
+    f1->addRow(QStringLiteral("Açıklama"), name);
+    auto *cl = new QComboBox; cl->addItems({QStringLiteral("Yok"), QStringLiteral("+X"), QStringLiteral("-X")}); cl->setCurrentIndex(std::clamp(m_work.centerline, 0, 2));
+    f2->addRow(QStringLiteral("Merkezçizgisi Yönü"), cl);
+    auto *stationShown = new int(m_work.station);
+    connect(this, &QObject::destroyed, [stationShown] { delete stationShown; });
+    auto *turretPic = new TurretPicture(turret, stationShown);
+    top->addWidget(turretPic, 0, Qt::AlignTop);
+
+    gv->addWidget(sectionLine(QStringLiteral("Tanım Gir")));
+    auto *mid = new QHBoxLayout;
+    gv->addLayout(mid);
+    auto *m1 = newForm(), *m2 = newForm(), *m3 = newForm();
+    mid->addLayout(m1, 1);
+    mid->addLayout(m2, 1);
+    mid->addLayout(m3, 1);
+    const QString shapes = QStringLiteral("CDVWTSR");
+    auto *shape = new QComboBox;
+    for (QChar c : shapes) shape->addItem(lathe::shapeName(c));
+    shape->setCurrentIndex(std::max(0, int(shapes.indexOf(m_work.shape))));
+    m1->addRow(QStringLiteral("Sembol"), shape);
+    auto *icAuto = new QCheckBox(QStringLiteral("otomatik"));
+    icAuto->setChecked(m_work.ic <= 0);
+    auto *ic = dbl(m_work.icDia(), 0, 100, 3);
+    {
+        auto *h = new QHBoxLayout;
+        h->addWidget(ic);
+        h->addWidget(icAuto);
+        m1->addRow(QStringLiteral("İç Teğet Çember"), h);
+    }
+    auto *rn = dbl(m_work.noseR, 0, 25, 3);
+    m1->addRow(QStringLiteral("Uç Radyusu"), rn);
+    auto *epsL = new QLineEdit;
+    epsL->setReadOnly(true);
+    m2->addRow(QStringLiteral("Uç Açısı"), epsL);
+    auto *descL = new QLineEdit;
+    descL->setReadOnly(true);
+    descL->setToolTip(QStringLiteral("Kopyalamada takımın inebileceği en büyük açı (uç ve kenar açısından)"));
+    m2->addRow(QStringLiteral("Bitiş Açısı"), descL);
+    auto *units = new QComboBox; units->addItems({QStringLiteral("Milimetre"), QStringLiteral("İnç")});
+    m2->addRow(QStringLiteral("Birimler"), units);
+    auto *edge = dbl(m_work.edgeLen, 0, 100, 3);
+    m3->addRow(QStringLiteral("Kenar Uzunluğu"), edge);
+    auto *kap = dbl(m_work.kappa, 30, 120, 1);
+    m3->addRow(QStringLiteral("Kenar Açısı"), kap);
+    auto *iso = new QLineEdit(m_work.insert);
+    iso->setToolTip(QStringLiteral("ISO uç kodu, ör. CNMG 120408 / DCMT 11T304: Uygula ile sembol, kenar uzunluğu ve radyus doldurulur"));
+    auto *isoApply = new QPushButton(QStringLiteral("Uygula"));
+    {
+        auto *h = new QHBoxLayout;
+        h->addWidget(iso, 1);
+        h->addWidget(isoApply);
+        m3->addRow(QStringLiteral("ISO Uç Kodu"), h);
+    }
+    gv->addWidget(sectionLine(QStringLiteral("Takım Tanımı")));
+    auto *bot = new QHBoxLayout;
+    gv->addLayout(bot);
+    auto *b1 = newForm(), *b2 = newForm(), *b3 = newForm();
+    bot->addLayout(b1, 1);
+    bot->addLayout(b2, 1);
+    bot->addLayout(b3, 1);
+    auto *flip = new QCheckBox; flip->setChecked(m_work.flipped);
+    b1->addRow(QStringLiteral("Ters Tutucu için Döndür"), flip);
+    auto *feedType = new QComboBox; feedType->addItems({QStringLiteral("Turda"), QStringLiteral("Dakikada")}); feedType->setCurrentIndex(m_work.feedPerMin ? 1 : 0);
+    b1->addRow(QStringLiteral("İlerleme Tipi"), feedType);
+    auto *oAng = dbl(m_work.orientAngle, -180, 180, 1, QStringLiteral("°"));
+    b1->addRow(QStringLiteral("Açı"), oAng);
+    auto *orientBox = new QWidget;
+    auto *ol = new QVBoxLayout(orientBox);
+    ol->setContentsMargins(0, 0, 0, 0);
+    ol->setSpacing(1);
+    auto *og = new QButtonGroup(orientBox);
+    const QStringList orients = {QStringLiteral("Radyal"), QStringLiteral("Eksenel"), QStringLiteral("Ters Eksenel"), QStringLiteral("Açı"), QStringLiteral("Ters Radyal")};
+    // EdgeCAM sırası: Eksenel, Radyal, Ters Eksenel, Açı, Ters Radyal
+    for (int idx : {1, 0, 2, 3, 4}) {
+        auto *r = new QRadioButton(orients[idx]);
+        og->addButton(r, idx);
+        ol->addWidget(r);
+        if (idx == m_work.orient) r->setChecked(true);
+    }
+    b2->addRow(QStringLiteral("Oryantasyon"), orientBox);
+    auto *hand = new QComboBox; hand->addItems({QStringLiteral("Sol"), QStringLiteral("Sağ")}); hand->setCurrentIndex(m_work.handRight ? 1 : 0);
+    b3->addRow(QStringLiteral("Takım Yönü"), hand);
+    gv->addStretch(1);
+    tabs->addTab(gen, QStringLiteral("Genel"));
+
+    // ---------------- Diğer ----------------
+    auto *oth = new QWidget;
+    auto *oh = new QHBoxLayout(oth);
+    auto *of1 = newForm();
+    oh->addLayout(of1, 1);
+    auto *kind = new QComboBox; kind->addItems(toolKindNames()); kind->setCurrentIndex(int(m_work.kind));
+    of1->addRow(QStringLiteral("Takım Tipi"), kind);
+    auto *holder = new QLineEdit(m_work.holder);
+    of1->addRow(QStringLiteral("Tutucu"), holder);
+    auto *w = dbl(m_work.width, 0.2, 30, 3);
+    of1->addRow(QStringLiteral("Kanal / Kesme Genişliği"), w);
+    auto *dm = dbl(m_work.depthMax, 1, 200, 2);
+    of1->addRow(QStringLiteral("En Büyük Derinlik"), dm);
     auto *ref = new QComboBox; ref->addItems({QStringLiteral("Sol köşe (ayna tarafı)"), QStringLiteral("Sağ köşe (alın tarafı)")});
     ref->setCurrentIndex(m_work.refLeft ? 0 : 1);
+    of1->addRow(QStringLiteral("Ölçü Köşesi (kanal)"), ref);
+    auto *dia = dbl(m_work.dia, 0, 200, 3);
+    of1->addRow(QStringLiteral("Çap (matkap / bara en küçük delik)"), dia);
+    auto *pa = dbl(m_work.pointAngle, 60, 180, 0, QStringLiteral("°"));
+    of1->addRow(QStringLiteral("Matkap Uç Açısı"), pa);
+    auto *pic = new ToolPicture(&m_work);
+    pic->setFixedSize(260, 260);
+    oh->addWidget(pic, 0, Qt::AlignTop);
+    tabs->addTab(oth, QStringLiteral("Diğer..."));
+
+    // ---------------- Yükleme ----------------
+    auto *load = new QWidget;
+    auto *lf = newForm();
+    load->setLayout(lf);
+    auto *loadInfo = new QLabel;
+    loadInfo->setWordWrap(true);
+    lf->addRow(QStringLiteral("Taret"), new QLabel(QStringLiteral("SMEC SL2500BM, 12 istasyon (T0101 ... T1212)")));
+    lf->addRow(QStringLiteral("NC kodu"), loadInfo);
+    tabs->addTab(load, QStringLiteral("Yükleme"));
+
+    // ---------------- TakımDeposu ----------------
+    auto *libTab = new QWidget;
+    auto *lv = new QVBoxLayout(libTab);
+    auto *lt = new QLabel(QStringLiteral("Bu takım depoda yoksa veya değiştirdiyseniz depoya kaydedebilirsiniz. Takım No ve Ofset depoya yazılmaz."));
+    lt->setWordWrap(true);
+    lv->addWidget(lt);
+    auto *saveLib = new QPushButton(QStringLiteral("Takım Deposuna Kaydet"));
+    lv->addWidget(saveLib, 0, Qt::AlignLeft);
+    lv->addStretch(1);
+    tabs->addTab(libTab, QStringLiteral("TakımDeposu"));
+
+    // ---------------- Spindle ----------------
+    auto *sp = new QWidget;
+    auto *sf = newForm();
+    sp->setLayout(sf);
     auto *vc = dbl(m_work.vc, 1, 2000, 0, QStringLiteral("m/dk"));
-    auto *fd = dbl(m_work.feed, 0, 2, 3, QStringLiteral("mm/dev"));
+    auto *fd = dbl(m_work.feed, 0, 2, 3, QStringLiteral("mm/tur"));
     auto *doc = dbl(m_work.doc, 0, 20, 2, QStringLiteral("mm"));
-    f->addRow(QStringLiteral("İstasyon (T)"), st);
-    f->addRow(QStringLiteral("Ofset no"), of);
-    f->addRow(QStringLiteral("Ad"), name);
-    f->addRow(QStringLiteral("Tip"), kind);
-    f->addRow(QStringLiteral("Kesici uç"), ins);
-    f->addRow(QStringLiteral("Tutucu"), holder);
-    f->addRow(QStringLiteral("Uç şekli"), shape);
-    f->addRow(QStringLiteral("Uç radyusu"), rn);
-    f->addRow(QStringLiteral("Yaklaşma açısı (κ)"), kap);
-    f->addRow(QStringLiteral("Kanal / kesme genişliği"), w);
-    f->addRow(QStringLiteral("En büyük derinlik"), dm);
-    f->addRow(QStringLiteral("Çap (matkap / bara en küçük delik)"), dia);
-    f->addRow(QStringLiteral("Matkap uç açısı"), pa);
-    f->addRow(QStringLiteral("Ölçü köşesi (kanal)"), ref);
-    f->addRow(QStringLiteral("Önerilen Vc"), vc);
-    f->addRow(QStringLiteral("Önerilen ilerleme"), fd);
-    f->addRow(QStringLiteral("Önerilen paso"), doc);
-    auto *descent = new QLabel;
-    f->addRow(QStringLiteral("Kopyalama inme açısı"), descent);
-    auto sync = [=] {
+    sf->addRow(QStringLiteral("İş Mili"), new QLabel(QStringLiteral("Ana iş mili (MainSpindle0)")));
+    sf->addRow(QStringLiteral("Önerilen Kesme Hızı"), vc);
+    sf->addRow(QStringLiteral("Önerilen İlerleme"), fd);
+    sf->addRow(QStringLiteral("Önerilen Paso"), doc);
+    tabs->addTab(sp, QStringLiteral("Spindle"));
+
+    // ---- birim (inç / mm) ----
+    const QList<QDoubleSpinBox *> lengths = {ic, rn, edge, w, dm, dia, doc};
+    auto *unit = new double(1.0);
+    connect(units, qOverload<int>(&QComboBox::currentIndexChanged), this, [lengths, unit](int i) {
+        const double nu = i == 1 ? 25.4 : 1.0;
+        for (QDoubleSpinBox *s : lengths) {
+            const QSignalBlocker b(s);
+            const double mm = s->value() * *unit;
+            s->setDecimals(nu > 1 ? 4 : 3);
+            s->setValue(mm / nu);
+        }
+        *unit = nu;
+    });
+    connect(this, &QObject::destroyed, [unit] { delete unit; });
+
+    std::function<void()> sync = [=]() {
+        const double u = *unit;
         m_work.station = st->value(); m_work.offset = of->value(); m_work.name = name->text().trimmed();
-        m_work.kind = ToolKind(kind->currentIndex()); m_work.insert = ins->text().trimmed(); m_work.holder = holder->text().trimmed();
+        m_work.kind = ToolKind(kind->currentIndex()); m_work.insert = iso->text().trimmed(); m_work.holder = holder->text().trimmed();
         m_work.shape = shapes[std::clamp(shape->currentIndex(), 0, int(shapes.size()) - 1)];
-        m_work.noseR = rn->value(); m_work.kappa = kap->value(); m_work.width = w->value(); m_work.depthMax = dm->value();
-        m_work.dia = dia->value(); m_work.pointAngle = pa->value(); m_work.refLeft = ref->currentIndex() == 0;
-        m_work.vc = vc->value(); m_work.feed = fd->value(); m_work.doc = doc->value();
-        const bool turn = m_work.isTurning(), groove = m_work.kind == ToolKind::ODGroove || m_work.kind == ToolKind::IDGroove || m_work.kind == ToolKind::Parting;
-        const bool hole = m_work.kind == ToolKind::Drill || m_work.kind == ToolKind::CenterDrill || m_work.isLive();
-        shape->setEnabled(turn); kap->setEnabled(turn); rn->setEnabled(turn || groove);
+        m_work.noseR = rn->value() * u; m_work.kappa = kap->value(); m_work.width = w->value() * u; m_work.depthMax = dm->value() * u;
+        m_work.edgeLen = edge->value() * u;
+        m_work.ic = icAuto->isChecked() ? 0 : ic->value() * u;
+        m_work.dia = dia->value() * u; m_work.pointAngle = pa->value(); m_work.refLeft = ref->currentIndex() == 0;
+        m_work.vc = vc->value(); m_work.feed = fd->value(); m_work.doc = doc->value() * u;
+        m_work.orient = std::max(0, og->checkedId()); m_work.orientAngle = oAng->value();
+        m_work.handRight = hand->currentIndex() == 1; m_work.flipped = flip->isChecked();
+        m_work.centerline = cl->currentIndex(); m_work.feedPerMin = feedType->currentIndex() == 1;
+        m_work.clampDesc = clamp->text().trimmed(); m_work.groupCode = grp->text().trimmed(); m_work.codeNo = code->text().trimmed();
+        if (icAuto->isChecked()) { const QSignalBlocker b(ic); ic->setValue(m_work.icDia() / u); }
+        ic->setEnabled(!icAuto->isChecked());
+        const bool turn = m_work.isTurning();
+        const bool groove = m_work.kind == ToolKind::ODGroove || m_work.kind == ToolKind::IDGroove || m_work.kind == ToolKind::Parting;
+        const bool holeT = m_work.kind == ToolKind::Drill || m_work.kind == ToolKind::CenterDrill || m_work.isLive();
+        shape->setEnabled(turn); kap->setEnabled(turn); edge->setEnabled(turn || groove);
         w->setEnabled(groove); dm->setEnabled(groove); ref->setEnabled(groove);
-        dia->setEnabled(hole || m_work.kind == ToolKind::IDTurn || m_work.kind == ToolKind::IDThread);
+        dia->setEnabled(holeT || m_work.kind == ToolKind::IDTurn || m_work.kind == ToolKind::IDThread);
         pa->setEnabled(m_work.kind == ToolKind::Drill || m_work.kind == ToolKind::CenterDrill);
-        descent->setText(turn ? QStringLiteral("%1°").arg(m_work.maxDescentDeg(), 0, 'f', 0) : QStringLiteral("-"));
+        oAng->setEnabled(m_work.orient == 3);
+        epsL->setText(turn ? QStringLiteral("%1°").arg(m_work.insertAngle(), 0, 'f', 0) : QStringLiteral("-"));
+        descL->setText(turn ? QStringLiteral("%1°").arg(m_work.maxDescentDeg(), 0, 'f', 0) : QStringLiteral("-"));
+        loadInfo->setText(QStringLiteral("%1  (istasyon %2, ofset %3)%4").arg(m_work.tCode()).arg(m_work.station).arg(m_work.offsetNo())
+                              .arg(m_work.orient == 1 && m_work.kind == ToolKind::ODGroove ? QStringLiteral("\nEksenel kanal takımı: Yan Kaba / Finish Kanal için") : QString()));
+        *stationShown = m_work.station;
+        turretPic->update();
         pic->update();
     };
-    for (auto *s : {st, of}) connect(s, qOverload<int>(&QSpinBox::valueChanged), this, sync);
-    for (auto *s : {rn, kap, w, dm, dia, pa, vc, fd, doc}) connect(s, qOverload<double>(&QDoubleSpinBox::valueChanged), this, sync);
-    for (auto *c : {kind, shape, ref}) connect(c, qOverload<int>(&QComboBox::currentIndexChanged), this, sync);
-    for (auto *e : {name, ins, holder}) connect(e, &QLineEdit::textChanged, this, sync);
+    for (auto *s : {st, of}) connect(s, qOverload<int>(&QSpinBox::valueChanged), this, [sync] { sync(); });
+    for (auto *s : {ic, rn, kap, edge, w, dm, dia, pa, vc, fd, doc, oAng}) connect(s, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [sync] { sync(); });
+    for (auto *c : {kind, shape, ref, hand, cl, feedType}) connect(c, qOverload<int>(&QComboBox::currentIndexChanged), this, [sync] { sync(); });
+    for (auto *e : {name, holder, clamp, grp, code}) connect(e, &QLineEdit::textChanged, this, [sync] { sync(); });
+    for (auto *c : {icAuto, flip}) connect(c, &QCheckBox::toggled, this, [sync] { sync(); });
+    connect(og, &QButtonGroup::idClicked, this, [sync] { sync(); });
+    // ISO uç kodundan doldur
+    auto fillFrom = [=](const Tool &t) {
+        const double u = *unit;
+        const QSignalBlocker b1(shape), b2(rn), b3(edge), b4(iso), b5(kind), b6(kap), b7(w), b8(dm), b9(dia), b10(pa), b11(holder), b12(name),
+            b13(vc), b14(fd), b15(doc), b16(ref), b17(icAuto);
+        shape->setCurrentIndex(std::max(0, int(shapes.indexOf(t.shape))));
+        rn->setValue(t.noseR / u); edge->setValue(t.edgeLen / u); iso->setText(t.insert); kind->setCurrentIndex(int(t.kind));
+        kap->setValue(t.kappa); w->setValue(t.width / u); dm->setValue(t.depthMax / u); dia->setValue(t.dia / u); pa->setValue(t.pointAngle);
+        holder->setText(t.holder); name->setText(t.name); vc->setValue(t.vc); fd->setValue(t.feed); doc->setValue(t.doc / u);
+        ref->setCurrentIndex(t.refLeft ? 0 : 1); icAuto->setChecked(t.ic <= 0);
+        if (QAbstractButton *r = og->button(t.orient)) r->setChecked(true);
+    };
+    connect(isoApply, &QPushButton::clicked, this, [=] {
+        Tool t = m_work;
+        if (!t.applyIsoInsert(iso->text())) {
+            iso->setStyleSheet(QStringLiteral("background:#ffe0e0;"));
+            return;
+        }
+        iso->setStyleSheet(QString());
+        fillFrom(t);
+        sync();
+    });
+    connect(find, &QPushButton::clicked, this, [=] {
+        LatheToolStoreDialog d(this, true);
+        if (d.exec() != QDialog::Accepted || !d.hasSelection()) return;
+        const Tool t = d.selectedTool();
+        fillFrom(t);
+        m_work.library = t.name;
+        libName->setText(t.name);
+        sync();
+    });
+    connect(saveLib, &QPushButton::clicked, this, [=] {
+        sync();
+        std::vector<Tool> lib = loadLatheLibrary();
+        Tool t = m_work;
+        t.station = 0;
+        t.offset = 0;
+        bool replaced = false;
+        for (Tool &x : lib)
+            if (x.name == t.name) { x = t; replaced = true; }
+        if (!replaced) lib.push_back(t);
+        saveLatheLibrary(lib);
+        m_work.library = t.name;
+        libName->setText(t.name);
+        saveLib->setText(replaced ? QStringLiteral("Depoda güncellendi") : QStringLiteral("Depoya eklendi"));
+    });
     sync();
-    auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    bb->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Tamam"));
-    bb->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("İptal"));
-    left->addWidget(bb);
-    connect(bb, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    connect(bb, &QDialogButtonBox::accepted, this, [this, sync] {
+
+    // ---- alt şerit ----
+    auto *foot = new QFrame;
+    foot->setStyleSheet(QStringLiteral("QFrame { background:#111; } QPushButton#ok { background:#1446e0; color:white; border:2px solid #9db4ff; min-width:150px; min-height:30px; font-size:14px; }"
+                                       "QPushButton#cancel { background:#111; color:white; border:2px solid white; min-width:150px; min-height:30px; font-size:14px; }"));
+    auto *fh = new QHBoxLayout(foot);
+    fh->setContentsMargins(12, 8, 12, 8);
+    fh->addStretch(1);
+    auto *ok = new QPushButton(QStringLiteral("TAMAM"));
+    ok->setObjectName(QStringLiteral("ok"));
+    ok->setDefault(true);
+    auto *cancel = new QPushButton(QStringLiteral("İptal"));
+    cancel->setObjectName(QStringLiteral("cancel"));
+    fh->addWidget(ok);
+    fh->addWidget(cancel);
+    v->addWidget(foot);
+    connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
+    connect(ok, &QPushButton::clicked, this, [this, sync] {
         sync();
         m_tool = m_work;
         accept();
     });
+    resize(980, 640);
 }

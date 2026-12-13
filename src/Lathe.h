@@ -100,7 +100,19 @@ struct Tool {
     double dia = 10;        // Matkap / tahrikli takım çapı; bara için en küçük delik çapı
     double pointAngle = 118;// Matkap uç açısı
     QString holder = QStringLiteral("PCLNR 2525M12");
+    double edgeLen = 12;    // Kesici kenar uzunluğu (ISO boyut, mm)
+    double ic = 0;          // İç teğet çember çapı (0 = uç şekli ve kenardan hesap)
     bool refLeft = true;    // Kanal / kesme: ölçü köşesi sol (ayna tarafı); değilse sağ
+    // EdgeCAM "Torna Takımı" alanları
+    int orient = 0;         // Oryantasyon: 0 Radyal, 1 Eksenel, 2 Ters Eksenel, 3 Açı, 4 Ters Radyal
+    double orientAngle = 0; // Oryantasyon "Açı" iken (derece)
+    bool handRight = false; // Takım yönü: false Sol (L), true Sağ (R)
+    bool flipped = false;   // Ters
+    int centerline = 0;     // Merkezçizgisi yönü: 0 Yok, 1 +X, 2 -X
+    bool feedPerMin = false;// İlerleme tipi: false Turda (mm/dev), true Dakikada (mm/dk)
+    QString clampDesc;      // Bağlama tanımı
+    QString groupCode, codeNo;
+    QString library;        // Takım deposundaki adı (Bul... ile seçildiyse)
     double vc = 200;        // Önerilen kesme hızı (m/dk)
     double feed = 0.25;     // Önerilen ilerleme (mm/dev)
     double doc = 2;         // Önerilen paso (yarıçap, mm)
@@ -108,6 +120,10 @@ struct Tool {
     int offsetNo() const { return offset > 0 ? offset : station; }
     QString tCode() const;  // "T0101"
     double insertAngle() const;      // Uç açısı ε (derece)
+    double icDia() const;            // İç teğet çember (girilmediyse hesaplanır)
+    QString shapeName() const;       // "C - 80° Eşkenar Dörtgen"
+    // ISO uç kodundan (ör. CNMG 120408, DCMT 11T304) şekil, kenar ve radyus
+    bool applyIsoInsert(const QString &code);
     double maxDescentDeg() const;    // Kopyalamada inebileceği en büyük açı (derece)
     bool isTurning() const { return kind == ToolKind::ODTurn || kind == ToolKind::IDTurn; }
     bool isInternal() const { return kind == ToolKind::IDTurn || kind == ToolKind::IDGroove || kind == ToolKind::IDThread; }
@@ -118,6 +134,8 @@ struct Tool {
     void fromJson(const QJsonObject &o);
 };
 std::vector<Tool> standardTools();  // SL2500BM için örnek taret (12 istasyon)
+std::vector<Tool> standardCatalog(); // Takım deposu: ISO standart tutucu / uç kataloğu
+QString shapeName(QChar shape);
 
 // ---- İşlemler ----
 enum class OpKind {
@@ -135,9 +153,20 @@ enum class OpKind {
     CenterDrill, // Punta
     CDrillAxial, // C ekseni eksenel delik (G83, tahrikli takım)
     CDrillRadial,// C ekseni radyal delik (G87, tahrikli takım)
+    StraightTurn,   // Düz tornalama (çapa / boya, G90 / G94)
+    WaveTurn,       // Dalgaformu tornalama (rampa girişli, değişken paso)
+    RoughProfile,   // Kaba profil (profili kaydırarak, G73)
+    ThreadProfile,  // Diş profili (G32, konik)
+    FinishGroove,   // Finish kanal
+    FaceGrooveRough,// Yan kaba kanal (alında, eksenel takım, G74)
+    FaceGrooveFinish,// Yan finish kanal
     Count
 };
 QStringList opKindNames();
+// İşlemin takımı iç (bara) mı? Yeni çevrimlerde takımdan anlaşılır
+bool opIsOutside(OpKind k, const Tool *t);
+// Dış / iç eşi (Kaba Tornalama -> dış / iç kaba). Eşi yoksa k
+OpKind sideVariant(OpKind k, bool internal);
 QString opKindName(OpKind k);
 ToolKind defaultToolKind(OpKind k);
 bool toolFits(OpKind op, ToolKind tool);
@@ -211,6 +240,45 @@ struct OpParams {
     int liveRpm = 2000;      // Tahrikli takım devri
     double liveFeed = 100;   // mm/dk
 
+    // ---- EdgeCAM düzeni (Genel / Yaklaşma-Bağlantı / Kontrol) ----
+    bool useConstOffset = false;  // Sabit ofset: X ve Z ofset yerine her yöne eşit pay
+    double constOffset = 0.2;
+    bool evenDoc = true;          // Kesim stratejileri: pasoları eşit dağıt
+    bool stepCleanup = false;     // Kesim stratejileri: her paso sonunda kademeyi profil boyunca temizle
+    int stockMode = 0;            // Kütük seçenekleri: 0 kütük, 1 önceki işlemlerden kalan malzeme (boşta kesmeyi atla)
+    int compMode = 0;             // Radyus telafisi: 0 Telafi (CAM), 1 Kontrol (G41 / G42), 2 Kapalı
+    int approachType = 1;         // 0 İlerleme hızında, 1 Boşta güvenli, 2 Boşta direk, 3 Yüksek hızda direk
+    double feedPct = 100;         // İlerleme yüzdesi
+    double plungePct = 100;       // Dalma ilerlemesi yüzdesi
+    bool leadRadiusAsDoc = false; // Yaklaşma yarıçapı kesme derinliği ile aynı
+    double leadInAngle = 90, leadInLen = 1, leadInRadius = 0;
+    double leadOutAngle = 0, leadOutRadius = 0;
+    double retractAngle = 45;     // Geri çekilme açısı (retract = mesafe)
+    bool extStartStock = true;    // Profil uzat: kütükten başlangıç
+    bool extEndStock = false;     // Profil uzat: kütükten bitiş
+    double extStart = 0, extEnd = 0;
+    int linkType = 1;             // Bağlantı: 0 İlerleme, 1 Boşta
+    bool toolAngleLimit = true;   // Takım açısına göre işle
+    double toolWidthOverride = 0; // Takım genişliğini değiştir (0 = takımdaki)
+    int cutDir = 0;               // Kesim yönü: 0 Otomatik, 1 Boyuna (-Z), 2 Alından (-X)
+    double minCutLen = 0;         // Gelişmiş: bundan kısa pasoları atla
+    double lastDoc = 0;           // Gelişmiş: son kaba paso derinliği (0 = eşit)
+    bool limitX = false;          // Kısmi işleme: çap aralığı
+    double xMin = 0, xMax = 1000;
+    // Yeni çevrimler
+    double straightDia = 40;      // Düz tornalama hedef çapı
+    double straightZ = 0;         // Düz tornalama (alından) hedef Z
+    double rampAngle = 15;        // Dalgaformu: rampa açısı
+    double docMinPct = 60;        // Dalgaformu: en küçük paso (%)
+    double profileShiftX = 0;     // Kaba profil: X kaydırma (yarıçap, 0 = otomatik kütükten)
+    double profileShiftZ = 0;     // Kaba profil: Z kaydırma
+    double threadDia2 = 0;        // Diş profili: bitişteki çap (0 = silindirik)
+    int threadStarts = 1;         // Diş ağız sayısı
+    bool flankInfeed = true;      // Diş profili: yanaktan dalma (değiştirilmiş yanak)
+    double grooveFinishAllow = 0.1; // Kaba kanal: bitirme payı
+    bool grooveFinishPass = true;   // Kaba kanal: sonunda bitirme pasosu
+    double fgInnerDia = 30, fgOuterDia = 40, fgDepth = 3, fgFaceZ = 0;  // Yan (alın) kanal
+
     QJsonObject toJson() const;
     void fromJson(const QJsonObject &o);
 };
@@ -224,6 +292,20 @@ struct Operation {
     // NC çıktı için ek bilgi
     Poly cycleContour;        // G71/G70 için profil (takım ucu noktaları), boşsa açık yol yazılır
     double threadRootR = 0, threadMajorR = 0, threadHeight = 0;
+    Poly compContour;         // Radyus telafisi Kontrol / Kapalı: telafisiz profil (pay dahil)
+    double cycleShiftX = 0, cycleShiftZ = 0;  // G73: toplam kaydırma (yarıçap / Z)
+    int cyclePasses = 0;      // G73 R
+    bool facingCycle = false; // Kaba: alından kesim (G72)
+    // NC çevrimleri: hareket aralığı [from, to) post'ta çevrimle yazılır
+    // type 0 G75 kanal, 1 G74 alın kanalı, 2 G90 boyuna, 3 G94 alın
+    struct NcCycle {
+        int type = 0, from = 0, to = 0;
+        double zA = 0, rA = 0;            // başlangıç noktası (çevrim sonunda buraya döner)
+        double zB = 0, rB = 0;            // kanal: bitiş köşesi
+        double step = 0, peck = 0;
+        std::vector<QPointF> pts;         // G90 / G94 pasoları (z, r)
+    };
+    std::vector<NcCycle> cycles;
     bool dirty = true;
     QString title() const { return name.isEmpty() ? opKindName(kind) : name; }
     QJsonObject toJson() const;
