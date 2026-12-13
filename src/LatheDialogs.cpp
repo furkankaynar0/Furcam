@@ -52,7 +52,7 @@ void drawShaft(QPainter &p, const QRectF &r, bool bore) {
 void drawInsert(QPainter &p, QPointF tip, double s, double angDeg, double rot, const QColor &c) {
     // tip noktasından iki kenar
     QPolygonF poly;
-    const double a1 = (rot)*M_PI / 180, a2 = (rot - angDeg) * M_PI / 180;
+    const double a1 = (rot)*3.14159265358979323846 / 180, a2 = (rot - angDeg) * 3.14159265358979323846 / 180;
     poly << tip << tip + QPointF(std::cos(a1), -std::sin(a1)) * s << tip + QPointF(std::cos((a1 + a2) / 2), -std::sin((a1 + a2) / 2)) * s * 1.2
          << tip + QPointF(std::cos(a2), -std::sin(a2)) * s;
     p.setPen(QPen(c.darker(160), 1));
