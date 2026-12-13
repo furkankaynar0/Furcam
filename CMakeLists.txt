@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.35.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.36.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -156,6 +156,7 @@ add_executable(FurCAM WIN32
   src/LatheDialogs.cpp
   src/LatheDialogs.h
   src/LatheToolStore.cpp
+  src/LatheFeatureDialog.cpp
   src/MainWindowLathe.cpp
   src/MainWindow.h
   src/Viewer.h

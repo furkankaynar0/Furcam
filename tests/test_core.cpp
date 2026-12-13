@@ -3836,7 +3836,7 @@ static void testLathe() {
     CHECK(nc.contains("G74 Z"));
     CHECK(nc.contains("G71 P"));
     CHECK(nc.contains("T0101"));
-    CHECK(nc.contains("G96 S"));
+    CHECK(!nc.contains("G96") && !nc.contains("G50") && nc.contains("G97 S"));
     CHECK(nc.contains("M68"));
     CHECK(nc.contains("M30"));
     CHECK(!nc.contains("nan") && !nc.contains("inf"));
@@ -3900,6 +3900,38 @@ static void testLatheInternalExit() {
         }
         // çıkış yolunda r, deliğin en dar yerinden küçük
         CHECK(b.r < 12 - 0.1);
+    }
+    // İç kaba, delik delmeden: dolu kütükte X yönünde zikzak; delik duvarını ve dibi aşmaz
+    {
+        Job js = job;
+        js.stock.boreDia = 0;
+        for (int mode : {0, 1}) {
+            Operation o = makeOperation(OpKind::RoughID, js);
+            o.p.idFromSolid = true;
+            o.p.idSolidMode = mode;
+            o.p.idSolidStep = 1.5;
+            CHECK(compute(o, js, 0));
+            int up = 0, down = 0;
+            double rmax = 0, zmin = 0;
+            for (size_t k = 1; k < o.moves.size(); ++k) {
+                const lathe::Move &a = o.moves[k - 1], &b = o.moves[k];
+                if (b.type != lathe::Move::Feed) continue;
+                rmax = std::max(rmax, b.r);
+                zmin = std::min(zmin, b.z);
+                if (std::abs(a.z - b.z) < 1e-9 && b.r > a.r + 1) ++up;
+                if (std::abs(a.z - b.z) < 1e-9 && b.r < a.r - 1) ++down;
+            }
+            std::fprintf(stderr, "  delik delmeden (%d): %zu hareket, X+ %d, X- %d, Rmax %.3f, Zmin %.3f %s\n", mode, o.moves.size(), up, down, rmax, zmin, qPrintable(o.warnings.join("; ")));
+            CHECK(up >= 10);
+            CHECK(mode == 1 ? down >= 10 : down == 0);
+            CHECK(rmax <= 15 - 0.15 + 1e-6);   // iç kanal (Ø30) ters kesim: girmez; delik Ø24 duvarı payla
+            CHECK(rmax <= 12 + 1e-6);
+            CHECK(zmin >= -40 + 0.1 - 1e-6);
+            js.ops = {o};
+            const lathe::SimResult sr = simulate(js);
+            for (const QString &w : sr.warnings) std::fprintf(stderr, "    sim: %s\n", qPrintable(w));
+            CHECK(sr.gougeArea < 0.05);
+        }
     }
     // Terskesimleri yoksay: iç bitirme kanala (ters kesim) girmez; kapatılınca girer
     {
@@ -4013,6 +4045,43 @@ static void testLatheFeatures() {
         if (f.type == LatheFeature::RadialHoles) { ++rad; CHECK(f.count == 2 && near(f.zFront, -40, 0.05) && near(f.dia, 5, 0.05)); }
     }
     CHECK(ax == 1 && rad == 1);
+    // örnek iş (ekrandaki demo): iç işlem güvenli giriş / çıkış simülasyonda çarpışma vermemeli
+    {
+        Job j3 = job;
+        j3.stock.length = 118; j3.stock.grip = 32;  // ekrandaki örnek: parçaya göre kütük
+        j3.ops.clear();
+        j3.ops.push_back(makeOperation(OpKind::Face, j3));
+        j3.ops.clear();
+        for (OpKind k : {OpKind::Face, OpKind::CenterDrill, OpKind::Drill, OpKind::RoughOD, OpKind::FinishOD, OpKind::FinishID, OpKind::GrooveOD, OpKind::ThreadOD, OpKind::Part}) {
+            j3.ops.push_back(makeOperation(k, j3));
+        }
+        for (size_t i = 0; i < j3.ops.size(); ++i) compute(j3.ops[i], j3, int(i));
+        for (const lathe::Move &mv : j3.ops[5].moves) if (qEnvironmentVariableIsSet("FURCAM_DUMP")) std::fprintf(stderr, "    fid %s Z%.3f R%.3f\n", mv.type == lathe::Move::Rapid ? "G0" : "G1", mv.z, mv.r);
+        const lathe::SimResult sr = simulate(j3);
+        for (const QString &w : sr.warnings) std::fprintf(stderr, "  demo sim: %s\n", qPrintable(w));
+        bool rapidHit = false;
+        for (const QString &w : sr.warnings) if (w.contains(QStringLiteral("hızlı"))) rapidHit = true;
+        CHECK(!rapidHit);
+    }
+    // Sıfırlama: kütük ön → tüm Z'ler alın payı kadar kayar; eski proje G96 → G97
+    {
+        Job j2 = job;
+        j2.ops.clear();
+        j2.ops.push_back(makeOperation(OpKind::Face, j2));
+        j2.ops.back().p.css = true;  // eski proje
+        CHECK(compute(j2.ops[0], j2, 0));
+        PostSettings ps;
+        const QString a = postFanuc(j2, ps);
+        j2.setup.datumRef = 1;
+        const QString b = postFanuc(j2, ps);
+        CHECK(!a.contains("G96") && !a.contains("G50") && a.contains("G97 S"));
+        CHECK(near(datumZ(j2), 1.0));
+        QRegularExpression rz(QStringLiteral("^G00 X[0-9.]+ Z(-?[0-9.]+)"), QRegularExpression::MultilineOption);
+        const auto ma = rz.match(a), mb = rz.match(b);
+        CHECK(ma.hasMatch() && mb.hasMatch());
+        if (ma.hasMatch() && mb.hasMatch()) CHECK(near(ma.captured(1).toDouble() - 1.0, mb.captured(1).toDouble(), 1e-6));
+        CHECK(b.contains("SIFIR NOKTASI Z0: KUTUK ON"));
+    }
 }
 
 static void testLatheCycles() {

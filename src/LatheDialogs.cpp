@@ -674,6 +674,16 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
                   QStringLiteral("Takım yolunu Fanuc %1 çevrimi ile yazar. İşaretli değilse açık (tek tek hareket) takım yolu yazılır.").arg(cycleName(k)));
     if (isRoughTurn(k) || k == OpKind::Face || k == OpKind::StraightTurn)
         B->dbl(f, QStringLiteral("Paso Miktarı"), p.doc, 0.05, 20, 2, QStringLiteral("mm"), QStringLiteral("Her pasoda alınan derinlik (yarıçapta; alından kesimde Z)"));
+    if (k == OpKind::RoughID) {
+        QCheckBox *solid = B->checkL(f, QStringLiteral("Delik Delmeden (Alından X Yönlü)"), p.idFromSolid,
+                                     QStringLiteral("Ön delik yokken: alından başlayıp her Z pasosunda X yönünde (merkez ↔ delik çapı) az az keser.\n"
+                                                    "Merkezden kesebilen takım gerekir."));
+        QComboBox *mode = B->combo(f, QStringLiteral("X Yönü"), p.idSolidMode, {QStringLiteral("Tek Yön (merkezden dışa)"), QStringLiteral("Zikzak (yukarı - aşağı)")});
+        QDoubleSpinBox *st = B->dbl(f, QStringLiteral("Z Pasosu"), p.idSolidStep, 0.05, 20, 2, QStringLiteral("mm"), QStringLiteral("Her X kesiminde Z'de ilerleme (az az)"));
+        auto sync = [solid, mode, st] { mode->setEnabled(solid->isChecked()); st->setEnabled(solid->isChecked()); };
+        connect(solid, &QCheckBox::toggled, this, sync);
+        sync();
+    }
     QDoubleSpinBox *zOf = nullptr, *xOf = nullptr;
     if (turning || isGrooveKind(k) || k == OpKind::Part) {
         zOf = B->dbl(f, QStringLiteral("Z Ofset"), p.allowZ, 0, 10, 3, QStringLiteral("mm"), QStringLiteral("Z yönünde bırakılan pay"));
@@ -916,15 +926,17 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
     });
     if (!live) {
         if (!fixedRpm) {
-            auto *css = B->check(fr, QStringLiteral("Sabit kesme hızı (G96)"), p.css, QStringLiteral("İşaretli değilse G97 sabit devir"));
-            auto *vc = B->dbl(fr, QStringLiteral("Devir (Metre/dk)"), p.vc, 1, 2000, 0);
+            // tüm işlemler G97 sabit devir: kesme hızı girilince devir referans çaptan hesaplanır
+            if (p.css) { p.rpm = rpmFromVc(p.vc, rpmRefDia(m_work, job), p.maxRpm); p.css = false; }
+            const double refD = rpmRefDia(m_work, job);
+            auto *vc = B->dbl(fr, QStringLiteral("Kesme Hızı (Metre/dk)"), p.vc, 1, 2000, 0, QString(),
+                              QStringLiteral("Değiştirince devir Ø%1 çapa göre yeniden hesaplanır").arg(refD, 0, 'f', 1));
             auto *rpm = B->integer(fr, QStringLiteral("Devir (dev/dk, G97)"), p.rpm, 1, 10000);
-            auto sync = [css, vc, rpm] { vc->setEnabled(css->isChecked()); rpm->setEnabled(!css->isChecked()); };
-            connect(css, &QCheckBox::toggled, this, sync);
-            sync();
+            rpm->setToolTip(QStringLiteral("NC: G97 S%1 (G50 / G96 kullanılmaz)").arg(p.rpm));
+            connect(vc, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [rpm, refD, &p](double v) { rpm->setValue(rpmFromVc(v, refD, std::max(10, p.maxRpm))); });
         } else
-            B->dbl(fr, QStringLiteral("Devir (Metre/dk)"), p.vc, 1, 2000, 0, QString(), QStringLiteral("Devir bu kesme hızından hesaplanır (G97)"));
-        B->integer(fr, QStringLiteral("En Yüksek Devir (G50)"), p.maxRpm, 100, 10000);
+            B->dbl(fr, QStringLiteral("Kesme Hızı (Metre/dk)"), p.vc, 1, 2000, 0, QString(), QStringLiteral("Devir bu kesme hızından hesaplanır (G97)"));
+        B->integer(fr, QStringLiteral("En Yüksek Devir"), p.maxRpm, 100, 10000);
     }
     gv->addStretch(1);
     auto *genScroll = new QScrollArea;

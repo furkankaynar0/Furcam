@@ -61,3 +61,17 @@ private:
 // Takım deposu kalıcı listesi (ilk açılışta ISO standart katalog)
 std::vector<lathe::Tool> loadLatheLibrary();
 void saveLatheLibrary(const std::vector<lathe::Tool> &lib);
+
+// Unsur Bul (EdgeCAM düzeni): Torna / Freze / Seçenekler sekmeleri, Torna Seçenekleri alt penceresi
+#include "LatheFeatures.h"
+class LatheFeatureDialog : public QDialog {
+    Q_OBJECT
+public:
+    LatheFeatureDialog(lathe::LatheFeatureOptions &opt, QWidget *parent = nullptr);
+    void showTornaOptions();   // Torna Seçenekleri (ekran görüntüsü / test için de)
+
+private:
+    lathe::LatheFeatureOptions &m_opt;
+    lathe::LatheFeatureOptions m_work;
+    std::vector<std::function<void()>> m_apply;
+};

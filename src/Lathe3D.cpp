@@ -112,17 +112,17 @@ Mesh chuckMesh(const Stock &s) {
     const double R = s.diameter / 2;
     const double zc = s.chuckZ();                    // çene önü
     const double zBack = s.faceAllow - s.length - 4;   // kütük arkası
-    const double bodyR = std::max(R + 45.0, 80.0);
+    const double bodyR = R + std::max(22.0, 0.55 * R);
     const double jawLen = std::max(8.0, zc - zBack);
     // gövde (çenelerin arkasında)
-    addTube(m, zBack - 60, zBack, std::min(R * 0.6, 25.0), bodyR, 72);
+    addTube(m, zBack - std::max(30.0, 0.5 * bodyR), zBack, std::min(R * 0.6, 25.0), bodyR, 72);
     // üç çene: yarıçap yönünde basamaklı bloklar
     for (int j = 0; j < 3; ++j) {
         const double t = 2 * kPi3 * j / 3 + kPi3 / 2;
         const QVector3D rad = latheToWorld(0, std::cos(t), std::sin(t));
         const QVector3D tan = latheToWorld(0, -std::sin(t), std::cos(t));
         const QVector3D ax(1, 0, 0);
-        const double h1 = std::min(30.0, bodyR - R - 4);
+        const double h1 = std::max(6.0, std::min(30.0, bodyR - R - 6));
         const double w = std::clamp(R * 0.45, 12.0, 28.0);
         // ön basamak (parçayı tutan)
         addBox(m, ax * float(zBack + jawLen / 2) + rad * float(R + h1 / 2), ax * float(jawLen / 2), rad * float(h1 / 2), tan * float(w / 2));

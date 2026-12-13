@@ -24,6 +24,7 @@
 #include "ToolPictures.h"
 #include "Viewer.h"
 #include "LatheWorkspace.h"
+#include "Ribbon.h"
 #include "DwgImport.h"
 #include <QStackedWidget>
 
@@ -81,6 +82,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         m_lathe = new LatheWorkspace;
         m_centralStack->addWidget(m_lathe);
         connect(m_lathe, &LatheWorkspace::message, this, [this](const QString &t) { statusBar()->showMessage(t, 8000); });
+        connect(m_lathe, &LatheWorkspace::switchToMill, this, [this] { m_ribbon->setCurrentPage(3); });
         setCentralWidget(m_centralStack);
         buildSimBar();
         cl->addWidget(m_simBar);

@@ -12,6 +12,9 @@
 #include <QString>
 #include <QStringList>
 #include <functional>
+#include <array>
+#include <QMatrix4x4>
+#include <QStringList>
 #include <vector>
 
 namespace lathe {
@@ -26,6 +29,13 @@ struct ProfileSetup {
     bool autoCenter = true;
     // DXF / DWG çiziminden: çizim X ekseni = torna Z, Y = yarıçap
     int drawAxis = -1;      // Eksen: -1 otomatik, 0 Y = 0, 1 çizimin alt kenarı, 2 çizimin ortası
+    // Ayar / Taşı-Dön: modele profil çıkarımından önce uygulanan döndürme (satır sıralı 4x4)
+    std::array<double, 16> rot{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    // Sıfırlama: NC Z0 noktası. datumRef 0 Parça / 1 Kütük, datumEnd 0 Ön / 1 Arka
+    int datumRef = 0, datumEnd = 0;
+    QMatrix4x4 rotation() const;
+    void setRotation(const QMatrix4x4 &m);
+    bool hasRotation() const;
 };
 
 struct Profile {
@@ -183,7 +193,7 @@ struct Move {
 
 struct OpParams {
     int station = 1;
-    bool css = true;         // Sabit kesme hızı (G96)
+    bool css = false;        // Sabit kesme hızı (G96). Furkan: tüm işlemler G97 sabit devir; eski projelerde true olabilir, post G97'ye çevirir
     double vc = 200;         // m/dk (G96) veya devir (G97, css = false)
     int rpm = 1000;          // css = false iken devir
     int maxRpm = 3000;       // G50 devir sınırı
@@ -286,6 +296,10 @@ struct OpParams {
     double docDecrement = 0.2;    // Azalma: her pasoda paso bu kadar azalır
     double docMin = 0.5;          // Minimum paso miktarı (azalan pasoda)
     bool avoidNotch = false;      // Çentikten kaçın: paso derinliği değişken (uçta çentik aşınması tek yerde olmaz)
+    // İç kaba: delik delmeden, alından X yönünde (dolu malzemeden). Her Z pasosunda merkezden dışa / dıştan merkeze
+    bool idFromSolid = false;
+    int idSolidMode = 1;          // 0 Tek yön (merkezden dışa), 1 Zikzak (X yukarı - aşağı)
+    double idSolidStep = 1.0;     // Z pasosu (mm)
 
     QJsonObject toJson() const;
     void fromJson(const QJsonObject &o);
@@ -323,6 +337,7 @@ struct Operation {
 struct Job {
     Profile profile;
     ProfileSetup setup;
+    int material = 0;             // latheMaterials() sırası; kesme hızı çarpanı
     int source = 0;               // Profil kaynağı: 0 3D model (STEP / STL), 1 2D çizim (DXF / DWG)
     Stock stock;
     std::vector<Tool> tools;
@@ -331,6 +346,16 @@ struct Job {
     QJsonObject toJson() const;   // profil hariç (modelden yeniden çıkarılır)
     void fromJson(const QJsonObject &o);
 };
+
+// Malzeme listesi (Ayar paneli) ve kesme hızı çarpanı
+QStringList latheMaterials();
+double materialVcFactor(int material);
+// G97 devri için referans çap: dış işlemlerde kütük çapı, iç işlemlerde delik çapı, kanalda kanal çapı
+double rpmRefDia(const Operation &op, const Job &job);
+// Kesme hızından (m/dk) devir, sınırla
+int rpmFromVc(double vc, double dia, int cap);
+// NC programı Z0 noktasının torna z'si (Sıfırlama: Parça / Kütük, Ön / Arka)
+double datumZ(const Job &job);
 
 // Varsayılan ayarlarla yeni işlem (takım seçili, profile göre)
 Operation makeOperation(OpKind k, const Job &job);

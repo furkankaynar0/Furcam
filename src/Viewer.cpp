@@ -162,9 +162,66 @@ void Viewer::setOrigin(const QVector3D &origin) {
     update();
 }
 
+namespace {
+// Torna eksen işareti (sol alt): X yukarı (kırmızı), Z (mavi), iş miline dik mavi halka. GL üstünde ayrı saydam katman
+class TriadOverlay : public QWidget {
+public:
+    explicit TriadOverlay(Viewer *v) : QWidget(v), m_v(v) {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setAttribute(Qt::WA_NoSystemBackground);
+        setFixedSize(130, 130);
+    }
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter pa(this);
+        pa.setRenderHint(QPainter::Antialiasing);
+        const QMatrix4x4 view = m_v->currentView();
+        const QPointF c0(62, height() - 62);
+        auto proj = [&](const QVector3D &d) { const QVector3D v = view.mapVector(d); return QPointF(c0.x() + v.x() * 42, c0.y() - v.y() * 42); };
+        QPolygonF ring;
+        for (int k = 0; k <= 48; ++k) {
+            const double t = 2 * 3.14159265358979 * k / 48;
+            ring << proj(QVector3D(0, float(0.55 * std::cos(t)), float(0.55 * std::sin(t))));
+        }
+        pa.setPen(QPen(QColor(25, 40, 200), 3));
+        pa.setBrush(Qt::NoBrush);
+        pa.drawPolyline(ring);
+        auto arrow = [&](const QVector3D &d, const QColor &col, const QString &lab) {
+            const QPointF e = proj(d);
+            pa.setPen(QPen(col, 3));
+            pa.drawLine(c0, e);
+            const QPointF dv = e - c0;
+            const double L = std::hypot(dv.x(), dv.y());
+            if (L > 4) {
+                const QPointF u = dv / L, n(-u.y(), u.x());
+                pa.setBrush(col);
+                pa.setPen(Qt::NoPen);
+                pa.drawPolygon(QPolygonF{e + u * 4, e - u * 8 + n * 5, e - u * 8 - n * 5});
+            }
+            QFont f = pa.font();
+            f.setPointSizeF(11);
+            f.setBold(true);
+            pa.setFont(f);
+            pa.setPen(QColor(20, 20, 20));
+            const QPointF lp = L > 4 ? e + dv / L * 12 : e + QPointF(8, -8);
+            pa.drawText(QRectF(lp.x() - 8, lp.y() - 9, 16, 18), Qt::AlignCenter, lab);
+        };
+        arrow(QVector3D(0, 0, 1), QColor(220, 40, 40), QStringLiteral("X"));
+        arrow(QVector3D(1, 0, 0), QColor(25, 60, 210), QStringLiteral("Z"));
+        pa.setBrush(QColor(200, 200, 200));
+        pa.setPen(QPen(QColor(80, 80, 80), 1));
+        pa.drawEllipse(c0, 4, 4);
+    }
+private:
+    Viewer *m_v;
+};
+}  // namespace
+
 void Viewer::setLatheMode(bool on) {
     m_lathe = on;
     if (on) { m_yaw = -30.0f; m_pitch = 25.0f; }
+    if (on && !m_triad) m_triad = new TriadOverlay(this);
+    if (m_triad) { m_triad->setVisible(on); m_triad->move(0, height() - m_triad->height()); }
     m_linesDirty = true;
     update();
 }
@@ -192,6 +249,7 @@ void Viewer::setView(Viewer::View v) {
 }
 
 Bounds Viewer::sceneBounds() const {
+    if (m_fitBox.valid) return m_fitBox;
     Bounds b = m_mesh.bounds();
     if (m_stock.valid) {
         b.expand(m_stock.min);
@@ -324,7 +382,9 @@ void Viewer::rebuildLines() {
     m_linesDirty = false;
 }
 
-void Viewer::resizeGL(int, int) {}
+void Viewer::resizeGL(int, int) {
+    if (m_triad) m_triad->move(0, height() - m_triad->height());
+}
 
 QMatrix4x4 Viewer::viewMatrix() const {
     // Z yukarı CNC koordinatları. Kamera hedefin etrafında yaw/pitch ile döner.
@@ -395,47 +455,9 @@ void Viewer::paintGL() {
         m_lineProg->release();
     }
 
-    if (m_hoverValid || !m_hint.isEmpty() || m_lathe) {
+    if (m_triad) m_triad->update();
+    if (m_hoverValid || !m_hint.isEmpty()) {
         QPainter pa(this);
-        if (m_lathe) {
-            // sol altta torna eksen işareti: X (yukarı, kırmızı), Z (mavi), dönme eksenine dik mavi halka
-            pa.setRenderHint(QPainter::Antialiasing);
-            const QPointF c0(62, height() - 62);
-            auto proj = [&](const QVector3D &d) { const QVector3D v = view.mapVector(d); return QPointF(c0.x() + v.x() * 42, c0.y() - v.y() * 42); };
-            QPolygonF ring;
-            for (int k = 0; k <= 48; ++k) {
-                const double t = 2 * 3.14159265358979 * k / 48;
-                ring << proj(QVector3D(0, float(0.55 * std::cos(t)), float(0.55 * std::sin(t))));
-            }
-            pa.setPen(QPen(QColor(25, 40, 200), 3));
-            pa.setBrush(Qt::NoBrush);
-            pa.drawPolyline(ring);
-            auto arrow = [&](const QVector3D &d, const QColor &col, const QString &lab) {
-                const QPointF e = proj(d);
-                pa.setPen(QPen(col, 3));
-                pa.drawLine(c0, e);
-                const QPointF dv = e - c0;
-                const double L = std::hypot(dv.x(), dv.y());
-                if (L > 4) {
-                    const QPointF u = dv / L, n(-u.y(), u.x());
-                    pa.setBrush(col);
-                    pa.setPen(Qt::NoPen);
-                    pa.drawPolygon(QPolygonF{e + u * 4, e - u * 8 + n * 5, e - u * 8 - n * 5});
-                }
-                QFont f = pa.font();
-                f.setPointSizeF(11);
-                f.setBold(true);
-                pa.setFont(f);
-                pa.setPen(QColor(20, 20, 20));
-                const QPointF lp = L > 4 ? e + dv / L * 12 : e + QPointF(8, -8);
-                pa.drawText(QRectF(lp.x() - 8, lp.y() - 9, 16, 18), Qt::AlignCenter, lab);
-            };
-            arrow(QVector3D(0, 0, 1), QColor(220, 40, 40), QStringLiteral("X"));
-            arrow(QVector3D(1, 0, 0), QColor(25, 60, 210), QStringLiteral("Z"));
-            pa.setBrush(QColor(200, 200, 200));
-            pa.setPen(QPen(QColor(80, 80, 80), 1));
-            pa.drawEllipse(c0, 4, 4);
-        }
         pa.setRenderHint(QPainter::Antialiasing);
         if (m_hoverValid) {
             const QVector3D c = (projMatrix() * view).map(m_hover.p);

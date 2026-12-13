@@ -2,6 +2,7 @@
 // Torna modu ekranı: solda Parça / İşlemler / Takımlar, ortada 2D torna görünümü ve simülasyon,
 // sağda NC kod (Fanuc 0i-TF Plus, SMEC SL2500BM).
 #include "Lathe.h"
+#include "LatheFeatures.h"
 
 #include <QJsonObject>
 #include <QWidget>
@@ -18,6 +19,9 @@ class QToolButton;
 class QTreeWidget;
 class QCheckBox;
 class QLineEdit;
+class QStackedWidget;
+class QRadioButton;
+class Viewer;
 
 // 2D torna görünümü: kesit (üst yarı + aynası), kütük, ayna, takım yolları, simülasyon
 class LatheView : public QWidget {
@@ -30,6 +34,8 @@ public:
     void setTool(const lathe::Tool *t, double z, double r, double c = 0);  // t = nullptr: gizle
     void setPathLimit(int op, int move) { m_limOp = op; m_limMove = move; update(); }
     void setShowAllPaths(bool on) { m_allPaths = on; update(); }
+    // Seçili unsurun (z, r) yolu vurgulanır (boş: yok)
+    void setHighlight(const lathe::Poly &p) { m_hl = p; update(); }
     void fit();
 
 protected:
@@ -55,6 +61,7 @@ private:
     QPoint m_drag;
     bool m_dragging = false;
     QPointF m_mouse;
+    lathe::Poly m_hl;
 };
 
 class LatheWorkspace : public QWidget {
@@ -86,10 +93,24 @@ public:
     // Ekran görüntüsü / test: örnek işlemler ekleyip hesaplar, simülasyonu sona götürür
     void demo(double simFraction = 1.0);
     void showTab(int i);
+    // 2D / 3D görünüm
+    void set3D(bool on);
+    bool is3D() const;
+    // Unsur Bul: pencere (showDialog) ve bulunan unsurlar
+    void findFeatures(bool showDialog = true);
+    const std::vector<lathe::LatheFeature> &features() const { return m_features; }
+    void addOperationForFeature(int feature, lathe::OpKind k, bool showDialog = true);
+    void selectFeature(int i);
+    // Ayar paneli işlemleri
+    void rotateModel(int axis, double deg);   // axis 0: torna X (radyal), 1: torna Z (iş mili)
+    void movePart(double dz);                 // parçayı kütük içinde Z'de taşır (alın payı)
+    void flipPart();                          // Parçayı Ters Çevir
+    void pickRadialFace();                    // Radyal Eksene Paralel Yüzey: 3D'de yüzey seçtirir
 
 signals:
     void changed();
     void message(const QString &text);
+    void switchToMill();   // Ayar / Ortam: Frezeleme
 
 private:
     QWidget *buildPartTab();
@@ -110,6 +131,14 @@ private:
     void simUpdate();
     int simTotal() const;
     bool reextract();
+    QWidget *buildSetupPanel();
+    QWidget *buildFeaturesTab();
+    void refreshFeatures();
+    void viewsChanged(bool meshToo = false);   // 2D yeniden çiz, 3D görünür ise güncelle
+    void rebuild3DMesh();
+    void rebuild3DOverlay();
+    void alignFaceAt(const QVector3D &worldPoint);
+    void syncSetupToUi();
 
     lathe::Job m_job;
     lathe::PostSettings m_post;
@@ -132,4 +161,28 @@ private:
     QComboBox *m_simSpeed = nullptr;
     QTimer *m_simTimer = nullptr;
     bool m_block = false;
+    // 3D
+    Viewer *m_view3d = nullptr;
+    QStackedWidget *m_viewStack = nullptr;
+    QToolButton *m_b2d = nullptr, *m_b3d = nullptr;
+    QWidget *m_view3dBar = nullptr;
+    bool m_3dMeshDirty = true, m_3dFitted = false, m_pickFace = false;
+    Mesh m_meshXf;            // döndürülmüş model (profil çıkarımı bundan)
+    Mesh m_partWorld;         // 3D görünümde parça (dünya koordinatı)
+    // Unsurlar
+    lathe::LatheFeatureOptions m_featOpt;
+    std::vector<lathe::LatheFeature> m_features;
+    bool m_featuresFound = false;
+    int m_selFeature = -1;
+    QTreeWidget *m_featTree = nullptr;
+    QLabel *m_featInfo = nullptr;
+    // Ayar paneli
+    QComboBox *m_material = nullptr;
+    QRadioButton *m_datumPart = nullptr, *m_datumStock = nullptr, *m_datumFront = nullptr, *m_datumBack = nullptr;
+    QDoubleSpinBox *m_moveStep = nullptr, *m_rotStep = nullptr;
+    QLabel *m_setupModel = nullptr;
+    // simülasyondaki takım (3D)
+    const lathe::Tool *m_simTool = nullptr;
+    double m_simZ = 0, m_simR = 0, m_simC = 0;
+    int m_simOp = -1, m_simMove = -1;
 };
