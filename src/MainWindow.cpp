@@ -23,6 +23,9 @@
 #include "ToolLibraryDialog.h"
 #include "ToolPictures.h"
 #include "Viewer.h"
+#include "LatheWorkspace.h"
+#include "DwgImport.h"
+#include <QStackedWidget>
 
 #include <QAction>
 #include <QApplication>
@@ -67,13 +70,18 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     resize(1400, 860);
 
     {
-        auto *central = new QWidget(this);
+        m_centralStack = new QStackedWidget(this);
+        auto *central = new QWidget;
         auto *cl = new QVBoxLayout(central);
         cl->setContentsMargins(0, 0, 0, 0);
         cl->setSpacing(0);
         m_viewer = new Viewer(central);
         cl->addWidget(m_viewer, 1);
-        setCentralWidget(central);
+        m_centralStack->addWidget(central);
+        m_lathe = new LatheWorkspace;
+        m_centralStack->addWidget(m_lathe);
+        connect(m_lathe, &LatheWorkspace::message, this, [this](const QString &t) { statusBar()->showMessage(t, 8000); });
+        setCentralWidget(m_centralStack);
         buildSimBar();
         cl->addWidget(m_simBar);
     }
@@ -186,9 +194,14 @@ bool MainWindow::openModel(const QString &path) {
     return true;
 }
 
-bool MainWindow::openDxf(const QString &path) {
+bool MainWindow::openDxf(const QString &pathIn) {
     Drawing2D d;
     QString err;
+    QString path = pathIn;
+    if (pathIn.endsWith(QLatin1String(".dwg"), Qt::CaseInsensitive) && !dwg::toDxf(pathIn, path, &err)) {
+        QMessageBox::warning(this, QStringLiteral("DWG açılamadı"), err);
+        return false;
+    }
     if (!d.loadDxf(path, &err)) {
         QMessageBox::warning(this, QStringLiteral("DXF açılamadı"), err);
         return false;
@@ -270,7 +283,7 @@ void MainWindow::onOpen() {
 }
 
 void MainWindow::onImportDxf() {
-    const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("DXF içe aktar"), {}, QStringLiteral("DXF dosyaları (*.dxf *.DXF)"));
+    const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("DXF / DWG içe aktar"), {}, QStringLiteral("Çizimler (*.dxf *.DXF *.dwg *.DWG);;DXF (*.dxf *.DXF);;DWG (*.dwg *.DWG)"));
     if (!path.isEmpty()) openDxf(path);
 }
 
@@ -953,6 +966,16 @@ int MainWindow::selfTest() {
     }
     step(QStringLiteral("TAMAM, hata %1").arg(failures));
     m_quiet = false;
+    // Torna modu: örnek mil, tüm stratejiler, simülasyon ve NC
+    step(QStringLiteral("torna"));
+    showRibbonPage(5);
+    m_lathe->demo(0.5);
+    QCoreApplication::processEvents();
+    for (const auto &op : m_lathe->job().ops)
+        if (op.moves.empty()) ++failures;
+    if (!m_lathe->ncText().contains(QStringLiteral("M30"))) ++failures;
+    showRibbonPage(1);
+    QCoreApplication::processEvents();
     return failures;
 }
 

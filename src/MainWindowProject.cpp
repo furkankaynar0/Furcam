@@ -1,3 +1,4 @@
+#include "LatheWorkspace.h"
 // Proje dosyası (.fcam): model, çizim, kütük / sıfır, takımlar, işlemler ve takım yolları tek dosyada.
 #include "MainWindow.h"
 #include "CadImport.h"
@@ -49,6 +50,8 @@ bool MainWindow::saveProjectTo(const QString &path) {
     for (const Tool &t : m_tools.tools)
         if (used.count(t.number)) d.tools.tools.push_back(t);
     d.settings[QStringLiteral("activeTool")] = m_activeTool;
+    if (m_lathe && (m_lathe->job().profile.valid() || !m_lathe->job().ops.empty()))
+        d.settings[QStringLiteral("lathe")] = m_lathe->toJson();
     if (!m_cadSnaps.empty()) {
         // STEP/IGES tam yakalama noktaları: x y z tür, float dizisi (base64)
         QByteArray b;
@@ -168,6 +171,10 @@ bool MainWindow::openProject(const QString &path) {
     m_ops = std::move(d.ops);
     clearUndo();  // yeni proje: geçmiş sıfırlanır
     m_activeTool = d.settings.value(QStringLiteral("activeTool")).toInt();
+    if (m_lathe && d.settings.contains(QStringLiteral("lathe"))) {
+        const QJsonObject lo = d.settings.value(QStringLiteral("lathe")).toObject();
+        m_lathe->fromJson(lo, (lo.value(QStringLiteral("source")).toInt() == 0 && !m_mesh.empty()) ? &m_mesh : nullptr);
+    }
     m_selectedOp = -1;
 
     // Unsurlar aynı seçeneklerle yeniden bulunur (işlemlerdeki unsur numaraları aynı kalır)

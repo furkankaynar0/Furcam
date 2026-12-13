@@ -453,7 +453,7 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
         const bool insideLen = first.z < job.stock.faceAllow + 0.5 && first.r > 0 && !t->isInternal();
         if (insideLen) {
             e.lines << QStringLiteral("G00 X%1 Z%2%3").arg(num(job.stock.diameter + 2 * p.clearance), num(first.z), p.coolant ? QStringLiteral(" M08") : QString());
-            e.lines << QStringLiteral("X%1").arg(num(2 * first.r));
+            if (std::abs(job.stock.diameter + 2 * p.clearance - 2 * first.r) > 1e-3) e.lines << QStringLiteral("X%1").arg(num(2 * first.r));
         } else
             e.lines << QStringLiteral("G00 X%1 Z%2%3").arg(num(2 * first.r), num(first.z), p.coolant ? QStringLiteral(" M08") : QString());
         e.lastG = QStringLiteral("G00");

@@ -59,6 +59,10 @@ int main(int argc, char *argv[]) {
         w.openPhotoRelief(args[2], true);
     } else if (args.size() >= 3 && args[1] == QLatin1String("--relief-auto")) {
         w.openPhotoRelief(args[2], false);
+    } else if (args.size() >= 2 && args[1] == QLatin1String("--lathe-demo")) {
+        // Torna tanıtımı: örnek mil + tüm stratejiler; --lathe-demo [simülasyon oranı] [sol sekme]
+        w.latheDemo(args.size() >= 3 && !args[2].startsWith(QLatin1String("--")) ? args[2].toDouble() : -1,
+                    args.size() >= 4 && !args[3].startsWith(QLatin1String("--")) ? args[3].toInt() : 1);
     } else if (args.size() >= 2 && args[1].endsWith(QLatin1String(".fcam"), Qt::CaseInsensitive))
         w.openProject(args[1]);
     else if (args.size() >= 2 && args[1].endsWith(QLatin1String(".dxf"), Qt::CaseInsensitive))

@@ -3141,6 +3141,8 @@ static void testRelativeDepth() {
 #include "CadImport.h"
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
+#include <BRepAlgoAPI_Fuse.hxx>
+#include <BRepAlgoAPI_Cut.hxx>
 #include <BRepPrimAPI_MakeSphere.hxx>
 #include <QElapsedTimer>
 #include <BRepPrimAPI_MakeCylinder.hxx>
@@ -3209,6 +3211,31 @@ static void testCadImport() {
     }
     QFile::remove(stp);
     QFile::remove(igs);
+    // Torna: X ekseni boyunca kademeli, kör delikli mil STEP'ten dönme profili
+    {
+        TopoDS_Shape big = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 10, 7), gp_Dir(1, 0, 0)), 20, 50).Shape();
+        TopoDS_Shape small = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(50, 10, 7), gp_Dir(1, 0, 0)), 12.5, 30).Shape();
+        TopoDS_Shape hole = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(40, 10, 7), gp_Dir(1, 0, 0)), 5, 41).Shape();
+        TopoDS_Shape sh = BRepAlgoAPI_Cut(BRepAlgoAPI_Fuse(big, small).Shape(), hole).Shape();
+        const QString lp = dir + QStringLiteral("/furcam_torna.step");
+        STEPControl_Writer w;
+        w.Transfer(sh, STEPControl_AsIs);
+        CHECK(w.Write(lp.toLocal8Bit().constData()) == IFSelect_RetDone);
+        Mesh m;
+        QString err;
+        CHECK(cadimport::load(lp, m, 0.01, &err));
+        lathe::Profile pr;
+        lathe::ProfileSetup su;
+        CHECK(lathe::guessAxis(m) == 0);
+        CHECK(lathe::extractProfile(m, su, pr, &err));
+        CHECK(std::abs(pr.zMin + 80) < 0.01);
+        CHECK(std::abs(pr.outerAt(-10) - 12.5) < 0.02);
+        CHECK(std::abs(pr.outerAt(-60) - 20) < 0.02);
+        CHECK(std::abs(pr.innerAt(-20) - 5) < 0.02);
+        CHECK(pr.innerAt(-60) < 0.01);
+        std::printf("  torna STEP: dis %zu, ic %zu nokta, Ø%.3f\n", pr.outer.size(), pr.inner.size(), 2 * pr.maxR);
+        QFile::remove(lp);
+    }
     // Yüzeyden hesap: yatay silindir (R20, X ekseni boyunca) kaba üçgenlenir (0.5 mm); yükseklik haritası yine de
     // gerçek yüzeyden gelmeli: z = sqrt(R² - y²)
     {
@@ -3762,7 +3789,7 @@ int main() {
 #endif
     QTemporaryDir tmp;
     if (!tmp.isValid()) return 2;
-    if (qEnvironmentVariableIsSet("FURCAM_TEST_LATHE")) { testLathe(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_LATHE")) { testLathe(); testCadImport(); return g_fail ? 1 : 0; }
     testAsciiStl(tmp.path());
     testBinaryRoundTrip(tmp.path());
     testBadStl(tmp.path());

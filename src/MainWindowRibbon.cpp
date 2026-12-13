@@ -50,7 +50,7 @@ constexpr int kRoleOp = Qt::UserRole + 1;    // İşlem indeksi (MainWindow.cpp 
 constexpr int kRoleFeat = Qt::UserRole + 2;  // Unsur indeksi
 constexpr int kRoleTool = Qt::UserRole + 3;  // Takım değiştir düğümü: T numarası
 
-enum Page { PageFile, PageSetup, PageFeatures, PageMachining, PageNc };
+enum Page { PageFile, PageSetup, PageFeatures, PageMachining, PageNc, PageLathe };
 
 Pic opPic(OpType t) {
     switch (t) {
@@ -627,6 +627,7 @@ void MainWindow::buildMenus() {
                     QStringLiteral("Sonuçları\nTemizle"));
     }
 
+    buildLatheRibbon();
     buildEditActions();
     buildShortcutPanel();
     applyTheme(QSettings().value(QStringLiteral("ui/theme"), 0).toInt());
@@ -639,6 +640,8 @@ void MainWindow::showRibbonPage(int page) { m_ribbon->setCurrentPage(page); }
 
 void MainWindow::onRibbonPage(int page) {
     if (!m_setupDock) return;
+    setLatheMode(page == PageLathe);
+    if (page == PageLathe) return;
     QDockWidget *d = m_opsDock;
     if (page == PageSetup) d = m_setupDock;
     else if (page == PageFeatures) d = m_featDock;

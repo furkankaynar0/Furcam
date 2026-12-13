@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.32.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.34.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -58,6 +58,8 @@ add_library(furcamcore STATIC
   src/Facing.cpp
   src/Lathe.cpp
   src/LathePost.cpp
+  src/DwgImport.cpp
+  src/DwgImport.h
   src/Lathe.h
   src/Roughing.h
   src/Strategies.h
@@ -147,6 +149,11 @@ add_executable(FurCAM WIN32
   src/OperationDialog.cpp
   src/OpPictures.cpp
   src/OpPictures.h
+  src/LatheWorkspace.cpp
+  src/LatheWorkspace.h
+  src/LatheDialogs.cpp
+  src/LatheDialogs.h
+  src/MainWindowLathe.cpp
   src/MainWindow.h
   src/Viewer.h
   src/ToolLibraryDialog.h

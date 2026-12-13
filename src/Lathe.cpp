@@ -80,16 +80,6 @@ PathsD toPaths(const Region &r) {
     return out;
 }
 
-Region fromPaths(const PathsD &ps) {
-    Region out;
-    for (const PathD &p : ps) {
-        Poly q;
-        q.reserve(p.size());
-        for (const PointD &pt : p) q.emplace_back(pt.x, pt.y);
-        out.push_back(std::move(q));
-    }
-    return out;
-}
 
 // Bölgenin z düşey doğrusundaki üst / alt sınırı
 struct EdgeSet {
@@ -181,25 +171,7 @@ Poly envelopePath(const PathsD &F, bool outside, double zHi, double zLo, double 
         prevZ = z;
         prevR = r;
     }
-    // ±kEps örneklerini köşe noktasına oturt
-    for (QPointF &p : out) {
-        const double rz = std::round(p.x() / kEps) * kEps;
-        (void)rz;
-    }
     return simplify(out, 0.0015);
-}
-
-// Yol üzerinde z'deki r (yoksa kNone)
-double pathAt(const Poly &p, double z) {
-    if (p.empty() || z > p.front().x() + 1e-9 || z < p.back().x() - 1e-9) return kNone;
-    for (size_t i = 0; i + 1 < p.size(); ++i) {
-        const double z0 = p[i].x(), z1 = p[i + 1].x();
-        if (z <= z0 + 1e-12 && z >= z1 - 1e-12) {
-            if (std::abs(z0 - z1) < 1e-12) return p[i + 1].y();
-            return p[i].y() + (p[i + 1].y() - p[i].y()) * (z0 - z) / (z0 - z1);
-        }
-    }
-    return p.back().y();
 }
 
 // Seviye çizgisinin yola ilk değdiği z (alından başlayıp z azalan). outside: r >= level ise çarpma
@@ -628,15 +600,17 @@ Poly Tool::shape2D() const {
         const double cz = rn, cr = sg * rn;
         const double a1 = deg(180.0 - kappa);                  // ana kenar yönü
         const double a2 = a1 - deg(shape == 'R' ? 90 : insertAngle());  // iz kenarı yönü
-        const double L = 9.0;
+        const double L = shape == 'V' ? 11.0 : shape == 'D' ? 9.0 : 7.0;
         for (int k = 0; k < 24; ++k) {
             const double t = 2 * kPi * k / 24;
             s.emplace_back(cz + rn * std::cos(t), cr + rn * std::sin(t));
         }
         auto dirp = [&](double a, double len) { return QPointF(cz + len * std::cos(a), cr + sg * len * std::sin(a)); };
-        s.push_back(dirp(a1, L));
-        s.push_back(dirp(a2, L));
-        s.push_back(dirp(0.5 * (a1 + a2), L * 0.9));
+        // eşkenar dörtgen uç: burun, iki kenar ucu ve karşı köşe (uç açısı burunda)
+        const QPointF e1 = dirp(a1, L) - QPointF(cz, cr), e2 = dirp(a2, L) - QPointF(cz, cr);
+        s.push_back(QPointF(cz, cr) + e1);
+        s.push_back(QPointF(cz, cr) + e2);
+        if (shape != 'T' && shape != 'R') s.push_back(QPointF(cz, cr) + e1 + e2);
         // dışbükey zarf
         std::sort(s.begin(), s.end(), [](const QPointF &p, const QPointF &q) { return p.x() < q.x() || (p.x() == q.x() && p.y() < q.y()); });
         Poly h;
@@ -1238,7 +1212,7 @@ void computePart(Operation &op, const Job &job, const Tool &t) {
     rapid(op.moves, zl + refOff, rTop);
 }
 
-void computeThread(Operation &op, const Job &job, const Tool &t) {
+void computeThread(Operation &op, const Job &, const Tool &t) {
     (void)t;
     OpParams &p = op.p;
     const bool outside = op.kind == OpKind::ThreadOD;
