@@ -1001,8 +1001,15 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
             s();
         }
         auto c = twoCol(QStringLiteral("Çıkış"));
-        B->dbl(c.first, QStringLiteral("Açı"), p.leadOutAngle, 0, 180, 1, QStringLiteral("°"), QStringLiteral("0: çıkış hareketi yok (uzunluk = giriş uzunluğu)"));
-        B->dbl(c.second, QStringLiteral("Yaklaşma Yarıçapı"), p.leadOutRadius, 0, 50, 2, QStringLiteral("mm"));
+        B->dbl(c.first, QStringLiteral("Açı"), p.leadOutAngle, 0, 180, 1, QStringLiteral("°"), QStringLiteral("0: profil yönünde, 90: profilden dik uzaklaşır"));
+        B->dbl(c.first, QStringLiteral("Uzunluk"), p.leadOutLen, 0, 50, 2, QStringLiteral("mm"), QStringLiteral("0: çıkış hareketi yok"));
+        B->dbl(c.second, QStringLiteral("Yaklaşma Yarıçapı"), p.leadOutRadius, 0, 50, 2, QStringLiteral("mm"));    } else if (opHasSimpleLeads(k)) {
+        auto g = twoCol(QStringLiteral("Giriş"));
+        B->dbl(g.first, QStringLiteral("Açı"), p.leadInAngle, 0, 180, 1, QStringLiteral("°"), QStringLiteral("90: hava tarafından dik girer, 0: kesim yönünde"));
+        B->dbl(g.first, QStringLiteral("Uzunluk"), p.leadInLen, 0, 50, 2, QStringLiteral("mm"), QStringLiteral("İlk kesime ilerlemede bu uzunlukta girer (0: giriş yok)"));
+        auto c = twoCol(QStringLiteral("Çıkış"));
+        B->dbl(c.first, QStringLiteral("Açı"), p.leadOutAngle, 0, 180, 1, QStringLiteral("°"), QStringLiteral("0: kesim yönünde, 90: dik uzaklaşır"));
+        B->dbl(c.first, QStringLiteral("Uzunluk"), p.leadOutLen, 0, 50, 2, QStringLiteral("mm"), QStringLiteral("Son kesimden ilerlemede bu uzunlukta çıkar (0: çıkış yok)"));
     }
     if (turning) {
         auto g = twoCol(QStringLiteral("Geri Çekilme"));

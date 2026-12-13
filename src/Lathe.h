@@ -182,6 +182,8 @@ OpKind sideVariant(OpKind k, bool internal);
 QString opKindName(OpKind k);
 ToolKind defaultToolKind(OpKind k);
 bool toolFits(OpKind op, ToolKind tool);
+// Profil dışı işlemlerde (alın, düz, kanal, kesme) işlem başı / sonu Giriş-Çıkış (açı + uzunluk)
+bool opHasSimpleLeads(OpKind k);
 
 struct Move {
     enum Type { Rapid, Feed, Thread } type = Feed;
@@ -264,7 +266,7 @@ struct OpParams {
     double plungePct = 100;       // Dalma ilerlemesi yüzdesi
     bool leadRadiusAsDoc = false; // Yaklaşma yarıçapı kesme derinliği ile aynı
     double leadInAngle = 90, leadInLen = 1, leadInRadius = 0;
-    double leadOutAngle = 0, leadOutRadius = 0;
+    double leadOutAngle = 0, leadOutLen = 0, leadOutRadius = 0;  // leadOutLen: çıkış uzunluğu (0: düz çıkış yok)
     double retractAngle = 45;     // Geri çekilme açısı (retract = mesafe)
     bool extStartStock = true;    // Profil uzat: kütükten başlangıç
     bool extEndStock = false;     // Profil uzat: kütükten bitiş

@@ -961,6 +961,14 @@ OpKind sideVariant(OpKind k, bool internal) {
     }
 }
 
+bool opHasSimpleLeads(OpKind k) {
+    switch (k) {
+    case OpKind::Face: case OpKind::StraightTurn: case OpKind::GrooveOD: case OpKind::GrooveID: case OpKind::FinishGroove:
+    case OpKind::Part: case OpKind::FaceGrooveRough: case OpKind::FaceGrooveFinish: return true;
+    default: return false;
+    }
+}
+
 bool toolFits(OpKind op, ToolKind t) {
     const ToolKind d = defaultToolKind(op);
     if (t == d) return true;
@@ -986,7 +994,7 @@ QJsonObject OpParams::toJson() const {
     J(infeedAngle) J(chamferOut) J(autoThread) J(depth) J(fullDiaDepth) J(dwell) J(pcd) J(holeCount) J(startAngle)
     J(radialZ) J(liveRpm) J(liveFeed)
     J(useConstOffset) J(constOffset) J(evenDoc) J(stepCleanup) J(stockMode) J(compMode) J(approachType) J(feedPct)
-    J(plungePct) J(leadRadiusAsDoc) J(leadInAngle) J(leadInLen) J(leadInRadius) J(leadOutAngle) J(leadOutRadius)
+    J(plungePct) J(leadRadiusAsDoc) J(leadInAngle) J(leadInLen) J(leadInRadius) J(leadOutAngle) J(leadOutLen) J(leadOutRadius)
     J(retractAngle) J(extStartStock) J(extEndStock) J(extStart) J(extEnd) J(linkType) J(toolAngleLimit) J(ignoreUndercuts) J(roughStrategy) J(docDecrement) J(docMin) J(avoidNotch) J(idFromSolid) J(idSolidMode) J(idSolidStep)
     J(toolWidthOverride) J(cutDir) J(minCutLen) J(lastDoc) J(limitX) J(xMin) J(xMax) J(straightDia) J(straightZ)
     J(rampAngle) J(docMinPct) J(profileShiftX) J(profileShiftZ) J(threadDia2) J(threadStarts) J(flankInfeed)
@@ -1007,6 +1015,8 @@ void OpParams::fromJson(const QJsonObject &o) {
     JB(fullDiaDepth) JD(dwell) JD(pcd) JI(holeCount) JD(startAngle) JD(radialZ) JI(liveRpm) JD(liveFeed)
     JB(useConstOffset) JD(constOffset) JB(evenDoc) JB(stepCleanup) JI(stockMode) JI(compMode) JI(approachType) JD(feedPct)
     JD(plungePct) JB(leadRadiusAsDoc) JD(leadInAngle) JD(leadInLen) JD(leadInRadius) JD(leadOutAngle) JD(leadOutRadius)
+    // eski kayıtlarda çıkış uzunluğu giriş uzunluğuydu
+    leadOutLen = o.contains("leadOutLen") ? o.value("leadOutLen").toDouble(leadOutLen) : (leadOutAngle > 1e-6 ? leadInLen : 0.0);
     JD(retractAngle) JB(extStartStock) JB(extEndStock) JD(extStart) JD(extEnd) JI(linkType) JB(toolAngleLimit) JB(ignoreUndercuts) JI(roughStrategy) JD(docDecrement) JD(docMin) JB(avoidNotch) JB(idFromSolid) JI(idSolidMode) JD(idSolidStep)
     JD(toolWidthOverride) JI(cutDir) JD(minCutLen) JD(lastDoc) JB(limitX) JD(xMin) JD(xMax) JD(straightDia) JD(straightZ)
     JD(rampAngle) JD(docMinPct) JD(profileShiftX) JD(profileShiftZ) JD(threadDia2) JI(threadStarts) JB(flankInfeed)
@@ -1026,7 +1036,10 @@ QJsonObject Operation::toJson() const {
 void Operation::fromJson(const QJsonObject &o) {
     kind = OpKind(std::clamp(o.value("kind").toInt(int(kind)), 0, int(OpKind::Count) - 1));
     name = o.value("name").toString();
-    p.fromJson(o.value("params").toObject());
+    const QJsonObject po = o.value("params").toObject();
+    p.fromJson(po);
+    // eski kayıtlarda bu işlemlerde giriş / çıkış yoktu: program değişmesin
+    if (opHasSimpleLeads(kind) && !po.contains("leadOutLen")) p.leadInLen = p.leadOutLen = 0;
     dirty = true;
 }
 
@@ -1246,9 +1259,10 @@ void addLeads(Poly &cp, const OpParams &p, bool outside) {
                 const double f = deg(90.0 * i / 8);
                 cp.push_back(C - R * n * std::cos(f) + R * t * std::sin(f));
             }
-        } else if (p.leadOutAngle > 1e-6 && p.leadInLen > 1e-6) {
+            if (p.leadOutLen > 1e-6) cp.push_back(cp.back() + p.leadOutLen * n);
+        } else if (p.leadOutLen > 1e-6) {
             const double a = deg(std::clamp(p.leadOutAngle, 0.0, 180.0));
-            cp.push_back(Pe + p.leadInLen * (std::cos(a) * t + std::sin(a) * n));
+            cp.push_back(Pe + p.leadOutLen * (std::cos(a) * t + std::sin(a) * n));
         }
     }
 }
@@ -2235,6 +2249,7 @@ Operation makeOperation(OpKind k, const Job &job) {
     // tüm işlemler G97 sabit devir (G50 / G96 yok): devir kesme hızı ve referans çaptan
     p.css = false;
     p.rpm = rpmFromVc(p.vc, rpmRefDia(op, job), p.maxRpm);
+    if (opHasSimpleLeads(k)) { op.p.leadInLen = 0; op.p.leadInAngle = 90; op.p.leadOutLen = 0; op.p.leadOutAngle = 90; }
     return op;
 }
 
@@ -2296,6 +2311,70 @@ bool ProfileSetup::hasRotation() const { return !rotation().isIdentity(); }
 
 // İç (bara) işlemleri: delik içinde X'te çıkılmaz. Başta delik dışından Z ile girilir, sonda önce X'te
 // delik ortasına doğru (duvardan / kanaldan uzağa) çekilir, sonra Z ile delikten çıkılır.
+// Alın, düz tornalama, kanal ve kesmede Giriş / Çıkış: işlemin ilk kesimine girişte ve son kesimden çıkışta
+// ilerlemede kısa bir doğru. Açı 90: hava tarafından dik, 0: kesim yönünde.
+static void simpleLeads(Operation &op, bool outside) {
+    const OpParams &p = op.p;
+    auto &mv = op.moves;
+    auto inCycle = [&](int i) {
+        for (const Operation::NcCycle &c : op.cycles) if (i >= c.from && i < c.to) return true;
+        return false;
+    };
+    auto unitV = [](double z, double r) { const double l = std::hypot(z, r); return l > 1e-9 ? QPointF(z / l, r / l) : QPointF(0, 0); };
+    auto airNormal = [&](QPointF t) {
+        const QPointF a(-t.y(), t.x()), b(t.y(), -t.x());
+        if (std::abs(a.y()) > 0.3) return outside ? (a.y() > 0 ? a : b) : (a.y() < 0 ? a : b);  // dış: +X, iç: eksene doğru
+        return a.x() > b.x() ? a : b;  // radyal kesim: alın tarafı (+Z)
+    };
+    const double rad = 3.14159265358979323846 / 180.0;
+    bool cycleSkip = false;
+    // giriş
+    if (p.leadInLen > 1e-6) {
+        for (int i = 1; i < int(mv.size()); ++i) {
+            if (mv[size_t(i)].type != Move::Feed) continue;
+            if (inCycle(i)) { cycleSkip = true; break; }
+            if (mv[size_t(i - 1)].type != Move::Rapid) break;
+            const Move S = mv[size_t(i - 1)];
+            const QPointF t = unitV(mv[size_t(i)].z - S.z, mv[size_t(i)].r - S.r);
+            if (t.isNull()) break;
+            const QPointF n = airNormal(t);
+            const double a = std::clamp(p.leadInAngle, 0.0, 180.0) * rad;
+            const QPointF d = p.leadInLen * (std::sin(a) * n - std::cos(a) * t);
+            Move ls = S;
+            ls.z += d.x(); ls.r += d.y();
+            if (ls.r < 0) break;
+            mv[size_t(i - 1)] = ls;
+            Move f = mv[size_t(i)];
+            f.z = S.z; f.r = S.r;
+            mv.insert(mv.begin() + i, f);
+            for (Operation::NcCycle &c : op.cycles) { if (c.from >= i) ++c.from; if (c.to >= i) ++c.to; }
+            break;
+        }
+    }
+    // çıkış
+    if (p.leadOutLen > 1e-6) {
+        for (int j = int(mv.size()) - 1; j >= 1; --j) {
+            if (mv[size_t(j)].type != Move::Feed) continue;
+            if (inCycle(j)) { cycleSkip = true; break; }
+            const QPointF t = unitV(mv[size_t(j)].z - mv[size_t(j - 1)].z, mv[size_t(j)].r - mv[size_t(j - 1)].r);
+            if (t.isNull()) break;
+            const QPointF n = airNormal(t);
+            const double a = std::clamp(p.leadOutAngle, 0.0, 180.0) * rad;
+            // son kesim malzemeye dalarak bitiyorsa (kanal, kesme): yana gitmek duvara çarpar, aynı çizgiden geri çık
+            const bool faceKind = op.kind == OpKind::FaceGrooveRough || op.kind == OpKind::FaceGrooveFinish;
+            const bool plunge = faceKind ? t.x() < -0.3 : (outside ? t.y() < -0.3 : t.y() > 0.3);
+            const QPointF d = plunge ? -p.leadOutLen * t : p.leadOutLen * (std::cos(a) * t + std::sin(a) * n);
+            Move e = mv[size_t(j)];
+            e.z += d.x(); e.r += d.y();
+            if (e.r < 0) break;
+            mv.insert(mv.begin() + j + 1, e);
+            for (Operation::NcCycle &c : op.cycles) { if (c.from > j) ++c.from; if (c.to > j) ++c.to; }
+            break;
+        }
+    }
+    if (cycleSkip) op.warnings << QStringLiteral("Giriş / Çıkış çevrim (G90 / G94 / G75 / G74) içinde uygulanamaz: kullanmak için çevrimi kapatın");
+}
+
 static void safeInternalEnds(Operation &op, const Job &job) {
     if (op.moves.empty()) return;
     const OpParams &p = op.p;
@@ -2385,6 +2464,7 @@ bool compute(Operation &op, const Job &job, int index) {
     case OpKind::CDrillAxial: case OpKind::CDrillRadial: computeCDrill(op, job, *t); break;
     default: break;
     }
+    if (opHasSimpleLeads(op.kind)) simpleLeads(op, opIsOutside(op.kind, t));
     if (t->isInternal()) safeInternalEnds(op, job);
     applyFeedRates(op, *t);
     if (op.moves.empty() && op.warnings.isEmpty()) op.warnings << QStringLiteral("Takım yolu boş");

@@ -3972,6 +3972,54 @@ static void testLatheInternalExit() {
         if (mz.hasMatch() && !l.startsWith('(')) z = mz.captured(1).toDouble();
     }
     CHECK(g28 >= 6);
+    // Çıkış uzunluğu: girişten bağımsız, G koduna yansır
+    {
+        auto feedLen = [&](double outLen) {
+            Operation op = makeOperation(OpKind::FinishOD, job);
+            op.p.leadInLen = 1; op.p.leadOutAngle = 90; op.p.leadOutLen = outLen;
+            CHECK(compute(op, job, 0));
+            double s = 0;
+            for (size_t i = 1; i < op.moves.size(); ++i)
+                if (op.moves[i].type == lathe::Move::Feed) s += std::hypot(op.moves[i].z - op.moves[i - 1].z, op.moves[i].r - op.moves[i - 1].r);
+            return s;
+        };
+        const double d = feedLen(4) - feedLen(0);
+        std::fprintf(stderr, "  cikis uzunlugu farki %.3f\n", d);
+        CHECK(std::abs(d - 4) < 0.05);
+        lathe::OpParams q; q.leadOutAngle = 30; q.leadInLen = 2.5;
+        QJsonObject jo = q.toJson();
+        CHECK(jo.value("leadOutLen").toDouble() == 0);
+        jo.remove("leadOutLen");
+        lathe::OpParams q2; q2.fromJson(jo);
+        CHECK(std::abs(q2.leadOutLen - 2.5) < 1e-9);  // eski kayıt: giriş uzunluğu
+    }
+    // Alın, düz, kanal, kesme: işlem başı / sonu giriş-çıkış
+    for (int ki = 0; ki < int(OpKind::Count); ++ki) {
+        const OpKind k = OpKind(ki);
+        if (!opHasSimpleLeads(k)) continue;
+        auto run = [&](double len, lathe::SimResult *sr) {
+            Job j2 = job;
+            j2.ops.clear();
+            Operation op = makeOperation(k, j2);
+            op.p.useCycle = false;
+            if (k == OpKind::FaceGrooveRough || k == OpKind::FaceGrooveFinish) { op.p.fgInnerDia = 34; op.p.fgOuterDia = 44; op.p.fgDepth = 3; }
+            if (k == OpKind::GrooveOD || k == OpKind::FinishGroove) { op.p.autoGroove = false; op.p.grooveZ = -30; op.p.grooveWidth = 6; op.p.grooveDia = 54; }
+            op.p.leadInLen = op.p.leadOutLen = len;
+            if (!compute(op, j2, 0)) return -1.0;
+            double s = 0;
+            for (size_t i = 1; i < op.moves.size(); ++i)
+                if (op.moves[i].type == lathe::Move::Feed) s += std::hypot(op.moves[i].z - op.moves[i - 1].z, op.moves[i].r - op.moves[i - 1].r);
+            j2.ops.push_back(op);
+            if (sr) *sr = simulate(j2);
+            return s;
+        };
+        lathe::SimResult s0, s1;
+        const double a = run(0, &s0), b = run(2, &s1);
+        std::fprintf(stderr, "  %s giris/cikis: %.3f -> %.3f, dalma %.3f -> %.3f\n", qPrintable(opKindName(k)), a, b, s0.gougeArea, s1.gougeArea);
+        if (a < 0) continue;
+        CHECK(b - a > 3.9 && b - a < 4.1);
+        CHECK(s1.gougeArea <= s0.gougeArea + 1e-3);
+    }
 }
 
 // Torna unsur bulma: test milinde profil, yüzeyler, kanallar, diş, eksen deliği; yapay C delikleri
