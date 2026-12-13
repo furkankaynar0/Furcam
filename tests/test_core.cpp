@@ -3193,6 +3193,31 @@ static void testCadImport() {
         CHECK(std::abs(vol - want) < want * 0.01);
         std::printf("  %s: %zu üçgen, hacim %.0f (beklenen %.0f)\n", qPrintable(QFileInfo(p).fileName()), m.triangles.size(), vol, want);
     }
+    // Türkçe harfli klasör ve dosya adı (SolidWorks "Parça1.step"): Windows'ta ANSI yol yüzünden açılmıyordu
+    {
+        const QString tdir = dir + QStringLiteral("/furcam_çğış Ü");
+        QDir().mkpath(tdir);
+        for (const QString &src : {stp, igs}) {
+            const QString p = tdir + QStringLiteral("/Parça1_ĞÜŞİÖÇ.") + QFileInfo(src).suffix();
+            QFile::remove(p);
+            CHECK(QFile::copy(src, p));
+            Mesh m;
+            QString err;
+            const bool ok = cadimport::load(p, m, 0.01, &err);
+            CHECK(ok);
+            if (!ok) std::printf("  %s: %s\n", qPrintable(p), qPrintable(err));
+            else CHECK(std::abs(m.bounds().max.x() - 160) < 0.05);
+        }
+        // Türkçe harfli yola STEP kaydetme
+        QFile f(igs);
+        CHECK(f.open(QIODevice::ReadOnly));
+        const QString out = tdir + QStringLiteral("/Çıktı.step");
+        QString err;
+        CHECK(cadimport::saveAsStep(f.readAll(), QStringLiteral("igs"), out, &err));
+        Mesh m;
+        CHECK(cadimport::load(out, m, 0.01, &err));
+        QDir(tdir).removeRecursively();
+    }
     // IGES'ten STEP'e kaydetme: yüzeyler korunur
     {
         QFile f(igs);
