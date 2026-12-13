@@ -105,6 +105,7 @@ Gereksinim: Windows 10/11 64 bit, OpenGL 3.3 destekli ekran kartı sürücüsü.
 ### v0.36.1: Çıkış uzunluğu
 
 - Torna Yaklaşma/Bağlantı sekmesinde Çıkış bölümüne Uzunluk alanı eklendi (tüm profil tornalama stratejileri: dış/iç kaba ve bitirme, dalgaformu, kaba profil). Açı 0 profil yönünde, 90 profilden dik uzaklaşır; uzunluk 0 ise çıkış hareketi yok. Eski projelerde çıkış uzunluğu giriş uzunluğundan alınır.
+- Alın tornalama, düz tornalama, kaba/finish kanal (dış/iç), yan kanal ve kesmeye de Giriş/Çıkış (açı + uzunluk) eklendi: işlemin ilk kesimine girişte ve son kesimden çıkışta ilerlemede. Kesim malzemeye dalarak bitiyorsa (kanal, kesme) çıkış aynı çizgiden geri yapılır. Çevrim (G90/G94/G75/G74) açıkken uygulanmaz, uyarı verir. Diş ve delme işlemlerinde yoktur.
 
 ### v0.36: 3D torna görünümü, Ayar paneli, Unsur Bul
 

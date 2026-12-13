@@ -182,6 +182,8 @@ OpKind sideVariant(OpKind k, bool internal);
 QString opKindName(OpKind k);
 ToolKind defaultToolKind(OpKind k);
 bool toolFits(OpKind op, ToolKind tool);
+// Profil dışı işlemlerde (alın, düz, kanal, kesme) işlem başı / sonu Giriş-Çıkış (açı + uzunluk)
+bool opHasSimpleLeads(OpKind k);
 
 struct Move {
     enum Type { Rapid, Feed, Thread } type = Feed;
