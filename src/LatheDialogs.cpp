@@ -500,7 +500,7 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent) : QDialog(parent),
     f->addRow(QStringLiteral("Önerilen paso"), doc);
     auto *descent = new QLabel;
     f->addRow(QStringLiteral("Kopyalama inme açısı"), descent);
-    auto sync = [=, this] {
+    auto sync = [=] {
         m_work.station = st->value(); m_work.offset = of->value(); m_work.name = name->text().trimmed();
         m_work.kind = ToolKind(kind->currentIndex()); m_work.insert = ins->text().trimmed(); m_work.holder = holder->text().trimmed();
         m_work.shape = shapes[std::clamp(shape->currentIndex(), 0, int(shapes.size()) - 1)];
