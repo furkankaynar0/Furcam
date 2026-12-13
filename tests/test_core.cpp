@@ -3337,6 +3337,28 @@ static void testCadImport() {
             std::printf("  küresel boşluk Z-sabit: yüzeyden en büyük hata %.4f mm, üçgenden %.4f mm\n", zerr[0], zerr[1]);
             CHECK(zerr[0] < 2e-3);
         }
+        // Kaba işleme (D10 düz, 0.3 pay): takım tabanı hiçbir yerde gerçek yüzey + paydan aşağı inmemeli
+        {
+            const MachiningContext ctx = makeCtx(&m, nullptr, &lib, m.bounds(), 2);
+            Operation r;
+            r.type = OpType::ZLevelRough;
+            r.p = defaultParams(OpType::ZLevelRough, ctx);
+            r.p.toolNumber = 2;
+            r.p.resolution = 0.5;
+            r.p.stepDown = 2;
+            r.p.allowance = 0.3;
+            r.p.useXYZAllowance = false;
+            CHECK(computeOperation(r, ctx));
+            double worst = 1e9;
+            for (const Move &mv : r.path.moves) {
+                const double d = std::hypot(mv.p.x() - 60, mv.p.y() - 60);
+                if (d + 5 > 31) continue;
+                const double surf = 45 - std::sqrt(1600 - (d + 5) * (d + 5));
+                worst = std::min(worst, mv.p.z() - surf);
+            }
+            std::printf("  küresel boşluk kaba: gerçek yüzeye en yakın %.4f mm (pay 0.3)\n", worst);
+            CHECK(worst > 0.3 - 0.02);
+        }
         std::printf("  küresel boşluk paralel bitirme: yüzeyden en büyük hata %.4f mm (%.1f s), üçgenden %.4f mm (%.1f s)\n", errs[0], secs[0],
                     errs[1], secs[1]);
         CHECK(errs[0] < 2e-3);
