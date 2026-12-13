@@ -1,5 +1,6 @@
 // Proje dosyası (.fcam): model, çizim, kütük / sıfır, takımlar, işlemler ve takım yolları tek dosyada.
 #include "MainWindow.h"
+#include <cstring>
 #include "ProjectIO.h"
 #include "Viewer.h"
 
@@ -44,6 +45,21 @@ bool MainWindow::saveProjectTo(const QString &path) {
     for (const Tool &t : m_tools.tools)
         if (used.count(t.number)) d.tools.tools.push_back(t);
     d.settings[QStringLiteral("activeTool")] = m_activeTool;
+    if (!m_cadSnaps.empty()) {
+        // STEP/IGES tam yakalama noktaları: x y z tür, float dizisi (base64)
+        QByteArray b;
+        b.reserve(int(m_cadSnaps.size() * 16));
+        for (const cadimport::CadPoint &c : m_cadSnaps) {
+            const float v[4] = {c.p.x(), c.p.y(), c.p.z(), float(c.kind)};
+            b.append(reinterpret_cast<const char *>(v), sizeof v);
+        }
+        d.settings[QStringLiteral("cadSnaps")] = QString::fromLatin1(b.toBase64());
+    }
+    if (!m_cadData.isEmpty()) {
+        // Asıl STEP/IGES yüzeyleri projede saklanır (sıkıştırılmış)
+        d.settings[QStringLiteral("cadSuffix")] = m_cadSuffix;
+        d.settings[QStringLiteral("cadData")] = QString::fromLatin1(qCompress(m_cadData, 6).toBase64());
+    }
     QString err;
     if (!saveProject(path, d, &err)) {
         QMessageBox::warning(this, QStringLiteral("Proje kaydedilemedi"), err);
@@ -89,6 +105,18 @@ bool MainWindow::openProject(const QString &path) {
     simClose();
     m_showingSim = false;
     m_mesh = std::move(d.mesh);
+    m_cadSnaps.clear();
+    m_cadSuffix = d.settings.value(QStringLiteral("cadSuffix")).toString();
+    m_cadData = m_cadSuffix.isEmpty() ? QByteArray() : qUncompress(QByteArray::fromBase64(d.settings.value(QStringLiteral("cadData")).toString().toLatin1()));
+    if (m_cadData.isEmpty()) m_cadSuffix.clear();
+    {
+        const QByteArray b = QByteArray::fromBase64(d.settings.value(QStringLiteral("cadSnaps")).toString().toLatin1());
+        for (int i = 0; i + 16 <= b.size(); i += 16) {
+            float v[4];
+            std::memcpy(v, b.constData() + i, sizeof v);
+            m_cadSnaps.push_back({QVector3D(v[0], v[1], v[2]), int(v[3])});
+        }
+    }
     m_drawing = std::move(d.drawing);
     m_stock = d.stock;
     m_machine = d.machine;

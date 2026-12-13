@@ -5,6 +5,7 @@
 #include "Geometry2D.h"
 #include "Material.h"
 #include "Mesh.h"
+#include "CadImport.h"
 #include "Operations.h"
 #include "Stock.h"
 #include "Tool.h"
@@ -121,6 +122,9 @@ private:
 
     Viewer *m_viewer = nullptr;
     Mesh m_mesh;
+    std::vector<cadimport::CadPoint> m_cadSnaps;  // STEP/IGES tam yakalama noktaları
+    QByteArray m_cadData;                         // açılan STEP/IGES dosyasının kendisi (gerçek yüzeyler; projeye girer)
+    QString m_cadSuffix;                          // step / stp / igs / iges
     Drawing2D m_drawing;
     Stock m_stock;
     MachineLimits m_machine;

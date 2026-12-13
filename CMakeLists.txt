@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.30.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.31.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -42,6 +42,8 @@ add_library(furcamcore STATIC
   src/Simulation.cpp
   src/ToolMesh.cpp
   src/ProjectIO.cpp
+  src/CadImport.cpp
+  src/CadImport.h
   src/Snap.cpp
   src/Adaptive.cpp
   src/Checks.cpp
@@ -63,6 +65,25 @@ add_library(furcamcore STATIC
 )
 target_include_directories(furcamcore PUBLIC src)
 target_link_libraries(furcamcore PUBLIC Qt6::Core Qt6::Gui Clipper2)
+
+# STEP / IGES okuma: OpenCASCADE (Windows'ta vcpkg, Linux'ta libocct-*-dev). Yoksa yalnız STL/DXF açılır.
+option(FURCAM_WITH_OCCT "STEP/IGES okuma için OpenCASCADE kullan" ON)
+if(FURCAM_WITH_OCCT)
+  find_package(OpenCASCADE CONFIG QUIET)
+endif()
+if(OpenCASCADE_FOUND)
+  if(TARGET TKDESTEP)   # OCCT 7.8 ve sonrası
+    set(FURCAM_OCCT_LIBS TKDESTEP TKDEIGES TKXSBase TKMesh TKTopAlgo TKGeomAlgo TKGeomBase TKBRep TKG3d TKMath TKernel)
+  else()
+    set(FURCAM_OCCT_LIBS TKSTEP TKIGES TKXSBase TKMesh TKTopAlgo TKGeomAlgo TKGeomBase TKBRep TKG3d TKMath TKernel)
+  endif()
+  target_link_libraries(furcamcore PUBLIC ${FURCAM_OCCT_LIBS})
+  target_include_directories(furcamcore PRIVATE ${OpenCASCADE_INCLUDE_DIR})
+  target_compile_definitions(furcamcore PUBLIC FURCAM_HAVE_OCCT)
+  message(STATUS "STEP/IGES: OpenCASCADE ${OpenCASCADE_VERSION}")
+else()
+  message(WARNING "OpenCASCADE bulunamadı: STEP/IGES açma kapalı")
+endif()
 
 # Uygulama
 add_executable(FurCAM WIN32
@@ -146,6 +167,10 @@ target_link_libraries(FurCAM PRIVATE furcamcore Qt6::Widgets Qt6::OpenGL Qt6::Op
 enable_testing()
 add_executable(furcam_tests tests/test_core.cpp)
 target_link_libraries(furcam_tests PRIVATE furcamcore)
+if(OpenCASCADE_FOUND)
+  target_link_libraries(furcam_tests PRIVATE TKPrim)  # testte STEP/IGES kutu üretmek için
+  target_include_directories(furcam_tests PRIVATE ${OpenCASCADE_INCLUDE_DIR})
+endif()
 add_test(NAME furcam_tests COMMAND furcam_tests)
 
 target_compile_definitions(FurCAM PRIVATE FURCAM_VERSION="${PROJECT_VERSION}")

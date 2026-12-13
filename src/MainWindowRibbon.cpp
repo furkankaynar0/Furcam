@@ -2,6 +2,7 @@
 // Ayar, Unsurlar (araç çubuklu unsur ağacı), İşlem (takım > strateji ağacı), NC Kod (önizleme).
 #include "Checks.h"
 #include "MainWindow.h"
+#include "CadImport.h"
 #include <QPainter>
 #include <QSettings>
 #include "PhotoReliefDialog.h"
@@ -200,7 +201,7 @@ void MainWindow::buildMenus() {
     };
 
     // ---- Ortak eylemler ----
-    QAction *aOpen = act(Cmd::Open, QStringLiteral("Model Aç"), QStringLiteral("STL modeli aç (Ctrl+O)"), &MainWindow::onOpen);
+    QAction *aOpen = act(Cmd::Open, QStringLiteral("Model Aç"), QStringLiteral("Model aç: STL, STEP (.step .stp) veya IGES (.igs .iges)"), &MainWindow::onOpen);
     aOpen->setShortcut(QKeySequence::Open);
     QAction *aOpenPrj = act(Cmd::Open, QStringLiteral("Proje Aç"), QStringLiteral("Kaydedilmiş FurCAM projesini aç (.fcam): model, çizim, işlemler ve takım yolları (Ctrl+Shift+O)"),
                             &MainWindow::onOpenProject);
@@ -216,12 +217,22 @@ void MainWindow::buildMenus() {
     aRelief->setToolTip(QStringLiteral("Fotoğrafı kabartma modeline çevir ve küre uç ya da V uçla işlem ekle"));
     aRelief->setStatusTip(aRelief->toolTip());
     connect(aRelief, &QAction::triggered, this, &MainWindow::onPhotoRelief);
-    QAction *aSaveStl = act(Cmd::SaveStl, QStringLiteral("Modeli Kaydet"), QStringLiteral("Modeli STL olarak kaydet"), [this] {
+    QAction *aSaveStl = act(Cmd::SaveStl, QStringLiteral("Modeli Kaydet"),
+                            QStringLiteral("Modeli kaydet: STEP (gerçek yüzeyler, model STEP/IGES ise) veya STL"), [this] {
         if (m_mesh.empty()) return;
-        const QString p = QFileDialog::getSaveFileName(this, QStringLiteral("STL kaydet"), m_mesh.name + QStringLiteral(".stl"),
-                                                       QStringLiteral("STL (*.stl)"));
+        const bool cad = !m_cadData.isEmpty();
+        const QString fStep = QStringLiteral("STEP (*.step *.stp)"), fStl = QStringLiteral("STL (*.stl)");
+        QString sel = cad ? fStep : fStl;
+        const QString p = QFileDialog::getSaveFileName(this, QStringLiteral("Modeli kaydet"),
+                                                       m_mesh.name + (cad ? QStringLiteral(".step") : QStringLiteral(".stl")),
+                                                       cad ? fStep + QStringLiteral(";;") + fStl : fStl, &sel);
+        if (p.isEmpty()) return;
         QString err;
-        if (!p.isEmpty() && !m_mesh.saveStlBinary(p, &err)) QMessageBox::warning(this, QStringLiteral("Hata"), err);
+        const QString suf = QFileInfo(p).suffix().toLower();
+        const bool asStep = cad && (suf == QLatin1String("step") || suf == QLatin1String("stp") || (suf.isEmpty() && sel == fStep));
+        const bool ok = asStep ? cadimport::saveAsStep(m_cadData, m_cadSuffix, p, &err) : m_mesh.saveStlBinary(p, &err);
+        if (!ok) QMessageBox::warning(this, QStringLiteral("Hata"), err);
+        else statusBar()->showMessage(QStringLiteral("Model kaydedildi: %1").arg(QFileInfo(p).fileName()), 5000);
     });
     QAction *aGcode = act(Cmd::SaveGcode, QStringLiteral("NC Kodu Kaydet"), QStringLiteral("G-code kaydet, Mitsubishi M80 (Ctrl+G)"),
                           &MainWindow::onSaveGcode);

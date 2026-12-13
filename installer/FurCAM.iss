@@ -37,6 +37,7 @@ Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 Name: "stlassoc"; Description: "STL dosyalarını FurCAM ile aç"; GroupDescription: "Dosya ilişkilendirme:"; Flags: unchecked
+Name: "stepassoc"; Description: "STEP ve IGES dosyalarını FurCAM ile açılabilir yap (Birlikte aç listesine ekler)"; GroupDescription: "Dosya ilişkilendirme:"; Flags: unchecked
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -50,6 +51,12 @@ Name: "{autodesktop}\FurCAM"; Filename: "{app}\FurCAM.exe"; Tasks: desktopicon
 Root: HKA; Subkey: "Software\Classes\.stl\OpenWithProgids"; ValueType: string; ValueName: "FurCAM.stl"; ValueData: ""; Flags: uninsdeletevalue; Tasks: stlassoc
 Root: HKA; Subkey: "Software\Classes\FurCAM.stl"; ValueType: string; ValueName: ""; ValueData: "STL modeli"; Flags: uninsdeletekey; Tasks: stlassoc
 Root: HKA; Subkey: "Software\Classes\FurCAM.stl\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\FurCAM.exe"" ""%1"""; Tasks: stlassoc
+Root: HKA; Subkey: "Software\Classes\.step\OpenWithProgids"; ValueType: string; ValueName: "FurCAM.cad"; ValueData: ""; Flags: uninsdeletevalue; Tasks: stepassoc
+Root: HKA; Subkey: "Software\Classes\.stp\OpenWithProgids"; ValueType: string; ValueName: "FurCAM.cad"; ValueData: ""; Flags: uninsdeletevalue; Tasks: stepassoc
+Root: HKA; Subkey: "Software\Classes\.igs\OpenWithProgids"; ValueType: string; ValueName: "FurCAM.cad"; ValueData: ""; Flags: uninsdeletevalue; Tasks: stepassoc
+Root: HKA; Subkey: "Software\Classes\.iges\OpenWithProgids"; ValueType: string; ValueName: "FurCAM.cad"; ValueData: ""; Flags: uninsdeletevalue; Tasks: stepassoc
+Root: HKA; Subkey: "Software\Classes\FurCAM.cad"; ValueType: string; ValueName: ""; ValueData: "STEP / IGES modeli"; Flags: uninsdeletekey; Tasks: stepassoc
+Root: HKA; Subkey: "Software\Classes\FurCAM.cad\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\FurCAM.exe"" ""%1"""; Tasks: stepassoc
 
 [Run]
 Filename: "{app}\FurCAM.exe"; Description: "{cm:LaunchProgram,FurCAM}"; Flags: nowait postinstall skipifsilent

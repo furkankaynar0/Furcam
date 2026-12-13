@@ -1,5 +1,6 @@
 #include "Pictograms.h"
 #include "MainWindow.h"
+#include "CadImport.h"
 #include <map>
 #include "FeatureDialogs.h"
 #include <QSettings>
@@ -145,11 +146,33 @@ bool MainWindow::openModel(const QString &path) {
     CrashGuard::breadcrumb(QStringLiteral("Model açılıyor: %1").arg(path));
     Mesh m;
     QString err;
-    if (!m.loadStl(path, &err)) {
+    bool ok;
+    std::vector<cadimport::CadPoint> cadPts;
+    if (cadimport::isCadFile(path)) {
+        // STEP / IGES: katı model üçgenlere çevrilir (büyük dosyada birkaç saniye sürebilir)
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        statusBar()->showMessage(QStringLiteral("%1 okunuyor, üçgenlere çevriliyor…").arg(QFileInfo(path).fileName()));
+        QApplication::processEvents();
+        ok = cadimport::load(path, m, 0.01, &err, &cadPts);
+        QApplication::restoreOverrideCursor();
+    } else {
+        ok = m.loadStl(path, &err);
+    }
+    if (!ok) {
         QMessageBox::warning(this, QStringLiteral("Model açılamadı"), err);
         return false;
     }
     m_mesh = std::move(m);
+    m_cadSnaps = std::move(cadPts);  // STEP/IGES: gerçek kenar uçları, yay merkezleri (STL'de boş)
+    m_cadData.clear();
+    m_cadSuffix.clear();
+    if (cadimport::isCadFile(path)) {
+        QFile cf(path);
+        if (cf.open(QIODevice::ReadOnly)) {
+            m_cadData = cf.readAll();
+            m_cadSuffix = QFileInfo(path).suffix().toLower();
+        }
+    }
     simClose();
     m_showingSim = false;
     m_viewer->setMesh(m_mesh);
@@ -192,6 +215,9 @@ bool MainWindow::openDxf(const QString &path) {
 
 void MainWindow::loadTestPart(int index) {
     m_mesh = makeTestPart(static_cast<TestPart>(index), 0.5);
+    m_cadSnaps.clear();
+    m_cadData.clear();
+    m_cadSuffix.clear();
     simClose();
     m_showingSim = false;
     m_viewer->setMesh(m_mesh);
@@ -237,7 +263,9 @@ void MainWindow::addDemoOperations() {
 }
 
 void MainWindow::onOpen() {
-    const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Model aç"), {}, QStringLiteral("STL dosyaları (*.stl *.STL)"));
+    const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Model aç"), {},
+                                                      QStringLiteral("Modeller (*.stl *.STL *.step *.STEP *.stp *.STP *.igs *.IGS *.iges *.IGES);;"
+                                                                     "STL (*.stl *.STL);;STEP (*.step *.STEP *.stp *.STP);;IGES (*.igs *.IGS *.iges *.IGES)"));
     if (!path.isEmpty()) openModel(path);
 }
 
@@ -574,7 +602,16 @@ void MainWindow::snapDemo() {
 
 void MainWindow::updateSnaps() {
     const double dz = modelBounds().valid ? modelBounds().max.z() : 0.0;
-    m_viewer->setSnapPoints(snapCandidates(m_mesh.empty() ? nullptr : &m_mesh, m_drawing.empty() ? nullptr : &m_drawing, dz, &m_featuresAll));
+    std::vector<SnapPoint> pts = snapCandidates(m_mesh.empty() ? nullptr : &m_mesh, m_drawing.empty() ? nullptr : &m_drawing, dz, &m_featuresAll);
+    // STEP/IGES modelinde tam geometri noktaları önce gelir (üçgen kenarından değil, gerçek yay merkezinden)
+    if (!m_mesh.empty() && !m_cadSnaps.empty()) {
+        std::vector<SnapPoint> exact;
+        exact.reserve(m_cadSnaps.size() + pts.size());
+        for (const cadimport::CadPoint &c : m_cadSnaps) exact.push_back({c.p, static_cast<SnapPoint::Kind>(std::clamp(c.kind, 0, 3))});
+        exact.insert(exact.end(), pts.begin(), pts.end());
+        pts = std::move(exact);
+    }
+    m_viewer->setSnapPoints(pts);
     m_viewer->setPickPlane(!m_drawing.empty(), dz);
 }
 
