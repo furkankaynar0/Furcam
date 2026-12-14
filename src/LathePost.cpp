@@ -202,7 +202,9 @@ double cycleMinutes(const Job &job, double rapidMmMin) {
             if (isCAxis(op.kind)) { min += L / std::max(1.0, op.p.liveFeed); continue; }
             double rpm;
             double f = op.p.feed * b.feedPct / 100.0;
-            if (b.type == Move::Thread) { rpm = threadRpm(op.p, 4000); f = op.p.pitch; }
+            if (b.type == Move::Thread) f = op.p.pitch;
+            if (op.p.rpmDirect && !op.p.css) rpm = std::clamp(op.p.rpm, 1, 4000);
+            else if (b.type == Move::Thread) rpm = threadRpm(op.p, 4000);
             else if (op.kind == OpKind::Drill || op.kind == OpKind::CenterDrill) rpm = drillRpm(op.p, job.tool(op.p.station), 4000);
             else rpm = op.p.css ? rpmFromVc(op.p.vc, rpmRefDia(op, job), std::min(op.p.maxRpm, 4000)) : rpmAt(op.p, 0.5 * (a.r + b.r), 4000);
             min += L / std::max(1.0, f * rpm);
@@ -405,6 +407,15 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
     if (s.chipConveyor) e.add(QStringLiteral("M33"));
     int nBlock = 0;
     int seqNo = 100;  // G71 P/Q blok numaraları
+    // Aynı takımla ardışık işlemler tek takım bloğunda: arada takım değişimi / G28 (limite dönüş) ve M01 yok
+    auto nextOp = [&](size_t oi) -> int {
+        for (size_t j = oi + 1; j < job.ops.size(); ++j)
+            if (job.tool(job.ops[j].p.station) && !job.ops[j].moves.empty()) return int(j);
+        return -1;
+    };
+    bool contTool = false;     // önceki işlem aynı takımla bitti, takım tezgahta
+    bool coolantOn = false;
+    int lastRpm = -1;
     for (size_t oi = 0; oi < job.ops.size(); ++oi) {
         const Operation &op = job.ops[oi];
         const Tool *t = job.tool(op.p.station);
@@ -413,11 +424,19 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
             continue;
         }
         const OpParams &p = op.p;
+        const int nj = nextOp(oi);
+        const bool keepTool = nj >= 0 && job.ops[size_t(nj)].p.station == p.station && !isCAxis(op.kind) && !isCAxis(job.ops[size_t(nj)].kind);
         e.add(QString());
-        e.add(QStringLiteral("N%1 (%2)").arg(++nBlock).arg(up(op.title())));
+        if (contTool) {
+            e.add(QStringLiteral("(%1 - AYNI TAKIM %2)").arg(up(op.title()), t->tCode()));
+        } else {
+            e.add(QStringLiteral("N%1 (%2)").arg(++nBlock).arg(up(op.title())));
+        }
         if (!p.comment.isEmpty()) e.add(QStringLiteral("(%1)").arg(up(p.comment)));
-        e.add(QStringLiteral("(%1 %2)").arg(t->tCode(), up(t->name)));
-        e.reset();
+        if (!contTool) {
+            e.add(QStringLiteral("(%1 %2)").arg(t->tCode(), up(t->name)));
+            e.reset();
+        }
         const QString F = num(p.feed, 3);
         const Move &first = op.moves.front();
         const bool cAxis = isCAxis(op.kind);
@@ -451,23 +470,31 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
             if (s.optionalStop) e.add(QStringLiteral("M01"));
             continue;
         }
-        e.add(t->tCode());
+        if (!contTool) e.add(t->tCode());
         const bool threadOp = op.kind == OpKind::ThreadOD || op.kind == OpKind::ThreadID || op.kind == OpKind::ThreadProfile;
         const bool drillOp = op.kind == OpKind::Drill || op.kind == OpKind::CenterDrill;
         {
             // tüm işlemler G97 sabit devir (G50 / G96 yazılmaz). Eski projelerdeki "sabit kesme hızı" G97'ye çevrilir
-            const int cap = std::min(p.maxRpm > 0 ? p.maxRpm : s.maxRpm, s.maxRpm);
-            const int rpm = threadOp ? threadRpm(p, s.maxRpm) : drillOp ? drillRpm(p, t, s.maxRpm)
-                            : p.css ? rpmFromVc(p.vc, rpmRefDia(op, job), cap) : std::min(p.rpm, s.maxRpm);
-            e.add(QStringLiteral("G97 S%1 %2").arg(std::max(1, rpm)).arg(M3));
+            // devir tek yerden: işlemdeki Devir (G97). Sınır: tezgah ayarındaki iş mili en yüksek devri
+            const int rpm = (threadOp || drillOp) && !p.rpmDirect ? (threadOp ? threadRpm(p, s.maxRpm) : drillRpm(p, t, s.maxRpm))
+                            : p.css ? rpmFromVc(p.vc, rpmRefDia(op, job), s.maxRpm) : std::min(p.rpm, s.maxRpm);
+            if (!contTool || std::max(1, rpm) != lastRpm) e.add(QStringLiteral("G97 S%1 %2").arg(std::max(1, rpm)).arg(M3));
+            lastRpm = std::max(1, rpm);
         }
         // yaklaşma: dış işlemde parça boyu içindeyse önce kütük çapının dışında Z'ye, sonra X'e
-        const bool insideLen = first.z < job.stock.faceAllow + 0.5 && first.r > 0 && !t->isInternal();
+        // aynı takımla devam: takım önceki işlemin güvenli noktasında (dış: kütük çapı dışı, iç: delik ortası alın önü)
+        const QString m08 = p.coolant && !coolantOn ? QStringLiteral(" M08") : QString();
+        const bool insideLen = (first.z < job.stock.faceAllow + 0.5 || contTool) && first.r > 0 && !t->isInternal();
         if (insideLen) {
-            e.lines << QStringLiteral("G00 X%1 Z%2%3").arg(num(job.stock.diameter + 2 * p.clearance), num(first.z), p.coolant ? QStringLiteral(" M08") : QString());
-            if (std::abs(job.stock.diameter + 2 * p.clearance - 2 * first.r) > 1e-3) e.lines << QStringLiteral("X%1").arg(num(2 * first.r));
+            const double xs = std::max(job.stock.diameter + 2 * p.clearance, 2 * first.r);
+            e.lines << QStringLiteral("G00 X%1 Z%2%3").arg(num(xs), num(first.z), m08);
+            if (std::abs(xs - 2 * first.r) > 1e-3) e.lines << QStringLiteral("X%1").arg(num(2 * first.r));
+        } else if (contTool && t->isInternal()) {
+            e.lines << QStringLiteral("G00 X%1%2").arg(num(2 * first.r), m08);
+            e.lines << QStringLiteral("Z%1").arg(num(first.z));
         } else
-            e.lines << QStringLiteral("G00 X%1 Z%2%3").arg(num(2 * first.r), num(first.z), p.coolant ? QStringLiteral(" M08") : QString());
+            e.lines << QStringLiteral("G00 X%1 Z%2%3").arg(num(2 * first.r), num(first.z), m08);
+        coolantOn = p.coolant;
         e.lastG = QStringLiteral("G00");
         e.lastX = 2 * first.r;
         e.lastZ = first.z;
@@ -500,12 +527,34 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
                       .arg(int(std::lround(op.threadHeight * 1000))).arg(int(std::lround(p.firstCut * 1000))).arg(num(P, 4)));
             e.lines << QStringLiteral("G00 X%1").arg(num(xStart));
             e.lines << QStringLiteral("Z%1").arg(num(zs + 5));
-        } else if (op.kind == OpKind::Drill && p.peck > 0) {
-            const double zEnd = op.moves[op.moves.size() - 3].z;
-            e.add(QStringLiteral("Z%1").arg(num(job.stock.faceAllow + p.clearance)));
-            e.add(QStringLiteral("G74 R0.5"));
-            e.add(QStringLiteral("G74 Z%1 Q%2 F%3").arg(num(zEnd)).arg(int(std::lround(p.peck * 1000))).arg(F));
-            e.add(QStringLiteral("G00 Z%1").arg(num(job.stock.faceAllow + p.clearance + 10)));
+            e.lastG = QStringLiteral("G00");
+            e.lastX = xStart;
+            e.lastZ = zs + 5;
+        } else if (op.kind == OpKind::Drill && ((p.drillCycle == 0 && p.peck > 0) || (p.drillCycle >= 1 && p.drillCycle <= 3))) {
+            // Delme çevrimleri: G74 (gagalama, talaş kırma), G83 (gagalama / tek dalış), G81 (tek dalış)
+            double zEnd = 1e30;
+            for (const Move &m : op.moves) zEnd = std::min(zEnd, m.z);
+            const double zInit = job.stock.faceAllow + p.clearance;  // başlangıç noktası
+            e.add(QStringLiteral("Z%1").arg(num(zInit)));
+            if (p.drillCycle == 0) {
+                e.add(QStringLiteral("G74 R0.5"));
+                e.add(QStringLiteral("G74 Z%1 Q%2 F%3").arg(num(zEnd)).arg(int(std::lround(p.peck * 1000))).arg(F));
+            } else {
+                // R: başlangıç noktasından R noktasına (alının 1 mm önü) artımsal mesafe
+                const double rInc = job.stock.faceAllow + std::min(1.0, p.clearance) - zInit;
+                QString w = (p.drillCycle == 3 ? QStringLiteral("G81") : QStringLiteral("G83")) + QStringLiteral(" X0. Z") + num(zEnd);
+                if (std::abs(rInc) > 1e-4) w += QStringLiteral(" R") + num(rInc);
+                if (p.drillCycle == 1 && p.peck > 0) w += QStringLiteral(" Q%1").arg(int(std::lround(p.peck * 1000)));
+                if (p.drillCycle != 3 && p.dwell > 0) w += QStringLiteral(" P%1").arg(int(std::lround(p.dwell * 1000)));
+                w += QStringLiteral(" F") + F;
+                e.add(w);
+                e.add(QStringLiteral("G80"));
+            }
+            e.add(QStringLiteral("G00 Z%1").arg(num(zInit + 10)));
+            e.lastG = QStringLiteral("G00");
+            e.lastX = 0;
+            e.lastZ = zInit + 10;
+            e.lastF.clear();
         } else if ((op.kind == OpKind::RoughOD || op.kind == OpKind::RoughID || op.kind == OpKind::RoughProfile) && p.useCycle &&
                    op.cycleContour.size() >= 2) {
             const bool outside = op.kind == OpKind::RoughOD || (op.kind == OpKind::RoughProfile && !t->isInternal());
@@ -557,6 +606,9 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
             e.lines.last() = QStringLiteral("N%1 ").arg(nf) + e.lines.last();
             e.add(QStringLiteral("G00 X%1").arg(num(sx)));
             e.add(QStringLiteral("Z%1").arg(num(sz)));
+            e.lastG = QStringLiteral("G00");
+            e.lastX = sx;
+            e.lastZ = sz;
         } else if ((op.kind == OpKind::FinishOD || op.kind == OpKind::FinishID) && p.compMode != 0 && op.compContour.size() >= 2) {
             // Radyus telafisi kontrolde (G41 / G42) veya kapalı: parça profili yazılır
             const bool outside = op.kind == OpKind::FinishOD;
@@ -668,9 +720,28 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
                 e.move(QStringLiteral("G00"), zOut, rr);
             }
         }
+        if (keepTool) {
+            // sonraki işlem aynı takımla: limite (G28) gitmeden güvenli noktada kal
+            const bool drillT = t->kind == ToolKind::Drill || t->kind == ToolKind::CenterDrill;
+            if (!t->isInternal() && !drillT) {
+                const double xs = job.stock.diameter + 2 * p.clearance;
+                if (e.lastX > 1e29 || e.lastX < xs - 1e-3) {
+                    e.lines << (e.lastG == QLatin1String("G00") ? QString() : QStringLiteral("G00 ")) + QStringLiteral("X") + num(xs);
+                    e.lastG = QStringLiteral("G00");
+                    e.lastX = xs;
+                }
+            }
+            const bool nextCool = job.ops[size_t(nj)].p.coolant;
+            if (coolantOn && !nextCool) { e.add(QStringLiteral("M09")); coolantOn = false; }
+            contTool = true;
+            continue;
+        }
         if (p.coolant) e.add(QStringLiteral("M09"));
+        coolantOn = false;
+        contTool = false;
+        lastRpm = -1;
         toolChange(e, s);
-        if (s.optionalStop && oi + 1 < job.ops.size()) e.add(QStringLiteral("M01"));
+        if (s.optionalStop && nj >= 0) e.add(QStringLiteral("M01"));
     }
     e.add(QString());
     e.add(QStringLiteral("M05"));

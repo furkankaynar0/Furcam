@@ -15,6 +15,8 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QDialog>
+#include <QDockWidget>
+#include <QToolBar>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
@@ -41,20 +43,60 @@ using lathe::OpKind;
 namespace {
 const QString kTcamFilter = QStringLiteral("FurCam Torna projesi (*.tcam)");
 const QString kOpenFilter = QStringLiteral("FurCam Torna projesi (*.tcam);;Eski FurCAM projesi, torna işi (*.fcam)");
-enum Page { PageFile, PageLathe };
+// Şerit sekmeleri FurCam Freze ile aynı düzende
+enum Page { PageFile, PageSetup, PageFeatures, PageMachining, PageNc };
+
+QDockWidget *makeDock(QMainWindow *w, const QString &title, const QString &name, QWidget *content) {
+    auto *dock = new QDockWidget(title, w);
+    dock->setObjectName(name);
+    dock->setWidget(content);
+    dock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
+    dock->setStyleSheet(QStringLiteral("QDockWidget { font-size: 15px; } QDockWidget::title { padding: 4px 6px; background: palette(window); }"));
+    return dock;
+}
+
+// Sol panelin ait olduğu şerit sekmesi
+int pageForPanel(int panel) {
+    switch (panel) {
+    case LatheWorkspace::PanelSetup: case LatheWorkspace::PanelTools: return PageSetup;
+    case LatheWorkspace::PanelFeatures: return PageFeatures;
+    case LatheWorkspace::PanelNc: return PageNc;
+    default: return PageMachining;
+    }
+}
 }  // namespace
 
 TornaWindow::TornaWindow(QWidget *parent) : QMainWindow(parent) {
     resize(1500, 950);
-    auto *central = new QWidget;
-    auto *v = new QVBoxLayout(central);
-    v->setContentsMargins(0, 0, 0, 0);
-    v->setSpacing(0);
-    m_ribbon = new Ribbon;
-    v->addWidget(m_ribbon);
+    // FurCam Freze düzeni: şerit üstte, solda sekmeli paneller (Ayar / Unsurlar / İşlem / Takımlar / NC Kod), ortada görünüm
+    m_ribbon = new Ribbon(this);
+    setMenuWidget(m_ribbon);
     m_lathe = new LatheWorkspace;
-    v->addWidget(m_lathe, 1);
-    setCentralWidget(central);
+    setCentralWidget(m_lathe);
+    setDockNestingEnabled(false);
+    {
+        struct D { int panel; QString title, name; };
+        const D ds[] = {{LatheWorkspace::PanelSetup, QStringLiteral("Ayar"), QStringLiteral("tornaSetupDock")},
+                        {LatheWorkspace::PanelFeatures, QStringLiteral("Unsurlar"), QStringLiteral("tornaFeatDock")},
+                        {LatheWorkspace::PanelOps, QStringLiteral("İşlem"), QStringLiteral("tornaOpsDock")},
+                        {LatheWorkspace::PanelTools, QStringLiteral("Takımlar"), QStringLiteral("tornaToolsDock")},
+                        {LatheWorkspace::PanelNc, QStringLiteral("NC Kod"), QStringLiteral("tornaNcDock")}};
+        QDockWidget *prev = nullptr;
+        for (const D &d : ds) {
+            QDockWidget *dock = makeDock(this, d.title, d.name, m_lathe->panel(d.panel));
+            m_docks[d.panel] = dock;
+            addDockWidget(Qt::LeftDockWidgetArea, dock);
+            if (prev) tabifyDockWidget(prev, dock);
+            prev = dock;
+            const int panel = d.panel;
+            connect(dock, &QDockWidget::visibilityChanged, this, [this, panel](bool vis) {
+                if (vis) m_lathe->setCurrentPanel(panel);
+            });
+        }
+        resizeDocks({m_docks[LatheWorkspace::PanelSetup]}, {430}, Qt::Horizontal);
+        m_docks[LatheWorkspace::PanelSetup]->raise();
+    }
+    connect(m_lathe, &LatheWorkspace::panelRequested, this, [this](int panel) { raisePanel(panel); });
     connect(m_lathe, &LatheWorkspace::message, this, [this](const QString &t) { statusBar()->showMessage(t, 8000); });
     connect(m_lathe, &LatheWorkspace::changed, this, [this] {
         if (m_loading || m_modified) return;
@@ -63,12 +105,42 @@ TornaWindow::TornaWindow(QWidget *parent) : QMainWindow(parent) {
     });
     buildRibbon();
     applyTheme(QSettings().value(QStringLiteral("ui/theme"), 0).toInt());
-    m_ribbon->setCurrentPage(PageLathe);
+    connect(m_ribbon, &Ribbon::pageChanged, this, &TornaWindow::onRibbonPage);
+    m_ribbon->setCurrentPage(PageSetup);
+    onRibbonPage(PageSetup);
     updateWindowTitle();
     statusBar()->showMessage(QStringLiteral("FurCam Torna: SMEC SL2500BM / Fanuc 0i-TF Plus"), 5000);
 }
 
 void TornaWindow::showRibbonPage(int page) { m_ribbon->setCurrentPage(page); }
+
+void TornaWindow::raisePanel(int panel) {
+    QDockWidget *d = m_docks[std::clamp(panel, 0, int(LatheWorkspace::PanelCount) - 1)];
+    if (!d) return;
+    d->show();
+    d->raise();
+    m_lathe->setCurrentPanel(panel);
+    // şerit sekmesi panele uysun (FurCam Freze gibi)
+    const int pg = pageForPanel(panel);
+    if (m_ribbon->currentPage() != PageFile && m_ribbon->currentPage() != pg) {
+        m_syncPage = true;
+        m_ribbon->setCurrentPage(pg);
+        m_syncPage = false;
+    }
+}
+
+void TornaWindow::onRibbonPage(int page) {
+    if (m_syncPage || page == PageFile) return;
+    // sekmenin paneli öne gelir; o sekmeye ait bir panel zaten öndeyse o kalır (ör. AYAR'da Takımlar)
+    const int cur = m_lathe->currentPanel();
+    int panel = LatheWorkspace::PanelOps;
+    if (pageForPanel(cur) == page) panel = cur;
+    else if (page == PageSetup) panel = LatheWorkspace::PanelSetup;
+    else if (page == PageFeatures) panel = LatheWorkspace::PanelFeatures;
+    else if (page == PageNc) panel = LatheWorkspace::PanelNc;
+    raisePanel(panel);
+    if (page == PageNc && m_lathe->ncText().isEmpty() && !m_lathe->job().ops.empty()) m_lathe->generateNc();
+}
 
 void TornaWindow::updateWindowTitle() {
     QString t = QStringLiteral("FurCam Torna %1").arg(QApplication::applicationVersion());
@@ -83,6 +155,36 @@ void TornaWindow::updateWindowTitle() {
 void TornaWindow::buildRibbon() {
     buildFilePage();
     buildLathePage();
+    buildQuickAccess();
+}
+
+void TornaWindow::buildQuickAccess() {
+    // Hızlı erişim çubuğu (sekmelerin üstü), FurCam Freze gibi
+    QToolBar *qa = m_ribbon->quickAccess();
+    auto add = [this, qa](Cmd icon, const QString &tip, auto fn) {
+        QAction *a = qa->addAction(cmdIcon(icon), QString());
+        a->setToolTip(tip);
+        connect(a, &QAction::triggered, this, fn);
+    };
+    auto *logo = new QLabel;
+    logo->setPixmap(windowIcon().pixmap(18, 18));
+    logo->setContentsMargins(2, 0, 6, 0);
+    qa->addWidget(logo);
+    add(Cmd::Open, QStringLiteral("Proje aç (Ctrl+O)"), [this] { onOpenProject(); });
+    add(Cmd::SaveStl, QStringLiteral("Projeyi kaydet (Ctrl+S)"), [this] { onSaveProject(false); });
+    add(Cmd::SaveGcode, QStringLiteral("NC kodu kaydet (Ctrl+G)"), [this] { m_lathe->saveNc(); });
+    add(Cmd::About, QStringLiteral("Hakkında"), [this] { onAbout(); });
+    qa->addSeparator();
+    add(Cmd::Recompute, QStringLiteral("Tümünü hesapla (F5)"), [this] { m_lathe->computeAll(); });
+    add(Cmd::Simulate, QStringLiteral("Simüle et (Ctrl+R)"), [this] { m_lathe->startSimulation(); });
+    qa->addSeparator();
+    auto *tb = new QToolButton;
+    tb->setIcon(themeSwatch(themes()[0]));
+    tb->setToolTip(QStringLiteral("Tema seç"));
+    tb->setPopupMode(QToolButton::InstantPopup);
+    tb->setMenu(makeThemeMenu());
+    tb->setAutoRaise(true);
+    qa->addWidget(tb);
 }
 
 void TornaWindow::buildFilePage() {
@@ -127,7 +229,7 @@ void TornaWindow::buildFilePage() {
                         m_cadData.clear();
                         m_cadSuffix.clear();
                         m_lathe->loadTestPart();
-                        m_ribbon->setCurrentPage(PageLathe);
+                        m_ribbon->setCurrentPage(PageSetup);
                     }),
                     QStringLiteral("Örnek\nMil"));
     }
@@ -151,7 +253,6 @@ void TornaWindow::buildFilePage() {
 }
 
 void TornaWindow::buildLathePage() {
-    RibbonPage *pg = m_ribbon->addPage(QStringLiteral("TORNA"));
     auto act = [this](const QIcon &icon, const QString &text, const QString &tip, auto fn) {
         auto *a = new QAction(icon, text, this);
         a->setToolTip(tip);
@@ -166,126 +267,172 @@ void TornaWindow::buildLathePage() {
         connect(a, &QAction::triggered, this, [this, k] { m_lathe->addOperation(k); });
         return a;
     };
+    QAction *aCalc = act(cmdIcon(Cmd::Recompute), QStringLiteral("Hesapla"), QStringLiteral("Tüm torna işlemlerini yeniden hesapla (F5)"),
+                         [this] { m_lathe->computeAll(); });
+    aCalc->setShortcut(QKeySequence(QStringLiteral("F5")));
+    addAction(aCalc);
+    QAction *aSim = act(cmdIcon(Cmd::Simulate), QStringLiteral("Simüle Et"), QStringLiteral("Talaş kaldırma simülasyonu (çarpışma ve parçaya dalma kontrolü) (Ctrl+R)"),
+                        [this] { m_lathe->startSimulation(); });
+    aSim->setShortcut(QKeySequence(QStringLiteral("Ctrl+R")));
+    addAction(aSim);
+    QAction *aPost = act(cmdIcon(Cmd::Machine), QStringLiteral("Tezgah"), QStringLiteral("SMEC SL2500BM / Fanuc 0i-TF Plus post ayarları"),
+                         [this] { m_lathe->postSettingsDialog(); });
+    QAction *aStore = act(cmdIcon(Cmd::ToolLib), QStringLiteral("Takım Deposu"),
+                          QStringLiteral("Torna takım deposu: ISO standart tutucu ve uçlar. Seçtiğiniz takım Takım No / Ofset ile tarete eklenir"),
+                          [this] { m_lathe->addFromLibrary(); });
+    QAction *aTurret = act(cmdIcon(Cmd::FeatTurn), QStringLiteral("Taret"), QStringLiteral("Taretteki torna takımları"), [this] { m_lathe->editTools(); });
+    QAction *a3d = act(cmdIcon(Cmd::ViewIso), QStringLiteral("3D Görünüm"), QStringLiteral("2D kesit ile 3D gölgeli görünüm arasında geç"),
+                       [this] { m_lathe->set3D(!m_lathe->is3D()); });
+    QAction *aFind = act(cmdIcon(Cmd::FindFeatures), QStringLiteral("Unsur Bul"),
+                         QStringLiteral("Parçanın işlenebilecek yerlerini unsur olarak bul: torna profili, ön / arka yüzey, kanal, diş, iç çap, eksen deliği, C ekseni delikleri"),
+                         [this] { m_lathe->findFeatures(true); });
+
+    // ================= AYAR =================
     {
-        RibbonGroup *g = pg->addGroup(QStringLiteral("Parça"));
-        g->addLarge(act(cmdIcon(Cmd::Open), QStringLiteral("Model Aç"), QStringLiteral("STEP / IGES / STL parça aç ve dönme profilini çıkar"),
-                        [this] { onOpenModel(); }),
-                    QStringLiteral("Model\nAç"));
-        g->addLarge(act(cmdIcon(Cmd::ImportDxf), QStringLiteral("DXF / DWG Aç"), QStringLiteral("2D çizimden (yarım profil veya tam kesit) torna profili"),
-                        [this] { onOpenDrawing(); }),
-                    QStringLiteral("Çizim\nAç"));
-        g->addLarge(act(cmdIcon(Cmd::TestPart), QStringLiteral("Örnek Mil"), QStringLiteral("Deneme için kademeli, delikli, dişli örnek mil"), [this] {
-                        m_cadData.clear();
-                        m_cadSuffix.clear();
-                        m_lathe->loadTestPart();
-                    }),
-                    QStringLiteral("Örnek\nMil"));
-        g->addLarge(act(cmdIcon(Cmd::FindFeatures), QStringLiteral("Unsur Bul"),
-                        QStringLiteral("Parçanın işlenebilecek yerlerini unsur olarak bul: torna profili, ön / arka yüzey, kanal, diş, iç çap, eksen deliği, C ekseni delikleri"),
-                        [this] { m_lathe->findFeatures(true); }),
-                    QStringLiteral("Unsur\nBul"));
-        g->addLarge(act(cmdIcon(Cmd::ViewIso), QStringLiteral("3D Görünüm"), QStringLiteral("2D kesit ile 3D gölgeli görünüm arasında geç"),
-                        [this] { m_lathe->set3D(!m_lathe->is3D()); }),
-                    QStringLiteral("2D /\n3D"));
+        RibbonPage *pg = m_ribbon->addPage(QStringLiteral("AYAR"));
+        {
+            RibbonGroup *g = pg->addGroup(QStringLiteral("Parça"));
+            g->addLarge(act(cmdIcon(Cmd::Open), QStringLiteral("Model Aç"), QStringLiteral("STEP / IGES / STL parça aç ve dönme profilini çıkar"),
+                            [this] { onOpenModel(); }),
+                        QStringLiteral("Model\nAç"));
+            g->addLarge(act(cmdIcon(Cmd::ImportDxf), QStringLiteral("DXF / DWG Aç"), QStringLiteral("2D çizimden (yarım profil veya tam kesit) torna profili"),
+                            [this] { onOpenDrawing(); }),
+                        QStringLiteral("Çizim\nAç"));
+            g->addLarge(act(cmdIcon(Cmd::TestPart), QStringLiteral("Örnek Mil"), QStringLiteral("Deneme için kademeli, delikli, dişli örnek mil"), [this] {
+                            m_cadData.clear();
+                            m_cadSuffix.clear();
+                            m_lathe->loadTestPart();
+                        }),
+                        QStringLiteral("Örnek\nMil"));
+            g->addLarge(a3d, QStringLiteral("2D /\n3D"));
+        }
+        {
+            RibbonGroup *g = pg->addGroup(QStringLiteral("Kütük"));
+            g->addLarge(act(cmdIcon(Cmd::StockSetup), QStringLiteral("Kütük"), QStringLiteral("Çubuk çapı, boyu, alın payı, bağlama boyu"),
+                            [this] { m_lathe->showTab(LatheWorkspace::PanelSetup); }),
+                        QStringLiteral("Kütük\nAyarı"));
+        }
+        {
+            RibbonGroup *g = pg->addGroup(QStringLiteral("Takım"));
+            g->addLarge(aStore, QStringLiteral("Takım\nDeposu"));
+            g->addLarge(aTurret, QStringLiteral("Taret /\nTakımlar"));
+        }
+        {
+            RibbonGroup *g = pg->addGroup(QStringLiteral("Tezgah"));
+            g->addLarge(aPost, QStringLiteral("Tezgah\nAyarı"));
+        }
+        {
+            RibbonGroup *g = pg->addGroup(QStringLiteral("Panel"));
+            g->addLarge(act(cmdIcon(Cmd::SetupPanel), QStringLiteral("Ayar Paneli"), QStringLiteral("Soldaki Ayar panelini öne getir"),
+                            [this] { raisePanel(LatheWorkspace::PanelSetup); }),
+                        QStringLiteral("Ayar\nPaneli"));
+        }
     }
+
+    // ================= UNSURLAR =================
     {
-        RibbonGroup *g = pg->addGroup(QStringLiteral("Ayar"));
-        g->addLarge(act(cmdIcon(Cmd::StockSetup), QStringLiteral("Kütük"), QStringLiteral("Çubuk çapı, boyu, alın payı, bağlama boyu"),
-                        [this] { m_lathe->showTab(0); }),
-                    QStringLiteral("Kütük\n"));
-        g->addLarge(act(cmdIcon(Cmd::ToolLib), QStringLiteral("Takım Deposu"), QStringLiteral("Torna takım deposu: ISO standart tutucu ve uçlar. Seçtiğiniz takım Takım No / Ofset ile tarete eklenir"),
-                        [this] { m_lathe->addFromLibrary(); }),
-                    QStringLiteral("Takım\nDeposu"));
-        g->addLarge(act(cmdIcon(Cmd::FeatTurn), QStringLiteral("Taret"), QStringLiteral("Taretteki torna takımları"),
-                        [this] { m_lathe->editTools(); }),
-                    QStringLiteral("Taret /\nTakımlar"));
-        g->addLarge(act(cmdIcon(Cmd::Machine), QStringLiteral("Tezgah"), QStringLiteral("SMEC SL2500BM / Fanuc 0i-TF Plus post ayarları"),
-                        [this] { m_lathe->postSettingsDialog(); }),
-                    QStringLiteral("Tezgah\nAyarı"));
+        RibbonPage *pg = m_ribbon->addPage(QStringLiteral("UNSURLAR"));
+        RibbonGroup *g = pg->addGroup(QStringLiteral("Unsur"));
+        g->addLarge(aFind, QStringLiteral("Unsur\nBul"));
+        g->addLarge(act(cmdIcon(Cmd::FeatTurn), QStringLiteral("Unsurlar"), QStringLiteral("Bulunan unsurlar paneli"),
+                        [this] { raisePanel(LatheWorkspace::PanelFeatures); }),
+                    QStringLiteral("Unsur\nPaneli"));
+        RibbonGroup *g2 = pg->addGroup(QStringLiteral("Görünüm"));
+        g2->addLarge(act(cmdIcon(Cmd::ViewIso), QStringLiteral("3D Görünüm"), QStringLiteral("2D kesit ile 3D gölgeli görünüm arasında geç"),
+                         [this] { m_lathe->set3D(!m_lathe->is3D()); }),
+                     QStringLiteral("2D /\n3D"));
     }
+
+    // ================= İŞLEME =================
     {
-        RibbonGroup *g = pg->addGroup(QStringLiteral("Torna Operasyonları"));
-        auto full = [](QToolButton *b) { b->setMinimumWidth(b->sizeHint().width()); };
-        full(g->addSmall(opAct(OpKind::RoughOD, QStringLiteral("Kaba Tornalama"))));
-        full(g->addSmall(opAct(OpKind::FinishOD, QStringLiteral("Finish Tornalama"))));
-        full(g->addSmall(opAct(OpKind::Part, QStringLiteral("Kesme"))));
-        full(g->addSmall(opAct(OpKind::GrooveOD, QStringLiteral("Kaba Kanal"))));
-        full(g->addSmall(opAct(OpKind::FinishGroove, QStringLiteral("Finish Kanal"))));
-        // Torna Çevrimi: tüm çevrimler (EdgeCAM menüsü)
-        auto *menu = new QMenu(this);
-        auto na = [menu](const QIcon &icon, const QString &text, const QString &why) {
-            QAction *a = menu->addAction(icon, text);
-            a->setEnabled(false);
-            a->setToolTip(why);
-            a->setStatusTip(text + QStringLiteral(": ") + why);
-            return a;
-        };
-        menu->setToolTipsVisible(true);
-        menu->addAction(opAct(OpKind::Drill, QStringLiteral("Delik")));
-        menu->addSeparator();
-        menu->addAction(opAct(OpKind::StraightTurn, QStringLiteral("Düz Tornalama")));
-        menu->addAction(opAct(OpKind::RoughOD, QStringLiteral("Kaba Tornalama")));
-        menu->addAction(opAct(OpKind::WaveTurn, QStringLiteral("Dalgaformu Tornalama")));
-        menu->addAction(opAct(OpKind::RoughProfile, QStringLiteral("Kaba Profil")));
-        na(latheCycleIcon(0, 32), QStringLiteral("B Eksen Kontür"), QStringLiteral("SL2500BM'de B ekseni yok"));
-        menu->addAction(opAct(OpKind::Part, QStringLiteral("Kesme")));
-        menu->addAction(opAct(OpKind::ThreadProfile, QStringLiteral("Diş Profili")));
-        menu->addAction(opAct(OpKind::FinishOD, QStringLiteral("Finish Tornalama")));
-        menu->addAction(opAct(OpKind::ThreadOD, QStringLiteral("Diş")));
-        menu->addSeparator();
-        menu->addAction(opAct(OpKind::GrooveOD, QStringLiteral("Kaba Kanal")));
-        menu->addAction(opAct(OpKind::FinishGroove, QStringLiteral("Finish Kanal")));
-        menu->addAction(opAct(OpKind::FaceGrooveRough, QStringLiteral("Yan Kaba Kanal")));
-        menu->addAction(opAct(OpKind::FaceGrooveFinish, QStringLiteral("Yan Finish Kanal")));
-        menu->addSeparator();
-        const QString twin = QStringLiteral("SL2500BM tek taretli: ikinci taret / karşı iş mili gerekir");
-        na(latheCycleIcon(1, 32), QStringLiteral("Dengeli Kaba Tornalama"), twin);
-        na(latheCycleIcon(2, 32), QStringLiteral("Dengeli Düz Tornalama"), twin);
-        na(latheCycleIcon(3, 32), QStringLiteral("Aynalı Kaba Tornalama"), twin);
-        na(latheCycleIcon(4, 32), QStringLiteral("Aynalı Düz Tornalama"), twin);
-        auto *cyc = new QAction(latheOpIcon(OpKind::FinishOD, 32), QStringLiteral("Torna Çevrimi"), this);
-        cyc->setToolTip(QStringLiteral("Tüm torna çevrimleri"));
-        full(g->addSmall(cyc, menu));
-        full(g->addSmall(opAct(OpKind::Face, QStringLiteral("Alın Tornalama"))));
-        full(g->addSmall(opAct(OpKind::StraightTurn, QStringLiteral("Düz Tornalama"))));
-        full(g->addSmall(opAct(OpKind::ThreadOD, QStringLiteral("Diş (G76)"))));
-        m_cycleMenu = menu;
+        RibbonPage *pg = m_ribbon->addPage(QStringLiteral("İŞLEME"));
+        {
+            RibbonGroup *g = pg->addGroup(QStringLiteral("Takım"));
+            g->addLarge(act(cmdIcon(Cmd::FeatTurn), QStringLiteral("Taret"), QStringLiteral("Taretteki torna takımları"), [this] { m_lathe->editTools(); }),
+                        QStringLiteral("Takım\nSeç"));
+            g->addLarge(act(cmdIcon(Cmd::ToolLib), QStringLiteral("Takım Deposu"), aStore->toolTip(), [this] { m_lathe->addFromLibrary(); }),
+                        QStringLiteral("Takım\nDeposu"));
+        }
+        {
+            RibbonGroup *g = pg->addGroup(QStringLiteral("Otomatik İşleme"));
+            g->addLarge(act(cmdIcon(Cmd::FindFeatures), QStringLiteral("Unsur Bul"), aFind->toolTip(), [this] { m_lathe->findFeatures(true); }),
+                        QStringLiteral("Unsur\nBul"));
+            g->addLarge(aCalc, QStringLiteral("Tümünü\nHesapla"));
+            g->addLarge(aSim, QStringLiteral("Simüle\nEt"));
+        }
+        {
+            RibbonGroup *g = pg->addGroup(QStringLiteral("Torna Operasyonları"));
+            auto full = [](QToolButton *b) { b->setMinimumWidth(b->sizeHint().width()); };
+            full(g->addSmall(opAct(OpKind::RoughOD, QStringLiteral("Kaba Tornalama"))));
+            full(g->addSmall(opAct(OpKind::FinishOD, QStringLiteral("Finish Tornalama"))));
+            full(g->addSmall(opAct(OpKind::Part, QStringLiteral("Kesme"))));
+            full(g->addSmall(opAct(OpKind::GrooveOD, QStringLiteral("Kaba Kanal"))));
+            full(g->addSmall(opAct(OpKind::FinishGroove, QStringLiteral("Finish Kanal"))));
+            // Torna Çevrimi: tüm çevrimler (EdgeCAM menüsü)
+            auto *menu = new QMenu(this);
+            menu->setToolTipsVisible(true);
+            menu->addAction(opAct(OpKind::Drill, QStringLiteral("Delik")));
+            menu->addSeparator();
+            menu->addAction(opAct(OpKind::StraightTurn, QStringLiteral("Düz Tornalama")));
+            menu->addAction(opAct(OpKind::RoughOD, QStringLiteral("Kaba Tornalama")));
+            menu->addAction(opAct(OpKind::WaveTurn, QStringLiteral("Dalgaformu Tornalama")));
+            menu->addAction(opAct(OpKind::RoughProfile, QStringLiteral("Kaba Profil")));
+            menu->addAction(opAct(OpKind::Part, QStringLiteral("Kesme")));
+            menu->addAction(opAct(OpKind::ThreadProfile, QStringLiteral("Diş Profili")));
+            menu->addAction(opAct(OpKind::FinishOD, QStringLiteral("Finish Tornalama")));
+            menu->addAction(opAct(OpKind::ThreadOD, QStringLiteral("Diş")));
+            menu->addSeparator();
+            menu->addAction(opAct(OpKind::GrooveOD, QStringLiteral("Kaba Kanal")));
+            menu->addAction(opAct(OpKind::FinishGroove, QStringLiteral("Finish Kanal")));
+            menu->addAction(opAct(OpKind::FaceGrooveRough, QStringLiteral("Yan Kaba Kanal")));
+            menu->addAction(opAct(OpKind::FaceGrooveFinish, QStringLiteral("Yan Finish Kanal")));
+            auto *cyc = new QAction(latheOpIcon(OpKind::FinishOD, 32), QStringLiteral("Torna Çevrimi"), this);
+            cyc->setToolTip(QStringLiteral("Tüm torna çevrimleri"));
+            full(g->addSmall(cyc, menu));
+            full(g->addSmall(opAct(OpKind::Face, QStringLiteral("Alın Tornalama"))));
+            full(g->addSmall(opAct(OpKind::StraightTurn, QStringLiteral("Düz Tornalama"))));
+            full(g->addSmall(opAct(OpKind::ThreadOD, QStringLiteral("Diş (G76)"))));
+            m_cycleMenu = menu;
+        }
+        {
+            RibbonGroup *g = pg->addGroup(QStringLiteral("İç İşleme / Delik"));
+            g->addSmall(opAct(OpKind::CenterDrill, QStringLiteral("Punta")));
+            g->addSmall(opAct(OpKind::Drill, QStringLiteral("Delme")));
+            g->addSmall(opAct(OpKind::RoughID, QStringLiteral("İç Kaba")));
+            g->addSmall(opAct(OpKind::FinishID, QStringLiteral("İç Bitirme")));
+            g->addSmall(opAct(OpKind::GrooveID, QStringLiteral("İç Kanal")));
+            g->addSmall(opAct(OpKind::ThreadID, QStringLiteral("İç Diş")));
+        }
+        {
+            RibbonGroup *g = pg->addGroup(QStringLiteral("C Ekseni"));
+            g->addLarge(opAct(OpKind::CDrillAxial, QStringLiteral("Eksenel Delik")), QStringLiteral("Alından\nDelik"));
+            g->addLarge(opAct(OpKind::CDrillRadial, QStringLiteral("Radyal Delik")), QStringLiteral("Yandan\nDelik"));
+        }
     }
+
+    // ================= NC KOD =================
     {
-        RibbonGroup *g = pg->addGroup(QStringLiteral("İç İşleme / Delik"));
-        g->addSmall(opAct(OpKind::CenterDrill, QStringLiteral("Punta")));
-        g->addSmall(opAct(OpKind::Drill, QStringLiteral("Delme (G74)")));
-        g->addSmall(opAct(OpKind::RoughID, QStringLiteral("İç Kaba")));
-        g->addSmall(opAct(OpKind::FinishID, QStringLiteral("İç Bitirme")));
-        g->addSmall(opAct(OpKind::GrooveID, QStringLiteral("İç Kanal")));
-        g->addSmall(opAct(OpKind::ThreadID, QStringLiteral("İç Diş")));
-    }
-    {
-        RibbonGroup *g = pg->addGroup(QStringLiteral("C Ekseni"));
-        g->addLarge(opAct(OpKind::CDrillAxial, QStringLiteral("Eksenel Delik")), QStringLiteral("Alından\nDelik"));
-        g->addLarge(opAct(OpKind::CDrillRadial, QStringLiteral("Radyal Delik")), QStringLiteral("Yandan\nDelik"));
-    }
-    {
-        RibbonGroup *g = pg->addGroup(QStringLiteral("Sonuç"));
-        auto *aCalc = act(cmdIcon(Cmd::Recompute), QStringLiteral("Hesapla"), QStringLiteral("Tüm torna işlemlerini yeniden hesapla (F5)"),
-                          [this] { m_lathe->computeAll(); });
-        aCalc->setShortcut(QKeySequence(QStringLiteral("F5")));
-        addAction(aCalc);
-        g->addLarge(aCalc, QStringLiteral("Tümünü\nHesapla"));
-        auto *aSim = act(cmdIcon(Cmd::Simulate), QStringLiteral("Simüle Et"), QStringLiteral("Talaş kaldırma simülasyonu (çarpışma ve parçaya dalma kontrolü) (Ctrl+R)"),
-                         [this] { m_lathe->startSimulation(); });
-        aSim->setShortcut(QKeySequence(QStringLiteral("Ctrl+R")));
-        addAction(aSim);
-        g->addLarge(aSim, QStringLiteral("Simüle\nEt"));
-        g->addLarge(act(cmdIcon(Cmd::SaveGcode), QStringLiteral("NC Kod"), QStringLiteral("Fanuc 0i-TF Plus NC kodunu oluştur"),
-                        [this] { m_lathe->generateNc(); }),
-                    QStringLiteral("NC Kod\nOluştur"));
-        g->addLarge(act(cmdIcon(Cmd::SaveStl), QStringLiteral("NC Kaydet"), QStringLiteral("Torna NC kodunu dosyaya kaydet"),
-                        [this] { m_lathe->saveNc(); }),
-                    QStringLiteral("NC Kodu\nKaydet"));
-        g->addLarge(act(cmdIcon(Cmd::SaveStl), QStringLiteral("Projeyi Kaydet"), QStringLiteral("Tüm torna işini .tcam dosyasına kaydet (Ctrl+S)"),
-                        [this] { onSaveProject(false); }),
-                    QStringLiteral("Projeyi\nKaydet"));
+        RibbonPage *pg = m_ribbon->addPage(QStringLiteral("NC KOD"));
+        {
+            RibbonGroup *g = pg->addGroup(QStringLiteral("Eylemler"));
+            g->addLarge(act(cmdIcon(Cmd::FeatTurn), QStringLiteral("Takımları Düzenle"), QStringLiteral("Taretteki takımlar"), [this] { m_lathe->editTools(); }),
+                        QStringLiteral("Takımları\nDüzenle"));
+            g->addLarge(act(cmdIcon(Cmd::Simulate), QStringLiteral("Simüle Et"), aSim->toolTip(), [this] { m_lathe->startSimulation(); }),
+                        QStringLiteral("Simüle\nEt"));
+            g->addLarge(act(cmdIcon(Cmd::SaveGcode), QStringLiteral("NC Kod"), QStringLiteral("Fanuc 0i-TF Plus NC kodunu oluştur"),
+                            [this] { m_lathe->generateNc(); raisePanel(LatheWorkspace::PanelNc); }),
+                        QStringLiteral("NC Kod\nOluştur"));
+            g->addLarge(act(cmdIcon(Cmd::SaveStl), QStringLiteral("NC Kaydet"), QStringLiteral("Torna NC kodunu dosyaya kaydet"), [this] { m_lathe->saveNc(); }),
+                        QStringLiteral("NC Kodu\nKaydet"));
+            g->addLarge(act(cmdIcon(Cmd::SaveStl), QStringLiteral("Projeyi Kaydet"), QStringLiteral("Tüm torna işini .tcam dosyasına kaydet (Ctrl+S)"),
+                            [this] { onSaveProject(false); }),
+                        QStringLiteral("Projeyi\nKaydet"));
+        }
+        {
+            RibbonGroup *g = pg->addGroup(QStringLiteral("Kontrol"));
+            g->addLarge(act(cmdIcon(Cmd::Machine), QStringLiteral("Seçenekler"), aPost->toolTip(), [this] { m_lathe->postSettingsDialog(); }),
+                        QStringLiteral("Seçenekler\n"));
+        }
     }
 }
 
@@ -373,14 +520,14 @@ bool TornaWindow::openModel(const QString &path) {
         }
     }
     m_lathe->useModel(m);
-    m_ribbon->setCurrentPage(PageLathe);
+    m_ribbon->setCurrentPage(PageSetup);
     statusBar()->showMessage(QStringLiteral("%1 açıldı (%2 üçgen)").arg(m.name).arg(m.triangles.size()), 6000);
     return true;
 }
 
 bool TornaWindow::openDrawing(const QString &path) {
     const bool ok = m_lathe->openDrawing(path);
-    if (ok) m_ribbon->setCurrentPage(PageLathe);
+    if (ok) m_ribbon->setCurrentPage(PageSetup);
     return ok;
 }
 
@@ -485,7 +632,8 @@ bool TornaWindow::openProject(const QString &path) {
     m_projectPath = path;
     m_modified = false;
     updateWindowTitle();
-    m_ribbon->setCurrentPage(PageLathe);
+    m_ribbon->setCurrentPage(pageForPanel(m_lathe->currentPanel()));
+    raisePanel(m_lathe->currentPanel());
     QSettings().setValue(QStringLiteral("lathe/projectDir"), QFileInfo(path).absolutePath());
     int ready = 0;
     for (const lathe::Operation &op : m_lathe->job().ops) ready += !op.dirty && !op.moves.empty();
@@ -545,7 +693,7 @@ bool TornaWindow::importFcam(const QString &path) {
     m_projectPath.clear();  // .tcam olarak kaydedilecek
     m_modified = true;
     updateWindowTitle();
-    m_ribbon->setCurrentPage(PageLathe);
+    m_ribbon->setCurrentPage(PageMachining);
     statusBar()->showMessage(QStringLiteral("%1 içindeki torna işi alındı. Projeyi Kaydet ile .tcam olarak kaydedin.").arg(QFileInfo(path).fileName()), 10000);
     return true;
 }
@@ -571,7 +719,7 @@ void TornaWindow::closeEvent(QCloseEvent *e) {
 // Tanıtım, ekran görüntüsü, sınama
 // ============================================================================
 void TornaWindow::latheDemo(double simFraction, int tab) {
-    m_ribbon->setCurrentPage(PageLathe);
+    m_ribbon->setCurrentPage(PageMachining);
     m_lathe->demo(simFraction);
     m_lathe->showTab(tab);
     // FURCAM_LATHE_FEATURES=<seçili unsur sırası>: unsurları bul; FURCAM_LATHE_3D=1: 3D görünüm

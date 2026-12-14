@@ -208,7 +208,7 @@ struct OpParams {
     double allowZ = 0.1;     // Z payı
     double retract = 1;      // Pasodan geri çekilme (45°)
     double clearance = 2;    // Güvenlik mesafesi (malzemeden)
-    bool limitZ = false;     // İşleme sınırı Z: zFrom..zTo arası
+    bool limitZ = false;     // Eski "Kısmi işleme" Z sınırı: v0.38'den beri kullanılmaz (okunur, yok sayılır)
     double zFrom = 0, zTo = -50;
     bool profilePass = true; // Kaba: son paso profili izler (pay bırakarak)
     bool useCycle = false;   // Kaba: G71 çevrimi (profil uygunsa)
@@ -245,6 +245,10 @@ struct OpParams {
     double depth = 20;       // Delik derinliği (uç)
     bool fullDiaDepth = false; // Derinlik tam çapta
     double dwell = 0;        // Dipte bekleme (sn)
+    // Delme çevrimi (Fanuc 0i-TF): 0 G74 gagalama, 1 G83 gagalama (her pasoda dışarı), 2 G83 tek dalış,
+    // 3 G81 tek dalış, 4 G01 açık yol
+    int drillCycle = 0;
+    bool rpmDirect = false;  // Delme / diş: devir doğrudan p.rpm (eski kayıtlarda kesme hızından hesaplanırdı)
 
     // C ekseni
     double pcd = 40;         // Delik daire çapı (eksenel) / radyal delikte Z konumu için cap
@@ -277,7 +281,7 @@ struct OpParams {
     int cutDir = 0;               // Kesim yönü: 0 Otomatik, 1 Boyuna (-Z), 2 Alından (-X)
     double minCutLen = 0;         // Gelişmiş: bundan kısa pasoları atla
     double lastDoc = 0;           // Gelişmiş: son kaba paso derinliği (0 = eşit)
-    bool limitX = false;          // Kısmi işleme: çap aralığı
+    bool limitX = false;          // Eski "Kısmi işleme" çap aralığı: v0.38'den beri kullanılmaz
     double xMin = 0, xMax = 1000;
     // Yeni çevrimler
     double straightDia = 40;      // Düz tornalama hedef çapı

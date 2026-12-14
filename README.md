@@ -94,7 +94,17 @@ Gereksinim: Windows 10/11 64 bit, OpenGL 3.3 destekli ekran kartı sürücüsü.
 - **Fotoğraftan kabartma** (DOSYA > Fotoğraftan Kabartma, v0.15): JPG/PNG fotoğrafı gri tonlarına göre kabartma modeline çevirir (açık yer yüksek, koyu yer derin). Genişlik, derinlik, taban, çerçeve, gama, yumuşatma ayarlanır; önizleme anında güncellenir. İki hazır yöntem: küre uçla paralel bitirme (isteğe bağlı Z-seviye kaba ve çapraz paso) veya V uçla foto gravür (değişken derinlikte çizgiler). V uçlu gravür takımı artık 3D işlemlerde ve simülasyonda gerçek koni profiliyle hesaplanır.
 - **Mitsubishi M80 G-code** (Dosya > G-code kaydet, Ctrl+G): takım değişimi, G43 boy telafisi, M08, delik çevrimleri, G28 dönüş
 
-## FurCam Torna (v0.34, ayrı program v0.37)
+## FurCam Torna (v0.34, ayrı program v0.37, v0.38)
+
+### v0.38: aynı takım tek blok, delme çevrimleri, Freze düzeninde arayüz
+
+- **Aynı takım tek blokta:** art arda gelen işlemler aynı takımı kullanıyorsa NC kodda arada takım değişimi, G28 (limite dönüş) ve M01 yazılmaz. Takım güvenli noktada (dış: kütük çapı dışı, iç: delik ortası, alın önü) kalıp sonraki işleme geçer; devir değişmediyse G97 de tekrar yazılmaz.
+- **Delme çevrimleri:** Delik işleminde Delme Çevrimi seçimi: G74 gagalama (talaş kırma), G83 gagalama (her pasoda delikten çıkar, Q), G83 tek dalış (P dipte bekleme), G81 delme, G01 açık yol. G83 / G81 sonrası G80.
+- **Tek devir, tek ilerleme:** işlem penceresinde devir yalnız Devir (G97) alanından girilir (yanında kesme hızı karşılığı yazar); Kesme Hızı ve En Yüksek Devir alanları kalktı, sınır tezgah ayarındaki iş mili en yüksek devri. İlerleme yalnız İlerleme (mm/tur); İlerleme Yüzdesi kalktı (eski projelerde ilerlemeye katılır).
+- **Torna Çevrimi menüsü:** çalışmayan Dengeli / Aynalı (ikinci taret) 4 strateji silindi.
+- **Kısmi işleme kaldırıldı:** hiçbir strateji ve NC kodu Z / çap sınırından etkilenmez (eski projelerdeki sınır yok sayılır). Unsurdan eklenen kanal işlemi o kanalın ölçüleriyle (elle kanal) gelir.
+- **İç kaba alından:** Kontrol > Kesim Yönü = Alından seçilince iç kaba her Z seviyesinde ön delikten profile kadar +X yönünde keser.
+- **Arayüz FurCam Freze ile aynı düzende:** şerit sekmeleri DOSYA, AYAR, UNSURLAR, İŞLEME, NC KOD; solda sekmeli paneller Ayar / Unsurlar / İşlem / Takımlar / NC Kod (alt sekmeler, başlıklı, taşınabilir); şerit sekmesi değişince ilgili panel öne gelir; üstte hızlı erişim çubuğu; NC kod solda.
 
 ### v0.37: ayrı program ve .tcam proje dosyası
 

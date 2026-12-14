@@ -6,6 +6,8 @@
 #include "LatheDialogs.h"
 #include "Lathe3D.h"
 #include "Viewer.h"
+#include "RibbonIcons.h"
+#include <QClipboard>
 #include <QButtonGroup>
 #include <QQuaternion>
 #include <QRadioButton>
@@ -330,13 +332,12 @@ LatheWorkspace::LatheWorkspace(QWidget *parent) : QWidget(parent) {
     h->setContentsMargins(0, 0, 0, 0);
     auto *split = new QSplitter(Qt::Horizontal);
     h->addWidget(split);
-    m_tabs = new QTabWidget;
-    m_tabs->addTab(buildPartTab(), QStringLiteral("Parça"));
-    m_tabs->addTab(buildOpsTab(), QStringLiteral("İşlemler"));
-    m_tabs->addTab(buildToolsTab(), QStringLiteral("Takımlar"));
-    m_tabs->addTab(buildFeaturesTab(), QStringLiteral("Unsurlar"));
-    m_tabs->setMinimumWidth(300);
-    split->addWidget(m_tabs);
+    // Sol paneller (FurCam Freze düzeni): pencere bunları sekmeli yuvalara (dock) koyar
+    m_panels[PanelSetup] = buildPartTab();
+    m_panels[PanelOps] = buildOpsTab();
+    m_panels[PanelTools] = buildToolsTab();
+    m_panels[PanelFeatures] = buildFeaturesTab();
+    m_panels[PanelNc] = buildNcPanel();
     // orta: görünüm + simülasyon çubuğu
     {
         auto *mid = new QWidget;
@@ -456,11 +457,7 @@ LatheWorkspace::LatheWorkspace(QWidget *parent) : QWidget(parent) {
         connect(endBtn, &QToolButton::clicked, this, [this] { if (!m_simOn) startSimulation(); m_simSlider->setValue(m_simSlider->maximum()); });
         connect(closeBtn, &QToolButton::clicked, this, [this] { closeSim(); });
     }
-    split->addWidget(buildNcPanel());
-    split->setStretchFactor(0, 0);
-    split->setStretchFactor(1, 1);
-    split->setStretchFactor(2, 0);
-    split->setSizes({330, 800, 330});
+    split->setStretchFactor(0, 1);
     refreshTools();
     refreshOps();
     refreshInfo();
@@ -534,35 +531,66 @@ QWidget *LatheWorkspace::buildPartTab() {
     return sa;
 }
 
+namespace {
+// FurCam Freze panel araç çubuğu düzeni: küçük simgeler, çerçevesiz
+QToolBar *panelBar() {
+    auto *tb = new QToolBar;
+    tb->setIconSize(QSize(18, 18));
+    tb->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    tb->setStyleSheet(QStringLiteral("QToolBar { border: none; background: transparent; spacing: 2px; }"));
+    return tb;
+}
+QLabel *infoBox() {
+    auto *l = new QLabel;
+    l->setWordWrap(true);
+    l->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    l->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    l->setStyleSheet(QStringLiteral("QLabel { background: palette(alternate-base); border: 1px solid palette(mid); padding: 6px; }"));
+    return l;
+}
+}  // namespace
+
 QWidget *LatheWorkspace::buildOpsTab() {
     auto *w = new QWidget;
     auto *v = new QVBoxLayout(w);
     v->setContentsMargins(2, 2, 2, 2);
-    auto *tb = new QToolBar;
-    tb->setIconSize(QSize(20, 20));
+    auto *tb = panelBar();
     auto *addMenu = new QMenu(this);
     for (int k = 0; k < int(OpKind::Count); ++k)
         addMenu->addAction(latheOpIcon(OpKind(k), 20), opKindName(OpKind(k)), this, [this, k] { addOperation(OpKind(k)); });
     auto *addBtn = new QToolButton;
-    addBtn->setText(QStringLiteral("İşlem ekle"));
+    addBtn->setText(QStringLiteral("Strateji"));
+    addBtn->setToolTip(QStringLiteral("Torna işlemi ekle (seçili işlemin altına)"));
     addBtn->setIcon(latheOpIcon(OpKind::RoughOD, 20));
     addBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     addBtn->setPopupMode(QToolButton::InstantPopup);
     addBtn->setMenu(addMenu);
     tb->addWidget(addBtn);
     tb->addSeparator();
-    tb->addAction(QStringLiteral("Düzenle"), this, [this] { if (m_sel >= 0) editOperation(m_sel); });
-    tb->addAction(QStringLiteral("Sil"), this, [this] { deleteOp(); });
-    tb->addAction(QStringLiteral("▲"), this, [this] { moveOp(-1); });
-    tb->addAction(QStringLiteral("▼"), this, [this] { moveOp(1); });
-    tb->addAction(QStringLiteral("Hesapla"), this, [this] { computeAll(); });
+    auto icoAct = [tb, this](const QIcon &ic, const QString &tip, auto fn) {
+        QAction *a = tb->addAction(ic, QString(), this, fn);
+        a->setToolTip(tip);
+        if (auto *b = qobject_cast<QToolButton *>(tb->widgetForAction(a))) b->setToolButtonStyle(Qt::ToolButtonIconOnly);
+        return a;
+    };
+    icoAct(cmdIcon(Cmd::Recompute), QStringLiteral("Tümünü hesapla (F5)"), [this] { computeAll(); });
+    icoAct(cmdIcon(Cmd::Simulate), QStringLiteral("Simüle et"), [this] { startSimulation(); });
+    tb->addSeparator();
+    icoAct(cmdIcon(Cmd::SetupPanel), QStringLiteral("Seçili işlemi düzenle"), [this] { if (m_sel >= 0) editOperation(m_sel); });
+    icoAct(style()->standardIcon(QStyle::SP_ArrowUp), QStringLiteral("Yukarı taşı"), [this] { moveOp(-1); });
+    icoAct(style()->standardIcon(QStyle::SP_ArrowDown), QStringLiteral("Aşağı taşı"), [this] { moveOp(1); });
+    icoAct(style()->standardIcon(QStyle::SP_TrashIcon), QStringLiteral("Sil (Del)"), [this] { deleteOp(); });
+    tb->addSeparator();
+    icoAct(cmdIcon(Cmd::SaveGcode), QStringLiteral("NC kodu göster"), [this] { generateNc(); showTab(PanelNc); });
     v->addWidget(tb);
     m_opsTree = new QTreeWidget;
-    m_opsTree->setHeaderLabels({QStringLiteral("İşlem"), QStringLiteral("Takım")});
+    m_opsTree->setHeaderLabels({QStringLiteral("Talimatlar"), QStringLiteral("Takım")});
     m_opsTree->setIconSize(QSize(28, 28));
     m_opsTree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_opsTree->setContextMenuPolicy(Qt::CustomContextMenu);
-    v->addWidget(m_opsTree, 1);
+    v->addWidget(m_opsTree, 3);
+    m_opsInfo = infoBox();
+    v->addWidget(m_opsInfo, 1);
     connect(m_opsTree, &QTreeWidget::itemSelectionChanged, this, [this] {
         auto *it = m_opsTree->currentItem();
         while (it && it->parent()) it = it->parent();
@@ -655,31 +683,37 @@ QWidget *LatheWorkspace::buildToolsTab() {
 QWidget *LatheWorkspace::buildNcPanel() {
     auto *w = new QWidget;
     auto *v = new QVBoxLayout(w);
-    v->setContentsMargins(4, 4, 4, 4);
-    auto *h = new QHBoxLayout;
-    auto *gen = new QPushButton(QStringLiteral("NC Kod Oluştur"));
-    auto *save = new QPushButton(QStringLiteral("Kaydet…"));
-    h->addWidget(gen);
-    h->addWidget(save);
-    v->addLayout(h);
+    v->setContentsMargins(2, 2, 2, 2);
+    QToolBar *tb = panelBar();
+    tb->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    tb->addAction(cmdIcon(Cmd::Refresh), QStringLiteral("NC kodu yeniden oluştur"), this, [this] { generateNc(); });
+    tb->addAction(cmdIcon(Cmd::SaveStl), QStringLiteral("Dosyaya kaydet"), this, [this] { saveNc(); });
+    tb->addAction(cmdIcon(Cmd::SelectAll), QStringLiteral("Panoya kopyala"), this, [this] {
+        QApplication::clipboard()->setText(m_nc->toPlainText());
+        emit message(QStringLiteral("NC kod panoya kopyalandı."));
+    });
+    tb->addSeparator();
+    tb->addAction(cmdIcon(Cmd::ToolLib), QStringLiteral("İşlem ağacına dön"), this, [this] { showTab(PanelOps); });
+    v->addWidget(tb);
     m_nc = new QPlainTextEdit;
     m_nc->setReadOnly(true);
+    m_nc->setLineWrapMode(QPlainTextEdit::NoWrap);
     QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
     mono.setPointSize(10);
     m_nc->setFont(mono);
-    m_nc->setPlaceholderText(QStringLiteral("Fanuc 0i-TF Plus NC kodu burada görünecek."));
+    m_nc->setStyleSheet(QStringLiteral("QPlainTextEdit { background: palette(base); border: 1px solid palette(mid); }"));
+    m_nc->setPlaceholderText(QStringLiteral("Fanuc 0i-TF Plus NC kodu burada görünecek.\n\nİŞLEME sekmesinden işlem ekleyin, sonra NC KOD sekmesinde\n\"NC Kod Oluştur\" düğmesine basın."));
     new NcHl(m_nc->document());
     v->addWidget(m_nc, 1);
-    m_ncInfo = new QLabel;
-    m_ncInfo->setWordWrap(true);
+    m_ncInfo = infoBox();
     v->addWidget(m_ncInfo);
-    connect(gen, &QPushButton::clicked, this, [this] { generateNc(); });
-    connect(save, &QPushButton::clicked, this, [this] { saveNc(); });
-    w->setMinimumWidth(260);
     return w;
 }
 
-void LatheWorkspace::showTab(int i) { m_tabs->setCurrentIndex(i); }
+void LatheWorkspace::showTab(int i) {
+    m_panel = std::clamp(i, 0, PanelCount - 1);
+    emit panelRequested(m_panel);
+}
 
 void LatheWorkspace::syncStockToUi() {
     m_block = true;
@@ -860,6 +894,25 @@ void LatheWorkspace::refreshOps() {
         if (i == keep) it->setSelected(true), m_opsTree->setCurrentItem(it);
     }
     m_opsTree->blockSignals(false);
+    if (m_opsInfo) {
+        // FurCam Freze İşlem paneli gibi: makine, kütük, parça, süre
+        int changes = 0, last = -1;
+        bool allDone = true;
+        for (const Operation &op : m_job.ops) {
+            if (op.p.station != last) ++changes;
+            last = op.p.station;
+            allDone = allDone && !op.dirty;
+        }
+        const Profile &pr = m_job.profile;
+        QString t = QStringLiteral("<b>Makine:</b> SMEC SL2500BM (Fanuc 0i-TF Plus)<br><b>Kütük:</b> Ø%1 × %2 mm, alın payı %3<br>")
+                        .arg(m_job.stock.diameter, 0, 'f', 2).arg(m_job.stock.length, 0, 'f', 2).arg(m_job.stock.faceAllow, 0, 'f', 2);
+        if (pr.valid()) t += QStringLiteral("<b>Parça:</b> Ø%1 × %2 mm%3<br>").arg(2 * pr.maxR, 0, 'f', 2).arg(-pr.zMin, 0, 'f', 2).arg(pr.inner.empty() ? QString() : QStringLiteral(", delikli"));
+        t += QStringLiteral("<b>İşlem:</b> %1, takım değişimi %2").arg(m_job.ops.size()).arg(changes);
+        if (!m_job.ops.empty())
+            t += allDone ? QStringLiteral("<br><b>Program süresi:</b> yaklaşık %1 dk").arg(cycleMinutes(m_job), 0, 'f', 1)
+                         : QStringLiteral("<br><i>Hesaplanmamış işlem var (F5).</i>");
+        m_opsInfo->setText(t);
+    }
     m_sel = keep < int(m_job.ops.size()) ? keep : -1;
     m_view->setSelectedOp(m_sel);
     viewsChanged();
@@ -873,7 +926,7 @@ void LatheWorkspace::opsChanged() {
 
 void LatheWorkspace::addOperation(OpKind k, bool showDialog) {
     // Unsurlar sekmesinde uygun bir unsur seçiliyse işlem ona göre açılır
-    if (m_tabs->currentIndex() == 3 && m_selFeature >= 0 && m_selFeature < int(m_features.size())) {
+    if (m_panel == PanelFeatures && m_selFeature >= 0 && m_selFeature < int(m_features.size())) {
         const std::vector<OpKind> ks = featureOps(m_features[size_t(m_selFeature)]);
         if (std::find(ks.begin(), ks.end(), k) != ks.end()) { addOperationForFeature(m_selFeature, k, showDialog); return; }
     }
@@ -886,7 +939,7 @@ void LatheWorkspace::addOperation(OpKind k, bool showDialog) {
     m_job.ops.insert(m_job.ops.begin() + at, op);
     m_sel = at;
     compute(m_job.ops[at], m_job, at);
-    m_tabs->setCurrentIndex(1);
+    showTab(PanelOps);
     opsChanged();
 }
 
@@ -900,10 +953,10 @@ void LatheWorkspace::editOperation(int i) {
     opsChanged();
 }
 
-void LatheWorkspace::editTools() { m_tabs->setCurrentIndex(2); }
+void LatheWorkspace::editTools() { showTab(PanelTools); }
 
 void LatheWorkspace::addFromLibrary() {
-    m_tabs->setCurrentIndex(2);
+    showTab(PanelTools);
     LatheToolStoreDialog store(this, true);
     if (store.exec() != QDialog::Accepted || !store.hasSelection()) return;
     Tool t = store.selectedTool();
@@ -1155,7 +1208,7 @@ QJsonObject LatheWorkspace::projectState() const {
     o["selFeature"] = m_selFeature;
     o["nc"] = m_nc->toPlainText();
     o["ncInfo"] = m_ncInfo->text();
-    o["ui"] = QJsonObject{{"tab", m_tabs->currentIndex()}, {"view3d", is3D()}, {"selOp", m_sel}};
+    o["ui"] = QJsonObject{{"tab", m_panel}, {"view3d", is3D()}, {"selOp", m_sel}};
     return o;
 }
 
@@ -1200,7 +1253,7 @@ void LatheWorkspace::restoreProject(const QJsonObject &o, const Mesh *mesh, cons
         refreshFeatures();
         selectFeature(o.value("selFeature").toInt(-1));
     }
-    m_tabs->setCurrentIndex(std::clamp(ui.value("tab").toInt(1), 0, m_tabs->count() - 1));
+    showTab(std::clamp(ui.value("tab").toInt(1), 0, PanelCount - 1));
     set3D(ui.value("view3d").toBool());
     m_view->fit();
 }
@@ -1232,7 +1285,7 @@ void LatheWorkspace::newProject() {
     if (m_setupModel) m_setupModel->clear();
     m_3dMeshDirty = true;
     m_3dFitted = false;
-    m_tabs->setCurrentIndex(0);
+    showTab(PanelSetup);
     set3D(false);
     m_view->fit();
     viewsChanged(true);
@@ -1261,7 +1314,7 @@ void LatheWorkspace::demo(double frac) {
     }
     computeAll();
     generateNc();
-    m_tabs->setCurrentIndex(1);
+    showTab(PanelOps);
     if (frac >= 0) {
         startSimulation();
         m_simSlider->setValue(int(frac * m_simSlider->maximum()));
@@ -1766,7 +1819,7 @@ void LatheWorkspace::findFeatures(bool showDialog) {
     m_selFeature = -1;
     m_view->setHighlight({});
     refreshFeatures();
-    m_tabs->setCurrentIndex(3);
+    showTab(PanelFeatures);
     viewsChanged();
     emit message(QStringLiteral("%1 unsur bulundu").arg(m_features.size()));
 }

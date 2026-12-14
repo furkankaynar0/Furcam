@@ -1,5 +1,5 @@
 #pragma once
-// FurCam Torna ana penceresi: şerit (DOSYA, TORNA), torna çalışma alanı ve .tcam proje dosyası.
+// FurCam Torna ana penceresi: şerit (DOSYA, AYAR, UNSURLAR, İŞLEME, NC KOD), solda sekmeli paneller, torna çalışma alanı ve .tcam proje dosyası.
 #include <QMainWindow>
 #include <QByteArray>
 #include <QString>
@@ -7,6 +7,7 @@
 class LatheWorkspace;
 class Ribbon;
 class QMenu;
+class QDockWidget;
 class Mesh;
 
 class TornaWindow : public QMainWindow {
@@ -32,7 +33,10 @@ protected:
 private:
     void buildRibbon();
     void buildFilePage();
-    void buildLathePage();
+    void buildLathePage();     // AYAR, UNSURLAR, İŞLEME, NC KOD (FurCam Freze düzeni)
+    void buildQuickAccess();
+    void onRibbonPage(int page);
+    void raisePanel(int panel);
     QMenu *makeThemeMenu();
     void applyTheme(int index);
     void updateWindowTitle();
@@ -48,6 +52,8 @@ private:
     LatheWorkspace *m_lathe = nullptr;
     Ribbon *m_ribbon = nullptr;
     QMenu *m_cycleMenu = nullptr;
+    QDockWidget *m_docks[5] = {};
+    bool m_syncPage = false;
     QString m_projectPath;
     QByteArray m_cadData;      // açık STEP / IGES (projeye gömülür)
     QString m_cadSuffix;

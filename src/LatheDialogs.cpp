@@ -833,7 +833,20 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
     case OpKind::Drill: case OpKind::CenterDrill:
         B->dbl(f, QStringLiteral("Derinlik (alından)"), p.depth, 0.1, 2000, 2, QStringLiteral("mm"));
         B->check(f, QStringLiteral("Derinlik tam çapta (uç konisi eklenir)"), p.fullDiaDepth);
-        if (k == OpKind::Drill) B->dbl(f, QStringLiteral("Gagalama (G74 Q, 0 = yok)"), p.peck, 0, 100, 2, QStringLiteral("mm"));
+        if (k == OpKind::Drill) {
+            QComboBox *cyc = B->combo(f, QStringLiteral("Delme Çevrimi"), p.drillCycle,
+                                      {QStringLiteral("G74 Gagalama (talaş kırma)"), QStringLiteral("G83 Gagalama (her pasoda dışarı)"),
+                                       QStringLiteral("G83 Tek Dalış"), QStringLiteral("G81 Delme (tek dalış)"), QStringLiteral("G01 Açık Yol (çevrimsiz)")});
+            cyc->setToolTip(QStringLiteral("G74: her pasoda 0.5 mm geri çekilip talaşı kırar.\n"
+                                           "G83: her pasoda delikten R noktasına çıkar (derin delik, talaş boşaltma). Q = gagalama.\n"
+                                           "G83 Tek Dalış: gagalamasız, dipte bekleme (P) yazılabilir.\n"
+                                           "G81: tek dalışlı delme. Sonunda G80 ile çevrim kapatılır.\n"
+                                           "Açık yol: G01 / G00 hareketleri."));
+            QDoubleSpinBox *pk = B->dbl(f, QStringLiteral("Gagalama (Q, 0 = yok)"), p.peck, 0, 100, 2, QStringLiteral("mm"));
+            auto syncC = [cyc, pk] { pk->setEnabled(cyc->currentIndex() <= 1 || cyc->currentIndex() == 4); };
+            connect(cyc, qOverload<int>(&QComboBox::currentIndexChanged), this, syncC);
+            syncC();
+        }
         B->dbl(f, QStringLiteral("Dipte Bekleme"), p.dwell, 0, 10, 2, QStringLiteral("sn"));
         break;
     case OpKind::CDrillAxial: case OpKind::CDrillRadial:
@@ -925,18 +938,23 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
         }
     });
     if (!live) {
-        if (!fixedRpm) {
-            // tüm işlemler G97 sabit devir: kesme hızı girilince devir referans çaptan hesaplanır
-            if (p.css) { p.rpm = rpmFromVc(p.vc, rpmRefDia(m_work, job), p.maxRpm); p.css = false; }
-            const double refD = rpmRefDia(m_work, job);
-            auto *vc = B->dbl(fr, QStringLiteral("Kesme Hızı (Metre/dk)"), p.vc, 1, 2000, 0, QString(),
-                              QStringLiteral("Değiştirince devir Ø%1 çapa göre yeniden hesaplanır").arg(refD, 0, 'f', 1));
-            auto *rpm = B->integer(fr, QStringLiteral("Devir (dev/dk, G97)"), p.rpm, 1, 10000);
-            rpm->setToolTip(QStringLiteral("NC: G97 S%1 (G50 / G96 kullanılmaz)").arg(p.rpm));
-            connect(vc, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [rpm, refD, &p](double v) { rpm->setValue(rpmFromVc(v, refD, std::max(10, p.maxRpm))); });
-        } else
-            B->dbl(fr, QStringLiteral("Kesme Hızı (Metre/dk)"), p.vc, 1, 2000, 0, QString(), QStringLiteral("Devir bu kesme hızından hesaplanır (G97)"));
-        B->integer(fr, QStringLiteral("En Yüksek Devir"), p.maxRpm, 100, 10000);
+        // devir tek yerde: G97 sabit devir (G50 / G96 yazılmaz). Eski kayıtlarda kesme hızından hesaplanan devir buraya alınır
+        const double refD = rpmRefDia(m_work, job);
+        if (p.css || (fixedRpm && !p.rpmDirect)) {
+            p.rpm = rpmFromVc(p.vc, refD, 4000);
+            p.css = false;
+        }
+        p.rpmDirect = true;
+        auto *rpm = B->integer(fr, QStringLiteral("Devir (G97)"), p.rpm, 1, 10000, QStringLiteral("dev/dk"));
+        rpm->setToolTip(QStringLiteral("NC: G97 S%1 (G50 / G96 kullanılmaz). Tezgah ayarındaki iş mili en yüksek devri aşılmaz.\n"
+                                       "Ø%2 mm için %3 m/dk kesme hızı").arg(p.rpm).arg(refD, 0, 'f', 1).arg(p.vc, 0, 'f', 0));
+        auto *vcL = new QLabel;
+        vcL->setStyleSheet(QStringLiteral("color:#5a6575;"));
+        auto showVc = [vcL, refD](int n) { vcL->setText(QStringLiteral("≈ %1 m/dk (Ø%2)").arg(3.14159265358979 * refD * n / 1000.0, 0, 'f', 0).arg(refD, 0, 'f', 1)); };
+        showVc(p.rpm);
+        connect(rpm, qOverload<int>(&QSpinBox::valueChanged), this, showVc);
+        fr->addRow(QString(), vcL);
+        B->apply.push_back([rpm, refD, &p] { p.vc = std::round(3.14159265358979 * refD * rpm->value() / 1000.0); });
     }
     gv->addStretch(1);
     auto *genScroll = new QScrollArea;
@@ -969,7 +987,6 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
         B->apply.push_back([bg, &p] { p.approachType = std::max(0, bg->checkedId()); });
     }
     if (!isThreadKind(k) && !live) {
-        B->dbl(af, QStringLiteral("İlerleme Yüzdesi"), p.feedPct, 1, 1000, 0, QStringLiteral("%"), QStringLiteral("Kesme ilerlemesi bu yüzde ile çarpılır"));
         B->dbl(af, QStringLiteral("Dalma İlerlemesi Yüzdesi"), p.plungePct, 1, 1000, 0, QStringLiteral("%"), QStringLiteral("Malzemeye dalan (X'te inen) hareketlerde ilerleme yüzdesi"));
     }
     QCheckBox *sameAsDoc = nullptr;
@@ -1068,8 +1085,10 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
     if (isGrooveKind(k))
         B->dbl(cf, QStringLiteral("Takım Genişliğini Değiştir"), p.toolWidthOverride, 0, 50, 3, QStringLiteral("mm"), QStringLiteral("0 = takımdaki genişlik"));
     if (isRoughTurn(k) || k == OpKind::StraightTurn) {
-        auto *c = B->combo(cf, QStringLiteral("Kesim Yönü"), p.cutDir, {QStringLiteral("Otomatik"), QStringLiteral("Boyuna (-Z)"), QStringLiteral("Alından (-X)")});
-        c->setToolTip(QStringLiteral("Otomatik: radyal derinlik boydan çok büyükse alından keser (G72)"));
+        auto *c = B->combo(cf, QStringLiteral("Kesim Yönü"), p.cutDir,
+                           {QStringLiteral("Otomatik"), QStringLiteral("Boyuna (-Z)"), internal ? QStringLiteral("Alından (+X, delikten dışa)") : QStringLiteral("Alından (-X)")});
+        c->setToolTip(internal ? QStringLiteral("Otomatik: boyuna (Z) keser.\nAlından: her Z seviyesinde ön delikten profile kadar X yönünde keser")
+                               : QStringLiteral("Otomatik: radyal derinlik boydan çok büyükse alından keser (G72)"));
     }
     if (isRoughTurn(k) || k == OpKind::FinishOD || k == OpKind::FinishID) {
         auto *b = editButton();
@@ -1085,19 +1104,7 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
             });
         });
     }
-    if (turning || isGrooveKind(k)) {
-        auto *b = editButton();
-        cf->addRow(QStringLiteral("Kısmi İşleme"), b);
-        connect(b, &QPushButton::clicked, this, [this, &p] {
-            editSub(this, QStringLiteral("Kısmi İşleme"), [&p](QFormLayout *sf, Binder *sb) {
-                sb->check(sf, QStringLiteral("Z aralığını sınırla"), p.limitZ);
-                sb->dbl(sf, QStringLiteral("Başlangıç Z"), p.zFrom, -2000, 100, 3, QStringLiteral("mm"));
-                sb->dbl(sf, QStringLiteral("Bitiş Z"), p.zTo, -2000, 100, 3, QStringLiteral("mm"));
-                sb->check(sf, QStringLiteral("Çap aralığını sınırla"), p.limitX);
-                sb->dbl(sf, QStringLiteral("En küçük çap"), p.xMin, 0, 5000, 3, QStringLiteral("mm"));
-                sb->dbl(sf, QStringLiteral("En büyük çap"), p.xMax, 0, 5000, 3, QStringLiteral("mm"));
-            });
-        });
+    {
     }
     if (cf->rowCount() == 0) cf->addRow(new QLabel(QStringLiteral("Bu işlemde ek kontrol ayarı yok.")));
     {

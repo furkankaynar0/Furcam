@@ -593,23 +593,16 @@ std::vector<OpKind> featureOps(const LatheFeature &f) {
     }
 }
 
-void applyFeature(Operation &op, const LatheFeature &f, const Job &job) {
+void applyFeature(Operation &op, const LatheFeature &f, const Job &) {
     OpParams &p = op.p;
-    const double zIn = std::max(0.0, job.stock.faceAllow) + p.clearance;
     switch (f.type) {
     case LatheFeature::OuterProfile: case LatheFeature::InnerProfile:
-        p.limitZ = true;
-        p.zFrom = f.zFront >= -1e-6 ? zIn : f.zFront;
-        p.zTo = f.zBack;
-        break;
+        break;  // tüm profil (kısmi işleme v0.38'de kaldırıldı)
     case LatheFeature::FrontFace:
         p.faceToDia = f.dia > 0.01 ? f.dia : -1;
         break;
     case LatheFeature::Groove: case LatheFeature::InnerGroove:
-        p.autoGroove = true;
-        p.limitZ = true;
-        p.zFrom = f.zFront + 0.01;
-        p.zTo = f.zBack - 0.01;
+        p.autoGroove = false;  // yalnız bu kanal: elle kanal ölçüleri unsurdan
         p.grooveZ = f.zFront;
         p.grooveWidth = f.zFront - f.zBack;
         p.grooveDia = f.dia2;
