@@ -4142,6 +4142,156 @@ static void testLatheFeatures() {
 
 // .tcam: torna projesi kaydet / aç (takım yolları, çevrimler, model yüz numaraları, ayarlar aynen geri gelmeli)
 // v0.38: aynı takım tek blok, delme çevrimleri (G74 / G83 / G81), iç kaba alından (X), kısmi işleme yok, tek ilerleme
+// Dünya noktası parça içinde mi (+x yönünde ışın, kesişim sayısı tek)
+static bool insideMesh(const Mesh &m, const QVector3D &p) {
+    int n = 0;
+    for (const Triangle &t : m.triangles) {
+        const QVector3D &a = t.v[0], &b = t.v[1], &c = t.v[2];
+        if (std::max({a.x(), b.x(), c.x()}) < p.x()) continue;
+        // (y, z) düzleminde nokta üçgende mi
+        const double d = (b.y() - a.y()) * (c.z() - a.z()) - (c.y() - a.y()) * (b.z() - a.z());
+        if (std::abs(d) < 1e-12) continue;
+        const double l1 = ((p.y() - a.y()) * (c.z() - a.z()) - (c.y() - a.y()) * (p.z() - a.z())) / d;
+        const double l2 = ((b.y() - a.y()) * (p.z() - a.z()) - (p.y() - a.y()) * (b.z() - a.z())) / d;
+        if (l1 < 0 || l2 < 0 || l1 + l2 > 1) continue;
+        const double x = a.x() + l1 * (b.x() - a.x()) + l2 * (c.x() - a.x());
+        if (x > p.x()) ++n;
+    }
+    return n % 2 == 1;
+}
+
+static void testLatheCMill() {
+    using namespace lathe;
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("c-ekseni.step"));
+    QString err;
+    if (!cadimport::available()) return;
+    CHECK(cadimport::makeCAxisTestPart(path, &err));
+    if (qEnvironmentVariableIsSet("FURCAM_CMILL_STEP")) QFile::copy(path, qEnvironmentVariable("FURCAM_CMILL_STEP"));
+    Mesh mesh;
+    CHECK(cadimport::load(path, mesh, 0.01, &err));
+    lathe::Job job;
+    CHECK(extractProfile(mesh, job.setup, job.profile, &err));
+    job.stock.diameter = 52; job.stock.length = 85; job.stock.faceAllow = 1;
+    const Mesh world = modelToWorld(mesh, job.profile);
+    LatheFeatureOptions fo;
+    QElapsedTimer tm;
+    tm.start();
+    const std::vector<LatheFeature> fs = findLatheFeatures(job, &world, fo);
+    std::printf("  C freze unsur bulma: %lld ms\n", static_cast<long long>(tm.elapsed()));
+    const LatheFeature *hexF = nullptr, *slotF = nullptr, *keyF = nullptr;
+    int radialHoles = 0, nFace = 0, nSide = 0;
+    for (const LatheFeature &f : fs) {
+        if (f.isMill()) std::printf("  %s: %s\n", qPrintable(f.typeName()), qPrintable(f.describe()));
+        if (f.type == LatheFeature::RadialHoles) ++radialHoles;
+        if (f.type == LatheFeature::FaceMill) { ++nFace; if (f.mill.open) hexF = &f; else slotF = &f; }
+        if (f.type == LatheFeature::SideMill) { ++nSide; keyF = &f; }
+    }
+    CHECK(radialHoles == 1);
+    CHECK(nFace == 2 && nSide == 1);   // radyal delik freze unsuru sayılmaz
+    CHECK(hexF && std::abs(hexF->depth - 14) < 0.1);
+    CHECK(slotF && std::abs(slotF->depth - 5) < 0.1 && std::abs(slotF->width - 20) < 0.3 && std::abs(slotF->length - 8) < 0.3);
+    CHECK(keyF && std::abs(keyF->depth - 4) < 0.15 && std::abs(keyF->length - 28) < 0.3);
+    if (!hexF || !slotF || !keyF) return;
+    // takımlar: eksenel Ø10 ve Ø6, radyal Ø6 parmak freze
+    auto mill = [](int st, ToolKind k, double d) {
+        lathe::Tool t;
+        t.station = st; t.kind = k; t.dia = d; t.endMill = true; t.fluteLen = 30; t.vc = 100; t.feed = 0.1;
+        t.name = QStringLiteral("Freze Ø%1").arg(d);
+        t.holder = QStringLiteral("ER20");
+        t.deriveHolder();
+        return t;
+    };
+    job.tools = standardTools();
+    job.tools.push_back(mill(13, ToolKind::LiveAxial, 10));
+    job.tools.push_back(mill(14, ToolKind::LiveAxial, 6));
+    job.tools.push_back(mill(15, ToolKind::LiveRadial, 6));
+    job.tools.push_back(mill(16, ToolKind::LiveRadial, 8));
+    struct Case { const LatheFeature *f; OpKind k; int st; int mode = 0; };
+    for (const Case &c : {Case{hexF, OpKind::CMillFace, 13}, Case{slotF, OpKind::CMillFace, 14}, Case{keyF, OpKind::CMillSide, 15}, Case{keyF, OpKind::CMillSide, 16}, Case{keyF, OpKind::CMillSide, 15, 1}}) {
+        lathe::Operation op = makeOperation(c.k, job);
+        op.p.station = c.st;
+        op.p.millSideMode = c.mode;
+        applyFeature(op, *c.f, job);
+        CHECK(compute(op, job, 0));
+        const lathe::Tool *t = job.tool(c.st);
+        std::printf("  %s: %zu hareket, uyarı: %s\n", qPrintable(op.title()), op.moves.size(), qPrintable(op.warnings.join("; ")));
+        // oyma denetimi: takım tabanı çevresi ve gövdesi parçaya girmemeli (0.05 tolerans)
+        int gouge = 0, samples = 0;
+        double zMinCut = 1e9, rMinCut = 1e9;
+        const double rr = t->dia / 2 - 0.05;
+        for (size_t i = 1; i < op.moves.size(); ++i) {
+            const lathe::Move &a = op.moves[i - 1], &b = op.moves[i];
+            if (b.type == lathe::Move::Rapid) continue;
+            for (int s = 0; s <= 4; ++s) {
+                const double u = s / 4.0;
+                // kutupsal/silindirik ara nokta
+                lathe::Move m = b;
+                if (c.k == OpKind::CMillFace) {
+                    const double ca = a.c * M_PI / 180, cb = b.c * M_PI / 180;
+                    const double x = (1 - u) * a.r * std::cos(ca) + u * b.r * std::cos(cb), y = (1 - u) * a.r * std::sin(ca) + u * b.r * std::sin(cb);
+                    m.z = (1 - u) * a.z + u * b.z;
+                    zMinCut = std::min(zMinCut, m.z);
+                    for (int k = 0; k < 12; ++k) {
+                        const double th = 2 * M_PI * k / 12;
+                        for (double h : {0.02, 2.0, 6.0}) {
+                            ++samples;
+                            if (insideMesh(world, QVector3D(float(m.z + h), float(y + rr * std::sin(th)), float(x + rr * std::cos(th))))) ++gouge;
+                        }
+                    }
+                } else {
+                    m.z = (1 - u) * a.z + u * b.z;
+                    m.c = (1 - u) * a.c + u * b.c;
+                    m.r = (1 - u) * a.r + u * b.r;
+                    rMinCut = std::min(rMinCut, m.r);
+                    const double cc = m.c * M_PI / 180;
+                    const QVector3D ax(0, float(std::sin(cc)), float(std::cos(cc))), tg(0, float(std::cos(cc)), float(-std::sin(cc)));
+                    for (int k = 0; k < 12; ++k) {
+                        const double th = 2 * M_PI * k / 12;
+                        for (double h : {0.02, 1.5, 3.5}) {
+                            ++samples;
+                            const QVector3D p = QVector3D(float(m.z), 0, 0) + ax * float(m.r + h) + QVector3D(float(rr * std::cos(th)), 0, 0) + tg * float(rr * std::sin(th));
+                            if (insideMesh(world, p)) {
+                                if (gouge < 6) std::printf("      oyma: hareket %zu y%.0f z %.3f r %.3f c %.3f h %.2f th %d\n", i, b.y, m.z, m.r, m.c, h, k);
+                                ++gouge;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        std::printf("    oyma: %d / %d örnek, en derin z %.3f r %.3f\n", gouge, samples, zMinCut, rMinCut);
+        CHECK(gouge == 0);
+        if (c.k == OpKind::CMillFace) CHECK(std::abs(zMinCut - c.f->zBack) < 0.02);
+        else CHECK(std::abs(rMinCut - 21) < (c.st == 16 ? 0.02 : c.mode == 1 ? 0.45 : 0.05));  // Ø8 = kanal eni: tam düz taban; Ø6: C bölüntülü pasolar
+        // NC
+        lathe::Job j2 = job;
+        j2.ops = {op};
+        const QString nc = postFanuc(j2, lathe::PostSettings());
+        if (c.k == OpKind::CMillFace) {
+            CHECK(nc.contains(QStringLiteral("G12.1")) && nc.contains(QStringLiteral("G13.1")) && nc.contains(QStringLiteral("M67")));
+            CHECK(!nc.section(QStringLiteral("G12.1 (KUTUPSAL"), 1).section(QStringLiteral("G13.1"), 0, 0).contains(QStringLiteral("G00")));
+        } else if (c.mode == 0) {
+            CHECK(!nc.contains(QStringLiteral("G07.1")) && nc.contains(QStringLiteral("M68")));
+        } else {
+            CHECK(nc.contains(QStringLiteral("G07.1 C")) && nc.contains(QStringLiteral("G07.1 C0")));
+            const QStringList blocks = nc.split(QStringLiteral("G07.1 C"));
+            for (int i = 1; i < blocks.size(); ++i)
+                if (!blocks[i].startsWith('0')) CHECK(!blocks[i].section(QStringLiteral("G07.1 C0"), 0, 0).contains(QStringLiteral("G00")));
+        }
+        CHECK(nc.contains(QStringLiteral("G98")) && nc.contains(QStringLiteral("M13")));
+        if (qEnvironmentVariableIsSet("FURCAM_CMILL_NC")) {
+            QFile f(qEnvironmentVariable("FURCAM_CMILL_NC") + QStringLiteral("-%1-%2.nc").arg(c.st).arg(c.mode));
+            if (f.open(QIODevice::WriteOnly)) f.write(nc.toUtf8());
+        }
+        // proje gidiş-dönüş: unsur geometrisi kaydedilir
+        lathe::Operation back;
+        back.fromJson(op.toJson());
+        CHECK(back.mill.valid() && back.mill.zs.size() == op.mill.zs.size());
+        CHECK(compute(back, job, 0) && back.moves.size() == op.moves.size());
+    }
+}
+
 static void testLatheHolders() {
     using namespace lathe;
     // SL2500BM: dış kalemler 25x25 kare saplı, iç kalemler yuvarlak saplı bara
@@ -4488,7 +4638,7 @@ int main() {
 #endif
     QTemporaryDir tmp;
     if (!tmp.isValid()) return 2;
-    if (qEnvironmentVariableIsSet("FURCAM_TEST_LATHE")) { testLathe(); testLatheInternalExit(); testLatheFeatures(); testLatheCycles(); testLatheV038(); testLatheHolders(); if (qEnvironmentVariableIsEmpty("FURCAM_TEST_LATHE_ONLY")) testCadImport(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_LATHE")) { testLathe(); testLatheInternalExit(); testLatheFeatures(); testLatheCycles(); testLatheV038(); testLatheHolders(); testLatheCMill(); if (qEnvironmentVariableIsEmpty("FURCAM_TEST_LATHE_ONLY")) testCadImport(); return g_fail ? 1 : 0; }
     testAsciiStl(tmp.path());
     testBinaryRoundTrip(tmp.path());
     testBadStl(tmp.path());
@@ -4525,6 +4675,7 @@ int main() {
     testLatheCycles();
     testLatheV038();
     testLatheHolders();
+    testLatheCMill();
     testLatheProjectFile();
     testRelativeDepth();
     testProjectFile();

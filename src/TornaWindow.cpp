@@ -33,6 +33,7 @@
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QTabBar>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -411,6 +412,8 @@ void TornaWindow::buildLathePage() {
             RibbonGroup *g = pg->addGroup(QStringLiteral("C Ekseni"));
             g->addLarge(opAct(OpKind::CDrillAxial, QStringLiteral("Eksenel Delik")), QStringLiteral("Alından\nDelik"));
             g->addLarge(opAct(OpKind::CDrillRadial, QStringLiteral("Radyal Delik")), QStringLiteral("Yandan\nDelik"));
+            g->addLarge(opAct(OpKind::CMillFace, QStringLiteral("Alından Freze")), QStringLiteral("Alından\nFreze"));
+            g->addLarge(opAct(OpKind::CMillSide, QStringLiteral("Yandan Freze")), QStringLiteral("Yandan\nFreze"));
         }
     }
 
@@ -746,6 +749,7 @@ void TornaWindow::latheDemo(double simFraction, int tab) {
     static lathe::LatheFeatureOptions fo;
     if (dlg[0] == QLatin1String("store")) {
         d = new LatheToolStoreDialog(this, true);
+        if (auto *tb = d->findChild<QTabBar *>()) tb->setCurrentIndex(i);
     } else if (dlg[0] == QLatin1String("features")) {
         auto *fd = new LatheFeatureDialog(fo, this);
         if (i == 1) {

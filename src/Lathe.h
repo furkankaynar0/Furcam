@@ -132,6 +132,8 @@ struct Tool {
     double holderL = 150;   // Toplam boy l1 (ISO boy harfi: M = 150, S = 250 ...)
     double holderF = 32;    // Uç ile sapın dış kenarı arası f (bara: uç ile bara ekseni arası)
     double headL = 32;      // Kafa boyu l2 (uçtan sapa)
+    bool endMill = false;   // Tahrikli takım: parmak freze (değilse matkap)
+    double fluteLen = 20;   // Parmak freze kesme boyu
     double vc = 200;        // Önerilen kesme hızı (m/dk)
     double feed = 0.25;     // Önerilen ilerleme (mm/dev)
     double doc = 2;         // Önerilen paso (yarıçap, mm)
@@ -184,6 +186,8 @@ enum class OpKind {
     FinishGroove,   // Finish kanal
     FaceGrooveRough,// Yan kaba kanal (alında, eksenel takım, G74)
     FaceGrooveFinish,// Yan finish kanal
+    CMillFace,      // C ekseni alından freze: cep / kontur (G12.1 kutupsal enterpolasyon, eksenel parmak freze)
+    CMillSide,      // C ekseni yandan freze: kama kanalı / çevre cebi (G07.1 silindirik enterpolasyon, radyal parmak freze)
     Count
 };
 QStringList opKindNames();
@@ -269,6 +273,13 @@ struct OpParams {
     double radialZ = -10;    // Radyal delik Z konumu
     int liveRpm = 2000;      // Tahrikli takım devri
     double liveFeed = 100;   // mm/dk
+    // C ekseni freze (G12.1 / G07.1)
+    double millDoc = 1.0;        // Paso: alında Z, yanda X (yarıçap)
+    double millStepPct = 50;     // Yan kayma (% takım çapı)
+    double millSideAllow = 0;    // Yan pay
+    double millFloorAllow = 0;   // Taban payı
+    double millPlungePct = 30;   // Dalma ilerlemesi (% ilerleme)
+    int millSideMode = 0;        // Yandan: 0 C bölüntülü Z pasoları (fren takılı, kesin), 1 G07.1 silindirik enterpolasyon
 
     // ---- EdgeCAM düzeni (Genel / Yaklaşma-Bağlantı / Kontrol) ----
     bool useConstOffset = false;  // Sabit ofset: X ve Z ofset yerine her yöne eşit pay
@@ -323,6 +334,26 @@ struct OpParams {
     void fromJson(const QJsonObject &o);
 };
 
+// C ekseni freze unsurunun geometrisi (STEP modelinin kesitlerinden; işlem bundan hesaplanır, projeyle kaydedilir)
+// Alın (type 0): dilimler zs[i] > zs[i+1]; her dilimde alınacak bölge ve takımın girmemesi gereken parça (u, v):
+// u = r cos C, v = r sin C. Yan (type 1): açı ızgarası (derece), her dilim ve açıda parça yüzeyinin yarıçapı.
+struct MillGeom {
+    int type = -1;                            // -1 yok, 0 alın, 1 yan
+    bool open = false;                        // alın: dış çevreye açık (anahtar ağzı / altıgen)
+    std::vector<double> zs;
+    std::vector<std::vector<Poly>> remove;    // alın: dilim başına alınacak bölge
+    std::vector<std::vector<Poly>> keepOut;   // alın: dilim ve üstündeki parça (takım gövdesi girmez)
+    double a0 = 0, da = 0.25;                 // yan: ilk açı, adım (derece)
+    int na = 0;
+    std::vector<double> rs;                   // yan: [dilim * na + j] parça yüzeyi yarıçapı
+    std::vector<double> rOut;                 // yan: dilim başına tornalanmış yarıçap
+    bool valid() const { return type >= 0 && zs.size() >= 2; }
+    double zTop() const { return zs.empty() ? 0 : zs.front(); }
+    double zBottom() const { return zs.empty() ? 0 : zs.back(); }
+    QJsonObject toJson() const;
+    void fromJson(const QJsonObject &o);
+};
+
 struct Operation {
     OpKind kind = OpKind::RoughOD;
     QString name;
@@ -346,6 +377,7 @@ struct Operation {
         std::vector<QPointF> pts;         // G90 / G94 pasoları (z, r)
     };
     std::vector<NcCycle> cycles;
+    MillGeom mill;            // C ekseni freze: unsurdan gelen geometri (girdi, kaydedilir)
     bool dirty = true;
     QString title() const { return name.isEmpty() ? opKindName(kind) : name; }
     QJsonObject toJson() const;
@@ -379,6 +411,9 @@ double datumZ(const Job &job);
 Operation makeOperation(OpKind k, const Job &job);
 // İşlemi hesaplar (moves, warnings). index: job.ops içindeki sırası (önceki işlemlere bakmak için)
 bool compute(Operation &op, const Job &job, int index);
+bool isCMill(OpKind k);
+// C ekseni freze takım yolu (LatheMill.cpp)
+void computeCMill(Operation &op, const Job &job, const Tool &t);
 
 // ---- Simülasyon ----
 using Region = std::vector<Poly>;
@@ -411,6 +446,7 @@ struct PostSettings {
     QString cAxisOn;             // C ekseni açma kodu (boşsa yazılmaz)
     QString cAxisOff;
     int liveDir = 13;            // Tahrikli takım yönü: 13 (M13) / 14 (M14)
+    double polarRapidFeed = 3000;// G12.1 / G07.1 içinde G00 yazılamaz: boşta hareketler G01 bu ilerlemeyle (mm/dk)
     int workOffset = 54;         // İş koordinatı G54..G59 (program başında yazılır)
     QJsonObject toJson() const;
     void fromJson(const QJsonObject &o);

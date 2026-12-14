@@ -94,7 +94,16 @@ Gereksinim: Windows 10/11 64 bit, OpenGL 3.3 destekli ekran kartı sürücüsü.
 - **Fotoğraftan kabartma** (DOSYA > Fotoğraftan Kabartma, v0.15): JPG/PNG fotoğrafı gri tonlarına göre kabartma modeline çevirir (açık yer yüksek, koyu yer derin). Genişlik, derinlik, taban, çerçeve, gama, yumuşatma ayarlanır; önizleme anında güncellenir. İki hazır yöntem: küre uçla paralel bitirme (isteğe bağlı Z-seviye kaba ve çapraz paso) veya V uçla foto gravür (değişken derinlikte çizgiler). V uçlu gravür takımı artık 3D işlemlerde ve simülasyonda gerçek koni profiliyle hesaplanır.
 - **Mitsubishi M80 G-code** (Dosya > G-code kaydet, Ctrl+G): takım değişimi, G43 boy telafisi, M08, delik çevrimleri, G28 dönüş
 
-## FurCam Torna (v0.34, ayrı program v0.37, v0.38)
+## FurCam Torna (v0.34, ayrı program v0.37, v0.38, v0.39)
+
+### v0.39: C ekseni freze (alından G12.1, yandan C bölüntülü / G07.1)
+
+- **Unsur Bul** STEP modelden alın ve yan freze unsurlarını bulur: alın konturu (altıgen, anahtar ağzı), alın cebi, yan cep / kama kanalı. Cep içinden geçen profil kesiti artık "eksen deliği" sayılmaz; yarım silindir cep uçları delik sayılmaz.
+- **Alından Freze (G12.1):** kutupsal enterpolasyonla X (çap) ve C (mm) aynı anda; Z kademeleri, kontura paralel pasolar, açık konturda dıştan içe. G12.1 içinde G00 yazılmaz (boşta G01 F3000, Seçenekler: `polarRapidFeed`).
+- **Yandan Freze:** varsayılan C bölüntülü (her pasoda C fren M68, X / Z ile kesim, takım gövdesi parçaya göre tam denetlenir); seçenek G07.1 silindirik enterpolasyon (C açılmış silindirde mm). Y ekseni olmadığı için takım çapından geniş düz tabanda tarak payı uyarısı verilir.
+- NC: T, M05, G28 H0., M67 (fren çöz), G98 (mm/dk), G97 S M13 ... M15, M68, G99.
+- Takım deposu: standart tahrikli parmak frezeler (eksenel Ø3-16, radyal Ø3-12); eski kayıtlı depolara bir kez eklenir. Takım penceresinde "Tahrikli Takım Tipi: Matkap / Parmak freze" ve kesme boyu.
+- Simülasyonda tahrikli takım silindir olarak çizilir (kütükte freze talaşı henüz gösterilmez).
 
 ### v0.38: aynı takım tek blok, delme çevrimleri, Freze düzeninde arayüz
 

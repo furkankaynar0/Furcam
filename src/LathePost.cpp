@@ -52,7 +52,12 @@ Poly hull(std::vector<QPointF> s) {
     return h;
 }
 
-bool isCAxis(OpKind k) { return k == OpKind::CDrillAxial || k == OpKind::CDrillRadial; }
+bool isCAxis(OpKind k) { return k == OpKind::CDrillAxial || k == OpKind::CDrillRadial || isCMill(k); }
+// C ekseni hareketinin dünya noktası (freze: alında kutupsal, yanda silindir üstünde)
+QVector3D cPoint(const Move &m) {
+    const double c = m.c * kPi / 180;
+    return QVector3D(float(m.z), float(m.r * std::sin(c)), float(m.r * std::cos(c)));
+}
 
 QString num(double v, int dec = 3) {
     if (dec <= 0) return QString::number(std::llround(v));
@@ -199,6 +204,13 @@ double cycleMinutes(const Job &job, double rapidMmMin) {
             const Move &a = op.moves[i - 1], &b = op.moves[i];
             const double L = std::hypot(b.z - a.z, b.r - a.r);
             if (b.type == Move::Rapid) { min += L / rapidMmMin; continue; }
+            if (isCMill(op.kind)) {
+                double Lm;
+                if (op.kind == OpKind::CMillSide && std::abs(a.r - b.r) < 1e-9) Lm = std::hypot(b.z - a.z, (b.c - a.c) * kPi / 180 * b.r);
+                else Lm = double((cPoint(b) - cPoint(a)).length());
+                min += Lm / std::max(1.0, b.type == Move::Rapid ? 3000.0 : op.p.liveFeed * b.feedPct / 100.0);
+                continue;
+            }
             if (isCAxis(op.kind)) { min += L / std::max(1.0, op.p.liveFeed); continue; }
             double rpm;
             double f = op.p.feed * b.feedPct / 100.0;
@@ -219,7 +231,7 @@ QJsonObject PostSettings::toJson() const {
     o["programNumber"] = programNumber; o["programName"] = programName; o["shopName"] = shopName;
     o["maxRpm"] = maxRpm; o["spindleCCW"] = spindleCCW; o["g28Home"] = g28Home; o["toolChangeX"] = toolChangeX;
     o["toolChangeZ"] = toolChangeZ; o["optionalStop"] = optionalStop; o["chipConveyor"] = chipConveyor;
-    o["arcs"] = arcs; o["tolerance"] = tolerance; o["cAxisOn"] = cAxisOn; o["cAxisOff"] = cAxisOff; o["liveDir"] = liveDir; o["workOffset"] = workOffset;
+    o["arcs"] = arcs; o["tolerance"] = tolerance; o["cAxisOn"] = cAxisOn; o["cAxisOff"] = cAxisOff; o["liveDir"] = liveDir; o["workOffset"] = workOffset; o["polarRapidFeed"] = polarRapidFeed;
     return o;
 }
 void PostSettings::fromJson(const QJsonObject &o) {
@@ -238,6 +250,7 @@ void PostSettings::fromJson(const QJsonObject &o) {
     cAxisOn = o.value("cAxisOn").toString(cAxisOn);
     cAxisOff = o.value("cAxisOff").toString(cAxisOff);
     liveDir = o.value("liveDir").toInt(liveDir);
+    polarRapidFeed = std::clamp(o.value("polarRapidFeed").toDouble(polarRapidFeed), 100.0, 20000.0);
     workOffset = std::clamp(o.value("workOffset").toInt(workOffset), 54, 59);
 }
 
@@ -441,6 +454,131 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
         const QString F = num(p.feed, 3);
         const Move &first = op.moves.front();
         const bool cAxis = isCAxis(op.kind);
+        if (isCMill(op.kind)) {
+            // ---- C ekseni freze: fren çözük (M67), G12.1 kutupsal / G07.1 silindirik enterpolasyon, G98 mm/dk ----
+            const bool faceM = op.kind == OpKind::CMillFace;
+            e.add(t->tCode());
+            e.add(QStringLiteral("M05"));
+            if (!s.cAxisOn.isEmpty()) e.add(s.cAxisOn);
+            e.add(QStringLiteral("G28 H0."));
+            e.add(QStringLiteral("M67 (C FREN COZ)"));
+            e.add(QStringLiteral("G98"));
+            e.add(QStringLiteral("G97 S%1 M%2").arg(std::max(1, p.liveRpm)).arg(s.liveDir));
+            const QString LF = num(p.liveFeed, 1);
+            const QString RF = num(s.polarRapidFeed, 0);
+            auto feedOf = [&](const Move &m) { return m.type == Move::Rapid ? RF : num(p.liveFeed * m.feedPct / 100.0, 1); };
+            (void)LF;
+            if (faceM) {
+                // başlangıç: güvenli Z, C0, X kutupsal düzlemde ilk noktanın dışında
+                const Move &m0 = op.moves.front();
+                double rMax = 0;
+                for (const Move &m : op.moves) rMax = std::max(rMax, m.r);
+                e.lines << QStringLiteral("G00 Z%1").arg(num(m0.z));
+                e.lines << QStringLiteral("X%1 C0.%2").arg(num(2 * (rMax + 2)), p.coolant ? QStringLiteral(" M08") : QString());
+                e.lines << QStringLiteral("G12.1 (KUTUPSAL ENTERPOLASYON)");
+                QString lastF;
+                double lu = 1e30, lv = 1e30, lz = m0.z;
+                for (size_t i = 0; i < op.moves.size(); ++i) {
+                    const Move &m = op.moves[i];
+                    const double c = m.c * kPi / 180;
+                    const double u = m.r * std::cos(c), v = m.r * std::sin(c);
+                    QString w = QStringLiteral("G01");
+                    bool any = false;
+                    if (std::abs(u - lu) > 5e-4) { w += QStringLiteral(" X") + num(2 * u); any = true; }
+                    if (std::abs(v - lv) > 5e-4) { w += QStringLiteral(" C") + num(v); any = true; }
+                    if (std::abs(m.z - lz) > 5e-4) { w += QStringLiteral(" Z") + num(m.z); any = true; }
+                    if (!any) continue;
+                    const QString f = feedOf(m);
+                    if (f != lastF) { w += QStringLiteral(" F") + f; lastF = f; }
+                    e.lines << w;
+                    lu = u; lv = v; lz = m.z;
+                }
+                e.lines << QStringLiteral("G13.1");
+                e.lines << QStringLiteral("G00 Z%1").arg(num(lz + 5));
+            } else {
+                // yan: her döngü kendi G07.1 bloğunda (silindir yarıçapı = paso yarıçapı)
+                const Move &m0 = op.moves.front();
+                e.lines << QStringLiteral("G00 X%1 Z%2%3").arg(num(2 * m0.r), num(m0.z), p.coolant ? QStringLiteral(" M08") : QString());
+                e.lines << QStringLiteral("C%1").arg(num(m0.c));
+                size_t i = 1;
+                double lx = m0.r, lz = m0.z, lc = m0.c;
+                while (i < op.moves.size()) {
+                    const Move &m = op.moves[i];
+                    if (m.type == Move::Rapid) {
+                        // güvenli yarıçapta konumlanma (G07.1 dışında)
+                        QString w = QStringLiteral("G00");
+                        if (std::abs(m.r - lx) > 5e-4) w += QStringLiteral(" X") + num(2 * m.r);
+                        if (std::abs(m.z - lz) > 5e-4) w += QStringLiteral(" Z") + num(m.z);
+                        if (std::abs(m.c - lc) > 5e-4) w += QStringLiteral(" C") + num(m.c);
+                        if (w != QStringLiteral("G00")) e.lines << w;
+                        lx = m.r; lz = m.z; lc = m.c;
+                        ++i;
+                        continue;
+                    }
+                    if (m.y > 0.5) {
+                        // C bölüntülü düz taban pasosu: fren takılı, G07.1 yok
+                        e.lines << QStringLiteral("M68 (C FREN)");
+                        QString lastF;
+                        while (i < op.moves.size() && op.moves[i].type != Move::Rapid) {
+                            const Move &q = op.moves[i];
+                            QString w = QStringLiteral("G01");
+                            if (std::abs(q.r - lx) > 5e-4) w += QStringLiteral(" X") + num(2 * q.r);
+                            if (std::abs(q.z - lz) > 5e-4) w += QStringLiteral(" Z") + num(q.z);
+                            if (w != QStringLiteral("G01")) {
+                                const QString f = feedOf(q);
+                                if (f != lastF) { w += QStringLiteral(" F") + f; lastF = f; }
+                                e.lines << w;
+                            }
+                            lx = q.r; lz = q.z;
+                            ++i;
+                        }
+                        if (i < op.moves.size()) {
+                            e.lines << QStringLiteral("G00 X%1").arg(num(2 * op.moves[i].r));
+                            lx = op.moves[i].r;
+                            ++i;
+                        }
+                        e.lines << QStringLiteral("M67 (C FREN COZ)");
+                        continue;
+                    }
+                    // dalış + döngü: G07.1 C(yarıçap)
+                    const double L = m.r;
+                    e.lines << QStringLiteral("G07.1 C%1 (SILINDIRIK ENTERPOLASYON R%1)").arg(num(L));
+                    QString lastF;
+                    while (i < op.moves.size() && op.moves[i].type != Move::Rapid) {
+                        const Move &q = op.moves[i];
+                        QString w = QStringLiteral("G01");
+                        if (std::abs(q.r - lx) > 5e-4) w += QStringLiteral(" X") + num(2 * q.r);
+                        if (std::abs(q.z - lz) > 5e-4) w += QStringLiteral(" Z") + num(q.z);
+                        if (std::abs(q.c - lc) > 5e-4) w += QStringLiteral(" C") + num(q.c);
+                        if (w != QStringLiteral("G01")) {
+                            const QString f = feedOf(q);
+                            if (f != lastF) { w += QStringLiteral(" F") + f; lastF = f; }
+                            e.lines << w;
+                        }
+                        lx = q.r; lz = q.z; lc = q.c;
+                        ++i;
+                    }
+                    // döngüden çık: X geri (G07.1 içinde G00 yok)
+                    if (i < op.moves.size()) {
+                        e.lines << QStringLiteral("G01 X%1 F%2").arg(num(2 * op.moves[i].r), RF);
+                        lx = op.moves[i].r;
+                        ++i;
+                    }
+                    e.lines << QStringLiteral("G07.1 C0");
+                }
+            }
+            e.reset();
+            e.add(QStringLiteral("M15"));
+            if (p.coolant) e.add(QStringLiteral("M09"));
+            e.add(QStringLiteral("M68 (C FREN)"));
+            if (!s.cAxisOff.isEmpty()) e.add(s.cAxisOff);
+            e.add(QStringLiteral("G99"));
+            toolChange(e, s);
+            if (s.optionalStop) e.add(QStringLiteral("M01"));
+            coolantOn = false;
+            lastRpm = -1;
+            continue;
+        }
         if (cAxis) {
             // ---- C ekseni: tahrikli takım ----
             e.add(t->tCode());

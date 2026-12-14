@@ -1,6 +1,6 @@
 ; FurCam kurulum sihirbazı (Inno Setup 6): tek kurulum iki programı birden kurar
 ;   FurCam Freze (FurCamFreze.exe, proje .fcam) ve FurCam Torna (FurCamTorna.exe, proje .tcam)
-; GitHub Actions şu şekilde derler: iscc /DAppVersion=0.38.0 /DSourceDir=dist\FurCAM /DOutputDir=dist installer\FurCAM.iss
+; GitHub Actions şu şekilde derler: iscc /DAppVersion=0.39.0 /DSourceDir=dist\FurCAM /DOutputDir=dist installer\FurCAM.iss
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"

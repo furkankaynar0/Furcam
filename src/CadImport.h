@@ -18,5 +18,7 @@ struct CadPoint {
 bool load(const QString &path, Mesh &out, double tolerance = 0.02, QString *error = nullptr, std::vector<CadPoint> *points = nullptr);
 // Asıl yüzey verisini STEP olarak yazar: kaynak STEP ise aynen, IGES ise STEP'e çevrilerek.
 // data: açılan dosyanın baytları, suffix: kaynak uzantısı (step/stp/igs/iges).
+// C ekseni freze deneme parçası (altıgen, alın cebi, kama kanalı, radyal delik) STEP olarak yazar
+bool makeCAxisTestPart(const QString &path, QString *error = nullptr);
 bool saveAsStep(const QByteArray &data, const QString &suffix, const QString &outPath, QString *error = nullptr);
 }

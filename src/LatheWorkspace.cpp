@@ -1,5 +1,6 @@
 // Torna modu ekranı
 #include "LatheWorkspace.h"
+#include "CadImport.h"
 #include "LatheProject.h"
 
 #include "DwgImport.h"
@@ -1453,6 +1454,50 @@ void LatheWorkspace::newProject() {
 }
 
 void LatheWorkspace::demo(double frac) {
+    // FURCAM_LATHE_CMILL=<step>: C ekseni freze örneği (STEP'ten unsur bul, alın/yan freze)
+    const QString cmillStep = qEnvironmentVariable("FURCAM_LATHE_CMILL");
+    if (!cmillStep.isEmpty()) {
+        QString err;
+        Mesh mesh;
+        if (!QFileInfo::exists(cmillStep)) cadimport::makeCAxisTestPart(cmillStep, &err);
+        if (cadimport::load(cmillStep, mesh, 0.01, &err)) {
+            mesh.name = QFileInfo(cmillStep).fileName();
+            m_job.setup = ProfileSetup();
+            useModel(mesh);
+            m_job.stock.diameter = 52; m_job.stock.length = 100; m_job.stock.faceAllow = 1; m_job.stock.grip = 15;
+            syncStockToUi();
+            // 11. istasyona eksenel Ø8, 10. istasyona radyal Ø6 parmak freze (12 radyal matkap kalır)
+            for (const Tool &c : standardCatalog()) {
+                if (!c.endMill) continue;
+                const int st = c.kind == ToolKind::LiveAxial && std::abs(c.dia - 8) < 1e-6 ? 11 : c.kind == ToolKind::LiveRadial && std::abs(c.dia - 6) < 1e-6 ? 10 : 0;
+                if (!st) continue;
+                for (Tool &t : m_job.tools)
+                    if (t.station == st) { const int keep = t.station; t = c; t.station = keep; }
+            }
+            m_job.ops.clear();
+            findFeatures(false);
+            for (OpKind k : {OpKind::Face, OpKind::RoughOD, OpKind::FinishOD}) m_job.ops.push_back(makeOperation(k, m_job));
+            for (const LatheFeature &f : m_features) {
+                OpKind k = f.type == LatheFeature::FaceMill ? OpKind::CMillFace : f.type == LatheFeature::SideMill ? OpKind::CMillSide
+                          : f.type == LatheFeature::RadialHoles ? OpKind::CDrillRadial : OpKind::Count;
+                if (k == OpKind::Count) continue;
+                Operation op = makeOperation(k, m_job);
+                if (k != OpKind::CDrillRadial) op.p.station = k == OpKind::CMillFace ? 11 : 10;
+                applyFeature(op, f, m_job);
+                m_job.ops.push_back(op);
+            }
+            computeAll();
+            generateNc();
+            const int fi = qEnvironmentVariableIntValue("FURCAM_LATHE_FEATURES");
+            showTab(qEnvironmentVariableIsSet("FURCAM_LATHE_FEATURES") ? PanelFeatures : PanelOps);
+            if (qEnvironmentVariableIsSet("FURCAM_LATHE_FEATURES")) selectFeature(fi);
+            if (frac >= 0) {
+                startSimulation();
+                m_simSlider->setValue(int(frac * m_simSlider->maximum()));
+            }
+            return;
+        }
+    }
     if (!m_job.profile.valid()) loadTestPart();
     m_job.ops.clear();
     // FURCAM_LATHE_CYCLES: yeni çevrimlerle örnek (G94, G90, dalgaformu, G42, G75, finish kanal, G32)
@@ -1569,7 +1614,8 @@ void LatheWorkspace::rebuild3DOverlay() {
     if (m_selFeature >= 0 && m_selFeature < int(m_features.size())) {
         const LatheFeature &f = m_features[size_t(m_selFeature)];
         const QVector3D hc(0.95f, 0.1f, 0.65f);
-        for (size_t i = 1; i < f.path.size(); ++i)
+        for (size_t i = 1; f.isMill() && i < f.lines.size(); i += 2) add(f.lines[i - 1], f.lines[i], hc);
+        for (size_t i = 1; !f.isMill() && i < f.path.size(); ++i)
             for (int k = 0; k < 16; ++k) {
                 const double t = 3.14159265358979 / 8 * k;
                 add(latheToWorld(f.path[i - 1].x(), f.path[i - 1].y() * std::cos(t), f.path[i - 1].y() * std::sin(t)),
@@ -1577,13 +1623,14 @@ void LatheWorkspace::rebuild3DOverlay() {
             }
         // dönen unsurlar: uçlarda daireler
         for (const QPointF &q : {f.path.empty() ? QPointF() : f.path.front(), f.path.empty() ? QPointF() : f.path.back()}) {
-            if (f.path.empty() || q.y() < 0.2) continue;
+            if (f.isMill() || f.path.empty() || q.y() < 0.2) continue;
             for (int k = 0; k < 48; ++k) {
                 const double t0 = 2 * 3.14159265358979 * k / 48, t1 = 2 * 3.14159265358979 * (k + 1) / 48;
                 add(latheToWorld(q.x(), q.y() * std::cos(t0), q.y() * std::sin(t0)), latheToWorld(q.x(), q.y() * std::cos(t1), q.y() * std::sin(t1)), hc);
             }
         }
         for (const QVector3D &m : f.marks) {
+            if (f.isMill()) break;
             const float r = float(std::max(1.5, f.dia * 0.8));
             add(m - QVector3D(r, 0, 0), m + QVector3D(r, 0, 0), hc);
             add(m - QVector3D(0, r, 0), m + QVector3D(0, r, 0), hc);
@@ -1591,7 +1638,31 @@ void LatheWorkspace::rebuild3DOverlay() {
         }
     }
     // simülasyonda takım: uç şekli X yukarı düzleminde
-    if (m_simOn && m_simTool) {
+    if (m_simOn && m_simTool && (m_simTool->kind == ToolKind::LiveAxial || m_simTool->kind == ToolKind::LiveRadial)) {
+        // tahrikli takım: kesici silindir (altın) + tutucu (gri), takım ekseni boyunca
+        const double c = m_simC * 3.14159265358979 / 180.0;
+        const QVector3D radial = (latheToWorld(0, std::cos(c), std::sin(c)) - latheToWorld(0, 0, 0)).normalized();
+        const QVector3D tip = latheToWorld(m_simZ, m_simR * std::cos(c), m_simR * std::sin(c));
+        const bool axial = m_simTool->kind == ToolKind::LiveAxial;
+        const QVector3D ax = axial ? (latheToWorld(1, 0, 0) - latheToWorld(0, 0, 0)).normalized() : radial;
+        QVector3D e1 = axial ? radial : (latheToWorld(1, 0, 0) - latheToWorld(0, 0, 0)).normalized();
+        const QVector3D e2 = QVector3D::crossProduct(ax, e1).normalized();
+        auto cyl = [&](float h0, float h1, float rad, const QVector3D &col) {
+            const int n = 32;
+            for (int k = 0; k < n; ++k) {
+                const double t0 = 2 * 3.14159265358979 * k / n, t1 = 2 * 3.14159265358979 * (k + 1) / n;
+                const QVector3D a = e1 * float(rad * std::cos(t0)) + e2 * float(rad * std::sin(t0));
+                const QVector3D b = e1 * float(rad * std::cos(t1)) + e2 * float(rad * std::sin(t1));
+                add(tip + ax * h0 + a, tip + ax * h0 + b, col);
+                add(tip + ax * h1 + a, tip + ax * h1 + b, col);
+                if (k % 4 == 0) add(tip + ax * h0 + a, tip + ax * h1 + a, col);
+            }
+        };
+        const float rt = float(std::max(0.5, m_simTool->dia / 2));
+        const float fl = float(m_simTool->endMill ? std::max(2.0, m_simTool->fluteLen) : std::max(5.0, m_simTool->dia * 4));
+        cyl(0, fl, rt, QVector3D(0.85f, 0.6f, 0.05f));
+        cyl(fl, fl + 25, std::max(rt * 1.6f, rt + 3), QVector3D(0.45f, 0.48f, 0.55f));
+    } else if (m_simOn && m_simTool) {
         const Poly sh = m_simTool->shape2D();
         const double c = m_simC * 3.14159265358979 / 180.0;
         auto T = [&](const QPointF &q) { return latheToWorld(q.x() + m_simZ, (q.y() + m_simR) * std::cos(c), (q.y() + m_simR) * std::sin(c)); };

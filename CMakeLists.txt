@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.38.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.39.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -57,6 +57,7 @@ add_library(furcamcore STATIC
   src/RoughExtras.cpp
   src/Facing.cpp
   src/Lathe.cpp
+  src/LatheMill.cpp
   src/LathePost.cpp
   src/Lathe3D.cpp
   src/LatheFeatures.cpp
@@ -82,9 +83,9 @@ if(FURCAM_WITH_OCCT)
 endif()
 if(OpenCASCADE_FOUND)
   if(TARGET TKDESTEP)   # OCCT 7.8 ve sonrası
-    set(FURCAM_OCCT_LIBS TKDESTEP TKDEIGES TKXSBase TKMesh TKTopAlgo TKGeomAlgo TKGeomBase TKBRep TKG3d TKMath TKernel)
+    set(FURCAM_OCCT_LIBS TKDESTEP TKDEIGES TKXSBase TKMesh TKBO TKPrim TKTopAlgo TKGeomAlgo TKGeomBase TKBRep TKG3d TKMath TKernel)
   else()
-    set(FURCAM_OCCT_LIBS TKSTEP TKIGES TKXSBase TKMesh TKTopAlgo TKGeomAlgo TKGeomBase TKBRep TKG3d TKMath TKernel)
+    set(FURCAM_OCCT_LIBS TKSTEP TKIGES TKXSBase TKMesh TKBO TKPrim TKTopAlgo TKGeomAlgo TKGeomBase TKBRep TKG3d TKMath TKernel)
   endif()
   target_link_libraries(furcamcore PUBLIC ${FURCAM_OCCT_LIBS})
   target_include_directories(furcamcore PRIVATE ${OpenCASCADE_INCLUDE_DIR})

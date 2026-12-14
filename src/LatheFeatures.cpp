@@ -104,6 +104,7 @@ void eigenSym(double a[3][3], double val[3], double vec[3][3]) {
 struct HoleCyl {
     QVector3D c, d;   // eksen üzerinde nokta (ağız tarafı), yön (deliğin içine)
     double r = 0, len = 0;
+    double cover = 360;  // yüzeyin eksen etrafındaki açısal kapsamı (derece): yarım silindir 180
 };
 
 // Modeldeki iç silindir yüzeyleri (delikler). Yüz numarası olan (STEP / IGES) modellerde
@@ -178,7 +179,16 @@ std::vector<HoleCyl> holeCylinders(const Mesh &m) {
             ++cnt;
         }
         if (err > std::max(0.03, 0.04 * R) || inward < 0.5 * cnt) continue;
+        // açısal kapsam: köşe açılarındaki en büyük boşluğun tümleyeni (cep / kama kanalı ucundaki yarım silindir delik değil)
+        std::vector<double> angs;
+        for (int i : ids)
+            for (const QVector3D &v : m.triangles[size_t(i)].v)
+                angs.push_back(std::atan2(QVector3D::dotProduct(v, e2) - cy, QVector3D::dotProduct(v, e1) - cx) * 180 / 3.14159265358979);
+        std::sort(angs.begin(), angs.end());
+        double gap = angs.front() + 360 - angs.back();
+        for (size_t i = 1; i < angs.size(); ++i) gap = std::max(gap, angs[i] - angs[i - 1]);
         HoleCyl h;
+        h.cover = 360 - gap;
         h.r = R;
         h.d = d;
         h.c = e1 * float(cx) + e2 * float(cy);
@@ -224,6 +234,8 @@ QString LatheFeature::typeName() const {
     case AxialHoles: return QStringLiteral("C eksenel delik");
     case RadialHoles: return QStringLiteral("C radyal delik");
     case AngledHole: return QStringLiteral("Açılı delik");
+    case FaceMill: return mill.open ? QStringLiteral("Alın konturu (anahtar ağzı / altıgen)") : QStringLiteral("Alın cebi");
+    case SideMill: return QStringLiteral("Yan cep / kama kanalı");
     }
     return QString();
 }
@@ -254,6 +266,13 @@ QString LatheFeature::describe() const {
         break;
     case AngledHole:
         s = QStringLiteral("Ø%1 (eksene açılı: B ekseni yok, işlenemez)").arg(f2(dia));
+        break;
+    case FaceMill:
+        s = mill.open ? QStringLiteral("Z%1 → Z%2, derinlik %3, Ø%4 içinde").arg(f2(zFront), f2(zBack), f2(depth), f2(dia))
+                      : QStringLiteral("%1 × %2, Z%3 → Z%4, derinlik %5").arg(f2(width), f2(length), f2(zFront), f2(zBack), f2(depth));
+        break;
+    case SideMill:
+        s = QStringLiteral("en %1, boy %2, derinlik %3, Ø%4, C%5°").arg(f2(width), f2(length), f2(depth), f2(dia), f2(std::fmod(std::round(angle * 10) / 10 + 360, 360)));
         break;
     }
     if (estimated) s += QStringLiteral(" (tahmini)");
@@ -497,7 +516,7 @@ std::vector<LatheFeature> findLatheFeatures(const Job &job, const Mesh *worldMod
     }
     // ---- C ekseni delikleri
     if (worldModel && o.findMill && !worldModel->empty()) {
-        struct H { int type; double dia, pcd, z, ang, depth; QVector3D mouth; };
+        struct H { int type; double dia, pcd, z, ang, depth; QVector3D mouth; double cover = 360; };
         std::vector<H> hs;
         for (HoleCyl h : holeCylinders(*worldModel)) {
             if (2 * h.r > o.maxHoleDia + 1e-6) continue;
@@ -509,6 +528,7 @@ std::vector<LatheFeature> findLatheFeatures(const Job &job, const Mesh *worldMod
                 if (dist < 0.5) continue;  // eksen deliği: iç profilde
                 H x{0, 2 * h.r, 2 * dist, h.c.x(), normDeg(std::atan2(h.c.y(), h.c.z()) * 180 / kPiF), h.len, h.c};
                 x.depth = h.len - double(h.c.x());  // z = 0'dan delik dibine
+                x.cover = h.cover;
                 hs.push_back(x);
             } else if (ax < 0.02) {
                 // radyal: ekseni torna ekseninden geçmeli
@@ -524,7 +544,7 @@ std::vector<LatheFeature> findLatheFeatures(const Job &job, const Mesh *worldMod
                 const double rMouth = QVector2D(mouth.y(), mouth.z()).length();
                 const double rIn = QVector2D((mouth + inDir * float(h.len)).y(), (mouth + inDir * float(h.len)).z()).length();
                 const double surf = job.profile.valid() ? job.profile.outerAt(mouth.x()) : rMouth;
-                H x{1, 2 * h.r, 0, mouth.x(), normDeg(std::atan2(-inDir.y(), -inDir.z()) * 180 / kPiF), (surf > 0 ? surf : rMouth) - rIn, mouth};
+                H x{1, 2 * h.r, 0, mouth.x(), normDeg(std::atan2(-inDir.y(), -inDir.z()) * 180 / kPiF), (surf > 0 ? surf : rMouth) - rIn, mouth, h.cover};
                 hs.push_back(x);
             } else {
                 LatheFeature f;
@@ -540,9 +560,11 @@ std::vector<LatheFeature> findLatheFeatures(const Job &job, const Mesh *worldMod
             bool dup = false;
             for (H &e : u)
                 if (e.type == h.type && std::abs(e.dia - h.dia) < 0.05 && std::abs(e.pcd - h.pcd) < 0.05 && std::abs(e.z - h.z) < 0.05 &&
-                    std::min(std::abs(e.ang - h.ang), 360 - std::abs(e.ang - h.ang)) < 0.5) { e.depth = std::max(e.depth, h.depth); dup = true; break; }
+                    std::min(std::abs(e.ang - h.ang), 360 - std::abs(e.ang - h.ang)) < 0.5) { e.depth = std::max(e.depth, h.depth); e.cover = std::min(360.0, e.cover + h.cover); dup = true; break; }
             if (!dup) u.push_back(h);
         }
+        // tam delik: yüzeyleri ekseni çevreliyor (cep / kama kanalı ucundaki yarım silindir değil)
+        u.erase(std::remove_if(u.begin(), u.end(), [](const H &h) { return h.cover < 300; }), u.end());
         // şablon: aynı çap / daire / Z / derinlik, eşit aralık
         std::vector<bool> used(u.size(), false);
         for (size_t i = 0; i < u.size(); ++i) {
@@ -573,6 +595,37 @@ std::vector<LatheFeature> findLatheFeatures(const Job &job, const Mesh *worldMod
             out.push_back(f);
         }
     }
+    // ---- C ekseni freze unsurları (alından G12.1 / yandan G07.1)
+    if (worldModel && o.findMill && (o.faceMill || o.sideMill) && !worldModel->empty()) {
+        const std::vector<LatheFeature> mf = findMillFeatures(job, *worldModel, out, o);
+        // Profil kesiti alın cebinden geçince cep "eksen deliği" gibi görünür: delik çemberi cebin
+        // içinde kalıyor ve derinlikleri aynıysa bu delik değil, cebin kendisidir.
+        auto inPoly = [](const Poly &pl, const QPointF &q) {
+            bool in = false;
+            for (size_t i = 0, j = pl.size() - 1; i < pl.size(); j = i++)
+                if ((pl[i].y() > q.y()) != (pl[j].y() > q.y()) &&
+                    q.x() < (pl[j].x() - pl[i].x()) * (q.y() - pl[i].y()) / (pl[j].y() - pl[i].y()) + pl[i].x())
+                    in = !in;
+            return in;
+        };
+        out.erase(std::remove_if(out.begin(), out.end(), [&](const LatheFeature &h) {
+            if (h.type != LatheFeature::CenterHole) return false;
+            for (const LatheFeature &f : mf) {
+                if (f.type != LatheFeature::FaceMill || f.mill.remove.empty() || std::abs(f.mill.zBottom() - h.zBack) > 0.1) continue;
+                bool all = true;
+                for (int k = 0; k < 24 && all; ++k) {
+                    const double t = 2 * 3.14159265358979 * k / 24, r = h.dia / 2 * 0.97;
+                    const QPointF q(r * std::cos(t), r * std::sin(t));
+                    bool any = false;
+                    for (const Poly &pl : f.mill.remove.front()) any = any || inPoly(pl, q);
+                    all = any;
+                }
+                if (all) return true;
+            }
+            return false;
+        }), out.end());
+        out.insert(out.end(), mf.begin(), mf.end());
+    }
     return out;
 }
 
@@ -589,6 +642,8 @@ std::vector<OpKind> featureOps(const LatheFeature &f) {
     case LatheFeature::CenterHole: return {K::Drill, K::CenterDrill};
     case LatheFeature::AxialHoles: return {K::CDrillAxial};
     case LatheFeature::RadialHoles: return {K::CDrillRadial};
+    case LatheFeature::FaceMill: return {K::CMillFace};
+    case LatheFeature::SideMill: return {K::CMillSide};
     default: return {};
     }
 }
@@ -629,6 +684,9 @@ void applyFeature(Operation &op, const LatheFeature &f, const Job &) {
         p.startAngle = f.angle;
         p.depth = f.depth;
         break;
+    case LatheFeature::FaceMill: case LatheFeature::SideMill:
+        op.mill = f.mill;
+        break;
     default: break;
     }
     if (op.name.isEmpty()) op.name = opKindName(op.kind) + QStringLiteral(" · ") + f.typeName();
@@ -642,7 +700,7 @@ QJsonObject LatheFeatureOptions::toJson() const {
     FJ(frontFaceEnd) FJ(backStart) FJ(backFaceEnd) FJ(innerProfile) FJ(minDia) FJ(innerFrontStart) FJ(innerFrontEnd) FJ(findMill)
     FJ(axialHoles) FJ(radialHoles) FJ(maxHoleDia) FJ(turnZLimit) FJ(backTurnZLimit) FJ(innerZLimit) FJ(backBarZLimit) FJ(fullLimit)
     FJ(innerDepthToDrill) FJ(removeHoleCenterline) FJ(matchPatterns) FJ(profileIncludesGrooves) FJ(faceIncludesGrooves)
-    FJ(innerIncludesGrooves) FJ(includePatternFeatures) FJ(grooveMaxWidth) FJ(grooveMinDepth) FJ(mergeStepGrooves)
+    FJ(innerIncludesGrooves) FJ(includePatternFeatures) FJ(grooveMaxWidth) FJ(grooveMinDepth) FJ(mergeStepGrooves) FJ(faceMill) FJ(sideMill)
 #undef FJ
     return o;
 }
@@ -655,7 +713,7 @@ void LatheFeatureOptions::fromJson(const QJsonObject &o) {
     FI(frontFaceEnd) FI(backStart) FI(backFaceEnd) FB(innerProfile) FD(minDia) FI(innerFrontStart) FI(innerFrontEnd) FB(findMill)
     FB(axialHoles) FB(radialHoles) FD(maxHoleDia) FD(turnZLimit) FD(backTurnZLimit) FD(innerZLimit) FD(backBarZLimit) FB(fullLimit)
     FB(innerDepthToDrill) FB(removeHoleCenterline) FB(matchPatterns) FB(profileIncludesGrooves) FB(faceIncludesGrooves)
-    FB(innerIncludesGrooves) FB(includePatternFeatures) FD(grooveMaxWidth) FD(grooveMinDepth) FB(mergeStepGrooves)
+    FB(innerIncludesGrooves) FB(includePatternFeatures) FD(grooveMaxWidth) FD(grooveMinDepth) FB(mergeStepGrooves) FB(faceMill) FB(sideMill)
 #undef FB
 #undef FI
 #undef FD

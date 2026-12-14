@@ -37,6 +37,8 @@ struct LatheFeatureOptions {
     bool axialHoles = true;
     bool radialHoles = true;
     double maxHoleDia = 30;
+    bool faceMill = true;          // Alından freze unsurları (cep, anahtar ağzı, altıgen): G12.1
+    bool sideMill = true;          // Yandan freze unsurları (kama kanalı, çevre cebi): G07.1
     // Torna Seçenekleri
     double turnZLimit = 0;         // Torna Z Sınırı (0 = yok): profil bu derinlikten geriye gitmez
     double backTurnZLimit = 0;     // Arka Torna Z Sınırlaması
@@ -60,7 +62,7 @@ struct LatheFeatureOptions {
 
 struct LatheFeature {
     enum Type { OuterProfile, FrontFace, BackFace, Groove, Thread, InnerProfile, InnerGroove, InnerThread,
-                CenterHole, AxialHoles, RadialHoles, BackProfile, AngledHole };
+                CenterHole, AxialHoles, RadialHoles, BackProfile, AngledHole, FaceMill, SideMill };
     Type type = OuterProfile;
     bool back = false;            // arka taraf (ikinci bağlama: parçayı ters çevirerek işlenir)
     double zFront = 0, zBack = 0; // z aralığı (zFront >= zBack)
@@ -73,12 +75,18 @@ struct LatheFeature {
     bool estimated = false;       // tahmini (diş: modelde diş geometrisi yok, çaptan)
     Poly path;                    // (z, r) gösterim yolu
     std::vector<QVector3D> marks; // C delikleri: dünya koordinatında delik ağız noktaları
+    double width = 0, length = 0; // freze unsuru: en / boy (yanda yay boyu / Z boyu)
+    MillGeom mill;                // freze unsuru geometrisi (işleme kopyalanır)
+    std::vector<QVector3D> lines; // freze unsuru: 3D gösterim çizgileri (çiftler, dünya)
+    bool isMill() const { return type == FaceMill || type == SideMill; }
 
     QString typeName() const;
     QString describe() const;
 };
 
 std::vector<LatheFeature> findLatheFeatures(const Job &job, const Mesh *worldModel, const LatheFeatureOptions &o);
+// C ekseni freze unsurları (LatheMill.cpp). holes: bulunan C delikleri (bunlar freze unsuru sayılmaz)
+std::vector<LatheFeature> findMillFeatures(const Job &job, const Mesh &world, const std::vector<LatheFeature> &holes, const LatheFeatureOptions &o);
 
 // Unsurla açılabilecek işlemler (ilki önerilen)
 std::vector<OpKind> featureOps(const LatheFeature &f);

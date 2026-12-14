@@ -856,7 +856,7 @@ QJsonObject Tool::toJson() const {
     o["orient"] = orient; o["orientAngle"] = orientAngle; o["handRight"] = handRight; o["flipped"] = flipped;
     o["centerline"] = centerline; o["feedPerMin"] = feedPerMin; o["clampDesc"] = clampDesc; o["groupCode"] = groupCode;
     o["codeNo"] = codeNo; o["library"] = library;
-    o["roundShank"] = roundShank; o["shankB"] = shankB; o["shankH"] = shankH; o["holderL"] = holderL;
+    o["endMill"] = endMill; o["fluteLen"] = fluteLen; o["roundShank"] = roundShank; o["shankB"] = shankB; o["shankH"] = shankH; o["holderL"] = holderL;
     o["holderF"] = holderF; o["headL"] = headL;
     return o;
 }
@@ -882,6 +882,8 @@ void Tool::fromJson(const QJsonObject &o) {
     centerline = o.value("centerline").toInt(centerline); feedPerMin = o.value("feedPerMin").toBool(feedPerMin);
     clampDesc = o.value("clampDesc").toString(clampDesc); groupCode = o.value("groupCode").toString(groupCode);
     codeNo = o.value("codeNo").toString(codeNo); library = o.value("library").toString(library);
+    endMill = o.value("endMill").toBool(endMill);
+    fluteLen = o.value("fluteLen").toDouble(fluteLen);
     if (!o.contains("shankB")) deriveHolder();  // eski kayıt: tutucu kodundan
     else {
         roundShank = o.value("roundShank").toBool(roundShank); shankB = o.value("shankB").toDouble(shankB);
@@ -1039,6 +1041,21 @@ std::vector<Tool> standardCatalog() {
         drill(QStringLiteral("Tahrikli eksenel matkap Ø%1").arg(d), ToolKind::LiveAxial, d, 118, 25, 0.1);
     for (double d : {5.0, 6.8})
         drill(QStringLiteral("Tahrikli radyal matkap Ø%1").arg(d), ToolKind::LiveRadial, d, 118, 25, 0.1);
+    // Standart tahrikli parmak frezeler (karbür, 4 ağız, ER20 / ER32): eksenel (alından, G12.1) ve radyal (yandan, G07.1)
+    auto mill = [&](ToolKind k, double d, int flutes) {
+        Tool t;
+        t.kind = k; t.dia = d; t.endMill = true; t.pointAngle = 180; t.shape = 'R'; t.noseR = 0; t.doc = 0; t.edgeLen = 0;
+        t.fluteLen = std::round(d * 2.5);
+        t.vc = 100;                                 // m/dk (karbür, çelik)
+        t.feed = std::round(flutes * std::clamp(0.006 * d, 0.02, 0.08) * 1000) / 1000;  // mm/dev = ağız sayısı x fz
+        t.insert = QStringLiteral("Karbür %1 ağız").arg(flutes);
+        const QString er = d > 12 ? QStringLiteral("ER32") : QStringLiteral("ER20");
+        t.holder = k == ToolKind::LiveAxial ? QStringLiteral("Eksenel tahrikli %1").arg(er) : QStringLiteral("Radyal tahrikli %1").arg(er);
+        t.name = QStringLiteral("%1 parmak freze Ø%2").arg(k == ToolKind::LiveAxial ? QStringLiteral("Tahrikli eksenel") : QStringLiteral("Tahrikli radyal")).arg(d);
+        v.push_back(t);
+    };
+    for (double d : {3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 16.0}) mill(ToolKind::LiveAxial, d, d < 5 ? 3 : 4);
+    for (double d : {3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0}) mill(ToolKind::LiveRadial, d, d < 5 ? 3 : 4);
     int st = 1;
     for (Tool &t : v) t.station = st++ > 99 ? 99 : st - 1;
     for (Tool &t : v) t.station = 0;  // depoda istasyon yok: tarete eklerken verilir
@@ -1055,7 +1072,8 @@ QStringList opKindNames() {
             QStringLiteral("Diş (iç, G76)"),           QStringLiteral("Delik"),                 QStringLiteral("Punta"),
             QStringLiteral("C ekseni eksenel delik"),  QStringLiteral("C ekseni radyal delik"), QStringLiteral("Düz Tornalama"),
             QStringLiteral("Dalgaformu Tornalama"),    QStringLiteral("Kaba Profil"),           QStringLiteral("Diş Profili"),
-            QStringLiteral("Finish Kanal"),            QStringLiteral("Yan Kaba Kanal"),        QStringLiteral("Yan Finish Kanal")};
+            QStringLiteral("Finish Kanal"),            QStringLiteral("Yan Kaba Kanal"),        QStringLiteral("Yan Finish Kanal"),
+            QStringLiteral("Alından Freze (G12.1)"),  QStringLiteral("Yandan Freze (C ekseni)")};
 }
 QString opKindName(OpKind k) { return opKindNames().value(int(k)); }
 
@@ -1072,6 +1090,8 @@ ToolKind defaultToolKind(OpKind k) {
     case OpKind::CenterDrill: return ToolKind::CenterDrill;
     case OpKind::CDrillAxial: return ToolKind::LiveAxial;
     case OpKind::CDrillRadial: return ToolKind::LiveRadial;
+    case OpKind::CMillFace: return ToolKind::LiveAxial;
+    case OpKind::CMillSide: return ToolKind::LiveRadial;
     case OpKind::ThreadProfile: return ToolKind::ODThread;
     case OpKind::FinishGroove: case OpKind::FaceGrooveRough: case OpKind::FaceGrooveFinish: return ToolKind::ODGroove;
     default: return ToolKind::ODTurn;
@@ -1136,6 +1156,7 @@ QJsonObject OpParams::toJson() const {
     J(toolWidthOverride) J(cutDir) J(minCutLen) J(lastDoc) J(limitX) J(xMin) J(xMax) J(straightDia) J(straightZ)
     J(rampAngle) J(docMinPct) J(profileShiftX) J(profileShiftZ) J(threadDia2) J(threadStarts) J(flankInfeed)
     J(grooveFinishAllow) J(grooveFinishPass) J(fgInnerDia) J(fgOuterDia) J(fgDepth) J(fgFaceZ) J(drillCycle) J(rpmDirect)
+    J(millDoc) J(millStepPct) J(millSideAllow) J(millFloorAllow) J(millPlungePct) J(millSideMode)
 #undef J
     return o;
 }
@@ -1158,6 +1179,7 @@ void OpParams::fromJson(const QJsonObject &o) {
     JD(toolWidthOverride) JI(cutDir) JD(minCutLen) JD(lastDoc) JB(limitX) JD(xMin) JD(xMax) JD(straightDia) JD(straightZ)
     JD(rampAngle) JD(docMinPct) JD(profileShiftX) JD(profileShiftZ) JD(threadDia2) JI(threadStarts) JB(flankInfeed)
     JD(grooveFinishAllow) JB(grooveFinishPass) JD(fgInnerDia) JD(fgOuterDia) JD(fgDepth) JD(fgFaceZ) JI(drillCycle) JB(rpmDirect)
+    JD(millDoc) JD(millStepPct) JD(millSideAllow) JD(millFloorAllow) JD(millPlungePct) JI(millSideMode)
     // v0.38: "İlerleme Yüzdesi" kaldırıldı (ilerleme tek yerde): eski yüzde ilerlemeye katılır
     if (std::abs(feedPct - 100) > 1e-6) {
         feed *= std::clamp(feedPct, 1.0, 1000.0) / 100.0;
@@ -1176,12 +1198,15 @@ QJsonObject Operation::toJson() const {
     o["kind"] = int(kind);
     o["name"] = name;
     o["params"] = p.toJson();
+    if (mill.valid()) o["mill"] = mill.toJson();
     return o;
 }
 void Operation::fromJson(const QJsonObject &o) {
     kind = OpKind(std::clamp(o.value("kind").toInt(int(kind)), 0, int(OpKind::Count) - 1));
     name = o.value("name").toString();
     const QJsonObject po = o.value("params").toObject();
+    mill = MillGeom();
+    if (o.contains("mill")) mill.fromJson(o.value("mill").toObject());
     p.fromJson(po);
     // eski kayıtlarda bu işlemlerde giriş / çıkış yoktu: program değişmesin
     if (opHasSimpleLeads(kind) && !po.contains("leadOutLen")) p.leadInLen = p.leadOutLen = 0;
@@ -2312,6 +2337,8 @@ Operation makeOperation(OpKind k, const Job &job) {
     for (const Tool &t : job.tools) {
         if (!toolFits(k, t.kind)) continue;
         if (!best) best = &t;
+        // C ekseni: frezede parmak freze, delikte matkap
+        if (t.isLive() && best->isLive() && t.endMill == isCMill(k) && best->endMill != isCMill(k)) best = &t;
         if (t.kind == want && best->kind != want) best = &t;
         // alın kanalı eksenel takım ister, diğer kanallar radyal
         const bool faceG = k == OpKind::FaceGrooveRough || k == OpKind::FaceGrooveFinish;
@@ -2395,6 +2422,16 @@ Operation makeOperation(OpKind k, const Job &job) {
         p.dwell = k == OpKind::CenterDrill ? 0.5 : 0;
         p.drillCycle = 0;
         break;
+    case OpKind::CMillFace: case OpKind::CMillSide:
+        p.css = false;
+        p.clearance = 2;
+        p.millDoc = k == OpKind::CMillFace ? 1.0 : 0.5;
+        p.millStepPct = 50;
+        if (best) {
+            p.liveRpm = rpmFromVc(best->vc, best->dia, 6000);
+            p.liveFeed = std::max(20.0, std::round(p.liveRpm * (best->feed > 0 ? best->feed : 0.1)));
+        }
+        break;
     case OpKind::CDrillAxial: case OpKind::CDrillRadial:
         p.css = false;
         p.depth = 10;
@@ -2407,7 +2444,7 @@ Operation makeOperation(OpKind k, const Job &job) {
     // malzemeye göre kesme hızı
     const double mf = materialVcFactor(job.material);
     p.vc = std::round(p.vc * mf);
-    if (k == OpKind::CDrillAxial || k == OpKind::CDrillRadial) p.liveRpm = int(std::round(p.liveRpm * mf));
+    if (k == OpKind::CDrillAxial || k == OpKind::CDrillRadial || isCMill(k)) p.liveRpm = int(std::round(p.liveRpm * mf));
     // tüm işlemler G97 sabit devir (G50 / G96 yok): devir kesme hızı ve referans çaptan
     p.css = false;
     p.maxRpm = 10000;  // devir sınırı tezgah ayarından (İş mili en yüksek devir)
@@ -2416,6 +2453,8 @@ Operation makeOperation(OpKind k, const Job &job) {
     if (opHasSimpleLeads(k)) { op.p.leadInLen = 0; op.p.leadInAngle = 90; op.p.leadOutLen = 0; op.p.leadOutAngle = 90; }
     return op;
 }
+
+bool isCMill(OpKind k) { return k == OpKind::CMillFace || k == OpKind::CMillSide; }
 
 int rpmFromVc(double vc, double dia, int cap) {
     const double n = vc * 1000.0 / (3.14159265358979 * std::max(1.0, dia));
@@ -2601,7 +2640,7 @@ bool compute(Operation &op, const Job &job, int index) {
     const bool needProfile = op.kind != OpKind::Face && op.kind != OpKind::Drill && op.kind != OpKind::CenterDrill &&
                              op.kind != OpKind::ThreadOD && op.kind != OpKind::ThreadID && op.kind != OpKind::CDrillAxial &&
                              op.kind != OpKind::StraightTurn && op.kind != OpKind::ThreadProfile &&
-                             op.kind != OpKind::FaceGrooveRough && op.kind != OpKind::FaceGrooveFinish;
+                             op.kind != OpKind::FaceGrooveRough && op.kind != OpKind::FaceGrooveFinish && !isCMill(op.kind);
     op.compContour.clear();
     op.cycles.clear();
     op.facingCycle = false;
@@ -2628,11 +2667,12 @@ bool compute(Operation &op, const Job &job, int index) {
     case OpKind::ThreadOD: case OpKind::ThreadID: computeThread(op, job, *t); break;
     case OpKind::Drill: case OpKind::CenterDrill: computeDrill(op, job, *t); break;
     case OpKind::CDrillAxial: case OpKind::CDrillRadial: computeCDrill(op, job, *t); break;
+    case OpKind::CMillFace: case OpKind::CMillSide: computeCMill(op, job, *t); break;
     default: break;
     }
     if (opHasSimpleLeads(op.kind)) simpleLeads(op, opIsOutside(op.kind, t));
     if (t->isInternal()) safeInternalEnds(op, job);
-    applyFeedRates(op, *t);
+    if (!isCMill(op.kind)) applyFeedRates(op, *t);
     if (op.moves.empty() && op.warnings.isEmpty()) op.warnings << QStringLiteral("Takım yolu boş");
     return !op.moves.empty();
 }

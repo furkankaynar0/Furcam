@@ -153,6 +153,21 @@ QIcon latheOpIcon(OpKind k, int size) {
         p.drawText(QRectF(42, 32, 14, 14), Qt::AlignCenter, QStringLiteral("C"));
         break;
     }
+    case OpKind::CMillFace: case OpKind::CMillSide: {
+        // parmak freze ve C oku
+        p.setPen(QPen(kMetalDark, 1));
+        p.setBrush(QColor(80, 170, 90));
+        if (k == OpKind::CMillFace) p.drawRect(QRectF(44, 14, 18, 7));
+        else p.drawRect(QRectF(18, 0, 7, 16));
+        p.setBrush(QColor(200, 205, 215));
+        if (k == OpKind::CMillFace) p.drawRect(QRectF(40, 15, 4, 5));
+        else p.drawRect(QRectF(19, 16, 5, 4));
+        p.setPen(QPen(QColor(80, 170, 90), 1.5));
+        p.setBrush(Qt::NoBrush);
+        p.drawArc(QRectF(40, 30, 18, 18), 30 * 16, 270 * 16);
+        p.drawText(QRectF(42, 32, 14, 14), Qt::AlignCenter, k == OpKind::CMillFace ? QStringLiteral("F") : QStringLiteral("Y"));
+        break;
+    }
     case OpKind::StraightTurn:
         for (int i = 0; i < 2; ++i) p.drawLine(QPointF(60, 12 + i * 5), QPointF(6, 12 + i * 5));
         drawInsert(p, QPointF(6, 17), 9, 80, 85, kGold);
@@ -515,6 +530,8 @@ QString helpFor(OpKind k) {
     case OpKind::FinishGroove: return QStringLiteral("Finish kanal: kanalın sağ duvarı, dibi ve sol duvarı tek pasoda bitirilir.");
     case OpKind::FaceGrooveRough: return QStringLiteral("Yan kaba kanal: alında (eksenel) kanalı eksenel kanal takımıyla dalmalarla açar. Çevrimle G74 yazılır.");
     case OpKind::FaceGrooveFinish: return QStringLiteral("Yan finish kanal: alın kanalının iç duvarı, dibi ve dış duvarı bitirilir.");
+    case OpKind::CMillFace: return QStringLiteral("Alından freze: C freni çözülür (M67), G12.1 kutupsal enterpolasyonla eksenel parmak freze alındaki cebi, anahtar ağzını veya altıgeni Z pasolarıyla boşaltır. X çap, C (mm) hayali eksendir; G12.1 içinde G00 yazılmaz, boşta hareketler G01 hızlı ilerlemeyle.");
+    case OpKind::CMillSide: return QStringLiteral("Yandan freze: radyal parmak frezeyle kama kanalı / çevre cebi. C bölüntülü yöntemde her pasoda C sabit (fren M68), takım Z boyunca keser; G07.1 yönteminde C, Z ve X birlikte (silindirik enterpolasyon).");
     default: return {};
     }
 }
@@ -796,7 +813,7 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
     auto *B = new Binder;
     OpParams &p = m_work.p;
     const OpKind k = op.kind;
-    const bool live = k == OpKind::CDrillAxial || k == OpKind::CDrillRadial;
+    const bool live = k == OpKind::CDrillAxial || k == OpKind::CDrillRadial || isCMill(k);
     const bool hole = k == OpKind::Drill || k == OpKind::CenterDrill || live;
     const bool fixedRpm = isThreadKind(k) || k == OpKind::Drill || k == OpKind::CenterDrill;
     const bool faceGroove = k == OpKind::FaceGrooveRough || k == OpKind::FaceGrooveFinish;
@@ -1001,6 +1018,28 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
         B->dbl(f, QStringLiteral("Derinlik"), p.depth, 0.1, 500, 2, QStringLiteral("mm"));
         B->dbl(f, QStringLiteral("Gagalama (0 = yok)"), p.peck, 0, 100, 2, QStringLiteral("mm"));
         break;
+    case OpKind::CMillFace: case OpKind::CMillSide: {
+        auto *uns = new QLabel(m_work.mill.valid()
+                                   ? QStringLiteral("Unsur: Z%1 → Z%2 (%3)").arg(m_work.mill.zTop(), 0, 'f', 2).arg(m_work.mill.zBottom(), 0, 'f', 2)
+                                         .arg(m_work.mill.type == 0 ? (m_work.mill.open ? QStringLiteral("alın konturu") : QStringLiteral("alın cebi")) : QStringLiteral("yan cep / kama kanalı"))
+                                   : QStringLiteral("Unsur yok: UNSURLAR sekmesinde Unsur Bul, sonra freze unsurunu seçip bu işlemi ekleyin"));
+        uns->setWordWrap(true);
+        f->addRow(QStringLiteral("Geometri"), uns);
+        if (k == OpKind::CMillSide)
+            B->combo(f, QStringLiteral("Yöntem"), p.millSideMode,
+                     {QStringLiteral("C bölüntülü, Z pasoları (fren takılı)"), QStringLiteral("G07.1 silindirik enterpolasyon")})
+                ->setToolTip(QStringLiteral("C bölüntülü: her pasoda C sabit ve fren takılı, takım Z boyunca keser. Kama kanalında düz taban ve paralel duvarlar kesin çıkar "
+                                            "(takım çapı = kanal eni ise tek paso).\nG07.1: C, Z ve X aynı anda (fren çözük), açılmış silindir üzerinde boşaltma. "
+                                            "Eğri / helis kanallar için; düz tabanda kademe bırakabilir."));
+        B->dbl(f, k == OpKind::CMillFace ? QStringLiteral("Paso (Z)") : QStringLiteral("Paso (X, yarıçap)"), p.millDoc, 0.05, 30, 2, QStringLiteral("mm"),
+               QStringLiteral("Her pasoda alınan derinlik"));
+        B->dbl(f, QStringLiteral("Yan Kayma"), p.millStepPct, 5, 100, 0, QStringLiteral("% çap"));
+        B->dbl(f, QStringLiteral("Yan Pay"), p.millSideAllow, 0, 5, 3, QStringLiteral("mm"));
+        B->dbl(f, QStringLiteral("Taban Payı"), p.millFloorAllow, 0, 5, 3, QStringLiteral("mm"));
+        B->dbl(f, QStringLiteral("Dalma İlerlemesi"), p.millPlungePct, 5, 100, 0, QStringLiteral("%"));
+        B->dbl(f, QStringLiteral("Güvenlik Mesafesi"), p.clearance, 0.5, 50, 2, QStringLiteral("mm"));
+        break;
+    }
     default: break;
     }
     // sağ sütun: yardım, resim, açıklama
@@ -1571,6 +1610,12 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, const std::vector<
     of1->addRow(QStringLiteral("Çap (matkap / bara en küçük delik)"), dia);
     auto *pa = dbl(m_work.pointAngle, 60, 180, 0, QStringLiteral("°"));
     of1->addRow(QStringLiteral("Matkap Uç Açısı"), pa);
+    auto *liveType = new QComboBox;
+    liveType->addItems({QStringLiteral("Matkap (C ekseni delik)"), QStringLiteral("Parmak freze (C ekseni freze)")});
+    liveType->setCurrentIndex(m_work.endMill ? 1 : 0);
+    of1->addRow(QStringLiteral("Tahrikli Takım Tipi"), liveType);
+    auto *flute = dbl(m_work.fluteLen, 0.5, 200, 2);
+    of1->addRow(QStringLiteral("Kesme Boyu (freze)"), flute);
     auto *pic = new ToolPicture(&m_work);
     pic->setFixedSize(300, 320);
     oh->addWidget(pic, 0, Qt::AlignTop);
@@ -1611,7 +1656,7 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, const std::vector<
     tabs->addTab(sp, QStringLiteral("Spindle"));
 
     // ---- birim (inç / mm) ----
-    const QList<QDoubleSpinBox *> lengths = {ic, rn, edge, w, dm, dia, doc, shB, shH, hL, hF, hH};
+    const QList<QDoubleSpinBox *> lengths = {ic, rn, edge, w, dm, dia, doc, shB, shH, hL, hF, hH, flute};
     auto *unit = new double(1.0);
     connect(units, qOverload<int>(&QComboBox::currentIndexChanged), this, [lengths, unit](int i) {
         const double nu = i == 1 ? 25.4 : 1.0;
@@ -1634,6 +1679,7 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, const std::vector<
         m_work.edgeLen = edge->value() * u;
         m_work.ic = icAuto->isChecked() ? 0 : ic->value() * u;
         m_work.dia = dia->value() * u; m_work.pointAngle = pa->value(); m_work.refLeft = ref->currentIndex() == 0;
+        m_work.endMill = liveType->currentIndex() == 1; m_work.fluteLen = flute->value() * u;
         m_work.vc = vc->value(); m_work.feed = fd->value(); m_work.doc = doc->value() * u;
         m_work.orient = std::max(0, og->checkedId()); m_work.orientAngle = oAng->value();
         m_work.handRight = hand->currentIndex() == 1; m_work.flipped = flip->isChecked();
@@ -1655,6 +1701,7 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, const std::vector<
         w->setEnabled(groove); dm->setEnabled(groove); ref->setEnabled(groove);
         dia->setEnabled(holeT || m_work.kind == ToolKind::IDTurn || m_work.kind == ToolKind::IDThread);
         pa->setEnabled(m_work.kind == ToolKind::Drill || m_work.kind == ToolKind::CenterDrill);
+        liveType->setEnabled(m_work.isLive()); flute->setEnabled(m_work.isLive() && m_work.endMill);
         oAng->setEnabled(m_work.orient == 3);
         epsL->setText(turn ? QStringLiteral("%1°").arg(m_work.insertAngle(), 0, 'f', 0) : QStringLiteral("-"));
         descL->setText(turn ? QStringLiteral("%1°").arg(m_work.maxDescentDeg(), 0, 'f', 0) : QStringLiteral("-"));
@@ -1665,7 +1712,8 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, const std::vector<
         pic->update();
     };
     for (auto *s : {st, of}) connect(s, qOverload<int>(&QSpinBox::valueChanged), this, [sync] { sync(); });
-    for (auto *s : {ic, rn, kap, edge, w, dm, dia, pa, vc, fd, doc, oAng, shB, shH, hL, hF, hH}) connect(s, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [sync] { sync(); });
+    for (auto *s : {ic, rn, kap, edge, w, dm, dia, pa, vc, fd, doc, oAng, shB, shH, hL, hF, hH, flute}) connect(s, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [sync] { sync(); });
+    connect(liveType, qOverload<int>(&QComboBox::currentIndexChanged), this, [sync] { sync(); });
     for (auto *c : {kind, shape, ref, hand, cl, feedType, shankT}) connect(c, qOverload<int>(&QComboBox::currentIndexChanged), this, [sync] { sync(); });
     for (auto *e : {name, holder, clamp, grp, code}) connect(e, &QLineEdit::textChanged, this, [sync] { sync(); });
     for (auto *c : {icAuto, flip}) connect(c, &QCheckBox::toggled, this, [sync] { sync(); });
@@ -1674,7 +1722,8 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, const std::vector<
     auto fillFrom = [=](const Tool &t) {
         const double u = *unit;
         const QSignalBlocker b1(shape), b2(rn), b3(edge), b4(iso), b5(kind), b6(kap), b7(w), b8(dm), b9(dia), b10(pa), b11(holder), b12(name),
-            b13(vc), b14(fd), b15(doc), b16(ref), b17(icAuto), b18(shankT), b19(shB), b20(shH), b21(hL), b22(hF), b23(hH);
+            b13(vc), b14(fd), b15(doc), b16(ref), b17(icAuto), b18(shankT), b19(shB), b20(shH), b21(hL), b22(hF), b23(hH), b24(liveType), b25(flute);
+        liveType->setCurrentIndex(t.endMill ? 1 : 0); flute->setValue(t.fluteLen / u);
         shankT->setCurrentIndex(t.roundShank ? 1 : 0);
         shB->setValue(t.shankB / u); shH->setValue(t.shankH / u); hL->setValue(t.holderL / u); hF->setValue(t.holderF / u); hH->setValue(t.headL / u);
         shape->setCurrentIndex(std::max(0, int(shapes.indexOf(t.shape))));

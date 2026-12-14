@@ -29,6 +29,14 @@
 #include <Poly_Triangulation.hxx>
 #include <STEPControl_Reader.hxx>
 #include <STEPControl_Writer.hxx>
+#include <BRepAlgoAPI_Cut.hxx>
+#include <BRepAlgoAPI_Fuse.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepBuilderAPI_MakePolygon.hxx>
+#include <BRepPrimAPI_MakeBox.hxx>
+#include <BRepPrimAPI_MakeCylinder.hxx>
+#include <BRepPrimAPI_MakePrism.hxx>
+#include <gp_Ax2.hxx>
 #include <Standard_Failure.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopLoc_Location.hxx>
@@ -480,8 +488,50 @@ bool load(const QString &path, Mesh &out, double tolerance, QString *error, std:
     out = std::move(m);
     return true;
 }
+
+bool makeCAxisTestPart(const QString &path, QString *error) {
+    // Ø50 x 80 mil (eksen Z, alın z = 80): alında 36 anahtar ağzı altıgen (14 derin), altıgen alnında
+    // 20 x 8 kanal cep (5 derin), gövdede 8 genişlik 4 derin 25 boy kama kanalı, Ø6 radyal delik
+    try {
+        TopoDS_Shape part = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 25, 80).Shape();
+        // altıgen: Ø52 x 14 halkadan altıgen prizma çıkar
+        BRepBuilderAPI_MakePolygon hexPoly;
+        const double R = 18 / std::cos(M_PI / 6);  // köşe yarıçapı (anahtar ağzı 36)
+        for (int i = 0; i < 6; ++i) hexPoly.Add(gp_Pnt(R * std::cos(M_PI / 3 * i), R * std::sin(M_PI / 3 * i), 66));
+        hexPoly.Close();
+        const TopoDS_Shape hex = BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(hexPoly.Wire()).Face(), gp_Vec(0, 0, 15)).Shape();
+        const TopoDS_Shape ring = BRepAlgoAPI_Cut(BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, 66), gp_Dir(0, 0, 1)), 27, 15).Shape(), hex).Shape();
+        part = BRepAlgoAPI_Cut(part, ring).Shape();
+        // alın cebi: 20 x 8 kanal (uçlar R4), 5 derin
+        TopoDS_Shape slot = BRepPrimAPI_MakeBox(gp_Pnt(-6, -4, 75), 12, 8, 6).Shape();
+        slot = BRepAlgoAPI_Fuse(slot, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(-6, 0, 75), gp_Dir(0, 0, 1)), 4, 6).Shape()).Shape();
+        slot = BRepAlgoAPI_Fuse(slot, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(6, 0, 75), gp_Dir(0, 0, 1)), 4, 6).Shape()).Shape();
+        part = BRepAlgoAPI_Cut(part, slot).Shape();
+        // kama kanalı: +X tarafında, z 22.5..42.5 (uçlar R4), taban x = 21
+        TopoDS_Shape key = BRepPrimAPI_MakeBox(gp_Pnt(21, -4, 22.5), 6, 8, 20).Shape();
+        key = BRepAlgoAPI_Fuse(key, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(21, 0, 22.5), gp_Dir(1, 0, 0)), 4, 6).Shape()).Shape();
+        key = BRepAlgoAPI_Fuse(key, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(21, 0, 42.5), gp_Dir(1, 0, 0)), 4, 6).Shape()).Shape();
+        part = BRepAlgoAPI_Cut(part, key).Shape();
+        // radyal delik Ø6, 10 derin (-Y yönünden), z = 10
+        part = BRepAlgoAPI_Cut(part, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, -26, 10), gp_Dir(0, 1, 0)), 3, 11).Shape()).Shape();
+        STEPControl_Writer w;
+        w.Transfer(part, STEPControl_AsIs);
+        if (w.Write(cadimport::occtPath(path).constData()) != IFSelect_RetDone) {
+            if (error) *error = QStringLiteral("STEP yazılamadı: %1").arg(path);
+            return false;
+        }
+    } catch (const Standard_Failure &e) {
+        if (error) *error = QString::fromLocal8Bit(e.GetMessageString());
+        return false;
+    }
+    return true;
+}
 #else
 bool available() { return false; }
+bool makeCAxisTestPart(const QString &, QString *error) {
+    if (error) *error = QStringLiteral("OpenCASCADE yok");
+    return false;
+}
 
 bool saveAsStep(const QByteArray &data, const QString &suffix, const QString &outPath, QString *error) {
     const QString s = suffix.toLower();
