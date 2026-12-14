@@ -80,6 +80,10 @@ public:
     void addOperation(lathe::OpKind k, bool showDialog = true);
     void editOperation(int i);
     void editTools();
+    // Freze İşlem düzeni: önce takım seçilir, eklenen işlemler o takımın altına gelir (0 = otomatik)
+    int activeTool() const { return m_activeTool; }
+    void setActiveTool(int station);
+    void fillToolMenu(class QMenu *menu);
     void addFromLibrary();                    // takım deposundan seç, Takım No / Ofset ver, tarete ekle
     void computeAll();
     void generateNc();
@@ -160,6 +164,9 @@ private:
     Drawing2D m_drawing;      // 2D kaynak
     QString m_modelName, m_drawingName;
     int m_sel = -1;
+    int m_activeTool = 0;
+    int insertIndexFor(int station) const;
+    void applyActiveTool(lathe::Operation &op) const;
     lathe::SimResult m_sim;
     bool m_simOn = false;
 

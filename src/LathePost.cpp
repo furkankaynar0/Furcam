@@ -219,7 +219,7 @@ QJsonObject PostSettings::toJson() const {
     o["programNumber"] = programNumber; o["programName"] = programName; o["shopName"] = shopName;
     o["maxRpm"] = maxRpm; o["spindleCCW"] = spindleCCW; o["g28Home"] = g28Home; o["toolChangeX"] = toolChangeX;
     o["toolChangeZ"] = toolChangeZ; o["optionalStop"] = optionalStop; o["chipConveyor"] = chipConveyor;
-    o["arcs"] = arcs; o["tolerance"] = tolerance; o["cAxisOn"] = cAxisOn; o["cAxisOff"] = cAxisOff; o["liveDir"] = liveDir;
+    o["arcs"] = arcs; o["tolerance"] = tolerance; o["cAxisOn"] = cAxisOn; o["cAxisOff"] = cAxisOff; o["liveDir"] = liveDir; o["workOffset"] = workOffset;
     return o;
 }
 void PostSettings::fromJson(const QJsonObject &o) {
@@ -238,6 +238,7 @@ void PostSettings::fromJson(const QJsonObject &o) {
     cAxisOn = o.value("cAxisOn").toString(cAxisOn);
     cAxisOff = o.value("cAxisOff").toString(cAxisOff);
     liveDir = o.value("liveDir").toInt(liveDir);
+    workOffset = std::clamp(o.value("workOffset").toInt(workOffset), 54, 59);
 }
 
 namespace {
@@ -402,7 +403,7 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
             e.add(QStringLiteral("(%1 %2 %3%4)").arg(t->tCode(), up(t->name), up(t->insert),
                                                     t->isTurning() ? QStringLiteral(" R") + num(t->noseR) : QString()));
     }
-    e.add(QStringLiteral("G21 G40 G97 G99 G18"));
+    e.add(QStringLiteral("G%1 G21 G40 G97 G99 G18").arg(std::clamp(s.workOffset, 54, 59)));
     toolChange(e, s);
     if (s.chipConveyor) e.add(QStringLiteral("M33"));
     int nBlock = 0;

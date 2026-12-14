@@ -98,6 +98,11 @@ Gereksinim: Windows 10/11 64 bit, OpenGL 3.3 destekli ekran kartı sürücüsü.
 
 ### v0.38: aynı takım tek blok, delme çevrimleri, Freze düzeninde arayüz
 
+- **İşlem ağacı Freze gibi**: önce *Takım Seç* (İŞLEME şeridi veya İşlem panelindeki *Takım* menüsü), eklenen işlemler (alın, kaba tornalama ...) o takımın altına sırayla gelir; yeni takım çağrılınca *Takımdeğiştir* satırı ve yeni takım düğümü açılır. Takım düğümüne tıklamak o takımı seçer.
+- **G54**: NC programın ilk kod satırı `G54 G21 G40 G97 G99 G18` (Tezgah ayarında G54..G59 seçilebilir).
+- **Gerçek ölçülü tutucular**: SL2500BM'de dış kalemler 25x25 kare saplı, iç kalemler (bara) yuvarlak saplı. Ölçüler ISO tutucu kodundan çıkarılır (PCLNR 2525M12 → 25x25, l1 150, f 32; S20S → Ø20, l1 250) ve takım penceresinin *Diğer* sekmesinden değiştirilebilir. Tutucular takım deposunda, 2D ve 3D simülasyonda çizilir.
+- **Takım deposu Freze düzeninde**: Torna / Delik / Tahrikli sekmeleri, sağda Araçlar (Görünüm, Oluştur, Düzenle, Sil, Kopyala), Görsel (ölçülü tutucu resmi), Filtre; altta tip simgeleri, İnç / Milimetre, Seçenekler, Yazdır (PDF), Seç, İptal, Yardım.
+
 - **Aynı takım tek blokta:** art arda gelen işlemler aynı takımı kullanıyorsa NC kodda arada takım değişimi, G28 (limite dönüş) ve M01 yazılmaz. Takım güvenli noktada (dış: kütük çapı dışı, iç: delik ortası, alın önü) kalıp sonraki işleme geçer; devir değişmediyse G97 de tekrar yazılmaz.
 - **Delme çevrimleri:** Delik işleminde Delme Çevrimi seçimi: G74 gagalama (talaş kırma), G83 gagalama (her pasoda delikten çıkar, Q), G83 tek dalış (P dipte bekleme), G81 delme, G01 açık yol. G83 / G81 sonrası G80.
 - **Tek devir, tek ilerleme:** işlem penceresinde devir yalnız Devir (G97) alanından girilir (yanında kesme hızı karşılığı yazar); Kesme Hızı ve En Yüksek Devir alanları kalktı, sınır tezgah ayarındaki iş mili en yüksek devri. İlerleme yalnız İlerleme (mm/tur); İlerleme Yüzdesi kalktı (eski projelerde ilerlemeye katılır).

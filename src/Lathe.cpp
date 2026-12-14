@@ -1,6 +1,8 @@
 // Torna modu: profil çıkarma, takımlar, işlemler ve takım yolları (Lathe.h)
 #include "Lathe.h"
 
+#include <QRegularExpression>
+
 #include "clipper2/clipper.h"
 
 #include <QJsonArray>
@@ -719,6 +721,131 @@ Poly Tool::shape2D() const {
     }
 }
 
+void Tool::deriveHolder() {
+    QString c = holder.toUpper();
+    c.remove(' ');
+    c.remove('-');
+    // ISO 5608 boy harfi
+    auto lenOf = [](QChar ch, double def) {
+        static const QString letters = QStringLiteral("DEFHJKLMNPQRSTUVWY");
+        static const double lens[] = {60, 70, 80, 100, 110, 125, 140, 150, 160, 170, 180, 200, 250, 300, 350, 400, 450, 500};
+        const int i = letters.indexOf(ch);
+        return i >= 0 ? lens[i] : def;
+    };
+    const bool internal = isInternal();
+    if (internal) {
+        roundShank = true;
+        double D = 0;
+        QChar L;
+        QRegularExpressionMatch m = QRegularExpression(QStringLiteral("^[SACE]?(\\d{2})([A-Z])")).match(c);
+        if (m.hasMatch()) { D = m.captured(1).toDouble(); L = m.captured(2)[0]; }
+        else if ((m = QRegularExpression(QStringLiteral("(\\d{4})([A-Z])")).match(c)).hasMatch()) { D = m.captured(1).right(2).toDouble(); L = m.captured(2)[0]; }
+        else if ((m = QRegularExpression(QStringLiteral("(\\d{2})(\\d{2})")).match(c)).hasMatch()) D = m.captured(1).toDouble();
+        if (D < 6 || D > 60) D = dia > 1 ? std::clamp(std::round(dia / 1.25), 8.0, 40.0) : 20.0;
+        shankB = shankH = D;
+        holderL = lenOf(L, 200);
+        holderF = kind == ToolKind::IDGroove ? std::max(0.68 * D, D / 2 + depthMax + 0.5) : 0.68 * D;
+        headL = 0;
+        return;
+    }
+    if (kind == ToolKind::Drill || kind == ToolKind::CenterDrill || isLive()) {
+        roundShank = true;
+        QRegularExpressionMatch m = QRegularExpression(QStringLiteral("(\\d{2})")).match(c);
+        double D = m.hasMatch() ? m.captured(1).toDouble() : 0;
+        if (isLive()) D = c.contains(QStringLiteral("ER32")) ? 50 : c.contains(QStringLiteral("ER16")) ? 28 : 35;  // somun çapı
+        if (D < 8 || D > 60) D = kind == ToolKind::Drill && dia >= 16 ? 32 : 25;
+        shankB = shankH = D;
+        holderL = isLive() ? 60 : 80;
+        holderF = 0;
+        headL = 0;
+        return;
+    }
+    // dış kalemler: 25x25 kare sap (SL2500BM taret)
+    roundShank = false;
+    shankH = shankB = 25;
+    holderL = 150;
+    QRegularExpressionMatch m = QRegularExpression(QStringLiteral("(\\d{2})(\\d{2})([A-Z]?)")).match(c);
+    if (m.hasMatch()) {
+        const double h = m.captured(1).toDouble(), b = m.captured(2).toDouble();
+        if (h >= 10 && h <= 50 && b >= 10 && b <= 50) { shankH = h; shankB = b; }
+        if (!m.captured(3).isEmpty()) holderL = lenOf(m.captured(3)[0], 150);
+    }
+    const bool groove = kind == ToolKind::ODGroove || kind == ToolKind::Parting;
+    holderF = groove ? shankB : shankB + 7;           // PCLNR 2525M12: f = 32
+    headL = groove ? std::max(8.0, depthMax) + 12 : 32;
+}
+
+QString Tool::shankText() const {
+    if (roundShank) return QStringLiteral("Ø%1").arg(shankB);
+    return QStringLiteral("%1x%2").arg(shankH).arg(shankB);
+}
+
+std::vector<Poly> Tool::holder2D() const {
+    std::vector<Poly> out;
+    const bool in = isInternal();
+    const double sg = in ? -1.0 : 1.0;
+    const double b = std::max(1.0, shankB), L = std::max(20.0, holderL), f = std::max(0.0, holderF);
+    switch (kind) {
+    case ToolKind::ODTurn:
+    case ToolKind::ODThread: {
+        // kesme ucu kafanın köşesinde, sap +X yönünde (radyal); sap Z'de uç ile f arasında
+        const double h = std::max(b * 0.8, headL);
+        const double zIn = std::max(1.5, 0.35 * std::max(edgeLen, 6.0)), rIn = std::max(1.5, 0.3 * std::max(edgeLen, 6.0));
+        out.push_back({{zIn, rIn * 0.6}, {f, rIn * 0.6}, {f, h}, {f - b, h}, {zIn * 0.6, rIn + 0.45 * h}});
+        out.push_back({{f - b, h}, {f, h}, {f, L}, {f - b, L}});
+        break;
+    }
+    case ToolKind::ODGroove:
+    case ToolKind::Parting: {
+        const double w = std::max(0.2, width), dm = std::max(3.0, depthMax + 2);
+        if (orient == 1 && kind == ToolKind::ODGroove) {  // eksenel (alın kanalı)
+            const double hz = dm + 1;
+            out.push_back({{hz, 0}, {hz + b, 0}, {hz + b, 30}, {hz, 30}});
+            out.push_back({{hz, 30}, {hz + b, 30}, {hz + b, L}, {hz, L}});
+            break;
+        }
+        const double z0 = refLeft ? 0 : -w;
+        const double zs = refLeft ? z0 : z0 + w - b;  // sap kanal ucu ile aynı tarafta düz
+        const double hh = std::max(dm + 8, headL);
+        // kesme bıçağı (uç tutucusu), sonra genişleyen kafa ve sap
+        out.push_back({{z0, sg * 1.0}, {z0 + w, sg * 1.0}, {z0 + w, sg * dm}, {z0, sg * dm}});
+        out.push_back({{z0, sg * dm}, {z0 + w, sg * dm}, {refLeft ? zs + b : z0 + w, sg * hh}, {refLeft ? zs : zs, sg * hh}});
+        out.push_back({{zs, sg * hh}, {zs + b, sg * hh}, {zs + b, sg * L}, {zs, sg * L}});
+        break;
+    }
+    case ToolKind::IDTurn:
+    case ToolKind::IDThread:
+    case ToolKind::IDGroove: {
+        // yuvarlak saplı bara: eksen Z boyunca, bara ekseni uçtan f kadar merkeze doğru
+        const double c = sg * f;  // bara ekseni (yerel r)
+        double z0 = std::max(1.0, 0.25 * std::max(edgeLen, 4.0));
+        if (kind == ToolKind::IDGroove) {
+            const double w = std::max(0.2, width), zb = refLeft ? 0 : -w;
+            z0 = zb;
+            out.push_back({{zb, 0.0}, {zb + w, 0.0}, {zb + w, c + sg * b / 2}, {zb, c + sg * b / 2}});  // bıçak
+            z0 = zb + w;
+        }
+        out.push_back({{z0, c - b / 2}, {L, c - b / 2}, {L, c + b / 2}, {z0, c + b / 2}});
+        break;
+    }
+    case ToolKind::Drill:
+    case ToolKind::CenterDrill:
+    case ToolKind::LiveAxial: {
+        // matkap gövdesinin arkasında yuvarlak tutucu (eksende)
+        const double z0 = kind == ToolKind::LiveAxial ? 30 : 40;
+        out.push_back({{z0, -b / 2}, {z0 + L, -b / 2}, {z0 + L, b / 2}, {z0, b / 2}});
+        break;
+    }
+    case ToolKind::LiveRadial: {
+        const double z0 = 30;
+        out.push_back({{z0, -b / 2}, {z0 + L, -b / 2}, {z0 + L, b / 2}, {z0, b / 2}});
+        break;
+    }
+    default: break;
+    }
+    return out;
+}
+
 QJsonObject Tool::toJson() const {
     QJsonObject o;
     o["station"] = station; o["offset"] = offset; o["name"] = name; o["kind"] = int(kind);
@@ -729,6 +856,8 @@ QJsonObject Tool::toJson() const {
     o["orient"] = orient; o["orientAngle"] = orientAngle; o["handRight"] = handRight; o["flipped"] = flipped;
     o["centerline"] = centerline; o["feedPerMin"] = feedPerMin; o["clampDesc"] = clampDesc; o["groupCode"] = groupCode;
     o["codeNo"] = codeNo; o["library"] = library;
+    o["roundShank"] = roundShank; o["shankB"] = shankB; o["shankH"] = shankH; o["holderL"] = holderL;
+    o["holderF"] = holderF; o["headL"] = headL;
     return o;
 }
 void Tool::fromJson(const QJsonObject &o) {
@@ -753,6 +882,12 @@ void Tool::fromJson(const QJsonObject &o) {
     centerline = o.value("centerline").toInt(centerline); feedPerMin = o.value("feedPerMin").toBool(feedPerMin);
     clampDesc = o.value("clampDesc").toString(clampDesc); groupCode = o.value("groupCode").toString(groupCode);
     codeNo = o.value("codeNo").toString(codeNo); library = o.value("library").toString(library);
+    if (!o.contains("shankB")) deriveHolder();  // eski kayıt: tutucu kodundan
+    else {
+        roundShank = o.value("roundShank").toBool(roundShank); shankB = o.value("shankB").toDouble(shankB);
+        shankH = o.value("shankH").toDouble(shankH); holderL = o.value("holderL").toDouble(holderL);
+        holderF = o.value("holderF").toDouble(holderF); headL = o.value("headL").toDouble(headL);
+    }
 }
 
 std::vector<Tool> standardTools() {
@@ -808,6 +943,7 @@ std::vector<Tool> standardTools() {
         Tool &t = add(12, ToolKind::LiveRadial, QStringLiteral("Tahrikli radyal matkap Ø5"), QStringLiteral("HSS-Co"), QStringLiteral("Radyal ER20"), 'R', 0, 0, 25, 0.1, 0);
         t.dia = 5;
     }
+    for (Tool &t : v) t.deriveHolder();
     return v;
 }
 
@@ -906,6 +1042,7 @@ std::vector<Tool> standardCatalog() {
     int st = 1;
     for (Tool &t : v) t.station = st++ > 99 ? 99 : st - 1;
     for (Tool &t : v) t.station = 0;  // depoda istasyon yok: tarete eklerken verilir
+    for (Tool &t : v) t.deriveHolder();
     return v;
 }
 

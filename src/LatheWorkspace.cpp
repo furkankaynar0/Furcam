@@ -92,6 +92,7 @@ private:
 };
 
 constexpr int kRoleOp = Qt::UserRole + 1;
+constexpr int kRoleTool = Qt::UserRole + 3;  // İşlem ağacında takım düğümü: istasyon
 }  // namespace
 
 // ============================================================================
@@ -272,20 +273,20 @@ void LatheView::paintEvent(QPaintEvent *) {
 
     // takım
     if (m_tool) {
+        // tutucu (gerçek ölçülü sap + kafa), sonra kesici uç
+        p.setPen(QPen(QColor(55, 60, 70), 1));
+        for (const Poly &hp : m_tool->holder2D()) {
+            QPolygonF hpoly;
+            for (const QPointF &q : hp) hpoly << S(q.x() + m_tz, q.y() + m_tr);
+            p.setBrush(QColor(110, 116, 128, 215));
+            p.drawPolygon(hpoly);
+        }
         const Poly sh = m_tool->shape2D();
         QPolygonF poly;
         for (const QPointF &q : sh) poly << S(q.x() + m_tz, q.y() + m_tr);
         p.setPen(QPen(QColor(120, 90, 20), 1.5));
         p.setBrush(m_tool->isLive() ? QColor(80, 170, 90, 230) : QColor(214, 168, 60, 235));
         p.drawPolygon(poly);
-        // tutucu (basit): ucun arkasında
-        p.setPen(QPen(QColor(60, 65, 75), 1));
-        p.setBrush(QColor(90, 95, 105, 200));
-        double zmin = 1e9, zmax = -1e9, rmin = 1e9, rmax = -1e9;
-        for (const QPointF &q : sh) { zmin = std::min(zmin, q.x()); zmax = std::max(zmax, q.x()); rmin = std::min(rmin, q.y()); rmax = std::max(rmax, q.y()); }
-        if (m_tool->isInternal()) p.drawRect(QRectF(S(m_tz + zmax - 2, m_tr + rmin + 1), S(m_tz + zmax + 60, m_tr + rmin - m_tool->dia * 0.4)).normalized());
-        else if (m_tool->kind == ToolKind::Drill || m_tool->kind == ToolKind::CenterDrill || m_tool->kind == ToolKind::LiveAxial) {
-        } else p.drawRect(QRectF(S(m_tz + zmin, m_tr + rmax), S(m_tz + std::max(zmax, zmin + 25), m_tr + rmax + 25)).normalized());
         p.setPen(QPen(QColor(200, 40, 40), 1.5));
         const QPointF o = S(m_tz, m_tr);
         p.drawLine(o + QPointF(-5, 0), o + QPointF(5, 0));
@@ -558,9 +559,19 @@ QWidget *LatheWorkspace::buildOpsTab() {
     auto *addMenu = new QMenu(this);
     for (int k = 0; k < int(OpKind::Count); ++k)
         addMenu->addAction(latheOpIcon(OpKind(k), 20), opKindName(OpKind(k)), this, [this, k] { addOperation(OpKind(k)); });
+    auto *toolMenu = new QMenu(this);
+    connect(toolMenu, &QMenu::aboutToShow, this, [this, toolMenu] { fillToolMenu(toolMenu); });
+    auto *toolBtn = new QToolButton;
+    toolBtn->setText(QStringLiteral("Takım"));
+    toolBtn->setToolTip(QStringLiteral("Önce takımı seçin: eklenen işlemler bu takımın altına sırayla gelir"));
+    toolBtn->setIcon(cmdIcon(Cmd::FeatTurn));
+    toolBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    toolBtn->setPopupMode(QToolButton::InstantPopup);
+    toolBtn->setMenu(toolMenu);
+    tb->addWidget(toolBtn);
     auto *addBtn = new QToolButton;
     addBtn->setText(QStringLiteral("Strateji"));
-    addBtn->setToolTip(QStringLiteral("Torna işlemi ekle (seçili işlemin altına)"));
+    addBtn->setToolTip(QStringLiteral("Torna işlemi ekle (seçili takımın altına)"));
     addBtn->setIcon(latheOpIcon(OpKind::RoughOD, 20));
     addBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     addBtn->setPopupMode(QToolButton::InstantPopup);
@@ -584,8 +595,8 @@ QWidget *LatheWorkspace::buildOpsTab() {
     icoAct(cmdIcon(Cmd::SaveGcode), QStringLiteral("NC kodu göster"), [this] { generateNc(); showTab(PanelNc); });
     v->addWidget(tb);
     m_opsTree = new QTreeWidget;
-    m_opsTree->setHeaderLabels({QStringLiteral("Talimatlar"), QStringLiteral("Takım")});
-    m_opsTree->setIconSize(QSize(28, 28));
+    m_opsTree->setHeaderLabels({QStringLiteral("Talimatlar")});
+    m_opsTree->setIconSize(QSize(24, 24));
     m_opsTree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_opsTree->setContextMenuPolicy(Qt::CustomContextMenu);
     v->addWidget(m_opsTree, 3);
@@ -593,14 +604,24 @@ QWidget *LatheWorkspace::buildOpsTab() {
     v->addWidget(m_opsInfo, 1);
     connect(m_opsTree, &QTreeWidget::itemSelectionChanged, this, [this] {
         auto *it = m_opsTree->currentItem();
-        while (it && it->parent()) it = it->parent();
-        m_sel = it ? it->data(0, kRoleOp).toInt() : -1;
+        const QVariant tv = it ? it->data(0, kRoleTool) : QVariant();
+        if (tv.isValid()) {
+            // takım düğümü: bu takımı seçer, yeni işlemler altına eklenir
+            const int st = tv.toInt();
+            if (st != m_activeTool) QTimer::singleShot(0, this, [this, st] { setActiveTool(st); });
+            return;
+        }
+        const QVariant ov = it ? it->data(0, kRoleOp) : QVariant();
+        m_sel = ov.isValid() ? ov.toInt() : -1;
+        if (m_sel >= 0 && m_sel < int(m_job.ops.size())) m_activeTool = m_job.ops[size_t(m_sel)].p.station;
         m_view->setSelectedOp(m_sel);
         viewsChanged();
     });
     connect(m_opsTree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *it) {
-        while (it && it->parent()) it = it->parent();
-        if (it) editOperation(it->data(0, kRoleOp).toInt());
+        if (!it) return;
+        if (it->data(0, kRoleTool).isValid()) { editTools(); return; }
+        const QVariant ov = it->data(0, kRoleOp);
+        if (ov.isValid()) editOperation(ov.toInt());
     });
     connect(m_opsTree, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
         QMenu m;
@@ -868,40 +889,113 @@ void LatheWorkspace::refreshTools() {
     QSettings().setValue(QStringLiteral("lathe/tools"), QJsonDocument(a).toJson(QJsonDocument::Compact));
 }
 
+namespace {
+QString clockDuration(double minutes) {
+    const long cs = std::lround(std::max(0.0, minutes) * 6000.0);
+    const long h = cs / 360000, mi = (cs / 6000) % 60, se = (cs / 100) % 60, c = cs % 100;
+    return QStringLiteral("%1:%2:%3.%4").arg(h, 2, 10, QLatin1Char('0')).arg(mi, 2, 10, QLatin1Char('0')).arg(se, 2, 10, QLatin1Char('0')).arg(c, 2, 10, QLatin1Char('0'));
+}
+QString toolInstruction(const Tool *t, int station) {
+    if (!t) return QStringLiteral("T%1 (tarette yok)").arg(station, 2, 10, QLatin1Char('0'));
+    const QString cat = t->isLive() ? QStringLiteral("Tahrikli Takımlar") : (t->kind == ToolKind::Drill || t->kind == ToolKind::CenterDrill) ? QStringLiteral("Delik Takımları")
+                                                                                                                                              : QStringLiteral("Torna Takımları");
+    QString d = t->name.toUpper();
+    if (!t->insert.isEmpty()) d += QStringLiteral(" · ") + t->insert.toUpper();
+    return QStringLiteral("%1 %2 : %3").arg(t->tCode(), cat, d);
+}
+}  // namespace
+
 void LatheWorkspace::refreshOps() {
     const int keep = m_sel;
     m_opsTree->blockSignals(true);
     m_opsTree->clear();
+    // FurCam Freze İşlem ağacı: Operasyon 1 > Ayar > takım > işlemler; ikinci takımdan itibaren önce "Takımdeğiştir"
+    Job one = m_job;
+    one.ops.clear();
+    auto opMinutes = [&](const Operation &op) {
+        one.ops.assign(1, op);
+        return cycleMinutes(one);
+    };
+    bool allDone = true;
+    for (const Operation &op : m_job.ops) allDone = allDone && !op.dirty;
+    auto *root = new QTreeWidgetItem(m_opsTree, {QStringLiteral("Operasyon 1: Fanuc 0i-TF Plus torna: %1")
+                                                     .arg(m_job.ops.empty() ? clockDuration(0) : clockDuration(cycleMinutes(m_job)))});
+    root->setIcon(0, cmdIcon(Cmd::SaveGcode));
+    root->setToolTip(0, QStringLiteral("Post: Fanuc 0i-TF Plus · Tezgah: SMEC SL2500BM · Toplam tahmini süre"));
+    int n = 1;
+    {
+        const bool stock = m_job.setup.datumRef == 1, back = m_job.setup.datumEnd == 1;
+        auto *setup = new QTreeWidgetItem(root, {QStringLiteral("%1 Ayar · G%2 Z0: %3 %4 · Kütük Ø%5 × %6").arg(n++).arg(std::clamp(m_post.workOffset, 54, 59))
+                                                     .arg(stock ? QStringLiteral("kütük") : QStringLiteral("parça"), back ? QStringLiteral("arkası") : QStringLiteral("önü"))
+                                                     .arg(m_job.stock.diameter, 0, 'f', 1).arg(m_job.stock.length, 0, 'f', 1)});
+        setup->setIcon(0, cmdIcon(Cmd::Origin));
+    }
+    int groupTool = -1, toolCount = 0;
+    auto toolNode = [&](int st, bool pending) {
+        const Tool *t = m_job.tool(st);
+        if (toolCount++ > 0) {
+            auto *tc = new QTreeWidgetItem(root, {QStringLiteral("%1 Takımdeğiştir").arg(n++)});
+            tc->setIcon(0, cmdIcon(Cmd::ToolLib));
+            tc->setData(0, kRoleTool, st);
+        }
+        auto *g = new QTreeWidgetItem(root, {QStringLiteral("%1 %2%3").arg(n++).arg(toolInstruction(t, st), pending ? QStringLiteral("  (işlem ekleyin)") : QString())});
+        g->setIcon(0, t ? latheToolIcon(*t, 24) : cmdIcon(Cmd::FeatTurn));
+        g->setData(0, kRoleTool, st);
+        g->setToolTip(0, (t ? t->tCode() + QStringLiteral(" ") + t->name + QStringLiteral(" · ") + toolKindName(t->kind) + QStringLiteral("\n") : QString()) +
+                             QStringLiteral("Tıklayın: bu takımı seçer; yeni işlemler bunun altına eklenir"));
+        if (st == m_activeTool) {
+            QFont f = g->font(0);
+            f.setBold(true);
+            g->setFont(0, f);
+            g->setForeground(0, QColor(31, 95, 168));
+        }
+        if (pending) g->setForeground(0, QColor(120, 128, 140));
+    };
     for (int i = 0; i < int(m_job.ops.size()); ++i) {
-        const Operation &op = m_job.ops[i];
-        const Tool *t = m_job.tool(op.p.station);
-        auto *it = new QTreeWidgetItem(m_opsTree, {QStringLiteral("N%1  %2").arg(i + 1).arg(op.title()),
-                                                   t ? t->tCode() + QStringLiteral(" ") + t->name : QStringLiteral("T%1 yok").arg(op.p.station)});
-        it->setIcon(0, latheOpIcon(op.kind, 28));
+        const Operation &op = m_job.ops[size_t(i)];
+        if (op.p.station != groupTool) {
+            toolNode(op.p.station, false);
+            groupTool = op.p.station;
+        }
+        QString label = QStringLiteral("%1 %2").arg(n++).arg(op.title());
+        if (op.dirty) label += QStringLiteral("  (hesaplanmadı)");
+        else if (!op.warnings.isEmpty()) label += QStringLiteral("  (uyarı var)");
+        auto *it = new QTreeWidgetItem(root, {label});
+        it->setIcon(0, latheOpIcon(op.kind, 24));
         it->setData(0, kRoleOp, i);
+        it->setToolTip(0, op.warnings.join('\n'));
         if (op.dirty) it->setForeground(0, QColor(150, 150, 150));
-        for (const QString &w : op.warnings) {
-            auto *c = new QTreeWidgetItem(it, {QStringLiteral("⚠ ") + w});
-            c->setForeground(0, QColor(200, 110, 0));
-        }
+        else if (!op.warnings.isEmpty()) it->setForeground(0, QColor(190, 100, 0));
+        auto detail = [&](const QString &t, QColor c = QColor()) {
+            auto *d = new QTreeWidgetItem(it, {t});
+            d->setData(0, kRoleOp, i);
+            if (c.isValid()) d->setForeground(0, c);
+        };
         if (!op.dirty && !op.moves.empty()) {
-            int nf = 0;
-            for (const Move &m : op.moves) nf += m.type != Move::Rapid;
-            auto *c = new QTreeWidgetItem(it, {QStringLiteral("%1 hareket").arg(op.moves.size())});
-            c->setForeground(0, QColor(110, 120, 135));
+            double feedLen = 0;
+            for (size_t k = 1; k < op.moves.size(); ++k)
+                if (op.moves[k].type != Move::Rapid) feedLen += std::hypot(op.moves[k].z - op.moves[k - 1].z, op.moves[k].r - op.moves[k - 1].r);
+            detail(QStringLiteral("Süre: %1 · S%2 F%3").arg(clockDuration(opMinutes(op))).arg(op.p.rpm).arg(op.p.feed));
+            detail(QStringLiteral("Kesme uzunluğu: %1 mm · %2 hareket").arg(feedLen, 0, 'f', 0).arg(op.moves.size()));
         }
-        it->setExpanded(!op.warnings.isEmpty());
+        for (const QString &w : op.warnings) detail(QStringLiteral("⚠ ") + w, QColor(190, 100, 0));
         if (i == keep) it->setSelected(true), m_opsTree->setCurrentItem(it);
     }
+    bool activeUsed = false;
+    for (const Operation &o : m_job.ops) activeUsed = activeUsed || o.p.station == m_activeTool;
+    if (m_activeTool > 0 && !activeUsed) toolNode(m_activeTool, true);
+    if (m_job.ops.empty() && m_activeTool <= 0) {
+        auto *hint = new QTreeWidgetItem(root, {QStringLiteral("Önce Takım Seç, sonra işlem ekleyin (alın, kaba tornalama ...)")});
+        hint->setForeground(0, QColor(120, 128, 140));
+    }
+    root->setExpanded(true);
     m_opsTree->blockSignals(false);
     if (m_opsInfo) {
         // FurCam Freze İşlem paneli gibi: makine, kütük, parça, süre
         int changes = 0, last = -1;
-        bool allDone = true;
         for (const Operation &op : m_job.ops) {
             if (op.p.station != last) ++changes;
             last = op.p.station;
-            allDone = allDone && !op.dirty;
         }
         const Profile &pr = m_job.profile;
         QString t = QStringLiteral("<b>Makine:</b> SMEC SL2500BM (Fanuc 0i-TF Plus)<br><b>Kütük:</b> Ø%1 × %2 mm, alın payı %3<br>")
@@ -930,14 +1024,17 @@ void LatheWorkspace::addOperation(OpKind k, bool showDialog) {
         const std::vector<OpKind> ks = featureOps(m_features[size_t(m_selFeature)]);
         if (std::find(ks.begin(), ks.end(), k) != ks.end()) { addOperationForFeature(m_selFeature, k, showDialog); return; }
     }
+    if (const Tool *t = m_activeTool > 0 ? m_job.tool(m_activeTool) : nullptr) k = sideVariant(k, t->isInternal());
     Operation op = makeOperation(k, m_job);
+    applyActiveTool(op);
     if (showDialog) {
         LatheOpDialog d(op, m_job, this);
         if (d.exec() != QDialog::Accepted) return;
     }
-    const int at = m_sel >= 0 ? m_sel + 1 : int(m_job.ops.size());
+    const int at = insertIndexFor(op.p.station);
     m_job.ops.insert(m_job.ops.begin() + at, op);
     m_sel = at;
+    m_activeTool = op.p.station;
     compute(m_job.ops[at], m_job, at);
     showTab(PanelOps);
     opsChanged();
@@ -954,6 +1051,61 @@ void LatheWorkspace::editOperation(int i) {
 }
 
 void LatheWorkspace::editTools() { showTab(PanelTools); }
+
+int LatheWorkspace::insertIndexFor(int station) const {
+    const int n = int(m_job.ops.size());
+    if (m_activeTool <= 0) return m_sel >= 0 && m_sel < n ? m_sel + 1 : n;  // otomatik: seçili işlemin altına
+    // seçili takımın altına: seçili işlem o takımdansa onun altına, değilse takımın son işleminin altına, yoksa sona (Takımdeğiştir)
+    if (m_sel >= 0 && m_sel < n && m_job.ops[size_t(m_sel)].p.station == station) return m_sel + 1;
+    for (int i = n - 1; i >= 0; --i)
+        if (m_job.ops[size_t(i)].p.station == station) return i + 1;
+    return n;
+}
+
+void LatheWorkspace::applyActiveTool(Operation &op) const {
+    const Tool *t = m_activeTool > 0 ? m_job.tool(m_activeTool) : nullptr;
+    if (!t || op.p.station == t->station) return;
+    OpParams &p = op.p;
+    p.station = t->station;
+    const bool thread = op.kind == OpKind::ThreadOD || op.kind == OpKind::ThreadID || op.kind == OpKind::ThreadProfile;
+    if (!thread && t->vc > 0) p.vc = std::round(t->vc * materialVcFactor(m_job.material));
+    if (t->feed > 0) p.feed = t->feed;
+    if (t->doc > 0 && op.kind != OpKind::CDrillAxial && op.kind != OpKind::CDrillRadial) p.doc = t->doc;
+    p.rpm = rpmFromVc(p.vc, rpmRefDia(op, m_job), 4000);
+}
+
+void LatheWorkspace::setActiveTool(int station) {
+    m_activeTool = station > 0 && m_job.tool(station) ? station : 0;
+    // seçili işlem başka takımınsa seçim kalkar: yeni işlemler bu takımın altına
+    if (m_sel >= 0 && m_sel < int(m_job.ops.size()) && m_activeTool > 0 && m_job.ops[size_t(m_sel)].p.station != m_activeTool) {
+        int last = -1;
+        for (int i = 0; i < int(m_job.ops.size()); ++i)
+            if (m_job.ops[size_t(i)].p.station == m_activeTool) last = i;
+        m_sel = last;
+    }
+    refreshOps();
+    showTab(PanelOps);
+    if (const Tool *t = m_job.tool(m_activeTool))
+        emit message(QStringLiteral("Seçili takım %1 %2: eklenen işlemler bu takımın altına gelir").arg(t->tCode(), t->name));
+    else
+        emit message(QStringLiteral("Takım otomatik: işleme göre uygun takım seçilir"));
+}
+
+void LatheWorkspace::fillToolMenu(QMenu *menu) {
+    menu->clear();
+    QAction *autoA = menu->addAction(QStringLiteral("Otomatik (işleme göre önerilir)"), this, [this] { setActiveTool(0); });
+    autoA->setCheckable(true);
+    autoA->setChecked(m_activeTool <= 0);
+    menu->addSeparator();
+    for (const Tool &t : m_job.tools) {
+        QAction *a = menu->addAction(latheToolIcon(t, 20), QStringLiteral("%1  %2  (%3)").arg(t.tCode(), t.name, toolKindName(t.kind)), this,
+                                     [this, st = t.station] { setActiveTool(st); });
+        a->setCheckable(true);
+        a->setChecked(t.station == m_activeTool);
+    }
+    menu->addSeparator();
+    menu->addAction(cmdIcon(Cmd::ToolLib), QStringLiteral("Takım deposundan çağır…"), this, [this] { addFromLibrary(); });
+}
 
 void LatheWorkspace::addFromLibrary() {
     showTab(PanelTools);
@@ -988,7 +1140,10 @@ void LatheWorkspace::addFromLibrary() {
     refreshTools();
     refreshOps();
     emit changed();
-    emit message(QStringLiteral("%1 %2 tarete eklendi").arg(t.tCode(), t.name));
+    m_activeTool = t.station;
+    refreshOps();
+    showTab(PanelOps);
+    emit message(QStringLiteral("%1 %2 tarete eklendi ve seçildi: yeni işlemler bu takımın altına gelir").arg(t.tCode(), t.name));
 }
 
 void LatheWorkspace::deleteOp() {
@@ -1121,6 +1276,10 @@ void LatheWorkspace::postSettingsDialog() {
     f->addRow(QStringLiteral("Program no (O)"), prog);
     f->addRow(QStringLiteral("Program adı"), name);
     f->addRow(QStringLiteral("Firma adı"), shop);
+    auto *wo = new QComboBox;
+    for (int g = 54; g <= 59; ++g) wo->addItem(QStringLiteral("G%1").arg(g));
+    wo->setCurrentIndex(std::clamp(m_post.workOffset, 54, 59) - 54);
+    f->addRow(QStringLiteral("İş koordinatı (program başı)"), wo);
     f->addRow(QStringLiteral("İş mili en yüksek devir"), rpm);
     f->addRow(QStringLiteral("İş mili yönü"), dir);
     f->addRow(QStringLiteral("Takım değişimi"), home);
@@ -1156,6 +1315,7 @@ void LatheWorkspace::postSettingsDialog() {
     m_post.cAxisOn = con->text().trimmed();
     m_post.cAxisOff = coff->text().trimmed();
     m_post.liveDir = live->currentIndex() == 1 ? 14 : 13;
+    m_post.workOffset = 54 + wo->currentIndex();
     QSettings().setValue(QStringLiteral("lathe/post"), QJsonDocument(m_post.toJson()).toJson(QJsonDocument::Compact));
     if (!m_nc->toPlainText().isEmpty()) generateNc();
     emit changed();
@@ -1208,7 +1368,7 @@ QJsonObject LatheWorkspace::projectState() const {
     o["selFeature"] = m_selFeature;
     o["nc"] = m_nc->toPlainText();
     o["ncInfo"] = m_ncInfo->text();
-    o["ui"] = QJsonObject{{"tab", m_panel}, {"view3d", is3D()}, {"selOp", m_sel}};
+    o["ui"] = QJsonObject{{"tab", m_panel}, {"view3d", is3D()}, {"selOp", m_sel}, {"activeTool", m_activeTool}};
     return o;
 }
 
@@ -1246,6 +1406,7 @@ void LatheWorkspace::restoreProject(const QJsonObject &o, const Mesh *mesh, cons
     const QJsonObject ui = o.value("ui").toObject();
     const int sel = ui.value("selOp").toInt(-1);
     m_sel = sel >= 0 && sel < int(m_job.ops.size()) ? sel : -1;
+    m_activeTool = m_job.tool(ui.value("activeTool").toInt(0)) ? ui.value("activeTool").toInt(0) : 0;
     refreshOps();
     m_nc->setPlainText(o.value("nc").toString());
     m_ncInfo->setText(o.value("ncInfo").toString());
@@ -1436,6 +1597,9 @@ void LatheWorkspace::rebuild3DOverlay() {
         auto T = [&](const QPointF &q) { return latheToWorld(q.x() + m_simZ, (q.y() + m_simR) * std::cos(c), (q.y() + m_simR) * std::sin(c)); };
         const QVector3D tc(0.85f, 0.6f, 0.05f);
         for (size_t i = 0; i < sh.size(); ++i) add(T(sh[i]), T(sh[(i + 1) % sh.size()]), tc);
+        const QVector3D hc3(0.45f, 0.48f, 0.55f);
+        for (const Poly &hp : m_simTool->holder2D())
+            for (size_t i = 0; i < hp.size(); ++i) add(T(hp[i]), T(hp[(i + 1) % hp.size()]), hc3);
     }
     m_view3d->setOverlay(std::move(segs));
 }
@@ -1839,7 +2003,13 @@ void LatheWorkspace::selectFeature(int i) {
 void LatheWorkspace::addOperationForFeature(int fi, OpKind k, bool showDialog) {
     if (fi < 0 || fi >= int(m_features.size())) return;
     const LatheFeature f = m_features[size_t(fi)];
+    if (const Tool *t = m_activeTool > 0 ? m_job.tool(m_activeTool) : nullptr) {
+        const OpKind kk = sideVariant(k, t->isInternal());
+        const std::vector<OpKind> ks = featureOps(f);
+        if (std::find(ks.begin(), ks.end(), kk) != ks.end()) k = kk;
+    }
     Operation op = makeOperation(k, m_job);
+    applyActiveTool(op);
     applyFeature(op, f, m_job);
     if (m_featOpt.profileIncludesGrooves && f.type == LatheFeature::OuterProfile) op.p.ignoreUndercuts = false;
     if (m_featOpt.innerIncludesGrooves && f.type == LatheFeature::InnerProfile) op.p.ignoreUndercuts = false;
@@ -1847,9 +2017,10 @@ void LatheWorkspace::addOperationForFeature(int fi, OpKind k, bool showDialog) {
         LatheOpDialog d(op, m_job, this);
         if (d.exec() != QDialog::Accepted) return;
     }
-    const int at = m_sel >= 0 ? m_sel + 1 : int(m_job.ops.size());
+    const int at = insertIndexFor(op.p.station);
     m_job.ops.insert(m_job.ops.begin() + at, op);
     m_sel = at;
+    m_activeTool = op.p.station;
     compute(m_job.ops[size_t(at)], m_job, at);
     opsChanged();
     emit message(QStringLiteral("%1 eklendi (%2)").arg(op.title(), f.describe()));

@@ -125,6 +125,13 @@ struct Tool {
     QString clampDesc;      // Bağlama tanımı
     QString groupCode, codeNo;
     QString library;        // Takım deposundaki adı (Bul... ile seçildiyse)
+    // Tutucu geometrisi (SL2500BM: dış kalemler 25x25 kare saplı, iç kalemler yuvarlak saplı bara)
+    bool roundShank = false;// Yuvarlak sap (bara, matkap tutucu)
+    double shankB = 25;     // Kare sap genişliği b (Z yönünde) / yuvarlak sap çapı D
+    double shankH = 25;     // Kare sap yüksekliği h
+    double holderL = 150;   // Toplam boy l1 (ISO boy harfi: M = 150, S = 250 ...)
+    double holderF = 32;    // Uç ile sapın dış kenarı arası f (bara: uç ile bara ekseni arası)
+    double headL = 32;      // Kafa boyu l2 (uçtan sapa)
     double vc = 200;        // Önerilen kesme hızı (m/dk)
     double feed = 0.25;     // Önerilen ilerleme (mm/dev)
     double doc = 2;         // Önerilen paso (yarıçap, mm)
@@ -142,6 +149,11 @@ struct Tool {
     bool isLive() const { return kind == ToolKind::LiveAxial || kind == ToolKind::LiveRadial; }
     // Simülasyonda takım şekli: referans noktası (yol noktası) orijinde, (z, r)
     Poly shape2D() const;
+    // Tutucu (sap + kafa) çokgenleri, shape2D ile aynı yerel koordinatlarda (simülasyon ve resimler)
+    std::vector<Poly> holder2D() const;
+    // Tutucu kodundan (PCLNR 2525M12, S20S-SCLCR09, SIR 0016M11 ...) sap ölçüleri
+    void deriveHolder();
+    QString shankText() const;       // "25x25" / "Ø20"
     QJsonObject toJson() const;
     void fromJson(const QJsonObject &o);
 };
@@ -399,6 +411,7 @@ struct PostSettings {
     QString cAxisOn;             // C ekseni açma kodu (boşsa yazılmaz)
     QString cAxisOff;
     int liveDir = 13;            // Tahrikli takım yönü: 13 (M13) / 14 (M14)
+    int workOffset = 54;         // İş koordinatı G54..G59 (program başında yazılır)
     QJsonObject toJson() const;
     void fromJson(const QJsonObject &o);
 };

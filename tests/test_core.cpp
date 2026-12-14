@@ -4142,6 +4142,44 @@ static void testLatheFeatures() {
 
 // .tcam: torna projesi kaydet / aç (takım yolları, çevrimler, model yüz numaraları, ayarlar aynen geri gelmeli)
 // v0.38: aynı takım tek blok, delme çevrimleri (G74 / G83 / G81), iç kaba alından (X), kısmi işleme yok, tek ilerleme
+static void testLatheHolders() {
+    using namespace lathe;
+    // SL2500BM: dış kalemler 25x25 kare saplı, iç kalemler yuvarlak saplı bara
+    lathe::Tool t;
+    t.kind = ToolKind::ODTurn; t.holder = QStringLiteral("PCLNR 2525M12");
+    t.deriveHolder();
+    CHECK(!t.roundShank && std::abs(t.shankB - 25) < 1e-9 && std::abs(t.shankH - 25) < 1e-9 && std::abs(t.holderL - 150) < 1e-9);
+    CHECK(std::abs(t.holderF - 32) < 1e-9);
+    CHECK(!t.holder2D().empty());
+    lathe::Tool b;
+    b.kind = ToolKind::IDTurn; b.holder = QStringLiteral("S20S-SCLCR09"); b.dia = 25;
+    b.deriveHolder();
+    CHECK(b.roundShank && std::abs(b.shankB - 20) < 1e-9 && std::abs(b.holderL - 250) < 1e-9);
+    for (const lathe::Tool &x : standardTools()) {
+        CHECK(!x.holder2D().empty());
+        if (x.isInternal()) {
+            CHECK(x.roundShank);
+        } else if (!x.isLive() && x.kind != ToolKind::Drill && x.kind != ToolKind::CenterDrill) {
+            CHECK(!x.roundShank && std::abs(x.shankB - 25) < 1e-9);
+        }
+    }
+    // NC program başında G54
+    lathe::Job job;
+    job.tools = standardTools();
+    Mesh m = makeTestShaft();
+    job.setup.axis = 2;
+    QString err;
+    CHECK(extractProfile(m, job.setup, job.profile, &err));
+    job.ops.push_back(makeOperation(OpKind::Face, job));
+    compute(job.ops.back(), job, 0);
+    lathe::PostSettings ps;
+    const QStringList lines = postFanuc(job, ps).split('\n');
+    int firstCode = -1;
+    for (int i = 0; i < lines.size(); ++i)
+        if (!lines[i].startsWith('%') && !lines[i].startsWith('O') && !lines[i].startsWith('(') && !lines[i].trimmed().isEmpty()) { firstCode = i; break; }
+    CHECK(firstCode >= 0 && lines[firstCode].startsWith(QStringLiteral("G54")));
+}
+
 static void testLatheV038() {
     using namespace lathe;
     using lathe::Operation;
@@ -4450,7 +4488,7 @@ int main() {
 #endif
     QTemporaryDir tmp;
     if (!tmp.isValid()) return 2;
-    if (qEnvironmentVariableIsSet("FURCAM_TEST_LATHE")) { testLathe(); testLatheInternalExit(); testLatheFeatures(); testLatheCycles(); testLatheV038(); if (qEnvironmentVariableIsEmpty("FURCAM_TEST_LATHE_ONLY")) testCadImport(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_LATHE")) { testLathe(); testLatheInternalExit(); testLatheFeatures(); testLatheCycles(); testLatheV038(); testLatheHolders(); if (qEnvironmentVariableIsEmpty("FURCAM_TEST_LATHE_ONLY")) testCadImport(); return g_fail ? 1 : 0; }
     testAsciiStl(tmp.path());
     testBinaryRoundTrip(tmp.path());
     testBadStl(tmp.path());
@@ -4486,6 +4524,7 @@ int main() {
     testLatheFeatures();
     testLatheCycles();
     testLatheV038();
+    testLatheHolders();
     testLatheProjectFile();
     testRelativeDepth();
     testProjectFile();
