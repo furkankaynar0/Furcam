@@ -278,41 +278,57 @@ QMatrix4x4 axisX() {
     return m;
 }
 
+// Kalemin taret diskine bağlanışı (disk koordinatı: merkez orijinde, eksen X, istasyon yönü -Z, disk X ±60)
 struct Mount {
     double ox = 0;     // uç, disk merkezine göre eksen (X) yönünde
     double reach = 0;  // uç, disk çevresinin altında (disk merkezinden TR + reach)
     bool axial = false;
     double axisR = 0;  // eksenel takım: sap ekseninin uca göre yarıçap konumu
     double dia = 25;
+    // bağlama bloğu (disk koordinatında): X aralığı, disk çevresinden aşağı yükseklik, genişlik (Y)
+    double bx0 = -48, bx1 = 48, bh = 50, bw = 90;
 };
+constexpr double kTR = 195;     // disk yarıçapı
+constexpr double kFront = -105; // eksenel tutucu bloğunun ön yüzü (disk ön yüzünden 45 önde)
+double liveStick(const lathe::Tool &t) { return std::max((t.endMill ? std::max(2.0, t.fluteLen) : std::max(5.0, t.dia * 3)) + 12, 30.0); }
 Mount mountOf(const lathe::Tool &t) {
     using lathe::ToolKind;
     Mount m;
     const double b = std::max(1.0, t.shankB), L = std::max(20.0, t.holderL), f = std::max(0.0, t.holderF);
+    // eksenel: sap ekseni disk çevresinden ra aşağıda; blok ekseni sarar
+    auto axial = [&](double dia, double axisR, double holdStart) {
+        m.axial = true;
+        m.dia = dia;
+        m.axisR = axisR;
+        const double ra = dia / 2 + 22;
+        m.reach = ra + axisR;                 // uç = eksen − axisR
+        m.ox = kFront - holdStart;            // tutucunun başladığı yer blok ön yüzünde
+        m.bx0 = kFront;
+        m.bx1 = 55;
+        m.bh = ra + dia / 2 + 14;
+        m.bw = dia + 44;
+    };
     switch (t.kind) {
     case ToolKind::IDTurn:
     case ToolKind::IDThread:
     case ToolKind::IDGroove:
-        m.axial = true;
-        m.axisR = -f;
-        m.dia = b;
-        m.reach = b / 2 + 30 + m.axisR;
-        m.ox = 60 - L;
+        // bara: arka ucu bloğun arkasında, bloktan dışarı uzanan boy = L − 160
+        axial(b, -f, std::max(L - (55 - kFront), std::min(L - 20, 3 * b)));
         break;
     case ToolKind::Drill:
     case ToolKind::CenterDrill:
-    case ToolKind::LiveAxial: {
-        m.axial = true;
-        m.axisR = 0;
-        m.dia = b;
-        m.reach = b / 2 + 30;
-        const double z0 = t.kind == ToolKind::LiveAxial ? std::max(t.endMill ? t.fluteLen + 12 : t.dia * 4, 30.0) : 40;
-        m.ox = 60 - (z0 + (t.kind == ToolKind::LiveAxial ? 60 : L));
+        axial(b, 0, 40);  // matkap gövdesi 0..40, tutucu 40'tan sonra blokta
         break;
-    }
+    case ToolKind::LiveAxial:
+        axial(42, 0, liveStick(t) + 20);  // ER somunu bloğun ön yüzünde
+        break;
     case ToolKind::LiveRadial: {
-        const double stick = std::max(t.endMill ? t.fluteLen + 12 : t.dia * 4, 30.0);
-        m.reach = stick + 52 - 12;
+        // radyal tahrikli: somun bloğun alt yüzünde, gövde blok içinde
+        m.bh = 60;
+        m.bw = 90;
+        m.bx0 = -50;
+        m.bx1 = 50;
+        m.reach = liveStick(t) + 20 + m.bh;
         m.ox = 0;
         break;
     }
@@ -348,7 +364,7 @@ void liveTool(const lathe::Tool &t, MeshBuild &body, MeshBuild *cutter) {
 }
 }  // namespace
 
-Mesh latheToolSolid(const lathe::Tool &t) {
+Mesh latheToolSolid(const lathe::Tool &t, bool withCutter) {
     using lathe::ToolKind;
     Mesh m;
     MeshBuild b(m);
@@ -356,7 +372,7 @@ Mesh latheToolSolid(const lathe::Tool &t) {
     const double bS = std::max(1.0, t.shankB), H = std::max(1.0, t.shankH);
     if (t.isLive()) {
         if (t.kind == ToolKind::LiveAxial) b.xf = axisX();
-        liveTool(t, b, nullptr);
+        liveTool(t, b, withCutter ? &b : nullptr);
         return m;
     }
     if (t.kind == ToolKind::Drill || t.kind == ToolKind::CenterDrill) {
@@ -420,7 +436,7 @@ Mesh latheToolSolid(const lathe::Tool &t) {
 void latheTurretMeshes(const std::vector<lathe::Tool> &tools, int active, Mesh &turret, Mesh &liveCutter) {
     turret = Mesh();
     liveCutter = Mesh();
-    const double TR = 195;
+    const double TR = kTR;
     const lathe::Tool *at = nullptr;
     for (const auto &t : tools)
         if (t.station == active) at = &t;
@@ -450,12 +466,14 @@ void latheTurretMeshes(const std::vector<lathe::Tool> &tools, int active, Mesh &
         for (int s = -1; s <= 1; s += 2) b.box(V(-61, s * 35, -(TR - 30)), V(3, 12, 12), cBlack);
         if (!tt) continue;
         const Mount mk = mountOf(*tt);
-        if (mk.axial) b.cbox(V(-mk.ox > 0 ? 0 : 0, 0, -(TR + (mk.dia / 2 + 30) / 2)), V(110, mk.dia + 40, mk.dia / 2 + 30), 6, cDark);
-        else if (tt->kind == lathe::ToolKind::LiveRadial) b.cbox(V(0, 0, -(TR + 20)), V(110, 90, 40), 6, cDark);
-        else b.cbox(V(0, 0, -(TR + 25)), V(96, 90, 50), 6, cDark);
+        // bağlama bloğu (disk çevresine 5 mm gömülü)
+        b.cbox(V((mk.bx0 + mk.bx1) / 2, 0, -(TR - 5 + (mk.bh + 5) / 2)), V(mk.bx1 - mk.bx0, mk.bw, mk.bh + 5), 6, cDark);
+        if (tt->isLive()) {  // tahrik kutusu (blok arkasında)
+            b.cbox(V(mk.axial ? 20 : 0, 0, -(TR - 5 + 10)), V(mk.axial ? 70 : 80, mk.bw * 0.8, 20), 4, cGrey);
+        }
         QMatrix4x4 place = rs;
         place.translate(float(mk.ox), 0, float(-(TR + mk.reach)));
-        Mesh solid = latheToolSolid(*tt);
+        Mesh solid = latheToolSolid(*tt, !(tt->isLive() && st == active));
         solid.transform(place);
         // transform yüz normallerini yeniledi; köşe normalleri de döndü
         turret.triangles.insert(turret.triangles.end(), solid.triangles.begin(), solid.triangles.end());
@@ -585,7 +603,10 @@ QStringList latheHits(const LatheMachine &m, const lathe::Tool &t, double z, dou
     for (const auto &hp : t.holder2D()) check(hp, QStringLiteral("Kalem tutucu"));
     const Mount ma = mountOf(t);
     const double dz = z - ma.ox, dr = r + m.discR + ma.reach;  // disk merkezi = uç − ox
-    if (dz - 60 < m.jawFront && dz + 60 > m.chuckFace - 115 && dr - m.discR < std::max(m.chuckR, m.jawOuter)) add(QStringLiteral("Taret – Ayna"));
+    const double nearR = std::max(m.chuckR, m.jawOuter);
+    if (dz - 60 < m.jawFront && dz + 60 > m.chuckFace - 115 && dr - m.discR < nearR) add(QStringLiteral("Taret – Ayna"));
+    // bağlama bloğu: disk çevresinden bh aşağı (eksenel blok diskin önüne taşar)
+    if (dz + ma.bx0 < m.jawFront && dz + ma.bx1 > m.chuckFace - 115 && dr - m.discR - ma.bh < nearR) add(QStringLiteral("Tutucu bloğu – Ayna"));
     return out;
 }
 

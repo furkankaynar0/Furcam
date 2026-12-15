@@ -28,7 +28,8 @@ LatheMachine buildLathe(const lathe::Stock &s, const std::vector<lathe::Tool> &t
 // Taret (disk + tüm istasyonlardaki kalemler) kesen takımın uç koordinatında; tahrikli takımın kesicisi ayrı
 void latheTurretMeshes(const std::vector<lathe::Tool> &tools, int activeStation, Mesh &turret, Mesh &liveCutter);
 // Kesen takımın 3B katı modeli (uç orijinde, Lathe3D dünya eksenleri, uç yönü C = 0 / yukarı)
-Mesh latheToolSolid(const lathe::Tool &t);
+// withCutter = false: tahrikli takımın kesicisi çizilmez (ayrı dönen parça olarak çizilecekse)
+Mesh latheToolSolid(const lathe::Tool &t, bool withCutter = true);
 // Dönüşümler: uç (torna z, r), ayna açısı (derece, C ekseni / dönüş), tahrikli takım dönüş açısı
 std::vector<QMatrix4x4> latheTransforms(const LatheMachine &m, double z, double r, double chuckDeg, double liveDeg, const lathe::Tool *t);
 // Kalem / taret ile ayna çarpışmaları
