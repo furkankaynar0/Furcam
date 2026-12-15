@@ -35,6 +35,14 @@ public:
     // Simülasyon için hareketli takım + tutucu modeli (uç noktası orijinde). Boş ağ = gizle.
     void setToolMesh(const Mesh &mesh);
     void setToolPosition(const QVector3D &tip);
+    // Takım ağına uygulanan yerel dönüşüm (ör. iş mili dönüşü), konumdan önce
+    void setToolTransform(const QMatrix4x4 &m);
+    // Tezgah parçaları: her biri ayrı ağ ve dönüşüm (tabla, kızak, kolon, kafa / ayna, taret ...). Boş liste = yok
+    void setParts(std::vector<Mesh> parts);
+    void setPartMesh(int i, const Mesh &mesh);
+    void setPartTransform(int i, const QMatrix4x4 &m);
+    void setPartVisible(int i, bool v);
+    int partCount() const { return int(m_parts.size()); }
     // Ağı değiştirir ama kamera / ızgara sınırlarını korur (oynatma sırasında)
     void replaceMesh(const Mesh &mesh);
     // Nesne yakalama: fare yakın bir yakalama noktasına gelince işaret gösterilir, tıklama o noktayı verir
@@ -87,6 +95,7 @@ private:
     void rebuildLines();
     QMatrix4x4 viewMatrix() const;
     QMatrix4x4 projMatrix() const;
+    float eyeDistance() const;
     Bounds sceneBounds() const;
     bool pick(const QPoint &screen, QVector3D &hit) const;
 
@@ -101,6 +110,18 @@ private:
     void updateHover(const QPoint &p);
     Mesh m_toolMesh;
     QVector3D m_toolPos;
+    QMatrix4x4 m_toolXf;
+    struct Part {
+        Mesh mesh;
+        QMatrix4x4 xf;
+        bool visible = true;
+        bool dirty = true;
+        int count = 0;
+        QOpenGLVertexArrayObject vao;
+        QOpenGLBuffer vbo{QOpenGLBuffer::VertexBuffer};
+        ~Part() { vbo.destroy(); vao.destroy(); }
+    };
+    std::vector<std::unique_ptr<Part>> m_parts;
     bool m_toolDirty = false;
     int m_toolVertexCount = 0;
     QOpenGLVertexArrayObject m_toolVao;

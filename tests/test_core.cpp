@@ -9,6 +9,8 @@
 #include "HeightMap.h"
 #include "Lathe.h"
 #include "Lathe3D.h"
+#include "MachineModel.h"
+#include "MillMachine.h"
 #include "LatheFeatures.h"
 #include "LatheProject.h"
 #include "ImageRelief.h"
@@ -4626,6 +4628,88 @@ static void testLatheCycles() {
     CHECK(j4.tool(12) && j4.tool(12)->orient == 1);
 }
 
+// Tezgah simülasyonu: Akko BT40 tutucu, VMC 1160 çarpışma / strok, torna tezgahı, torna oynatma ara kaydı
+static void testMachineSim() {
+    Tool t;
+    t.diameter = 10; t.shankDiameter = 10; t.fluteLength = 22; t.stickout = 40;
+    CHECK(QString::fromLatin1(akkoHolderFor(t).code) == QStringLiteral("ABT40-ER-32-070"));
+    CHECK(near(toolGaugeLength(t), 110, 1e-9));
+    Tool t16 = t;
+    t16.holder.name = QStringLiteral("BT40 ER16"); t16.shankDiameter = 6;
+    CHECK(QString::fromLatin1(akkoHolderFor(t16).code) == QStringLiteral("ABT40-ER-16-063"));
+    Tool t20 = t;
+    t20.shankDiameter = 25;  // ER32 almaz: ER40
+    CHECK(akkoHolderFor(t20).er == 40);
+    for (const AkkoBt40Er &a : akkoBt40ErTable()) CHECK(near(a.lpr - a.lb, 27, 1e-9));  // BT40: LPR - LB = 27
+    const Mesh tm = toolAssemblyMesh(t);
+    CHECK(tm.vnormals.size() == tm.triangles.size() * 3 && tm.colors.size() == tm.triangles.size());
+    CHECK(near(tm.bounds().max.z(), 110 + 65.4 + 42, 0.01));
+    CHECK(near(tm.bounds().max.x(), 31.9, 0.2));  // flanş Ø63.5 + kama kanalı kutusu
+
+    Bounds sb;
+    sb.expand({-50, -40, -30});
+    sb.expand({50, 40, 0});
+    const machine::MillMachine mm = machine::buildMill(sb);
+    CHECK(mm.vise);
+    CHECK(int(mm.parts.size()) == machine::MillMachine::PartCount);
+    for (const Mesh &p : mm.parts) CHECK(!p.triangles.empty() && p.vnormals.size() == p.triangles.size() * 3);
+    CHECK(near(mm.tableTop, -30 + 12 - 150, 1e-6));
+    CHECK(machine::millHits(mm, {0, 0, 5}, t).isEmpty());
+    CHECK(machine::millHits(mm, {0, 0, -25}, t).isEmpty());  // kütüğün içinde ama mengene dışında
+    const QStringList jaw = machine::millHits(mm, {0, 45, -25}, t);
+    CHECK(jaw.contains(QStringLiteral("Kesici – Mengene çenesi")));
+    CHECK(!machine::millHits(mm, {700, 0, 50}, t).filter(QStringLiteral("X stroku")).isEmpty());
+    CHECK(!machine::millHits(mm, {0, 0, float(mm.tableTop - 20)}, t).filter(QStringLiteral("Z alt")).isEmpty());
+    // tutucu (somun Ø50) çeneye: kısa takım çene hizasında
+    Tool ts = t;
+    ts.stickout = 12; ts.fluteLength = 8;
+    CHECK(!machine::millHits(mm, {0, 70, -35}, ts).filter(QStringLiteral("Tutucu – Mengene")).isEmpty());
+    const auto xf = machine::millTransforms(mm, {10, 20, 30}, 110);
+    CHECK(near(xf[machine::MillMachine::Head].map(QVector3D()).z(), 140, 1e-4));
+    CHECK(near(xf[machine::MillMachine::Saddle].map(QVector3D()).y(), mm.tableCenter.y(), 1e-4));
+
+    // torna
+    lathe::Job job;
+    Mesh shaft = lathe::makeTestShaft();
+    QString err;
+    CHECK(lathe::extractProfile(shaft, job.setup, job.profile, &err));
+    job.stock.diameter = 55; job.stock.length = 100; job.stock.faceAllow = 1; job.stock.grip = 12;
+    job.tools = lathe::standardTools();
+    for (lathe::OpKind k : {lathe::OpKind::Face, lathe::OpKind::CenterDrill, lathe::OpKind::Drill, lathe::OpKind::RoughOD, lathe::OpKind::FinishOD})
+        job.ops.push_back(lathe::makeOperation(k, job));
+    for (size_t i = 0; i < job.ops.size(); ++i) CHECK(lathe::compute(job.ops[i], job, int(i)));
+    const machine::LatheMachine lm = machine::buildLathe(job.stock, job.tools, job.ops[3].p.station);
+    for (const Mesh &p : lm.parts) CHECK(p.vnormals.size() == p.triangles.size() * 3);
+    CHECK(!lm.parts[machine::LatheMachine::Body].triangles.empty() && !lm.parts[machine::LatheMachine::Turret].triangles.empty());
+    const lathe::Tool *od = job.tool(job.ops[3].p.station);
+    CHECK(od != nullptr);
+    if (od) {
+        CHECK(machine::latheHits(lm, *od, 0, 30).isEmpty());
+        CHECK(machine::latheHits(lm, *od, -40, 28).isEmpty());
+        CHECK(!machine::latheHits(lm, *od, job.stock.chuckZ() - 4, 30).isEmpty());
+        const Mesh ts3 = machine::latheToolSolid(*od);
+        CHECK(!ts3.triangles.empty());
+        const Bounds tb = ts3.bounds();
+        CHECK(tb.min.x() > -1 && tb.max.z() > od->holderL - 1 && tb.min.y() < -od->shankH + 1);  // sap yukarı, gövde talaş yüzünün arkasında
+    }
+    // oynatma ara kaydı: önbellekli sonuç önbelleksizle aynı (ileri ve geri)
+    auto cache = lathe::makeSimCache();
+    int checked = 0;
+    for (int oi : {3, 1, 3, 4, 2, 4}) {
+        const int n = int(job.ops[size_t(oi)].moves.size());
+        for (int mi : {n / 3, n - 1, 5}) {
+            if (mi < 0 || mi >= n) continue;
+            const double a = regionArea(lathe::simulate(job, oi, mi).remaining);
+            const double b = regionArea(lathe::simulate(job, oi, mi, cache.get()).remaining);
+            if (std::abs(a - b) > 1e-6 * std::max(1.0, a)) std::fprintf(stderr, "  ara kayıt farkı op %d hareket %d: %.6f / %.6f\n", oi, mi, a, b);
+            CHECK(std::abs(a - b) <= 1e-6 * std::max(1.0, a));
+            ++checked;
+        }
+    }
+    std::printf("  tezgah: freze %zu üçgen, torna %zu üçgen, ara kayıt %d karşılaştırma\n", mm.parts[2].triangles.size(),
+                lm.parts[0].triangles.size(), checked);
+}
+
 int main() {
     testFastClMapExact();
 #ifndef _WIN32
@@ -4677,6 +4761,7 @@ int main() {
     testLatheHolders();
     testLatheCMill();
     testLatheProjectFile();
+    testMachineSim();
     testRelativeDepth();
     testProjectFile();
     testCadImport();

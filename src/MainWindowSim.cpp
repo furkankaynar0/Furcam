@@ -1,10 +1,12 @@
 // Simülasyon oynatma: takım + tutucu yol boyunca hareket eder, ham parça kademeli işlenir.
 #include "MainWindow.h"
+#include "MillMachine.h"
 #include "Simulation.h"
 #include "ToolMesh.h"
 #include "Viewer.h"
 
 #include <QComboBox>
+#include <QSettings>
 #include <QElapsedTimer>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -20,6 +22,10 @@
 namespace {
 constexpr int kSliderMax = 10000;
 }
+
+struct MillMachineHolder {
+    machine::MillMachine m;
+};
 
 void MainWindow::buildSimBar() {
     m_simBar = new QWidget(this);
@@ -53,7 +59,19 @@ void MainWindow::buildSimBar() {
     m_simLabel = new QLabel(m_simBar);
     m_simLabel->setMinimumWidth(320);
     h->addWidget(m_simLabel);
+    m_simMachineBtn = new QToolButton(m_simBar);
+    m_simMachineBtn->setText(QStringLiteral("Tezgah"));
+    m_simMachineBtn->setCheckable(true);
+    m_simMachineBtn->setChecked(QSettings().value(QStringLiteral("sim/machine"), true).toBool());
+    m_simMachineBtn->setToolTip(QStringLiteral("Tezgah görünümü: Wellon VMC 1160 tabla, kızak, kolon, kafa, mengene ve Akko BT40 tutucu.\n"
+                                               "Tutucu / iş mili / kafa ile mengene ve tabla çarpışması, strok sınırları kontrol edilir."));
+    h->insertWidget(h->indexOf(m_simLabel), m_simMachineBtn);
     QToolButton *close = btn(QStyle::SP_DialogCloseButton, QStringLiteral("Simülasyonu kapat, modele dön"));
+    connect(m_simMachineBtn, &QToolButton::toggled, this, [this](bool on) {
+        QSettings().setValue(QStringLiteral("sim/machine"), on);
+        simApplyMachine(on);
+        if (m_player) simSeek(m_player->position(), false);
+    });
     m_simBar->hide();
 
     m_simClock = new QElapsedTimer;
@@ -121,6 +139,11 @@ void MainWindow::onSimulate(bool uptoSelected) {
     m_viewer->setStockVisible(false);
     m_showingSim = true;
     m_simBar->show();
+    m_simMachine = std::make_shared<MillMachineHolder>();
+    m_simMachine->m = machine::buildMill(ctx.stock);
+    m_simMachine->m.travelX = m_machine.travelX;
+    m_simMachine->m.travelY = m_machine.travelY;
+    if (m_simMachineBtn->isChecked()) simApplyMachine(true);
     simSeek(0, true);
     if (m_player->totalLength() <= 0) {
         statusBar()->showMessage(QStringLiteral("Simüle edilecek takım yolu yok."), 5000);
@@ -150,6 +173,7 @@ void MainWindow::simTick() {
     const qint64 now = m_simClock->elapsed();
     const double dt = std::min(0.2, (now - m_simLastTick) / 1000.0);
     m_simLastTick = now;
+    m_simSpin = std::fmod(m_simSpin + dt * (m_player->currentRapid() ? 0.0 : 1440.0), 360.0);  // görsel iş mili dönüşü (derece)
     double speed = m_simSpeed->currentData().toDouble();
     if (m_player->currentRapid()) speed *= 4;  // hızlı hareketler (G00) daha çabuk geçer
     const double s = m_player->position() + speed * dt;
@@ -170,6 +194,15 @@ void MainWindow::simSeek(double s, bool forceMesh) {
         m_viewer->setToolMesh(t ? toolAssemblyMesh(*t) : Mesh());
     }
     m_viewer->setToolPosition(m_player->toolPosition());
+    {
+        QMatrix4x4 spin;
+        spin.rotate(float(-m_simSpin), 0, 0, 1);  // M03: üstten bakışta saat yönü
+        m_viewer->setToolTransform(spin);
+    }
+    if (m_simMachine && m_viewer->partCount() > 0 && t) {
+        const auto xf = machine::millTransforms(m_simMachine->m, m_player->toolPosition(), toolGaugeLength(*t));
+        for (int i = 0; i < int(xf.size()); ++i) m_viewer->setPartTransform(i, xf[size_t(i)]);
+    }
     if (!m_simClock->isValid()) m_simClock->start();
     const qint64 now = m_simClock->elapsed();
     if (forceMesh || now - m_simLastMesh > 120) {
@@ -197,6 +230,54 @@ void MainWindow::simUpdateUi() {
                             .arg(p.y(), 0, 'f', 1)
                             .arg(p.z(), 0, 'f', 1)
                             .arg(f * 100, 0, 'f', 1));
+    if (m_simMachine && t && m_simMachineBtn && m_simMachineBtn->isChecked()) {
+        const QStringList hits = machine::millHits(m_simMachine->m, p, *t);
+        const AkkoBt40Er &ak = akkoHolderFor(*t);
+        m_simLabel->setText(m_simLabel->text() + QStringLiteral("  |  %1").arg(QString::fromLatin1(ak.code)) +
+                            (hits.isEmpty() ? QString() : QStringLiteral("  |  ⚠ %1").arg(hits.join(QStringLiteral(", ")))));
+        m_simLabel->setStyleSheet(hits.isEmpty() ? QString() : QStringLiteral("color:#e03030;font-weight:bold"));
+    } else
+        m_simLabel->setStyleSheet(QString());
+}
+
+void MainWindow::simApplyMachine(bool on) {
+    if (on && m_simMachine) {
+        std::vector<Mesh> parts = m_simMachine->m.parts;
+        m_viewer->setParts(std::move(parts));
+        m_viewer->setFitBox(m_simMachine->m.fit);
+    } else {
+        m_viewer->setParts({});
+        m_viewer->setFitBox(Bounds());
+    }
+    m_viewer->fitAll();
+}
+
+QStringList MainWindow::simMachineHits(const std::vector<const Operation *> &list) const {
+    // Tüm hareketlerde tezgah çarpışması / strok: her hareketin uçları ve ara noktaları
+    QStringList out;
+    const MachiningContext ctx = context();
+    machine::MillMachine mm = machine::buildMill(ctx.stock);
+    mm.travelX = m_machine.travelX;
+    mm.travelY = m_machine.travelY;
+    for (const Operation *op : list) {
+        const Tool *t = nullptr;
+        for (const Tool &tt : m_tools.tools)
+            if (tt.number == op->p.toolNumber) t = &tt;
+        if (!t) continue;
+        const auto &mv = op->path.moves;
+        for (size_t i = 0; i < mv.size(); ++i) {
+            const int n = i == 0 ? 1 : std::clamp(int((mv[i].p - mv[i - 1].p).length() / 20.0f), 1, 50);
+            for (int k = 1; k <= n; ++k) {
+                const QVector3D q = i == 0 ? mv[0].p : mv[i - 1].p + (mv[i].p - mv[i - 1].p) * (float(k) / n);
+                for (const QString &h : machine::millHits(mm, q, *t)) {
+                    const QString line = QStringLiteral("%1: %2").arg(op->name, h);
+                    if (!out.contains(line)) out << line;
+                }
+            }
+            if (out.size() > 12) return out;
+        }
+    }
+    return out;
 }
 
 void MainWindow::simFinish() {
@@ -213,6 +294,12 @@ void MainWindow::simClose() {
     m_simShownTool = nullptr;
     if (m_simBar) m_simBar->hide();
     m_viewer->setToolMesh(Mesh());
+    m_viewer->setToolTransform(QMatrix4x4());
+    if (m_viewer->partCount() > 0) {
+        m_viewer->setParts({});
+        m_viewer->setFitBox(Bounds());
+    }
+    m_simMachine.reset();
 }
 
 void MainWindow::simulateDemo(double fraction) {
@@ -220,4 +307,14 @@ void MainWindow::simulateDemo(double fraction) {
     if (!m_player) return;
     simSetPlaying(false);
     simSeek(m_player->totalLength() * std::clamp(fraction, 0.0, 1.0), true);
+    // Tanıtım / ekran görüntüsü: FURCAM_SIMVIEW=close takım çevresine yakınlaştırır
+    if (qEnvironmentVariable("FURCAM_SIMVIEW") == QLatin1String("close") && m_player) {
+        Bounds b;
+        const QVector3D p = m_player->toolPosition();
+        const float zr = qEnvironmentVariableIntValue("FURCAM_SIMZOOM") > 0 ? float(qEnvironmentVariableIntValue("FURCAM_SIMZOOM")) : 170.0f;
+        b.expand(p - QVector3D(zr, zr, zr * 0.35f));
+        b.expand(p + QVector3D(zr, zr, zr * 1.35f));
+        m_viewer->setFitBox(b);
+        m_viewer->fitAll();
+    }
 }

@@ -45,6 +45,14 @@ void Mesh::transform(const QMatrix4x4 &m) {
     for (auto &t : triangles)
         for (auto &v : t.v) v = m.map(v);
     surfaceXf = m * surfaceXf;
+    if (!vnormals.empty()) {
+        const QMatrix3x3 nm = m.normalMatrix();
+        for (auto &n : vnormals) {
+            const QVector3D q(nm(0, 0) * n.x() + nm(0, 1) * n.y() + nm(0, 2) * n.z(), nm(1, 0) * n.x() + nm(1, 1) * n.y() + nm(1, 2) * n.z(),
+                              nm(2, 0) * n.x() + nm(2, 1) * n.y() + nm(2, 2) * n.z());
+            n = q.normalized();
+        }
+    }
     recomputeNormals();
 }
 

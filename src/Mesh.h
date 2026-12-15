@@ -32,6 +32,8 @@ class Mesh {
 public:
     std::vector<Triangle> triangles;
     std::vector<QVector3D> colors;  // İsteğe bağlı: üçgen başına renk (simülasyon sonucu)
+    // İsteğe bağlı: köşe normalleri (üçgen başına 3, yumuşak gölgeleme; tezgah / takım modelleri). Boşsa yüz normali
+    std::vector<QVector3D> vnormals;
     QString name;
     // Gerçek (STEP/IGES) yüzeyler ve onlara uygulanan konum dönüşümü (sıfır noktası taşıma / döndürme)
     std::shared_ptr<const SurfaceModel> surface;

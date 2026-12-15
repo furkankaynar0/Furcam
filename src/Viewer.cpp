@@ -14,13 +14,14 @@ layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec3 aColor;
 uniform mat4 uMvp;
 uniform mat4 uView;
+uniform mat4 uModel;
 uniform vec3 uOffset;
 out vec3 vNormal;
 out vec3 vColor;
 void main() {
-    vNormal = mat3(uView) * aNormal;
+    vNormal = mat3(uView) * (mat3(uModel) * aNormal);
     vColor = aColor;
-    gl_Position = uMvp * vec4(aPos + uOffset, 1.0);
+    gl_Position = uMvp * vec4((uModel * vec4(aPos, 1.0)).xyz + uOffset, 1.0);
 })";
 
 const char *kMeshFs = R"(#version 330 core
@@ -32,9 +33,12 @@ void main() {
     vec3 n = normalize(vNormal);
     if (!gl_FrontFacing) n = -n;
     vec3 l = normalize(vec3(0.3, 0.5, 1.0));
+    vec3 l2 = normalize(vec3(-0.6, -0.2, 0.5));
     float diff = max(dot(n, l), 0.0);
+    float diff2 = max(dot(n, l2), 0.0);
+    float hemi = 0.5 + 0.5 * n.y;  // gökyüzü / zemin ortam ışığı
     float spec = pow(max(dot(reflect(-l, n), vec3(0, 0, 1)), 0.0), 32.0);
-    fragColor = vec4(uColor * (0.25 + 0.75 * diff) + vec3(0.25) * spec, 1.0);
+    fragColor = vec4(uColor * (0.16 + 0.12 * hemi + 0.62 * diff + 0.18 * diff2) + vec3(0.25) * spec, 1.0);
 })";
 
 const char *kLineVs = R"(#version 330 core
@@ -62,6 +66,7 @@ Viewer::Viewer(QWidget *parent) : QOpenGLWidget(parent) {
 
 Viewer::~Viewer() {
     makeCurrent();
+    m_parts.clear();
     m_meshVbo.destroy();
     m_toolVbo.destroy();
     m_toolVao.destroy();
@@ -92,6 +97,43 @@ void Viewer::setToolMesh(const Mesh &mesh) {
 
 void Viewer::setToolPosition(const QVector3D &tip) {
     m_toolPos = tip;
+    update();
+}
+
+void Viewer::setToolTransform(const QMatrix4x4 &m) {
+    m_toolXf = m;
+    update();
+}
+
+void Viewer::setParts(std::vector<Mesh> parts) {
+    makeCurrent();
+    m_parts.clear();
+    doneCurrent();
+    for (Mesh &m : parts) {
+        auto p = std::make_unique<Part>();
+        p->mesh = std::move(m);
+        m_parts.push_back(std::move(p));
+    }
+    m_linesDirty = true;
+    update();
+}
+
+void Viewer::setPartMesh(int i, const Mesh &mesh) {
+    if (i < 0 || i >= int(m_parts.size())) return;
+    m_parts[size_t(i)]->mesh = mesh;
+    m_parts[size_t(i)]->dirty = true;
+    update();
+}
+
+void Viewer::setPartTransform(int i, const QMatrix4x4 &m) {
+    if (i < 0 || i >= int(m_parts.size())) return;
+    m_parts[size_t(i)]->xf = m;
+    update();
+}
+
+void Viewer::setPartVisible(int i, bool v) {
+    if (i < 0 || i >= int(m_parts.size())) return;
+    m_parts[size_t(i)]->visible = v;
     update();
 }
 
@@ -300,12 +342,16 @@ int Viewer::uploadTo(const Mesh &mesh, QOpenGLVertexArrayObject &vao, QOpenGLBuf
     std::vector<float> data;
     data.reserve(mesh.triangles.size() * 27);
     const bool hasColors = mesh.colors.size() == mesh.triangles.size();
+    const bool hasVn = mesh.vnormals.size() == mesh.triangles.size() * 3;
     const QVector3D base(0.62f, 0.68f, 0.76f);
     for (size_t k = 0; k < mesh.triangles.size(); ++k) {
         const auto &t = mesh.triangles[k];
         const QVector3D c = hasColors ? mesh.colors[k] : base;
-        for (const auto &v : t.v)
-            data.insert(data.end(), {v.x(), v.y(), v.z(), t.normal.x(), t.normal.y(), t.normal.z(), c.x(), c.y(), c.z()});
+        for (int i = 0; i < 3; ++i) {
+            const QVector3D &v = t.v[i];
+            const QVector3D &nn = hasVn ? mesh.vnormals[k * 3 + size_t(i)] : t.normal;
+            data.insert(data.end(), {v.x(), v.y(), v.z(), nn.x(), nn.y(), nn.z(), c.x(), c.y(), c.z()});
+        }
     }
     vao.bind();
     vbo.bind();
@@ -340,7 +386,7 @@ void Viewer::rebuildLines() {
     const float gz = sb.min.z();
     const float gx0 = std::floor((c.x() - ext) / step) * step, gy0 = std::floor((c.y() - ext) / step) * step;
     const QVector3D grid(0.24f, 0.27f, 0.31f);
-    if (!m_lathe) {
+    if (!m_lathe && m_parts.empty()) {  // tezgah gösterilirken zemin ızgarası yok (tabla var)
         for (float x = gx0; x <= c.x() + ext; x += step) line({x, gy0, gz}, {x, c.y() + ext, gz}, grid);
         for (float y = gy0; y <= c.y() + ext; y += step) line({gx0, y, gz}, {c.x() + ext, y, gz}, grid);
     }
@@ -390,7 +436,7 @@ QMatrix4x4 Viewer::viewMatrix() const {
     // Z yukarı CNC koordinatları. Kamera hedefin etrafında yaw/pitch ile döner.
     const float yaw = qDegreesToRadians(m_yaw), pitch = qDegreesToRadians(m_pitch);
     const QVector3D dir(std::cos(pitch) * std::sin(-yaw), -std::cos(pitch) * std::cos(yaw), std::sin(pitch));
-    const QVector3D eye = m_target + dir * (m_scale * 10.0f);
+    const QVector3D eye = m_target + dir * eyeDistance();
     QVector3D up(0, 0, 1);
     if (std::abs(m_pitch) > 89.0f) up = QVector3D(-std::sin(yaw), std::cos(yaw), 0);  // üstten bakışta Y yukarı
     QMatrix4x4 m;
@@ -398,10 +444,15 @@ QMatrix4x4 Viewer::viewMatrix() const {
     return m;
 }
 
+float Viewer::eyeDistance() const {
+    // Tezgah gösterilirken kamera, yakınlaştırılmış olsa da tüm tezgahın önünde kalsın (ortografik: görüntü değişmez)
+    return m_parts.empty() ? m_scale * 10.0f : std::max(m_scale * 10.0f, 9000.0f);
+}
+
 QMatrix4x4 Viewer::projMatrix() const {
     const float aspect = height() > 0 ? float(width()) / float(height()) : 1.0f;
     QMatrix4x4 p;
-    p.ortho(-m_scale * aspect, m_scale * aspect, -m_scale, m_scale, 0.1f, m_scale * 40.0f);
+    p.ortho(-m_scale * aspect, m_scale * aspect, -m_scale, m_scale, 0.1f, eyeDistance() + std::max(m_scale * 30.0f, m_parts.empty() ? 0.0f : 9000.0f));
     return p;
 }
 
@@ -426,6 +477,7 @@ void Viewer::paintGL() {
         m_meshProg->setUniformValue("uMvp", mvp);
         m_meshProg->setUniformValue("uView", view);
         m_meshProg->setUniformValue("uOffset", QVector3D());
+        m_meshProg->setUniformValue("uModel", QMatrix4x4());
         m_meshVao.bind();
         glEnable(GL_POLYGON_OFFSET_FILL);
         glPolygonOffset(1.0f, 1.0f);
@@ -440,9 +492,32 @@ void Viewer::paintGL() {
         m_meshProg->setUniformValue("uMvp", mvp);
         m_meshProg->setUniformValue("uView", view);
         m_meshProg->setUniformValue("uOffset", m_toolPos);
+        m_meshProg->setUniformValue("uModel", m_toolXf);
         m_toolVao.bind();
         glDrawArrays(GL_TRIANGLES, 0, m_toolVertexCount);
         m_toolVao.release();
+        m_meshProg->release();
+    }
+
+    // Tezgah parçaları (her biri kendi dönüşümüyle)
+    if (!m_parts.empty()) {
+        m_meshProg->bind();
+        m_meshProg->setUniformValue("uMvp", mvp);
+        m_meshProg->setUniformValue("uView", view);
+        m_meshProg->setUniformValue("uOffset", QVector3D());
+        for (auto &p : m_parts) {
+            if (p->dirty) {
+                if (!p->vao.isCreated()) p->vao.create();
+                if (!p->vbo.isCreated()) p->vbo.create();
+                p->count = uploadTo(p->mesh, p->vao, p->vbo);
+                p->dirty = false;
+            }
+            if (p->count <= 0 || !p->visible) continue;
+            m_meshProg->setUniformValue("uModel", p->xf);
+            p->vao.bind();
+            glDrawArrays(GL_TRIANGLES, 0, p->count);
+            p->vao.release();
+        }
         m_meshProg->release();
     }
 

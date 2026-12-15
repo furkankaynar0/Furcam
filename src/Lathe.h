@@ -12,9 +12,11 @@
 #include <QString>
 #include <QStringList>
 #include <functional>
+#include <memory>
 #include <array>
 #include <QMatrix4x4>
 #include <QStringList>
+#include <memory>
 #include <vector>
 
 namespace lathe {
@@ -428,6 +430,10 @@ struct SimResult {
 };
 // ops'ları sırayla simüle eder. upToOp / upToMove: bu işlemin bu hareketine kadar (-1: tümü)
 SimResult simulate(const Job &job, int upToOp = -1, int upToMove = -1);
+// Oynatma için hızlı sürüm: önceki çağrıların ara kayıtlarından devam eder (iş değişince yeni önbellek kullanın)
+struct SimCache;
+std::shared_ptr<SimCache> makeSimCache();
+SimResult simulate(const Job &job, int upToOp, int upToMove, SimCache *cache);
 double cycleMinutes(const Job &job, double rapidMmMin = 24000);
 
 // ---- Fanuc 0i-TF Plus torna postu ----
