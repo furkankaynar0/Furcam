@@ -106,6 +106,7 @@ Gereksinim: Windows 10/11 64 bit, OpenGL 3.3 destekli ekran kartı sürücüsü.
 - Takım deposu: standart tahrikli parmak frezeler (eksenel Ø3-16, radyal Ø3-12); eski kayıtlı depolara bir kez eklenir. Takım penceresinde "Tahrikli Takım Tipi: Matkap / Parmak freze" ve kesme boyu.
 - Simülasyonda tahrikli takım katı model olarak döner (kütükte freze talaşı henüz gösterilmez).
 - **Tezgah simülasyonu (v0.40):** 3D simülasyonda *Tezgah* düğmesiyle SMEC SL2500BM: ayna (3 çene) döner, eğik yataktaki taret (12 istasyon) tüm kalemleriyle (dış kalemler, baralar, matkaplar, tahrikli takımlar, Akko / ISO ölçüleri) takımla hareket eder. C ekseni işlemlerinde ayna C açısına döner (C değeri çubukta yazılır), tahrikli takım döner. Kesici uç / kalem tutucu / taret ile ayna çarpışması çubukta kırmızı gösterilir. Oynatma ara kayıtla ileri sarılır, büyük programlarda kaydırıcı hızlıdır.
+- **Taret bağlama blokları (v0.41):** Eksenel tutucular (tahrikli eksenel takım, matkap, bara) diskin önündeki eksenel blokta oturur: ER somunu blok ön yüzünde, gövde blok içinde. Radyal tahrikli takımın gövdesi radyal blokta, somunu blok alt yüzünde. Boştaki tahrikli takımların kesicileri de çizilir; blok ile ayna çarpışması da denetlenir.
 
 ### v0.38: aynı takım tek blok, delme çevrimleri, Freze düzeninde arayüz
 
