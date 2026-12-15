@@ -94,7 +94,31 @@ Gereksinim: Windows 10/11 64 bit, OpenGL 3.3 destekli ekran kartı sürücüsü.
 - **Fotoğraftan kabartma** (DOSYA > Fotoğraftan Kabartma, v0.15): JPG/PNG fotoğrafı gri tonlarına göre kabartma modeline çevirir (açık yer yüksek, koyu yer derin). Genişlik, derinlik, taban, çerçeve, gama, yumuşatma ayarlanır; önizleme anında güncellenir. İki hazır yöntem: küre uçla paralel bitirme (isteğe bağlı Z-seviye kaba ve çapraz paso) veya V uçla foto gravür (değişken derinlikte çizgiler). V uçlu gravür takımı artık 3D işlemlerde ve simülasyonda gerçek koni profiliyle hesaplanır.
 - **Mitsubishi M80 G-code** (Dosya > G-code kaydet, Ctrl+G): takım değişimi, G43 boy telafisi, M08, delik çevrimleri, G28 dönüş
 
-## FurCam Torna (v0.34, ayrı program v0.37)
+## FurCam Torna (v0.34, ayrı program v0.37, v0.38, v0.39)
+
+### v0.39: C ekseni freze (alından G12.1, yandan C bölüntülü / G07.1)
+
+- **Unsur Bul** STEP modelden alın ve yan freze unsurlarını bulur: alın konturu (altıgen, anahtar ağzı), alın cebi, yan cep / kama kanalı. Cep içinden geçen profil kesiti artık "eksen deliği" sayılmaz; yarım silindir cep uçları delik sayılmaz.
+- **Alından Freze (G12.1):** kutupsal enterpolasyonla X (çap) ve C (mm) aynı anda; Z kademeleri, kontura paralel pasolar, açık konturda dıştan içe. G12.1 içinde G00 yazılmaz (boşta G01 F3000, Seçenekler: `polarRapidFeed`).
+- **Yandan Freze:** varsayılan C bölüntülü (her pasoda C fren M68, X / Z ile kesim, takım gövdesi parçaya göre tam denetlenir); seçenek G07.1 silindirik enterpolasyon (C açılmış silindirde mm). Y ekseni olmadığı için takım çapından geniş düz tabanda tarak payı uyarısı verilir.
+- NC: T, M05, G28 H0., M67 (fren çöz), G98 (mm/dk), G97 S M13 ... M15, M68, G99.
+- Takım deposu: standart tahrikli parmak frezeler (eksenel Ø3-16, radyal Ø3-12); eski kayıtlı depolara bir kez eklenir. Takım penceresinde "Tahrikli Takım Tipi: Matkap / Parmak freze" ve kesme boyu.
+- Simülasyonda tahrikli takım silindir olarak çizilir (kütükte freze talaşı henüz gösterilmez).
+
+### v0.38: aynı takım tek blok, delme çevrimleri, Freze düzeninde arayüz
+
+- **İşlem ağacı Freze gibi**: önce *Takım Seç* (İŞLEME şeridi veya İşlem panelindeki *Takım* menüsü), eklenen işlemler (alın, kaba tornalama ...) o takımın altına sırayla gelir; yeni takım çağrılınca *Takımdeğiştir* satırı ve yeni takım düğümü açılır. Takım düğümüne tıklamak o takımı seçer.
+- **G54**: NC programın ilk kod satırı `G54 G21 G40 G97 G99 G18` (Tezgah ayarında G54..G59 seçilebilir).
+- **Gerçek ölçülü tutucular**: SL2500BM'de dış kalemler 25x25 kare saplı, iç kalemler (bara) yuvarlak saplı. Ölçüler ISO tutucu kodundan çıkarılır (PCLNR 2525M12 → 25x25, l1 150, f 32; S20S → Ø20, l1 250) ve takım penceresinin *Diğer* sekmesinden değiştirilebilir. Tutucular takım deposunda, 2D ve 3D simülasyonda çizilir.
+- **Takım deposu Freze düzeninde**: Torna / Delik / Tahrikli sekmeleri, sağda Araçlar (Görünüm, Oluştur, Düzenle, Sil, Kopyala), Görsel (ölçülü tutucu resmi), Filtre; altta tip simgeleri, İnç / Milimetre, Seçenekler, Yazdır (PDF), Seç, İptal, Yardım.
+
+- **Aynı takım tek blokta:** art arda gelen işlemler aynı takımı kullanıyorsa NC kodda arada takım değişimi, G28 (limite dönüş) ve M01 yazılmaz. Takım güvenli noktada (dış: kütük çapı dışı, iç: delik ortası, alın önü) kalıp sonraki işleme geçer; devir değişmediyse G97 de tekrar yazılmaz.
+- **Delme çevrimleri:** Delik işleminde Delme Çevrimi seçimi: G74 gagalama (talaş kırma), G83 gagalama (her pasoda delikten çıkar, Q), G83 tek dalış (P dipte bekleme), G81 delme, G01 açık yol. G83 / G81 sonrası G80.
+- **Tek devir, tek ilerleme:** işlem penceresinde devir yalnız Devir (G97) alanından girilir (yanında kesme hızı karşılığı yazar); Kesme Hızı ve En Yüksek Devir alanları kalktı, sınır tezgah ayarındaki iş mili en yüksek devri. İlerleme yalnız İlerleme (mm/tur); İlerleme Yüzdesi kalktı (eski projelerde ilerlemeye katılır).
+- **Torna Çevrimi menüsü:** çalışmayan Dengeli / Aynalı (ikinci taret) 4 strateji silindi.
+- **Kısmi işleme kaldırıldı:** hiçbir strateji ve NC kodu Z / çap sınırından etkilenmez (eski projelerdeki sınır yok sayılır). Unsurdan eklenen kanal işlemi o kanalın ölçüleriyle (elle kanal) gelir.
+- **İç kaba alından:** Kontrol > Kesim Yönü = Alından seçilince iç kaba her Z seviyesinde ön delikten profile kadar +X yönünde keser.
+- **Arayüz FurCam Freze ile aynı düzende:** şerit sekmeleri DOSYA, AYAR, UNSURLAR, İŞLEME, NC KOD; solda sekmeli paneller Ayar / Unsurlar / İşlem / Takımlar / NC Kod (alt sekmeler, başlıklı, taşınabilir); şerit sekmesi değişince ilgili panel öne gelir; üstte hızlı erişim çubuğu; NC kod solda.
 
 ### v0.37: ayrı program ve .tcam proje dosyası
 

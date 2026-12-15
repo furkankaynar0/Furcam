@@ -225,13 +225,18 @@ LatheFeatureDialog::LatheFeatureDialog(LatheFeatureOptions &opt, QWidget *parent
     ff->addRow(QStringLiteral("Eksenel Delikler (alında)"), cAx);
     ff->addRow(QStringLiteral("Radyal Delikler (çevrede)"), cRad);
     ff->addRow(QStringLiteral("Maksimum Delik Çapı"), maxH);
+    auto *cFm = chk(w.faceMill), *cSm = chk(w.sideMill);
+    ff->addRow(QStringLiteral("Alından Freze (cep, anahtar ağzı, altıgen)"), cFm);
+    ff->addRow(QStringLiteral("Yandan Freze (kama kanalı, çevre cebi)"), cSm);
     auto *fnote = new QLabel(QStringLiteral("Delikler STEP / IGES modelinin silindir yüzeylerinden bulunur (STL'de bulunmaz). "
-                                            "Torna eksenine açılı delikler listelenir ama işlenemez (tezgahta B ekseni yok)."));
+                                            "Torna eksenine açılı delikler listelenir ama işlenemez (tezgahta B ekseni yok). "
+                                            "Freze unsurları modelin eksene dik kesitlerinin tornalanmış profille farkından bulunur: "
+                                            "üstü açık olanlar alından (G12.1, eksenel freze), çevreye açık olanlar yandan (G07.1, radyal freze) işlenir."));
     fnote->setWordWrap(true);
     fnote->setStyleSheet(QStringLiteral("color:#555"));
     ff->addRow(fnote);
     tabs->addTab(fp, QStringLiteral("Freze"));
-    m_apply.push_back([=, &w] { w.findMill = cMill->isChecked(); w.axialHoles = cAx->isChecked(); w.radialHoles = cRad->isChecked(); w.maxHoleDia = maxH->value(); });
+    m_apply.push_back([=, &w] { w.findMill = cMill->isChecked(); w.axialHoles = cAx->isChecked(); w.radialHoles = cRad->isChecked(); w.maxHoleDia = maxH->value(); w.faceMill = cFm->isChecked(); w.sideMill = cSm->isChecked(); });
 
     // ---------- Seçenekler ----------
     auto *sp = new QWidget;

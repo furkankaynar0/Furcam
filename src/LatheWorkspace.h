@@ -7,6 +7,8 @@
 #include <QJsonObject>
 #include <QWidget>
 
+#include <algorithm>
+
 class QComboBox;
 class QDoubleSpinBox;
 class QLabel;
@@ -78,6 +80,10 @@ public:
     void addOperation(lathe::OpKind k, bool showDialog = true);
     void editOperation(int i);
     void editTools();
+    // Freze İşlem düzeni: önce takım seçilir, eklenen işlemler o takımın altına gelir (0 = otomatik)
+    int activeTool() const { return m_activeTool; }
+    void setActiveTool(int station);
+    void fillToolMenu(class QMenu *menu);
     void addFromLibrary();                    // takım deposundan seç, Takım No / Ofset ver, tarete ekle
     void computeAll();
     void generateNc();
@@ -98,7 +104,12 @@ public:
     QString partName() const { return m_job.source == 1 ? m_drawingName : m_modelName; }
     // Ekran görüntüsü / test: örnek işlemler ekleyip hesaplar, simülasyonu sona götürür
     void demo(double simFraction = 1.0);
-    void showTab(int i);
+    // Sol paneller (pencerede sekmeli yuvalar, FurCam Freze gibi): 0 Ayar, 1 İşlem, 2 Takımlar, 3 Unsurlar, 4 NC Kod
+    enum Panel { PanelSetup, PanelOps, PanelTools, PanelFeatures, PanelNc, PanelCount };
+    QWidget *panel(int i) const { return m_panels[std::clamp(i, 0, PanelCount - 1)]; }
+    void showTab(int i);                      // paneli öne getirir (panelRequested)
+    int currentPanel() const { return m_panel; }
+    void setCurrentPanel(int i) { m_panel = i; }  // pencere: yuva öne gelince
     // 2D / 3D görünüm
     void set3D(bool on);
     bool is3D() const;
@@ -116,6 +127,7 @@ public:
 signals:
     void changed();
     void message(const QString &text);
+    void panelRequested(int panel);
 
 private:
     QWidget *buildPartTab();
@@ -152,11 +164,16 @@ private:
     Drawing2D m_drawing;      // 2D kaynak
     QString m_modelName, m_drawingName;
     int m_sel = -1;
+    int m_activeTool = 0;
+    int insertIndexFor(int station) const;
+    void applyActiveTool(lathe::Operation &op) const;
     lathe::SimResult m_sim;
     bool m_simOn = false;
 
     LatheView *m_view = nullptr;
-    QTabWidget *m_tabs = nullptr;
+    QWidget *m_panels[PanelCount] = {};
+    int m_panel = PanelSetup;
+    QLabel *m_opsInfo = nullptr;
     QTreeWidget *m_opsTree = nullptr, *m_toolsTree = nullptr;
     QLabel *m_partInfo = nullptr, *m_ncInfo = nullptr, *m_simLabel = nullptr;
     QComboBox *m_axis = nullptr, *m_front = nullptr, *m_drawAxis = nullptr;

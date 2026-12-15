@@ -4,10 +4,26 @@
 
 #include <QDialog>
 #include <QIcon>
+#include <QWidget>
 #include <functional>
 
 QIcon latheOpIcon(lathe::OpKind k, int size = 32);
 QIcon latheToolIcon(const lathe::Tool &t, int size = 32);
+// Takımı gerçek ölçülü tutucusuyla çizer (sap uzunsa kırık gösterilir). dims: ölçü okları (f, b, ØD, l1)
+class QPainter;
+void drawLatheTool(QPainter &p, const QRectF &area, const lathe::Tool &t, bool dims, bool compact = false);
+// Takım deposu / takım penceresi resmi
+class LatheToolPreview : public QWidget {
+public:
+    explicit LatheToolPreview(QWidget *parent = nullptr) : QWidget(parent) { setMinimumSize(180, 220); }
+    void setTool(const lathe::Tool *t) { m_t = t; update(); }
+    void setCaption(bool on) { m_caption = on; }
+protected:
+    void paintEvent(QPaintEvent *) override;
+private:
+    const lathe::Tool *m_t = nullptr;
+    bool m_caption = true;
+};
 // Tezgahta olmayan çevrimler (menüde soluk): 0 B eksen kontür, 1 dengeli kaba, 2 dengeli düz, 3 aynalı kaba, 4 aynalı düz
 QIcon latheCycleIcon(int which, int size = 32);
 
@@ -47,13 +63,17 @@ public:
 
 private:
     void refresh();
+    void updatePreview();
     int currentIndex() const;
     QTreeWidget *currentTree() const;
+    LatheToolPreview *m_preview = nullptr;
+    class QLabel *m_prevInfo = nullptr;
+    lathe::Tool m_prevTool;
     std::vector<lathe::Tool> m_lib;
     QTabWidget *m_tabs = nullptr;
     QTreeWidget *m_trees[3] = {nullptr, nullptr, nullptr};
     std::vector<QToolButton *> m_filters;
-    QRadioButton *m_inch = nullptr;
+    class QPushButton *m_inch = nullptr;
     int m_selected = -1;
     std::function<void()> m_filterNow;
 };
