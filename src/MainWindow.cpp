@@ -1243,6 +1243,13 @@ void MainWindow::runFullSimulation(bool uptoSelected) {
     } else {
         msg += QStringLiteral("<br><span style='color:#d03030'><b>Çarpışma uyarıları:</b></span><br>• ") + r.messages.join(QStringLiteral("<br>• "));
     }
+    {
+        const QStringList mh = simMachineHits(list);
+        if (mh.isEmpty())
+            msg += QStringLiteral("<br><span style='color:#2a9a40'>Tezgah (Wellon VMC 1160, mengene, Akko BT40 tutucu): çarpışma ve strok aşımı yok.</span>");
+        else
+            msg += QStringLiteral("<br><span style='color:#d03030'><b>Tezgah uyarıları:</b></span><br>• ") + mh.join(QStringLiteral("<br>• ")).toHtmlEscaped().replace(QStringLiteral("&lt;br&gt;"), QStringLiteral("<br>"));
+    }
     msg += QStringLiteral("<br><br><i>Not: Simülasyon %1 mm ızgarayla yapılır; çok ince detaylar görünmeyebilir. Makinede yine de havada deneyin.</i>")
                .arg(res, 0, 'f', 2);
     QMessageBox box(this);

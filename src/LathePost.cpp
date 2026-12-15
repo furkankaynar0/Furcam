@@ -110,27 +110,75 @@ Poly sweep(const Poly &shape, const Move &a, const Move &b) {
     return hull(std::move(pts));
 }
 
-SimResult simulate(const Job &job, int upToOp, int upToMove) {
+// Oynatmada ileri sarma için ara kayıt: belirli bir hareketten sonraki tüm durum
+struct SimCache {
+    struct State {
+        int op = 0, move = 1;       // bu işlemin bu hareketinden devam edilir
+        PathsD stock, gouge;        // kalan malzeme; bu işlemdeki dalma alanı
+        QStringList warnings;
+        double gougeArea = 0;
+        int rapidHits = 0;
+        Move prev;
+    };
+    std::vector<State> states;      // (op, move) sırasıyla
+    const Job *job = nullptr;
+};
+
+std::shared_ptr<SimCache> makeSimCache() { return std::make_shared<SimCache>(); }
+
+SimResult simulate(const Job &job, int upToOp, int upToMove) { return simulate(job, upToOp, upToMove, nullptr); }
+
+SimResult simulate(const Job &job, int upToOp, int upToMove, SimCache *cache) {
     SimResult res;
-    PathsD stock = toPaths(stockRegion(job.stock));
     PathsD part = toPaths(partRegion(job.profile));
     // parçayı 0.01 küçült: ucu değen bitirme pasoları dalma sayılmasın
     PathsD partIn = part.empty() ? part : InflatePaths(part, -0.01, JoinType::Miter, EndType::Polygon, 2.0, 4);
     const int nOps = upToOp < 0 ? int(job.ops.size()) : std::min(int(job.ops.size()), upToOp + 1);
+    const int lastMove = upToMove;  // son işlemde
+    PathsD stock;
     int rapidHits = 0;
-    for (int oi = 0; oi < nOps; ++oi) {
+    int startOp = 0, startMove = 1;
+    PathsD gouge;
+    Move resumePrev;
+    bool resumed = false;
+    if (cache && cache->job != &job) { cache->states.clear(); cache->job = &job; }
+    if (cache) {
+        // hedefe en yakın önceki ara kayıt
+        const SimCache::State *best = nullptr;
+        for (const auto &st : cache->states) {
+            const bool before = st.op < nOps - 1 || (st.op == nOps - 1 && (upToMove < 0 || st.move <= upToMove + 1));
+            if (before) best = &st;
+            else break;
+        }
+        if (best) {
+            stock = best->stock;
+            gouge = best->gouge;
+            res.warnings = best->warnings;
+            res.gougeArea = best->gougeArea;
+            rapidHits = best->rapidHits;
+            startOp = best->op;
+            startMove = best->move;
+            resumePrev = best->prev;
+            resumed = true;
+        }
+    }
+    if (!resumed) stock = toPaths(stockRegion(job.stock));
+    constexpr int kEvery = 60;  // ara kayıt aralığı (hareket)
+    for (int oi = startOp; oi < nOps; ++oi) {
         const Operation &op = job.ops[oi];
+        const bool resumeHere = resumed && oi == startOp;
+        if (!resumeHere) gouge.clear();
         if (isCAxis(op.kind)) continue;
         const bool threadOp = op.kind == OpKind::ThreadOD || op.kind == OpKind::ThreadID || op.kind == OpKind::ThreadProfile;  // diş modelde yok
         const Tool *t = job.tool(op.p.station);
         if (!t || op.moves.empty()) continue;
         const Poly shape = t->shape2D();
         // takımın kesmeyen gövdesi (bitirme ucu dışındaki kısım) da sayılır: basit model
-        const int nm = (oi == nOps - 1 && upToMove >= 0) ? std::min<int>(int(op.moves.size()), upToMove + 1) : int(op.moves.size());
-        PathsD batch, rapids;
-        PathsD gouge;
+        const int nm = (oi == nOps - 1 && lastMove >= 0) ? std::min<int>(int(op.moves.size()), lastMove + 1) : int(op.moves.size());
+        PathsD batch;
         Move prev = op.moves.front();
         prev.type = Move::Rapid;
+        if (resumeHere) prev = resumePrev;
         auto flush = [&]() {
             if (batch.empty()) return;
             const PathsD cut = Union(batch, FillRule::NonZero, 4);
@@ -145,7 +193,18 @@ SimResult simulate(const Job &job, int upToOp, int upToMove) {
             stock = Difference(stock, cut, FillRule::NonZero, 4);
             batch.clear();
         };
-        for (int i = 1; i < nm; ++i) {
+        for (int i = resumeHere ? startMove : 1; i < nm; ++i) {
+            if (cache && i % kEvery == 0) {
+                flush();
+                const bool have = !cache->states.empty() &&
+                                  (cache->states.back().op > oi || (cache->states.back().op == oi && cache->states.back().move >= i));
+                if (!have) {
+                    SimCache::State st;
+                    st.op = oi; st.move = i; st.stock = stock; st.gouge = gouge; st.warnings = res.warnings;
+                    st.gougeArea = res.gougeArea; st.rapidHits = rapidHits; st.prev = prev;
+                    cache->states.push_back(std::move(st));
+                }
+            }
             const Move &m = op.moves[i];
             const Poly sw = sweep(shape, prev, m);
             PathD q, qm;
@@ -192,6 +251,18 @@ SimResult simulate(const Job &job, int upToOp, int upToMove) {
         flush();
         if (!gouge.empty())
             res.warnings << QStringLiteral("%1: parçaya dalma (%2 mm²)").arg(op.title()).arg(std::abs(Area(gouge)), 0, 'f', 2);
+        // işlem sonu ara kaydı (sonraki işlem baştan başlar); yalnız işlem tamamen işlendiyse
+        if (cache && nm == int(op.moves.size()) && oi + 1 < int(job.ops.size())) {
+            const bool have = !cache->states.empty() && cache->states.back().op >= oi + 1;
+            if (!have) {
+                SimCache::State st;
+                st.op = oi + 1; st.move = 1; st.stock = stock; st.warnings = res.warnings;
+                st.gougeArea = res.gougeArea; st.rapidHits = rapidHits;
+                const Operation &nx = job.ops[size_t(oi + 1)];
+                if (!nx.moves.empty()) { st.prev = nx.moves.front(); st.prev.type = Move::Rapid; }
+                cache->states.push_back(std::move(st));
+            }
+        }
     }
     res.remaining = fromPaths(stock);
     return res;

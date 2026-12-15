@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.39.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.40.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -41,6 +41,11 @@ add_library(furcamcore STATIC
   src/PathFit.cpp
   src/Simulation.cpp
   src/ToolMesh.cpp
+  src/MeshBuild.cpp
+  src/MeshBuild.h
+  src/MachineModel.cpp
+  src/MachineModel.h
+  src/MillMachine.h
   src/ProjectIO.cpp
   src/CadImport.cpp
   src/CadImport.h

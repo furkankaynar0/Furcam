@@ -208,4 +208,14 @@ private:
     const lathe::Tool *m_simTool = nullptr;
     double m_simZ = 0, m_simR = 0, m_simC = 0;
     int m_simOp = -1, m_simMove = -1;
+    // Tezgah görünümü (SMEC SL2500BM: ayna, taret, Akko kalemleri) ve oynatma ara kaydı
+    QToolButton *m_simMachineBtn = nullptr;
+    std::shared_ptr<lathe::SimCache> m_simCache;
+    std::shared_ptr<struct LatheMachineHolder> m_machine3d;
+    int m_machineStation = -2;
+    bool m_machineShown = false;
+    double m_chuckSpin = 0, m_liveSpin = 0;
+    bool machineView() const;
+    void updateMachine3D();
+    QStringList m_machineHits;
 };

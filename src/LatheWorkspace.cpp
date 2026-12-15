@@ -6,6 +6,7 @@
 #include "DwgImport.h"
 #include "LatheDialogs.h"
 #include "Lathe3D.h"
+#include "MachineModel.h"
 #include "Viewer.h"
 #include "RibbonIcons.h"
 #include <QClipboard>
@@ -59,6 +60,13 @@
 #include <cmath>
 
 using namespace lathe;
+
+struct LatheMachineHolder {
+    machine::LatheMachine m;
+};
+namespace {
+bool cAxisOp(OpKind k) { return k == OpKind::CDrillAxial || k == OpKind::CDrillRadial || isCMill(k); }
+}
 
 namespace {
 const QColor kStock(240, 196, 130), kStockEdge(190, 130, 60), kPart(176, 186, 200), kPartEdge(52, 64, 82);
@@ -429,6 +437,19 @@ LatheWorkspace::LatheWorkspace(QWidget *parent) : QWidget(parent) {
         bl->addWidget(endBtn);
         bl->addWidget(m_simSlider, 1);
         bl->addWidget(m_simSpeed);
+        m_simMachineBtn = new QToolButton;
+        m_simMachineBtn->setText(QStringLiteral("Tezgah"));
+        m_simMachineBtn->setCheckable(true);
+        m_simMachineBtn->setChecked(QSettings().value(QStringLiteral("lathe/simMachine"), true).toBool());
+        m_simMachineBtn->setToolTip(QStringLiteral("3B tezgah görünümü (SMEC SL2500BM): ayna, taret ve tüm istasyonlardaki kalemler (Akko ölçüleri).\n"
+                                                   "C ekseni işlemlerinde ayna C açısına döner, tahrikli takım döner. Kalem / taret – ayna çarpışması gösterilir."));
+        connect(m_simMachineBtn, &QToolButton::toggled, this, [this](bool on) {
+            QSettings().setValue(QStringLiteral("lathe/simMachine"), on);
+            if (on && m_simOn && !is3D()) set3D(true);
+            m_3dMeshDirty = true;
+            viewsChanged(true);
+        });
+        bl->addWidget(m_simMachineBtn);
         bl->addWidget(m_simLabel);
         bl->addWidget(closeBtn);
         v->addWidget(bar);
@@ -437,6 +458,8 @@ LatheWorkspace::LatheWorkspace(QWidget *parent) : QWidget(parent) {
         m_simTimer->setInterval(40);
         connect(m_simTimer, &QTimer::timeout, this, [this] {
             const int step = std::array<int, 4>{1, 2, 6, 20}[std::clamp(m_simSpeed->currentIndex(), 0, 3)];
+            m_chuckSpin = std::fmod(m_chuckSpin + 37.0, 360.0);  // görsel ayna / tahrikli takım dönüşü
+            m_liveSpin = std::fmod(m_liveSpin + 53.0, 360.0);
             const int v = m_simSlider->value() + step;
             if (v >= m_simSlider->maximum()) {
                 m_simSlider->setValue(m_simSlider->maximum());
@@ -1015,6 +1038,8 @@ void LatheWorkspace::refreshOps() {
 
 void LatheWorkspace::opsChanged() {
     if (m_simOn) { m_simOn = false; m_simTimer->stop(); m_view->setRemaining(nullptr); m_view->setTool(nullptr, 0, 0); m_view->setPathLimit(-1, -1); m_simTool = nullptr; m_3dMeshDirty = true; }
+    m_simCache.reset();
+    updateMachine3D();
     refreshOps();
     emit changed();
 }
@@ -1181,6 +1206,8 @@ void LatheWorkspace::startSimulation() {
     for (const Operation &op : m_job.ops) dirty = dirty || op.dirty;
     if (dirty) computeAll();
     m_simOn = true;
+    m_simCache = makeSimCache();
+    if (m_simMachineBtn && m_simMachineBtn->isChecked() && !is3D()) set3D(true);
     m_simSlider->blockSignals(true);
     m_simSlider->setRange(0, std::max(0, simTotal() - 1));
     m_simSlider->setValue(0);
@@ -1194,7 +1221,8 @@ void LatheWorkspace::simSeek(int g) {
     while (oi < int(m_job.ops.size()) && mi >= int(m_job.ops[oi].moves.size())) { mi -= int(m_job.ops[oi].moves.size()); ++oi; }
     if (oi >= int(m_job.ops.size())) { oi = int(m_job.ops.size()) - 1; mi = oi >= 0 ? int(m_job.ops[oi].moves.size()) - 1 : 0; }
     if (oi < 0) return;
-    m_sim = simulate(m_job, oi, mi);
+    if (!m_simCache) m_simCache = makeSimCache();
+    m_sim = simulate(m_job, oi, mi, m_simCache.get());
     m_view->setRemaining(&m_sim.remaining);
     m_view->setPathLimit(oi, mi);
     const Operation &op = m_job.ops[oi];
@@ -1209,9 +1237,12 @@ void LatheWorkspace::simSeek(int g) {
     m_simOp = oi;
     m_simMove = mi;
     viewsChanged(true);
-    m_simLabel->setText(QStringLiteral("N%1 %2  %3/%4%5").arg(oi + 1).arg(op.title()).arg(g + 1).arg(simTotal())
-                            .arg(m_sim.warnings.isEmpty() ? QString() : QStringLiteral("  ⚠ %1").arg(m_sim.warnings.size())));
-    m_simLabel->setToolTip(m_sim.warnings.join('\n'));
+    m_simLabel->setText(QStringLiteral("N%1 %2  %3/%4%5%6%7").arg(oi + 1).arg(op.title()).arg(g + 1).arg(simTotal())
+                            .arg(cAxisOp(op.kind) ? QStringLiteral("  C%1").arg(m_simC, 0, 'f', 3) : QString())
+                            .arg(m_sim.warnings.isEmpty() ? QString() : QStringLiteral("  ⚠ %1").arg(m_sim.warnings.size()))
+                            .arg(m_machineHits.isEmpty() ? QString() : QStringLiteral("  ⚠ %1").arg(m_machineHits.join(QStringLiteral(", ")))));
+    m_simLabel->setStyleSheet(m_machineHits.isEmpty() ? QString() : QStringLiteral("color:#d02020;font-weight:bold"));
+    m_simLabel->setToolTip((m_machineHits + m_sim.warnings).join('\n'));
 }
 
 void LatheWorkspace::generateNc() {
@@ -1349,7 +1380,10 @@ void LatheWorkspace::closeSim() {
     m_view->setTool(nullptr, 0, 0);
     m_view->setPathLimit(-1, -1);
     m_simLabel->setText(QStringLiteral("Simülasyon kapalı"));
+    m_simLabel->setStyleSheet(QString());
     m_simTool = nullptr;
+    m_simCache.reset();
+    m_machineHits.clear();
     m_3dMeshDirty = true;
     viewsChanged(true);
 }
@@ -1555,6 +1589,52 @@ void LatheWorkspace::viewsChanged(bool meshToo) {
     if (!is3D()) return;
     if (m_3dMeshDirty) rebuild3DMesh();
     rebuild3DOverlay();
+    updateMachine3D();
+}
+
+bool LatheWorkspace::machineView() const {
+    return m_simOn && m_view3d && is3D() && m_simMachineBtn && m_simMachineBtn->isChecked();
+}
+
+void LatheWorkspace::updateMachine3D() {
+    if (!m_view3d) return;
+    if (!machineView()) {
+        m_machineHits.clear();
+        if (m_machineShown) {
+            m_view3d->setParts({});
+            m_machineShown = false;
+            m_machine3d.reset();
+            m_3dMeshDirty = true;
+            rebuild3DMesh();
+            m_view3d->fitAll();
+        }
+        return;
+    }
+    const int st = m_simTool ? m_simTool->station : -1;
+    if (!m_machineShown) {
+        m_machine3d = std::make_shared<LatheMachineHolder>();
+        m_machine3d->m = machine::buildLathe(m_job.stock, m_job.tools, st);
+        m_view3d->setParts(m_machine3d->m.parts);
+        m_view3d->setFitBox(m_machine3d->m.fit);
+        m_view3d->fitAll();
+        m_machineShown = true;
+        m_machineStation = st;
+    } else if (st != m_machineStation) {
+        Mesh tu, lc;
+        machine::latheTurretMeshes(m_job.tools, st, tu, lc);
+        m_view3d->setPartMesh(machine::LatheMachine::Turret, tu);
+        m_view3d->setPartMesh(machine::LatheMachine::LiveCutter, lc);
+        m_machineStation = st;
+    }
+    bool cOp = false;
+    if (m_simOp >= 0 && m_simOp < int(m_job.ops.size())) cOp = cAxisOp(m_job.ops[size_t(m_simOp)].kind);
+    // C ekseni: parça (ayna) C açısına döner, takım hep taret yönünde (45°, eğik yatak)
+    const double chuckDeg = cOp ? m_simC - 45.0 : m_chuckSpin;
+    const auto xf = machine::latheTransforms(m_machine3d->m, m_simZ, m_simR, chuckDeg, m_liveSpin, m_simTool);
+    for (int i = 0; i < int(xf.size()); ++i) m_view3d->setPartTransform(i, xf[size_t(i)]);
+    m_view3d->setPartVisible(machine::LatheMachine::Turret, m_simTool != nullptr);
+    m_view3d->setPartVisible(machine::LatheMachine::LiveCutter, m_simTool && m_simTool->isLive());
+    m_machineHits = m_simTool ? machine::latheHits(m_machine3d->m, *m_simTool, m_simZ, m_simR) : QStringList();
 }
 
 void LatheWorkspace::rebuild3DMesh() {
@@ -1563,11 +1643,11 @@ void LatheWorkspace::rebuild3DMesh() {
     const QVector3D partCol(0.80f, 0.72f, 0.92f), stockCol(0.82f, 0.84f, 0.88f), chuckCol(0.52f, 0.55f, 0.60f);
     if (m_simOn) appendColored(scene, revolveRegion(m_sim.remaining, 64), stockCol);
     else if (!m_partWorld.empty()) appendColored(scene, m_partWorld, partCol);
-    appendColored(scene, chuckMesh(m_job.stock), chuckCol);
+    if (!machineView()) appendColored(scene, chuckMesh(m_job.stock), chuckCol);
     scene.name = m_modelName;
     m_view3d->setMesh(scene);
     m_view3d->setOrigin(latheToWorld(datumZ(m_job), 0, 0));
-    {
+    if (!machineView()) {
         // sığdır: kütük ve aynanın önü (ayna gövdesi görünür kalır ama ölçeği belirlemez)
         Bounds fb;
         const double R = m_job.stock.diameter / 2 + 4;
@@ -1586,8 +1666,10 @@ void LatheWorkspace::rebuild3DOverlay() {
     if (!m_simOn)
         for (const auto &w : stockWire(m_job.stock)) add(w.first, w.second, QVector3D(0.85f, 0.52f, 0.1f));
     // takım yolları: X yukarı düzleminde (C ekseni işlemlerinde C açısında)
-    auto P = [](const Move &m) {
-        const double c = m.c * 3.14159265358979 / 180.0;
+    // tezgah görünümünde parça C açısına göre döner, takım 45° (eğik yatak) yönünde durur
+    const double rotOff = machineView() ? 45.0 - m_simC : 0.0;
+    auto P = [rotOff](const Move &m) {
+        const double c = (m.c + rotOff) * 3.14159265358979 / 180.0;
         return latheToWorld(m.z, m.r * std::cos(c), m.r * std::sin(c));
     };
     const int limOp = m_simOn ? m_simOp : -1, limMove = m_simOn ? m_simMove : -1;
@@ -1638,7 +1720,9 @@ void LatheWorkspace::rebuild3DOverlay() {
         }
     }
     // simülasyonda takım: uç şekli X yukarı düzleminde
-    if (m_simOn && m_simTool && (m_simTool->kind == ToolKind::LiveAxial || m_simTool->kind == ToolKind::LiveRadial)) {
+    if (machineView()) {
+        // takım katı model olarak taretle çizilir
+    } else if (m_simOn && m_simTool && (m_simTool->kind == ToolKind::LiveAxial || m_simTool->kind == ToolKind::LiveRadial)) {
         // tahrikli takım: kesici silindir (altın) + tutucu (gri), takım ekseni boyunca
         const double c = m_simC * 3.14159265358979 / 180.0;
         const QVector3D radial = (latheToWorld(0, std::cos(c), std::sin(c)) - latheToWorld(0, 0, 0)).normalized();
