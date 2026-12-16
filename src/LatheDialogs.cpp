@@ -517,7 +517,7 @@ QString helpFor(OpKind k) {
     case OpKind::FinishID: return QStringLiteral("İç profili bara ile bitirir. Matkap ucu konisine inilmez.");
     case OpKind::GrooveOD: return QStringLiteral("Profildeki kanalları bulur (veya elle girilen kanalı) dalmalarla açar, sonra dibi bitirir.");
     case OpKind::GrooveID: return QStringLiteral("İç kanal: delik içindeki kanalları dalmalarla açar.");
-    case OpKind::Part: return QStringLiteral("Parçayı arka yüzünden keser. Son milimetrelerde ilerleme düşer.");
+    case OpKind::Part: return QStringLiteral("Parçayı arka yüzünden keser. Arka pah varsa önce onu işler. Son milimetrelerde ilerleme düşer.");
     case OpKind::ThreadOD: case OpKind::ThreadID: return QStringLiteral("Fanuc G76 diş çevrimi (iki bloklu). Paso derinlikleri sabit talaş alanına göre azalır.");
     case OpKind::Drill: return QStringLiteral("Eksende delme. Gagalama varsa G74 çevrimi, yoksa G01 yazılır.");
     case OpKind::CenterDrill: return QStringLiteral("Punta deliği: G01 ile iner, dipte bekler (G04).");
@@ -972,6 +972,8 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
         B->dbl(f, QStringLiteral("Gagalama (0 = yok)"), p.peck, 0, 50, 2, QStringLiteral("mm"));
         B->dbl(f, QStringLiteral("Yavaşlama Mesafesi"), p.slowDist, 0, 50, 2, QStringLiteral("mm"));
         B->dbl(f, QStringLiteral("Yavaş İlerleme"), p.slowPct, 5, 100, 0, QStringLiteral("%"));
+        B->check(f, QStringLiteral("Arka Pahı Kes"), p.partChamfer,
+                 QStringLiteral("Parçanın arka ucundaki pah / radyus, kesmeden önce kesme kaleminin parça tarafı köşesiyle işlenir"));
         break;
     case OpKind::ThreadOD: case OpKind::ThreadID: case OpKind::ThreadProfile:
         B->dbl(f, QStringLiteral("Adım (hatve)"), p.pitch, 0.2, 10, 3, QStringLiteral("mm"));

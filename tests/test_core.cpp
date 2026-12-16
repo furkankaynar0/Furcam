@@ -3858,6 +3858,83 @@ static void testLathe() {
 // kanal (G75), finish kanal, yan kanal (G74), alından kaba (G72), G41 / G42, katalog
 
 // İç işlemler: bara delik içindeyken X'te çıkmamalı (önce X delik ortasına, sonra Z dışarı)
+// Arka pah (Furkan 2026-12-16): iki ucu pahlı mil; bitirme kalemi (CNMG 95°) arka paha inemez,
+// kesme kalemi kesmeden önce pahı köşesiyle işler
+static void testLatheBackChamfer() {
+    using namespace lathe;
+    using lathe::Move;
+    using lathe::SimResult;
+    Poly outer{{0, 18}, {-2, 20}, {-58, 20}, {-60, 18}};
+    Job job;
+    QString err;
+    CHECK(extractProfile(revolve(outer, {}, 96), job.setup, job.profile, &err));
+    const Poly bc = backChamfer(job.profile);
+    CHECK(bc.size() == 2);
+    if (bc.size() == 2) { CHECK(near(bc.front().x(), -58, 0.02) && near(bc.back().y(), 18, 0.02)); }
+    job.stock.diameter = 44;
+    job.stock.length = 110;
+    job.stock.grip = 30;
+    job.tools = standardTools();
+    for (OpKind k : {OpKind::Face, OpKind::RoughOD, OpKind::FinishOD, OpKind::Part}) job.ops.push_back(makeOperation(k, job));
+    for (size_t i = 0; i < job.ops.size(); ++i) {
+        CHECK(compute(job.ops[i], job, int(i)));
+        std::fprintf(stderr, "  arka pah %s: %zu hareket %s\n", qPrintable(job.ops[i].title()), job.ops[i].moves.size(), qPrintable(job.ops[i].warnings.join("; ")));
+        if (qEnvironmentVariableIsSet("FURCAM_DUMP") && job.ops[i].kind == OpKind::Part)
+            for (const Move &mv : job.ops[i].moves) std::fprintf(stderr, "    %s Z%.3f R%.3f\n", mv.type == Move::Rapid ? "G0" : "G1", mv.z, mv.r);
+    }
+    // kalan malzemenin parça tarafı: pah (-58..-60) işlenmiş olmalı
+    auto remainingAt = [&](const SimResult &sr, double z) {
+        double best = 0;
+        for (const Poly &p : sr.remaining)
+            for (size_t k = 0; k < p.size(); ++k) {
+                const QPointF a = p[k], b = p[(k + 1) % p.size()];
+                if ((a.x() - z) * (b.x() - z) > 0 || std::abs(a.x() - b.x()) < 1e-9) continue;
+                best = std::max(best, a.y() + (b.y() - a.y()) * (z - a.x()) / (b.x() - a.x()));
+            }
+        return best;
+    };
+    const SimResult sr = simulate(job);
+    for (const QString &w : sr.warnings) std::fprintf(stderr, "  sim: %s\n", qPrintable(w));
+    CHECK(sr.warnings.isEmpty());
+    CHECK(sr.gougeArea < 0.05);
+    const double r59 = remainingAt(sr, -59.5);
+    std::fprintf(stderr, "  arka pah Z-59.5 kalan r %.3f (beklenen 18.5)\n", r59);
+    CHECK(near(r59, 18.5, 0.1));
+    {
+        PostSettings ps;
+        const QString nc = postFanuc(job, ps, nullptr);
+        CHECK(nc.contains("G01 X36. Z-63."));  // pah doğrusu (sağ köşe Z-58 -> -60, referans sol köşe 3 mm geride)
+        if (qEnvironmentVariableIsSet("FURCAM_DUMP")) std::fprintf(stderr, "%s\n", qPrintable(nc.mid(nc.lastIndexOf("(KESME")-10)));
+    }
+    // kapalıyken eskisi gibi düz keser
+    job.ops[3].p.partChamfer = false;
+    CHECK(compute(job.ops[3], job, 3));
+    const SimResult s2 = simulate(job);
+    CHECK(remainingAt(s2, -59.5) > 19.9);
+    // proje dosyasında saklanır
+    Job j2;
+    j2.fromJson(job.toJson());
+    CHECK(!j2.ops[3].p.partChamfer);
+    // Terskesimleri Yoksay kapalı: bitirme kalemi açısı yettiği kadar iner (kesme pahsız)
+    job.ops[2].p.ignoreUndercuts = false;
+    struct Case { const char *name, *ins; QChar shape; double kappa, expect; bool warn; };
+    for (const Case &c : {Case{"DNMG 93", "DNMG 150404", 'D', 93, -1, true}, Case{"CNMG 95", "CNMG 120404", 'C', 95, -1, true},
+                          Case{"VNMG 93", "VNMG 160404", 'V', 93, 18.5, false}}) {
+        lathe::Tool &ft = *std::find_if(job.tools.begin(), job.tools.end(), [&](const lathe::Tool &t) { return t.station == job.ops[2].p.station; });
+        ft.insert = c.ins; ft.shape = c.shape; ft.kappa = c.kappa; ft.noseR = 0.4;
+        CHECK(compute(job.ops[2], job, 2));
+        const SimResult s3 = simulate(job);
+        const double r = remainingAt(s3, -59.5);
+        std::fprintf(stderr, "  ters kesim acik, bitirme %s (iner %.0f°): Z-59.5 kalan r %.3f, uyari: %s, sim: %s\n", c.name, ft.maxDescentDeg(), r,
+                     qPrintable(job.ops[2].warnings.join("; ")), qPrintable(s3.warnings.join("; ")));
+        CHECK(s3.warnings.isEmpty());
+        CHECK(s3.gougeArea < 0.05);
+        CHECK(job.ops[2].warnings.join(" ").contains("Arka pah") == c.warn);
+        if (c.expect > 0) CHECK(near(r, c.expect, 0.1));
+        else CHECK(r > 18.6);
+    }
+}
+
 static void testLatheInternalExit() {
     using namespace lathe;
     using lathe::Operation;
@@ -4722,7 +4799,7 @@ int main() {
 #endif
     QTemporaryDir tmp;
     if (!tmp.isValid()) return 2;
-    if (qEnvironmentVariableIsSet("FURCAM_TEST_LATHE")) { testLathe(); testLatheInternalExit(); testLatheFeatures(); testLatheCycles(); testLatheV038(); testLatheHolders(); testLatheCMill(); if (qEnvironmentVariableIsEmpty("FURCAM_TEST_LATHE_ONLY")) testCadImport(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_LATHE")) { testLathe(); testLatheBackChamfer(); testLatheInternalExit(); testLatheFeatures(); testLatheCycles(); testLatheV038(); testLatheHolders(); testLatheCMill(); if (qEnvironmentVariableIsEmpty("FURCAM_TEST_LATHE_ONLY")) testCadImport(); return g_fail ? 1 : 0; }
     testAsciiStl(tmp.path());
     testBinaryRoundTrip(tmp.path());
     testBadStl(tmp.path());
@@ -4754,6 +4831,7 @@ int main() {
     testScallopEc();
     testStandardTools();
     testLathe();
+    testLatheBackChamfer();
     testLatheInternalExit();
     testLatheFeatures();
     testLatheCycles();

@@ -65,6 +65,8 @@ bool extractProfile2D(const Drawing2D &d, const ProfileSetup &setup, Profile &ou
                       double tolerance = 0.002);
 // Profildeki girintiler (kanal / alt kesim): (arka z, ön z) çiftleri, alından geriye
 std::vector<std::pair<double, double>> profileRecesses(const Profile &prof, bool outside);
+// Parçanın arka ucundaki pah / radyus (dış profilin geriye inen son kısmı), z azalan. Yoksa boş
+Poly backChamfer(const Profile &prof);
 // Profili döndürerek üçgen ağ üretir (test parçası ve 3D görünüm)
 Mesh revolve(const Poly &outer, const Poly &inner, int segments = 72);
 // Test parçası: kademeli mil (pahlar, yay, kanal, delik). Eksen Z, alın üstte (z = 0)
@@ -244,6 +246,7 @@ struct OpParams {
     double partDia = -1;     // Kesme bitiş çapı (-1 = merkez)
     double slowDist = 2;     // Kesme: son mm'lerde ilerleme yüzdesi
     double slowPct = 50;
+    bool partChamfer = true; // Kesme: parçanın arka pahını / radyusunu kesmeden önce kalemin köşesiyle işle
 
     // Diş
     double pitch = 1.5;
