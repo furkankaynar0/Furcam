@@ -1568,8 +1568,19 @@ void computeTurn(Operation &op, const Job &job, const Tool &t, int index) {
     // Arka pah: bu takım / ayarla inilemiyorsa söyle (kesme kalemi işler)
     if (outside && finish && !env.empty() && std::abs(zEnd - prof.zMin) < 1e-6) {
         const Poly bc = backChamfer(prof);
-        if (!bc.empty() && env.back().y() - rn > bc.back().y() + ax + 0.05) {
-            const double ang = std::atan2(bc[0].y() - bc[1].y(), bc[0].x() - bc[1].x()) * 180.0 / kPi;
+        // pahın ilk kenarının ortasında merkez yolu, pah doğrusunun rn + pay kadar ötelenmişinden yüksekse inilmemiş
+        const double ang = bc.empty() ? 0 : std::atan2(bc[0].y() - bc[1].y(), bc[0].x() - bc[1].x()) * 180.0 / kPi;
+        double envMid = -1e9, partMid = 0;
+        if (!bc.empty()) {
+            const double zm = (bc[0].x() + bc[1].x()) / 2;
+            partMid = (bc[0].y() + bc[1].y()) / 2;
+            for (size_t i = 0; i + 1 < env.size(); ++i) {
+                const QPointF a = env[i], b = env[i + 1];
+                if ((a.x() - zm) * (b.x() - zm) > 0 || std::abs(a.x() - b.x()) < 1e-12) continue;
+                envMid = std::max(envMid, a.y() + (b.y() - a.y()) * (zm - a.x()) / (b.x() - a.x()));
+            }
+        }
+        if (!bc.empty() && envMid > -1e8 && envMid > partMid + (rn + ax) / std::cos(ang * kPi / 180.0) + 0.05) {
             if (p.ignoreUndercuts && t.maxDescentDeg() >= ang - 0.5)
                 op.warnings << QStringLiteral("Arka pah işlenmiyor: \"Terskesimleri Yoksay\" açık (kapatırsanız bu takım işler; ya da Kesme işleminde \"Arka Pahı Kes\")");
             else

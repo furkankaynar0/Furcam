@@ -3915,6 +3915,24 @@ static void testLatheBackChamfer() {
     Job j2;
     j2.fromJson(job.toJson());
     CHECK(!j2.ops[3].p.partChamfer);
+    // Terskesimleri Yoksay kapalı: bitirme kalemi açısı yettiği kadar iner (kesme pahsız)
+    job.ops[2].p.ignoreUndercuts = false;
+    struct Case { const char *name, *ins; QChar shape; double kappa, expect; bool warn; };
+    for (const Case &c : {Case{"DNMG 93", "DNMG 150404", 'D', 93, -1, true}, Case{"CNMG 95", "CNMG 120404", 'C', 95, -1, true},
+                          Case{"VNMG 93", "VNMG 160404", 'V', 93, 18.5, false}}) {
+        lathe::Tool &ft = *std::find_if(job.tools.begin(), job.tools.end(), [&](const lathe::Tool &t) { return t.station == job.ops[2].p.station; });
+        ft.insert = c.ins; ft.shape = c.shape; ft.kappa = c.kappa; ft.noseR = 0.4;
+        CHECK(compute(job.ops[2], job, 2));
+        const SimResult s3 = simulate(job);
+        const double r = remainingAt(s3, -59.5);
+        std::fprintf(stderr, "  ters kesim acik, bitirme %s (iner %.0f°): Z-59.5 kalan r %.3f, uyari: %s, sim: %s\n", c.name, ft.maxDescentDeg(), r,
+                     qPrintable(job.ops[2].warnings.join("; ")), qPrintable(s3.warnings.join("; ")));
+        CHECK(s3.warnings.isEmpty());
+        CHECK(s3.gougeArea < 0.05);
+        CHECK(job.ops[2].warnings.join(" ").contains("Arka pah") == c.warn);
+        if (c.expect > 0) CHECK(near(r, c.expect, 0.1));
+        else CHECK(r > 18.6);
+    }
 }
 
 static void testLatheInternalExit() {
