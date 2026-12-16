@@ -107,6 +107,7 @@ Gereksinim: Windows 10/11 64 bit, OpenGL 3.3 destekli ekran kartı sürücüsü.
 - Simülasyonda tahrikli takım katı model olarak döner (kütükte freze talaşı henüz gösterilmez).
 - **Tezgah simülasyonu (v0.40):** 3D simülasyonda *Tezgah* düğmesiyle SMEC SL2500BM: ayna (3 çene) döner, eğik yataktaki taret (12 istasyon) tüm kalemleriyle (dış kalemler, baralar, matkaplar, tahrikli takımlar, Akko / ISO ölçüleri) takımla hareket eder. C ekseni işlemlerinde ayna C açısına döner (C değeri çubukta yazılır), tahrikli takım döner. Kesici uç / kalem tutucu / taret ile ayna çarpışması çubukta kırmızı gösterilir. Oynatma ara kayıtla ileri sarılır, büyük programlarda kaydırıcı hızlıdır.
 - **Taret bağlama blokları (v0.41):** Eksenel tutucular (tahrikli eksenel takım, matkap, bara) diskin önündeki eksenel blokta oturur: ER somunu blok ön yüzünde, gövde blok içinde. Radyal tahrikli takımın gövdesi radyal blokta, somunu blok alt yüzünde. Boştaki tahrikli takımların kesicileri de çizilir; blok ile ayna çarpışması da denetlenir.
+- **Arka pah (v0.42):** Kesme işleminde "Arka Pahı Kes" (varsayılan açık): parçanın arka ucundaki pah / radyus, kesmeden önce kesme kaleminin parça tarafı köşesiyle işlenir (önce pah dibine kanal, sonra pah doğrusu, sonra kesme). Bitirme işlemi arka paha inemiyorsa nedenini uyarıda söyler ("Terskesimleri Yoksay" açık ya da takım açısı yetmiyor).
 
 ### v0.38: aynı takım tek blok, delme çevrimleri, Freze düzeninde arayüz
 

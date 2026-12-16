@@ -207,6 +207,24 @@ void feed(std::vector<Move> &m, double z, double r, double pct = 100) {
 
 // ---------------- Profil ----------------
 
+// Parçanın arka ucundaki pah / radyus: dış profilin sonundan geriye, z azalırken r de azalan kısım.
+// (üst nokta, ..., arka yüzdeki alt nokta), z azalan. Yoksa boş
+Poly backChamfer(const Profile &prof) {
+    Poly c;
+    const Poly &o = prof.outer;
+    if (o.size() < 2) return c;
+    size_t i = o.size() - 1;
+    while (i > 0) {
+        const QPointF a = o[i - 1], b = o[i];
+        if (!(a.x() - b.x() > 1e-4 && a.y() - b.y() > 1e-4)) break;  // ileri-geri iniş değil (düz, dik ya da çıkış)
+        --i;
+    }
+    if (i == o.size() - 1) return c;
+    for (size_t k = i; k < o.size(); ++k) c.push_back(o[k]);
+    return c;
+}
+
+
 Poly Profile::section() const {
     Poly s;
     if (!valid()) return s;
@@ -1146,7 +1164,7 @@ QJsonObject OpParams::toJson() const {
 #define J(x) o[#x] = x;
     J(station) J(css) J(vc) J(rpm) J(maxRpm) J(feed) J(coolant) J(comment) J(doc) J(allowX) J(allowZ) J(retract)
     J(clearance) J(limitZ) J(zFrom) J(zTo) J(profilePass) J(useCycle) J(startDia) J(faceToDia) J(finishPasses)
-    J(autoGroove) J(grooveZ) J(grooveWidth) J(grooveDia) J(stepPct) J(peck) J(partDia) J(slowDist) J(slowPct)
+    J(autoGroove) J(grooveZ) J(grooveWidth) J(grooveDia) J(stepPct) J(peck) J(partDia) J(slowDist) J(slowPct) J(partChamfer)
     J(pitch) J(threadDia) J(threadZ0) J(threadZ1) J(threadDepth) J(firstCut) J(minCut) J(finishAllow) J(springPasses)
     J(infeedAngle) J(chamferOut) J(autoThread) J(depth) J(fullDiaDepth) J(dwell) J(pcd) J(holeCount) J(startAngle)
     J(radialZ) J(liveRpm) J(liveFeed)
@@ -1168,7 +1186,7 @@ void OpParams::fromJson(const QJsonObject &o) {
     JI(station) JB(css) JD(vc) JI(rpm) JI(maxRpm) JD(feed) JB(coolant) comment = o.value("comment").toString(comment);
     JD(doc) JD(allowX) JD(allowZ) JD(retract) JD(clearance) JB(limitZ) JD(zFrom) JD(zTo) JB(profilePass) JB(useCycle)
     JD(startDia) JD(faceToDia) JI(finishPasses) JB(autoGroove) JD(grooveZ) JD(grooveWidth) JD(grooveDia) JD(stepPct)
-    JD(peck) JD(partDia) JD(slowDist) JD(slowPct) JD(pitch) JD(threadDia) JD(threadZ0) JD(threadZ1) JD(threadDepth)
+    JD(peck) JD(partDia) JD(slowDist) JD(slowPct) JB(partChamfer) JD(pitch) JD(threadDia) JD(threadZ0) JD(threadZ1) JD(threadDepth)
     JD(firstCut) JD(minCut) JD(finishAllow) JI(springPasses) JI(infeedAngle) JD(chamferOut) JB(autoThread) JD(depth)
     JB(fullDiaDepth) JD(dwell) JD(pcd) JI(holeCount) JD(startAngle) JD(radialZ) JI(liveRpm) JD(liveFeed)
     JB(useConstOffset) JD(constOffset) JB(evenDoc) JB(stepCleanup) JI(stockMode) JI(compMode) JI(approachType) JD(feedPct)
@@ -1547,6 +1565,17 @@ void computeTurn(Operation &op, const Job &job, const Tool &t, int index) {
     }
     const PathsD F = forbidden(prof, rn, ax, az);
     Poly env = envelopePath(F, outside, zStartLim, zEnd, descent);
+    // Arka pah: bu takım / ayarla inilemiyorsa söyle (kesme kalemi işler)
+    if (outside && finish && !env.empty() && std::abs(zEnd - prof.zMin) < 1e-6) {
+        const Poly bc = backChamfer(prof);
+        if (!bc.empty() && env.back().y() - rn > bc.back().y() + ax + 0.05) {
+            const double ang = std::atan2(bc[0].y() - bc[1].y(), bc[0].x() - bc[1].x()) * 180.0 / kPi;
+            if (p.ignoreUndercuts && t.maxDescentDeg() >= ang - 0.5)
+                op.warnings << QStringLiteral("Arka pah işlenmiyor: \"Terskesimleri Yoksay\" açık (kapatırsanız bu takım işler; ya da Kesme işleminde \"Arka Pahı Kes\")");
+            else
+                op.warnings << QStringLiteral("Arka pah bu takımla işlenmiyor: Kesme işleminde \"Arka Pahı Kes\" açıkken kesme kalemi işler");
+        }
+    }
     const double r0In = outside ? 0.0 : (p.startDia > 0 ? p.startDia / 2 : drillR(job, index));
     const double minEdgeR = std::max(0.3, r0In > 0 ? r0In - 0.05 : t.dia / 2);
     auto clipInner = [&](Poly &cp) {
@@ -2173,10 +2202,50 @@ void computePart(Operation &op, const Job &job, const Tool &t) {
     if (!job.profile.inner.empty() && p.partDia < 0) rEnd = std::max(rEnd, job.profile.innerAt(job.profile.zMin + 0.01) - 0.5);
     if (t.depthMax > 0 && stockR(job) - rEnd > t.depthMax + 1e-6)
         op.warnings << QStringLiteral("Kesme derinliği (%1) takımın en büyük derinliğinden (%2) fazla").arg(stockR(job) - rEnd, 0, 'f', 1).arg(t.depthMax);
-    rapid(op.moves, zl + refOff, rTop);
     const double slowR = rEnd + std::max(0.0, p.slowDist);
     double r = stockR(job);
-    if (p.peck > 0) {
+    // Arka pah: önce kanal açılır (pah dibine kadar), sonra kalemin parça tarafı köşesi pahı izler
+    Poly ch = p.partChamfer ? backChamfer(job.profile) : Poly{};
+    if (!ch.empty()) {
+        const double len = ch.front().x() - ch.back().x();
+        if (len > std::max(10.0, 3 * w)) {
+            op.warnings << QStringLiteral("Arka pah / konik çok uzun (%1 mm): kesme kalemiyle işlenmedi").arg(len, 0, 'f', 1);
+            ch.clear();
+        } else if (ch.back().y() <= rEnd + 0.05) {
+            ch.clear();  // pah kesme çapına kadar iniyor: kesme zaten yapar
+        }
+    }
+    if (!ch.empty()) {
+        const double sh = -std::max(0.0, p.allowZ);
+        const double ref = -w + refOff;  // sağ köşe -> referans noktası
+        const double rBot = ch.back().y();
+        rapid(op.moves, zl + refOff, rTop);
+        // kanal: pah dibine kadar (gagalama varsa gagalı)
+        if (p.peck > 0) {
+            while (r - p.peck > rBot + 1e-9) {
+                r -= p.peck;
+                feed(op.moves, zl + refOff, r);
+                rapid(op.moves, zl + refOff, r + 0.5);
+            }
+        }
+        feed(op.moves, zl + refOff, rBot);
+        rapid(op.moves, zl + refOff, rTop);
+        // pah başına, pah doğrusunun uzantısından gir
+        const QPointF a = ch[0], b = ch[1];
+        const double dzab = a.x() - b.x(), drab = a.y() - b.y();
+        const double rIn = std::max(a.y(), stockR(job)) + p.clearance;  // kütük yüzeyinin üstü
+        const double s = (rIn - a.y()) / drab;
+        const double zIn = a.x() + s * dzab + sh;
+        rapid(op.moves, zIn + ref, rTop);
+        if (rIn < rTop - 1e-9) rapid(op.moves, zIn + ref, rIn);
+        for (const QPointF &q : ch) feed(op.moves, q.x() + sh + ref, q.y());
+        r = rBot;
+        // sağ köşe arka yüzde: kesmeye aynı Z'den devam
+        if (std::abs((ch.back().x() + sh + ref) - (zl + refOff)) > 1e-6) feed(op.moves, zl + refOff, rBot);
+    } else {
+        rapid(op.moves, zl + refOff, rTop);
+    }
+    if (p.peck > 0 && slowR < r) {
         while (r - p.peck > slowR + 1e-9) {
             r -= p.peck;
             feed(op.moves, zl + refOff, r);
