@@ -737,7 +737,7 @@ static void testFaz4() {
     const SimResult sa = simulate({&ad}, ctx, 0.5), sz = simulate({&zl}, ctx, 0.5);
     CHECK(sa.gougeCells == 0);
     CHECK(sa.rapidCollisions == 0);
-    // v0.42: Z-seviye paralel taramaya duvar pasosu eklendi (duvarda yan paso kadar malzeme kalmıyor); adaptif yine
+    // v0.43: Z-seviye paralel taramaya duvar pasosu eklendi (duvarda yan paso kadar malzeme kalmıyor); adaptif yine
     // ona yakın malzeme almalı
     if (sa.removedVolume <= sz.removedVolume * 0.92) std::fprintf(stderr, "hacim adaptif %.2f zseviye %.2f\n", sa.removedVolume, sz.removedVolume);
     CHECK(sa.removedVolume > sz.removedVolume * 0.92);
@@ -3507,7 +3507,7 @@ static void testCadImport() {
 static void testCadImport() {}
 #endif
 
-// v0.42: kaba işleme düzeltmeleri ve hız
+// v0.43: kaba işleme düzeltmeleri ve hız
 // - Forma göre: halkalar parçanın formundan dışa; maçada takım havadan girer (malzemeye rampa yok)
 // - Paralel tarama: duvar boyunca kontur pasosu (duvara paralel kenarlarda yan paso kadar malzeme kalmaz)
 // - Havada kalan pasolar elenir; CL haritası önbelleği aynı sonucu verir
