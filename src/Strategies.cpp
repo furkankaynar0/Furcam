@@ -15,8 +15,10 @@
 #include <clipper2/clipper.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <functional>
+#include <thread>
 #include <unordered_set>
 #include <unordered_map>
 #include <queue>
@@ -2025,10 +2027,20 @@ bool computeCornerClean(Operation &op, const MachiningContext &ctx, const Tool &
     const double tol = std::max(0.03, 0.4 * res);
     const int NAZ = 24;
     const double rhoSet[3] = {0.45 * R, 0.75 * R, 0.97 * R};
+    // Örnek noktaları ve takım yükselmeleri bir kez hesaplanır (hücre başına sin/cos ve profil hesabı yok)
+    double ox[NAZ][3], oy[NAZ][3], up[3];
+    for (int r = 0; r < 3; ++r) up[r] = toolUp(tool, rhoSet[r]);
+    for (int a = 0; a < NAZ; ++a)
+        for (int r = 0; r < 3; ++r) {
+            ox[a][r] = rhoSet[r] * std::cos(2 * kPi * a / NAZ);
+            oy[a][r] = rhoSet[r] * std::sin(2 * kPi * a / NAZ);
+        }
     std::vector<unsigned char> mask(size_t(hm.nx) * hm.ny, 0);
-    long hits = 0;
-    for (int j = 1; j < hm.ny - 1; ++j) {
-        if (ctx.progress && (j % 32 == 0) && !ctx.progress(0.5 * j / hm.ny)) return false;
+    std::atomic<long> hits{0};
+    std::atomic<bool> cancelled{false};
+    std::atomic<int> rowsDone{0};
+    auto rowWork = [&](int j) {
+        long rowHits = 0;
         for (int i = 1; i < hm.nx - 1; ++i) {
             const double x = hm.xAt(i), y = hm.yAt(j);
             if (x < ctx.model.min.x() || x > ctx.model.max.x() || y < ctx.model.min.y() || y > ctx.model.max.y()) continue;
@@ -2040,10 +2052,9 @@ bool computeCornerClean(Operation &op, const MachiningContext &ctx, const Tool &
             int nc = 0;
             for (int a = 0; a < NAZ; ++a) {
                 contact[a] = false;
-                const double c = std::cos(2 * kPi * a / NAZ), s = std::sin(2 * kPi * a / NAZ);
-                for (double rho : rhoSet) {
-                    const double h = hm.sample(x + rho * c, y + rho * s);
-                    if (std::abs(h - (z + toolUp(tool, rho))) < tol) {
+                for (int r = 0; r < 3; ++r) {
+                    const double h = hm.sample(x + ox[a][r], y + oy[a][r]);
+                    if (std::abs(h - (z + up[r])) < tol) {
                         contact[a] = true;
                         break;
                     }
@@ -2066,10 +2077,27 @@ bool computeCornerClean(Operation &op, const MachiningContext &ctx, const Tool &
             }
             if (crease) {
                 mask[size_t(j) * hm.nx + i] = 1;
-                ++hits;
+                ++rowHits;
             }
         }
+        hits += rowHits;
+    };
+    {
+        // Satırlar iş parçacıklarına dağıtılır (hücreler birbirinden bağımsız)
+        const int threads = std::max(1u, std::thread::hardware_concurrency());
+        std::atomic<int> next{1};
+        std::vector<std::thread> pool;
+        for (int t = 0; t < threads; ++t)
+            pool.emplace_back([&, t] {
+                for (int j = next++; j < hm.ny - 1 && !cancelled; j = next++) {
+                    rowWork(j);
+                    const int d = ++rowsDone;
+                    if (t == 0 && ctx.progress && !ctx.progress(0.5 * d / hm.ny)) cancelled = true;
+                }
+            });
+        for (auto &th : pool) th.join();
     }
+    if (cancelled) return false;
     if (hits == 0) {
         op.warnings << QStringLiteral("Bu takımla iç köşe bulunamadı.");
         return false;

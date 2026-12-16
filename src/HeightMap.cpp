@@ -1,5 +1,10 @@
 #include "HeightMap.h"
 
+#include <cstring>
+#include <limits>
+#include <list>
+#include <mutex>
+
 #include <stdexcept>
 #include <string>
 
@@ -194,7 +199,7 @@ void slidingMax(const float *row, int n, int a, float pad, float *out, std::vect
 // 1) Takım tabanının düz kısmı (up == 0, satır satır sürekli) satır kayan-en-büyüğü ile: hücre başına ~(2r+1) iş.
 // 2) Takımı içine alan kare penceredeki en yüksek nokta D (ayrışabilir): kalan (eğimli) hücrelerin üst sınırı.
 // 3) Eğimli hücreler dz'ye göre sıralı denenir; D - dz mevcut en iyiyi geçemiyorsa durulur.
-HeightMap computeClMap(const HeightMap &h, const Tool &tool, double allowance) {
+static HeightMap computeClMapFast(const HeightMap &h, const Tool &tool, double allowance) {
     const double R = tool.diameter / 2.0 + allowance;
     double rc = std::min(tool.cornerRadius, tool.diameter / 2.0);
     if (tool.type == ToolType::BallEndMill) rc = tool.diameter / 2.0;
@@ -228,9 +233,13 @@ HeightMap computeClMap(const HeightMap &h, const Tool &tool, double allowance) {
     if (!rowsOk) return computeClMapReference(h, tool, allowance);
     // Eğimli hücreler halkalara ayrılır (Chebyshev uzaklığı rr/4, rr/2, rr): her halkanın üst sınırı o yarı
     // genişlikteki kare penceredir. İç halkalar önce: iyi bir alt değer erken bulunur, dış halkalar çoğu zaman atlanır.
+    // Halka sayısı arttıkça üst sınır sıkılaşır (dik duvar yanında dış halkalar erken elenir); her halkanın sınırı O(N)
     std::vector<int> lvR;
-    for (int q : {rr / 4, rr / 2, rr})
+    const int nRing = std::clamp(rr / 4, 3, 8);
+    for (int k = 1; k <= nRing; ++k) {
+        const int q = static_cast<int>(std::ceil(double(rr) * k / nRing));
         if (q >= 1 && (lvR.empty() || q > lvR.back())) lvR.push_back(q);
+    }
     if (lvR.empty()) lvR.push_back(std::max(1, rr));
     std::vector<std::vector<Off>> groups(lvR.size());
     for (const Off &o : slope) {
@@ -281,6 +290,13 @@ HeightMap computeClMap(const HeightMap &h, const Tool &tool, double allowance) {
             });
         }
     }
+    // Değme ipucu: komşu hücrenin değdiği nokta çoğu zaman bu hücrede de en yükseğe yakındır. Önce o denenir;
+    // iyi bir alt değer erkenden bulunduğundan sıralı listede çok daha erken durulur. Sonuç değişmez (aynı aday).
+    const int W = 2 * rr + 1;
+    std::vector<float> dzTab(static_cast<size_t>(W) * W, std::numeric_limits<float>::quiet_NaN());
+    for (const Off &o : slope) dzTab[static_cast<size_t>(o.dj + rr) * W + o.di + rr] = o.dz;
+    for (int dj = -rr; dj <= rr; ++dj)
+        for (int di = -aZero[dj + rr]; di <= aZero[dj + rr]; ++di) dzTab[static_cast<size_t>(dj + rr) * W + di + rr] = dz0;
     parallelRows(h.ny, [&](int j) {
         thread_local std::vector<float> buf, tmp, zmax;
         tmp.resize(h.nx);
@@ -295,8 +311,22 @@ HeightMap computeClMap(const HeightMap &h, const Tool &tool, double allowance) {
             for (int i = 0; i < h.nx; ++i) zmax[i] = std::max(zmax[i], tmp[i]);
         }
         const size_t row0 = static_cast<size_t>(j) * h.nx;
+        int hi = 0, hj = 0;
+        bool hint = false;
         for (int i = 0; i < h.nx; ++i) {
             float best = zmax[i] > -1e29f ? zmax[i] - dz0 : -1e30f;
+            int bi = 0, bj = 0;
+            bool have = false;
+            if (hint) {
+                const int di = hi - i, dj = hj - j;
+                if (std::abs(di) <= rr && std::abs(dj) <= rr) {
+                    const float dz = dzTab[static_cast<size_t>(dj + rr) * W + di + rr];
+                    if (dz == dz) {  // NaN değil: takım tabanında
+                        const float zz = h.inside(hi, hj) ? h.at(hi, hj) : pad;
+                        if (zz - dz > best) best = zz - dz, bi = hi, bj = hj, have = true;
+                    }
+                }
+            }
             for (size_t g = 0; g < groups.size(); ++g) {
                 if (groups[g].empty()) continue;
                 const float D = dsq[g][row0 + i];
@@ -304,9 +334,12 @@ HeightMap computeClMap(const HeightMap &h, const Tool &tool, double allowance) {
                     if (D - o.dz <= best) break;
                     const int ii = i + o.di, jj = j + o.dj;
                     const float zz = h.inside(ii, jj) ? h.at(ii, jj) : pad;
-                    best = std::max(best, zz - o.dz);
+                    if (zz - o.dz > best) best = zz - o.dz, bi = ii, bj = jj, have = true;
                 }
             }
+            hint = have;
+            hi = bi;
+            hj = bj;
             cl.at(i, j) = best;
         }
     });
@@ -403,4 +436,62 @@ double clAtPoint(const HeightMap &h, const Tool &tool, double allowance, double 
         }
     }
     return best;
+}
+
+// CL haritası önbelleği: aynı model ızgarası + aynı takım geometrisi + aynı pay için sonuç yeniden kullanılır.
+// Bir 3D işlem haritayı motorda ve ortak ayarlarda (bağlantılar) iki kez ister; Yüzey formu üç kez; aynı takımla
+// birden çok işlem de aynı haritayı kullanır. Girdi ızgarası birebir karşılaştırılır: sonuç hesaplananla bit bit aynı.
+namespace {
+struct ClCacheEntry {
+    int nx = 0, ny = 0;
+    double x0 = 0, y0 = 0, res = 0, floorZ = 0;
+    int type = 0;
+    double dia = 0, cr = 0, pa = 0, sd = 0, allowance = 0;
+    std::vector<float> in;
+    HeightMap out;
+    size_t bytes() const { return (in.size() + out.z.size()) * sizeof(float); }
+};
+std::mutex g_clMutex;
+std::list<ClCacheEntry> g_clCache;  // en son kullanılan başta
+constexpr size_t kClCacheBytes = size_t(256) << 20;
+}  // namespace
+
+HeightMap computeClMap(const HeightMap &h, const Tool &tool, double allowance) {
+    const int type = static_cast<int>(tool.type);
+    const bool vt = tool.type == ToolType::Engraver;
+    const double pa = vt ? tool.pointAngle : 0, sd = vt ? tool.smallDiameter : 0;
+    auto same = [&](const ClCacheEntry &e) {
+        return e.nx == h.nx && e.ny == h.ny && e.x0 == h.x0 && e.y0 == h.y0 && e.res == h.res && e.floorZ == h.floorZ && e.type == type &&
+               e.dia == tool.diameter && e.cr == tool.cornerRadius && e.pa == pa && e.sd == sd && e.allowance == allowance &&
+               e.in.size() == h.z.size() && std::memcmp(e.in.data(), h.z.data(), h.z.size() * sizeof(float)) == 0;
+    };
+    {
+        std::lock_guard<std::mutex> lk(g_clMutex);
+        for (auto it = g_clCache.begin(); it != g_clCache.end(); ++it)
+            if (same(*it)) {
+                g_clCache.splice(g_clCache.begin(), g_clCache, it);
+                return g_clCache.front().out;
+            }
+    }
+    HeightMap cl = computeClMapFast(h, tool, allowance);
+    ClCacheEntry e;
+    e.nx = h.nx, e.ny = h.ny, e.x0 = h.x0, e.y0 = h.y0, e.res = h.res, e.floorZ = h.floorZ;
+    e.type = type, e.dia = tool.diameter, e.cr = tool.cornerRadius, e.pa = pa, e.sd = sd, e.allowance = allowance;
+    if (e.bytes() + h.z.size() * 2 * sizeof(float) > kClCacheBytes) return cl;  // çok büyük: önbelleğe alma
+    e.in = h.z;
+    e.out = cl;
+    std::lock_guard<std::mutex> lk(g_clMutex);
+    g_clCache.push_front(std::move(e));
+    size_t total = 0;
+    for (auto it = g_clCache.begin(); it != g_clCache.end();) {
+        total += it->bytes();
+        if (total > kClCacheBytes && it != g_clCache.begin()) it = g_clCache.erase(it);
+        else ++it;
+    }
+    return cl;
+}
+
+void clearClMapCache() {
+    std::lock_guard<std::mutex> lk(g_clMutex);
+    g_clCache.clear();
 }

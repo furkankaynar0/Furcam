@@ -9,6 +9,7 @@ enum class TestPart {
     SlopedPocket,      // 150x100x40 blokta 10° eğimli duvarlı, R5 köşeli cep
     DeepRibs,          // 160x100x50 blokta 30 mm derin cep ve içinde 3 mm kalınlıkta kaburgalar
     MoldPlate,         // 200x150x40 kalıp plakası: boydan boya ve kör delikler, R6 köşeli cep, dairesel cep
+    Core,              // 160x120x50 maça (erkek kalıp): taban plakası, eğimli duvarlı kubbeli ada, basamak
 };
 
 QStringList testPartNames();

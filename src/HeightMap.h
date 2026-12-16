@@ -38,6 +38,8 @@ public:
 // Takım ucunun (alt noktası) her hücrede inebileceği en düşük Z: modeli oymadan.
 // allowance > 0 ise model yüzeyinden bu kadar pay bırakılır (takım büyütülmüş gibi hesaplanır).
 HeightMap computeClMap(const HeightMap &h, const Tool &tool, double allowance);
+// computeClMap son sonuçları bellekte tutar (aynı ızgara + takım + pay tekrar hesaplanmaz). Testlerde / bellek için boşaltılabilir.
+void clearClMapCache();
 // Aynı sonuç, eski kaba kuvvet yöntemiyle (yalnız testlerde karşılaştırma için)
 HeightMap computeClMapReference(const HeightMap &h, const Tool &tool, double allowance);
 

@@ -282,6 +282,7 @@ struct Pass {
     std::vector<QPointF> pts;
     bool closed = false;
     int comp = -1;
+    int ring = 0;  // Kesim sırası: aynı bölgede büyük olan önce (forma göre: uzak halka önce, duvar pasosu en son)
 };
 
 struct Level {
@@ -417,69 +418,205 @@ bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &
             for (int i = 0; i < nx; ++i)
                 stockTop[static_cast<size_t>(j) * nx + i] = static_cast<float>(std::min(top, std::max<double>(clRef.at(i, j) + mg, hm.at(i, j))));
     }
+    // Ham parça dışı havadır (yalnız model varsa model): havada pasolar elenir, havadan girişte rampa gerekmez
+    for (int j = 0; j < ny; ++j)
+        for (int i = 0; i < nx; ++i) {
+            const double x = cl.xAt(i), y = cl.yAt(j);
+            if (x < sx0 - 1e-9 || x > sx1 + 1e-9 || y < sy0 - 1e-9 || y > sy1 + 1e-9) stockTop[static_cast<size_t>(j) * nx + i] = hm.at(i, j);
+        }
+    // Bir doğru parçasının etrafındaki (kapsül) hücreler: satır satır yalnız kapsülün kestiği aralık gezilir
+    auto forCapsule = [&](QPointF a, QPointF c, double rad, auto &&fn) {
+        const double r2 = rad * rad;
+        const QPointF d = c - a;
+        const double dd = d.x() * d.x() + d.y() * d.y();
+        const int j0 = std::max(0, static_cast<int>(std::ceil((std::min(a.y(), c.y()) - rad - cl.y0) / res - 1e-9)));
+        const int j1 = std::min(ny - 1, static_cast<int>(std::floor((std::max(a.y(), c.y()) + rad - cl.y0) / res + 1e-9)));
+        for (int j = j0; j <= j1; ++j) {
+            const double y = cl.yAt(j);
+            // Bu satırda kapsülün x aralığı (dışbükey: uç dairelerin ve şeridin aralıklarının zarfı)
+            double xlo = 1e300, xhi = -1e300;
+            for (QPointF e : {a, c}) {
+                const double h2 = r2 - (y - e.y()) * (y - e.y());
+                if (h2 >= 0) {
+                    const double h = std::sqrt(h2);
+                    xlo = std::min(xlo, e.x() - h);
+                    xhi = std::max(xhi, e.x() + h);
+                }
+            }
+            if (dd > 1e-12 && std::abs(d.y()) > 1e-12) {
+                // Şerit: 0 <= t <= 1 ve |dik uzaklık| <= rad; ikisi de x'te doğrusal
+                const double L = std::sqrt(dd);
+                double lo = -1e300, hi = 1e300;
+                auto clampLin = [&](double k, double m, double vmin, double vmax) {  // vmin <= k*x + m <= vmax
+                    if (std::abs(k) < 1e-15) {
+                        if (m < vmin || m > vmax) lo = 1e300, hi = -1e300;
+                        return;
+                    }
+                    double x1 = (vmin - m) / k, x2 = (vmax - m) / k;
+                    if (x1 > x2) std::swap(x1, x2);
+                    lo = std::max(lo, x1);
+                    hi = std::min(hi, x2);
+                };
+                clampLin(d.x() / dd, ((-a.x()) * d.x() + (y - a.y()) * d.y()) / dd, 0.0, 1.0);
+                clampLin(-d.y() / L, ((-a.x()) * -d.y() + (y - a.y()) * d.x()) / L, -rad, rad);
+                if (lo <= hi) xlo = std::min(xlo, lo), xhi = std::max(xhi, hi);
+            } else if (dd > 1e-12 && std::abs(y - a.y()) <= rad) {
+                xlo = std::min(xlo, std::min(a.x(), c.x()));
+                xhi = std::max(xhi, std::max(a.x(), c.x()));
+            }
+            if (xlo > xhi) continue;
+            const int i0 = std::max(0, static_cast<int>(std::ceil((xlo - cl.x0) / res - 1e-9)));
+            const int i1 = std::min(nx - 1, static_cast<int>(std::floor((xhi - cl.x0) / res + 1e-9)));
+            for (int i = i0; i <= i1; ++i) {
+                const double qx = cl.xAt(i) - a.x(), qy = y - a.y();
+                double t = dd > 1e-12 ? (qx * d.x() + qy * d.y()) / dd : 0.0;
+                t = std::clamp(t, 0.0, 1.0);
+                const double ex = qx - d.x() * t, ey = qy - d.y() * t;
+                if (ex * ex + ey * ey <= r2) fn(static_cast<size_t>(j) * nx + i);
+            }
+        }
+    };
     const int rCells = static_cast<int>(std::ceil((R + res) / res));
     const double bottomRise = tool.type == ToolType::BallEndMill ? R : tool.cornerRadius;
     auto stamp = [&](QPointF a, QPointF c, double z) {
-        const double zr = z + bottomRise;
-        const int i0 = std::max(0, static_cast<int>(std::floor((std::min(a.x(), c.x()) - R - cl.x0) / res)));
-        const int i1 = std::min(nx - 1, static_cast<int>(std::ceil((std::max(a.x(), c.x()) + R - cl.x0) / res)));
-        const int j0 = std::max(0, static_cast<int>(std::floor((std::min(a.y(), c.y()) - R - cl.y0) / res)));
-        const int j1 = std::min(ny - 1, static_cast<int>(std::ceil((std::max(a.y(), c.y()) + R - cl.y0) / res)));
-        const QPointF d = c - a;
-        const double dd = d.x() * d.x() + d.y() * d.y();
-        for (int j = j0; j <= j1; ++j)
-            for (int i = i0; i <= i1; ++i) {
-                const QPointF q(cl.xAt(i), cl.yAt(j));
-                double t = dd > 1e-12 ? ((q.x() - a.x()) * d.x() + (q.y() - a.y()) * d.y()) / dd : 0.0;
-                t = std::clamp(t, 0.0, 1.0);
-                if (hyp(q, a + d * t) > R - res) continue;
-                float &st = stockTop[static_cast<size_t>(j) * nx + i];
-                st = std::min(st, static_cast<float>(std::max<double>(zr, hm.at(i, j))));
-            }
+        const float zr = static_cast<float>(z + bottomRise);
+        if (R - res <= 0) return;
+        forCapsule(a, c, R - res, [&](size_t q) {
+            float &st = stockTop[q];
+            st = std::min(st, std::max(zr, hm.z[q]));
+        });
     };
+    // Kapsül (takım yarıçapı + bir hücre) içindeki en yüksek ham parça / model noktası
     auto stockMaxAlong = [&](QPointF a, QPointF c) {
-        const double L = hyp(a, c);
-        const int n = std::max(1, static_cast<int>(std::ceil(L / res)));
         double mx = -1e30;
-        for (int k = 0; k <= n; ++k) {
-            int ic, jc;
-            cellOf(a + (c - a) * (double(k) / n), ic, jc);
-            for (int j = std::max(0, jc - rCells); j <= std::min(ny - 1, jc + rCells); ++j)
-                for (int i = std::max(0, ic - rCells); i <= std::min(nx - 1, ic + rCells); ++i) {
-                    if ((i - ic) * (i - ic) + (j - jc) * (j - jc) > rCells * rCells) continue;
-                    mx = std::max<double>(mx, stockTop[static_cast<size_t>(j) * nx + i]);
-                }
-        }
+        forCapsule(a, c, rCells * res, [&](size_t q) { mx = std::max<double>(mx, stockTop[q]); });
         return mx;
     };
+    // Pasonun takım izinde kaldırılacak malzeme var mı (model üstündeki ham parça, takım tabanının üstünde)
+    auto hasMaterial = [&](const std::vector<QPointF> &pts, bool closed, double z) {
+        const double zr = z + bottomRise + 0.05;
+        bool any = false;
+        const size_t n = pts.size();
+        for (size_t k = 0; k < n && !any; ++k) {
+            if (k + 1 == n && !closed && n > 1) break;
+            const QPointF a = pts[k], c = n == 1 ? pts[k] : pts[(k + 1) % n];
+            forCapsule(a, c, R, [&](size_t q) {
+                if (!any && stockTop[q] > std::max<double>(zr, hm.z[q] + 0.05)) any = true;
+            });
+        }
+        return any;
+    };
 
-    // ---- Bir seviyenin pasoları (forma göre: ofset halkaları, paralel: açılı tarama) ----
-    auto ringPasses = [&](const PathsD &base, double firstOff, std::vector<Pass> &out, bool onlyWall) {
-        auto smooth = [&](PathsD P) {
-            if (!p.smoothCorners || P.empty()) return P;
-            const double r = p.minRadius > 0 ? p.minRadius : 0.2 * R;
-            return InflatePaths(InflatePaths(P, -r, JoinType::Round, EndType::Polygon), r, JoinType::Round, EndType::Polygon);
-        };
+    // ---- Bir seviyenin pasoları (forma göre: parçanın formunu izleyen ofset halkaları, paralel: açılı tarama) ----
+    auto smoothP = [&](PathsD P) {
+        if (!p.smoothCorners || P.empty()) return P;
+        const double r = p.minRadius > 0 ? p.minRadius : 0.2 * R;
+        return InflatePaths(InflatePaths(P, -r, JoinType::Round, EndType::Polygon), r, JoinType::Round, EndType::Polygon);
+    };
+    auto rectPath = [](double x0, double y0, double x1, double y1) { return PathD{{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}; };
+    // Pasoların kalabileceği dikdörtgen: takım taşma çerçevesinin biraz içi (çerçeve kenarı duvar değil, hava) ve
+    // takımın ham parçaya yetişebildiği alan (dışındaki pasolar tamamen havada)
+    const double frameIn = 1.6 * res;
+    const double reach = std::max(res, R - res);
+    const RectD clipRect(std::max(rx0 + frameIn, sx0 - reach), std::max(ry0 + frameIn, sy0 - reach), std::min(rx1 - frameIn, sx1 + reach),
+                         std::min(ry1 - frameIn, sy1 + reach));
+    const double frameOut = std::min({sx0 - clipRect.left, sy0 - clipRect.top, clipRect.right - sx1, clipRect.bottom - sy1});
+    auto insideClip = [&](const PathD &pth) {
+        for (const PointD &q : pth)
+            if (q.x <= clipRect.left || q.x >= clipRect.right || q.y <= clipRect.top || q.y >= clipRect.bottom) return false;
+        return true;
+    };
+    // Kapalı sınırlardan pasolar: çerçevede / havada kalan kısımlar atılır, kalan yaylar açık paso olur
+    auto loopsToPasses = [&](const PathsD &loops, int ring, std::vector<Pass> &out) {
+        for (const PathD &pth : loops) {
+            if (pth.size() < 3) continue;
+            std::vector<PathD> pieces;
+            bool closed = insideClip(pth);
+            if (closed) {
+                pieces.push_back(pth);
+            } else {
+                PathD line = pth;
+                line.push_back(pth.front());
+                PathsD parts = RectClipLines(clipRect, line, 4);
+                // Sınırın başlangıç noktası içerideyse yay ikiye bölünür: uçlar birleştirilir
+                if (parts.size() >= 2) {
+                    PathD &f = parts.front(), &l = parts.back();
+                    if (std::hypot(f.front().x - l.back().x, f.front().y - l.back().y) < 1e-3) {
+                        l.insert(l.end(), f.begin() + 1, f.end());
+                        parts.erase(parts.begin());
+                    } else if (std::hypot(l.front().x - f.back().x, l.front().y - f.back().y) < 1e-3) {
+                        f.insert(f.end(), l.begin() + 1, l.end());
+                        parts.pop_back();
+                    }
+                }
+                for (PathD &q : parts) {
+                    double len = 0;
+                    for (size_t k = 1; k < q.size(); ++k) len += std::hypot(q[k].x - q[k - 1].x, q[k].y - q[k - 1].y);
+                    if (q.size() >= 2 && len > 2 * res) pieces.push_back(std::move(q));
+                }
+            }
+            for (const PathD &q : pieces) {
+                Pass ps;
+                ps.closed = closed;
+                ps.ring = ring;
+                for (const PointD &pt : q) ps.pts.emplace_back(pt.x, pt.y);
+                if (!p.climb) std::reverse(ps.pts.begin(), ps.pts.end());
+                out.push_back(std::move(ps));
+            }
+        }
+    };
+    // Forma göre: halkalar parçanın (kesilemeyen bölgelerin) formundan dışa doğru ofsetlenir; ham parça çerçevesi
+    // duvar sayılmaz. Kapalı cepte bu, cep duvarından içe ofsettir (ortadan duvara doğru kesilir); maça gibi açık
+    // bölgelerde takım havadan girer ve dıştan parçaya doğru ilerler. Uzak halka önce, duvar halkası en son.
+    auto formPasses = [&](const PathsD &base, double firstOff, std::vector<Pass> &out) {
+        const double pad = 2 * res;
+        PathsD obst = Difference(PathsD{rectPath(rx0 - pad, ry0 - pad, rx1 + pad, ry1 + pad)}, base, FillRule::NonZero, 4);
+        obst = Intersect(obst, PathsD{rectPath(rx0 + frameIn, ry0 + frameIn, rx1 - frameIn, ry1 - frameIn)}, FillRule::NonZero, 4);
+        obst = InflatePaths(InflatePaths(obst, -0.6 * res, JoinType::Round, EndType::Polygon, 2.0, 4), 0.6 * res, JoinType::Round,
+                            EndType::Polygon, 2.0, 4);
         std::vector<PathsD> rings;
-        rings.push_back(smooth(base));
-        if (!onlyWall) {
+        rings.push_back(smoothP(base));
+        const PathsD reachP{rectPath(clipRect.left, clipRect.top, clipRect.right, clipRect.bottom)};
+        if (obst.empty()) {
+            // İzlenecek form yok (tamamen açık seviye, ör. ham parça üstü): çerçeveden içe halkalar. Çerçeve havada
+            // olduğundan dıştan içe kesilir (takım havadan girer, ortada malzemeye rampa yapılmaz).
             double off = firstOff;
             for (int k = 0; k < 4000; ++k) {
                 PathsD q = InflatePaths(base, -off, JoinType::Round, EndType::Polygon, 2.0, 4);
                 if (q.empty()) break;
-                rings.push_back(smooth(q));
+                rings.push_back(smoothP(q));
                 off += step;
             }
-        }
-        for (auto it = rings.rbegin(); it != rings.rend(); ++it)
-            for (const PathD &pth : *it) {
-                if (pth.size() < 3) continue;
-                Pass ps;
-                ps.closed = true;
-                for (const PointD &q : pth) ps.pts.emplace_back(q.x, q.y);
-                if (!p.climb) std::reverse(ps.pts.begin(), ps.pts.end());
-                out.push_back(std::move(ps));
+            const int K = static_cast<int>(rings.size());
+            for (int k = 0; k < K; ++k) {
+                for (const PathD &pth : rings[static_cast<size_t>(k)]) {
+                    if (pth.size() < 3) continue;
+                    Pass ps;
+                    ps.closed = true;
+                    ps.ring = K - 1 - k;
+                    for (const PointD &q : pth) ps.pts.emplace_back(q.x, q.y);
+                    if (!p.climb) std::reverse(ps.pts.begin(), ps.pts.end());
+                    out.push_back(std::move(ps));
+                }
             }
+            return;
+        }
+        // Büyütme adım adım yapılır ve her adımda sadeleştirilir: tek seferde büyük ofset çok köşeli sınırda
+        // çok yavaştı (her köşenin yayı diğerleriyle kesişir)
+        const double arcTol = 0.005;
+        obst = SimplifyPaths(obst, 0.3 * res, true);
+        PathsD grown = obst;
+        double grownBy = 0;
+        double off = firstOff;
+        for (int k = 0; k < 4000; ++k) {
+            grown = SimplifyPaths(InflatePaths(grown, off - grownBy, JoinType::Round, EndType::Polygon, 2.0, 4, arcTol), 0.005, true);
+            grownBy = off;
+            PathsD rest = Difference(base, grown, FillRule::NonZero, 4);
+            if (rest.empty() || Intersect(rest, reachP, FillRule::NonZero, 4).empty()) break;
+            rings.push_back(smoothP(rest));
+            off += step;
+        }
+        for (int k = static_cast<int>(rings.size()) - 1; k >= 0; --k) loopsToPasses(rings[static_cast<size_t>(k)], k, out);
     };
     std::function<void(const std::vector<unsigned char> &, std::vector<Pass> &)> scanPasses;
     auto genPasses = [&](const std::vector<unsigned char> &cut, std::vector<Pass> &out) {
@@ -506,19 +643,29 @@ bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &
                 if (!anyN) narrow.clear();
             }
             const PathsD base = rough::maskToPaths(wide, nx, ny, cl.x0, cl.y0, res);
-            if (!base.empty()) ringPasses(base, finalW > 0 ? finalW : step, out, false);
+            if (!base.empty()) formPasses(base, finalW > 0 ? finalW : step, out);
             if (!narrow.empty()) scanPasses(narrow, out);
             return;
         }
         scanPasses(cut, out);
     };
     scanPasses = [&](const std::vector<unsigned char> &cut, std::vector<Pass> &out) {
+        // Duvar boyunca her zaman bir kontur pasosu: taramanın duvara paralel kenarlarda bıraktığı (yan paso
+        // kadar) malzemeyi alır. Tarama duvardan bu kadar içeride biter; çerçevedeki ince şeritler kısa pasolara bölünmez.
+        // Artık işlemede bölge sınırı çoğunlukla önceki takımın bıraktığı malzemenin kenarıdır (duvar değil): otomatik
+        // duvar pasosu yalnız normal kabada
+        const bool autoWall = finalW > 0 || !ref;
+        const double wallW = finalW > 0 ? finalW : autoWall ? std::min(0.5 * step, 0.5 * R) : 0.0;
         std::vector<unsigned char> inner = cut;
-        if (finalW > 0) {
+        if (wallW > 0) {
             std::vector<unsigned char> notCut(N);
-            for (size_t q = 0; q < N; ++q) notCut[q] = cut[q] ? 0 : 1;
+            for (size_t q = 0; q < N; ++q) notCut[q] = cut[q] && inReg(static_cast<int>(q % nx), static_cast<int>(q / nx)) ? 0 : 1;
+            // Çerçeve (ham parça dışı taşma sınırı) duvar sayılmaz
+            for (int j = 0; j < ny; ++j)
+                for (int i = 0; i < nx; ++i)
+                    if (!inReg(i, j)) notCut[static_cast<size_t>(j) * nx + i] = 0;
             const std::vector<float> d2 = distanceTransformSq(notCut, nx, ny);
-            const double lim = (finalW / res) * (finalW / res);
+            const double lim = (wallW / res) * (wallW / res);
             for (size_t q = 0; q < N; ++q) inner[q] = cut[q] && d2[q] > lim;
         }
         const double a = p.angleDeg * kPi / 180.0;
@@ -554,6 +701,7 @@ bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &
                 const double s1 = su - res;
                 if (s1 > s0 + 0.5 * res) {
                     Pass ps;
+                    ps.ring = 1;
                     ps.pts = {u * s0 + v * sv, u * s1 + v * sv};
                     row.push_back(std::move(ps));
                 }
@@ -565,9 +713,9 @@ bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &
             for (auto &ps : row) out.push_back(std::move(ps));
             if (p.cutDir == 2) fwd = !fwd;
         }
-        if (finalW > 0) {
+        if (autoWall) {
             const PathsD base = rough::maskToPaths(cut, nx, ny, cl.x0, cl.y0, res);
-            if (!base.empty()) ringPasses(base, 0, out, true);
+            if (!base.empty()) loopsToPasses(smoothP(base), 0, out);
         }
     };
 
@@ -639,7 +787,44 @@ bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &
         return reachable(i, j, z) && (regionMask.empty() || regionMask[static_cast<size_t>(j) * nx + i]);
     };
     const double pa = p.passApproach >= 0 ? std::max(0.05, p.passApproach) : ad;
+    // Çerçeve (pasoların kırpıldığı dikdörtgen) üzerindeki iki nokta arasında çerçeve boyunca kısa yol (boş: biri çerçevede değil)
+    auto framePath = [&](QPointF u, QPointF w) -> std::vector<QPointF> {
+        const double L = clipRect.left, T = clipRect.top, Rr = clipRect.right, B = clipRect.bottom;
+        const double W = Rr - L, H = B - T, P = 2 * (W + H), eps = 1e-3;
+        auto param = [&](QPointF q, double &t) {
+            if (std::abs(q.y() - T) < eps && q.x() > L - eps && q.x() < Rr + eps) t = q.x() - L;
+            else if (std::abs(q.x() - Rr) < eps && q.y() > T - eps && q.y() < B + eps) t = W + (q.y() - T);
+            else if (std::abs(q.y() - B) < eps && q.x() > L - eps && q.x() < Rr + eps) t = W + H + (Rr - q.x());
+            else if (std::abs(q.x() - L) < eps && q.y() > T - eps && q.y() < B + eps) t = 2 * W + H + (B - q.y());
+            else return false;
+            return true;
+        };
+        double tu, tw;
+        if (W <= 0 || H <= 0 || !param(u, tu) || !param(w, tw)) return {};
+        const double corners[4] = {W, W + H, 2 * W + H, P};
+        const QPointF cpt[4] = {QPointF(Rr, T), QPointF(Rr, B), QPointF(L, B), QPointF(L, T)};
+        const double fwd = std::fmod(tw - tu + P, P);
+        std::vector<QPointF> out{u};
+        if (fwd <= P - fwd) {
+            for (int r = 0; r < 8; ++r) {
+                const int c = r % 4;
+                double tc = corners[c] + (r >= 4 ? P : 0);
+                if (tc > tu + eps && tc < tu + fwd - eps) out.push_back(cpt[c]);
+            }
+        } else {
+            const double bwd = P - fwd;
+            for (int r = 7; r >= 0; --r) {
+                const int c = r % 4;
+                double tc = corners[c] + (r >= 4 ? 0 : -P);
+                if (tc < tu - eps && tc > tu - bwd + eps) out.push_back(cpt[c]);
+            }
+        }
+        out.push_back(w);
+        return out;
+    };
     auto emitPass = [&](const Pass &ps0, double z) {
+        // Havada kalan paso (malzemesi önceki pasolarla alınmış ya da ham parça dışında) kesilmez
+        if (!hasMaterial(ps0.pts, ps0.closed, z)) return;
         Pass ps = ps0;
         QPointF a = ps.pts.front();
         const QPointF here(b.cur.x(), b.cur.y());
@@ -651,6 +836,25 @@ bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &
                 b.feed(a.x(), a.y(), z);
                 stamp(here, a, z);
                 linked = true;
+            }
+        }
+        if (!linked && atLevel && (p.linkMethod == 0 || p.linkMethod == 3) && b.hasCur && std::abs(b.cur.z() - z) < 1e-6) {
+            // Açık yaylar (forma göre, maça): iki uç da çerçevede (havada) ise çerçeve boyunca seviyede bağlanır
+            const std::vector<QPointF> via = framePath(here, a);
+            if (!via.empty()) {
+                double L = 0;
+                for (size_t k = 1; k < via.size(); ++k) L += hyp(via[k - 1], via[k]);
+                // Çerçeve ham parçanın dışında: takım ham parça kenarından en fazla (R - çerçeve uzaklığı) kadar
+                // malzeme alır; bu yan pasodan küçükse bağlantı güvenli bir kontur kesimidir
+                bool ok = (p.linkMethod == 3 || L <= 2 * maxLink) && frameOut >= R - step;
+                for (size_t k = 1; k < via.size() && ok; ++k) ok = lineFree(via[k - 1], via[k], z);
+                if (ok) {
+                    for (size_t k = 1; k < via.size(); ++k) {
+                        b.feed(via[k].x(), via[k].y(), z);
+                        stamp(via[k - 1], via[k], z);
+                    }
+                    linked = true;
+                }
             }
         }
         if (!linked && !ps.closed && p.xyApproach > 1e-6 && ps.pts.size() > 1) {
@@ -750,13 +954,32 @@ bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &
             return;
         }
         std::vector<char> used(set.size(), 0);
+        // Aynı bölgede halka sırası korunur (uzak halka / tarama önce, duvar pasosu sonra): en yakın seçim yalnız
+        // bölgesinin kalan en büyük halka numarasındaki pasolar arasından yapılır (tam genişlikte kesime girmez).
+        std::map<int, int> maxRing;
+        for (const Pass &ps : set) {
+            auto it = maxRing.find(ps.comp);
+            if (it == maxRing.end() || ps.ring > it->second) maxRing[ps.comp] = ps.ring;
+        }
+        std::map<int, int> left;  // bölge -> o halkada kalan paso sayısı
+        auto refreshRing = [&](int comp) {
+            int mr = -1, cnt = 0;
+            for (size_t s = 0; s < set.size(); ++s)
+                if (!used[s] && set[s].comp == comp) {
+                    if (set[s].ring > mr) mr = set[s].ring, cnt = 0;
+                    if (set[s].ring == mr) ++cnt;
+                }
+            maxRing[comp] = mr;
+            left[comp] = cnt;
+        };
+        for (auto &kv : maxRing) refreshRing(kv.first);
         for (size_t n = 0; n < set.size(); ++n) {
             const QPointF here = b.hasCur ? QPointF(b.cur.x(), b.cur.y()) : (p.autoStart ? set.front().pts.front() : QPointF(p.startX, p.startY));
             double best = 1e30;
             size_t bi = 0, bk = 0;
             bool rev = false;
             for (size_t s = 0; s < set.size(); ++s) {
-                if (used[s]) continue;
+                if (used[s] || set[s].ring != maxRing[set[s].comp]) continue;
                 const Pass &ps = set[s];
                 if (ps.closed) {
                     for (size_t k = 0; k < ps.pts.size(); ++k) {
@@ -773,6 +996,7 @@ bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &
                 }
             }
             used[bi] = 1;
+            if (--left[set[bi].comp] <= 0) refreshRing(set[bi].comp);
             Pass ps = set[bi];
             if (ps.closed && bk > 0) std::rotate(ps.pts.begin(), ps.pts.begin() + static_cast<long>(bk), ps.pts.end());
             if (rev) std::reverse(ps.pts.begin(), ps.pts.end());
