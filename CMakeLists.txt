@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.41.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.43.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -207,3 +207,11 @@ endif()
 add_test(NAME furcam_tests COMMAND furcam_tests)
 
 install(TARGETS FurCamFreze FurCamTorna RUNTIME DESTINATION .)
+
+# Hız ölçümü (tools/bench): freze işlemlerinin hesap süreleri
+add_executable(furcam_bench tools/bench/bench.cpp)
+target_link_libraries(furcam_bench PRIVATE furcamcore)
+if(OpenCASCADE_FOUND)
+  target_link_libraries(furcam_bench PRIVATE TKPrim TKBO)
+  target_include_directories(furcam_bench PRIVATE ${OpenCASCADE_INCLUDE_DIR})
+endif()

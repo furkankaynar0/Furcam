@@ -732,11 +732,15 @@ static void testFaz4() {
     zl.p.toolNumber = 2;
     zl.p.stepDown = 5;
     zl.p.resolution = 0.25;
+    zl.p.detectFlats = false;  // adaptif düz alan seviyesi eklemiyor: aynı koşulda karşılaştır
     CHECK(computeOperation(zl, ctx));
     const SimResult sa = simulate({&ad}, ctx, 0.5), sz = simulate({&zl}, ctx, 0.5);
     CHECK(sa.gougeCells == 0);
     CHECK(sa.rapidCollisions == 0);
-    CHECK(sa.removedVolume > sz.removedVolume * 0.97);
+    // v0.43: Z-seviye paralel taramaya duvar pasosu eklendi (duvarda yan paso kadar malzeme kalmıyor); adaptif yine
+    // ona yakın malzeme almalı
+    if (sa.removedVolume <= sz.removedVolume * 0.92) std::fprintf(stderr, "hacim adaptif %.2f zseviye %.2f\n", sa.removedVolume, sz.removedVolume);
+    CHECK(sa.removedVolume > sz.removedVolume * 0.92);
     MachineLimits ml;
     const double ta = estimateSeconds(ad.path, ad.p, ml), tz = estimateSeconds(zl.path, zl.p, ml);
     // v0.6.2: Z-seviye kaba artık en yakın sıralama ve kısa bağlantılarla çok daha kısa sürüyor; aynı ilerlemede
@@ -3503,6 +3507,72 @@ static void testCadImport() {
 static void testCadImport() {}
 #endif
 
+// v0.43: kaba işleme düzeltmeleri ve hız
+// - Forma göre: halkalar parçanın formundan dışa; maçada takım havadan girer (malzemeye rampa yok)
+// - Paralel tarama: duvar boyunca kontur pasosu (duvara paralel kenarlarda yan paso kadar malzeme kalmaz)
+// - Havada kalan pasolar elenir; CL haritası önbelleği aynı sonucu verir
+static void testRoughV042() {
+    ToolLibrary lib = ToolLibrary::defaults();
+    auto ctxFor = [&](const Mesh &m) {
+        MachiningContext c;
+        c.mesh = &m;
+        c.tools = &lib;
+        c.model = m.bounds();
+        Stock st;
+        st.offsetXY = 2;
+        st.offsetTop = 1;
+        c.stock = st.box(c.model);
+        return c;
+    };
+    auto rough = [&](const MachiningContext &c, int strategy) {
+        Operation op;
+        op.type = OpType::ZLevelRough;
+        op.p = defaultParams(OpType::ZLevelRough, c);
+        op.p.toolNumber = 2;  // D10 düz
+        op.p.stepDown = 2;
+        op.p.roughStrategy = strategy;
+        CHECK(computeOperation(op, c));
+        return op;
+    };
+    auto ramps = [](const Operation &op) {
+        int n = 0;
+        for (size_t k = 1; k < op.path.moves.size(); ++k)
+            if (op.path.moves[k].type == Move::Feed && op.path.moves[k].p.z() < op.path.moves[k - 1].p.z() - 1e-4) ++n;
+        return n;
+    };
+    // Maça: açık bölge, takım her seviyede havadan girer
+    const Mesh core = makeTestPart(TestPart::Core, 1.0);
+    const MachiningContext cc = ctxFor(core);
+    const Operation cf = rough(cc, 0), cp = rough(cc, 1);
+    std::printf("  maça forma göre: %zu hareket, rampa %d; paralel %zu hareket\n", cf.path.moves.size(), ramps(cf), cp.path.moves.size());
+    if (qEnvironmentVariableIsSet("FURCAM_DBG"))
+        for (size_t k = 1; k < cf.path.moves.size(); ++k)
+            if (cf.path.moves[k].type == Move::Feed && cf.path.moves[k].p.z() < cf.path.moves[k - 1].p.z() - 1e-4)
+                for (size_t q = k - 3; q < k + 3; ++q)
+                    std::printf("    %zu t%d %.3f %.3f %.3f\n", q, int(cf.path.moves[q].type), cf.path.moves[q].p.x(), cf.path.moves[q].p.y(), cf.path.moves[q].p.z());
+    CHECK(ramps(cf) == 0);
+    const SimResult scf = simulate({&cf}, cc, 0.5), scp = simulate({&cp}, cc, 0.5);
+    CHECK(scf.gougeCells == 0 && scp.gougeCells == 0);
+    CHECK(scf.rapidCollisions == 0 && scp.rapidCollisions == 0);
+    CHECK(std::abs(scf.removedVolume - scp.removedVolume) < 0.02 * scf.removedVolume);
+    // Eğimli cep: paralel tarama artık duvarda malzeme bırakmıyor (forma göre ile aynı hacim)
+    const Mesh pocket = makeTestPart(TestPart::SlopedPocket, 1.0);
+    const MachiningContext pc = ctxFor(pocket);
+    const Operation pf = rough(pc, 0), pp = rough(pc, 1);
+    const SimResult spf = simulate({&pf}, pc, 0.5), spp = simulate({&pp}, pc, 0.5);
+    std::printf("  eğimli cep hacim: forma göre %.2f, paralel %.2f cm3\n", spf.removedVolume, spp.removedVolume);
+    CHECK(spf.gougeCells == 0 && spp.gougeCells == 0);
+    CHECK(std::abs(spf.removedVolume - spp.removedVolume) < 0.01 * spf.removedVolume);
+    // Forma göre, eski yönteme göre çift / havada paso yok: kesme boyu paralel taramayla aynı düzeyde
+    CHECK(pf.path.feedLength() < 1.25 * pp.path.feedLength());
+    // CL önbelleği: aynı girdi aynı sonucu verir
+    const HeightMap h = HeightMap::fromMesh(pocket, 0.5, 6, 0);
+    const HeightMap a = computeClMap(h, lib.tools[2], 0.2), b = computeClMap(h, lib.tools[2], 0.2);
+    clearClMapCache();
+    const HeightMap c2 = computeClMap(h, lib.tools[2], 0.2), ref = computeClMapReference(h, lib.tools[2], 0.2);
+    CHECK(a.z == b.z && a.z == c2.z && a.z == ref.z);
+}
+
 static void testProjectFile() {
     // Proje dosyası: kaydet / aç sonrası ayarlar, takım yolları ve G-kod birebir aynı
     const Mesh m = makeTestPart(TestPart::HemisphereCavity, 1.0);
@@ -4722,6 +4792,7 @@ int main() {
 #endif
     QTemporaryDir tmp;
     if (!tmp.isValid()) return 2;
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_ROUGH")) { testRoughV042(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LATHE")) { testLathe(); testLatheInternalExit(); testLatheFeatures(); testLatheCycles(); testLatheV038(); testLatheHolders(); testLatheCMill(); if (qEnvironmentVariableIsEmpty("FURCAM_TEST_LATHE_ONLY")) testCadImport(); return g_fail ? 1 : 0; }
     testAsciiStl(tmp.path());
     testBinaryRoundTrip(tmp.path());
@@ -4763,6 +4834,7 @@ int main() {
     testLatheProjectFile();
     testMachineSim();
     testRelativeDepth();
+    testRoughV042();
     testProjectFile();
     testCadImport();
     if (g_fail) {

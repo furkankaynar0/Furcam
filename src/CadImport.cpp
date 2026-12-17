@@ -12,6 +12,7 @@
 #include <gp_Cylinder.hxx>
 #include <gp_Pln.hxx>
 #include <BRepClass_FaceClassifier.hxx>
+#include <BRepTopAdaptor_FClass2d.hxx>
 #include <Geom_Surface.hxx>
 #include <gp_Vec.hxx>
 #include <BRepBndLib.hxx>
@@ -47,6 +48,8 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <atomic>
+#include <cstdint>
 #include <set>
 #include <tuple>
 #endif
@@ -92,6 +95,25 @@ public:
         bool rev = false;  // yüz ters yönlü: normal çevrilir
     };
     std::vector<Face> faces;
+    // Kırpma sınırı sınıflandırıcıları: yüz başına bir kez kurulur (her değme noktasında BRepClass_FaceClassifier
+    // kurmak yüzün sınırlarını her seferinde yeniden hesaplıyordu; Z-sabit / yüzey formunda sürenin çoğu buydu).
+    // BRepTopAdaptor_FClass2d aynı anda birden çok iş parçacığından sorgulanamaz: her iş parçacığının kendi kopyası var.
+    const uint64_t gen = nextGen();
+    BRepTopAdaptor_FClass2d &classifier(size_t i) const {
+        thread_local uint64_t tlGen = 0;
+        thread_local std::vector<std::unique_ptr<BRepTopAdaptor_FClass2d>> tl;
+        if (tlGen != gen) {
+            tl.clear();
+            tlGen = gen;
+        }
+        if (tl.size() < faces.size()) tl.resize(faces.size());
+        if (!tl[i]) tl[i] = std::make_unique<BRepTopAdaptor_FClass2d>(faces[i].face, 1e-7);
+        return *tl[i];
+    }
+    static uint64_t nextGen() {
+        static std::atomic<uint64_t> g{0};
+        return ++g;
+    }
 };
 
 // Newton: S(u,v).xy = (x,y) çözülür; başlangıç üçgenin (u,v) değerlerinden barisentrik ara değer.
@@ -220,8 +242,8 @@ bool Mesh::surfaceContact(const Triangle &t, double x, double y, double rc, doub
                 }
             }
             try {
-                BRepClass_FaceClassifier cls(fc.face, gp_Pnt2d(u, v), 1e-7);
-                if (cls.State() != TopAbs_IN && cls.State() != TopAbs_ON) return false;
+                const TopAbs_State st = surface->classifier(static_cast<size_t>(t.face)).Perform(gp_Pnt2d(u, v));
+                if (st != TopAbs_IN && st != TopAbs_ON) return false;
             } catch (...) {
                 return false;
             }

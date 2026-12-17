@@ -775,12 +775,18 @@ bool computeZConstFinish(Operation &op, const MachiningContext &ctx, const Tool 
     const HeightMap cl = computeClMap(hm, tool, p.allowance);
     const Region reg{ctx.model.min.x(), ctx.model.min.y(), ctx.model.max.x(), ctx.model.max.y()};
     const double limit = p.slopeLimitDeg;
-    auto keepCell = [&](int i, int j) {
-        if (!reg.contains(cl.xAt(i), cl.yAt(j))) return false;
-        if (p.slopeMode == 0) return true;
-        const double s = slopeDeg(cl, i, j);
-        return p.slopeMode == 2 ? s >= limit : s < limit;
-    };
+    // Hücre süzgeci bir kez hesaplanır (her seviyede yeniden eğim hesabı yapılmaz)
+    std::vector<unsigned char> keep(static_cast<size_t>(cl.nx) * cl.ny);
+    for (int j = 0; j < cl.ny; ++j)
+        for (int i = 0; i < cl.nx; ++i) {
+            bool k = reg.contains(cl.xAt(i), cl.yAt(j));
+            if (k && p.slopeMode != 0) {
+                const double s = slopeDeg(cl, i, j);
+                k = p.slopeMode == 2 ? s >= limit : s < limit;
+            }
+            keep[static_cast<size_t>(j) * cl.nx + i] = k;
+        }
+    auto keepCell = [&](int i, int j) { return keep[static_cast<size_t>(j) * cl.nx + i] != 0; };
 
     double zTop = -1e30, zBot = 1e30;
     for (int j = 0; j < cl.ny; ++j)
@@ -957,11 +963,25 @@ bool computeZConstFinish(Operation &op, const MachiningContext &ctx, const Tool 
                         return clAtPoint(hm, tool, p.allowance, r.x(), r.y()) - z;
                     };
                     double lo = -res, hi = res;  // fz(lo) > 0, fz(hi) <= 0 olmalı
-                    if (!(fz(lo) > 0) || !(fz(hi) <= 0)) continue;
-                    for (int it = 0; it < 24; ++it) {
-                        const double m = 0.5 * (lo + hi);
-                        if (fz(m) > 0) lo = m;
-                        else hi = m;
+                    double flo = fz(lo), fhi = fz(hi);
+                    if (!(flo > 0) || !(fhi <= 0)) continue;
+                    // Kesişme, aralığı koruyan Illinois (regula falsi) yöntemiyle: yüzey düzgün olduğundan ikiye
+                    // bölmeden çok daha az kesin CL hesabıyla (her biri gerçek yüzeyde Newton) aynı yere iner.
+                    // Her zaman CL <= z tarafı (hi) alınır; 0,1 µm'ye kadar yakınsar.
+                    int side = 0;
+                    for (int it = 0; it < 40 && hi - lo > 1e-4 && fhi < -1e-4; ++it) {
+                        double m = (lo * fhi - hi * flo) / (fhi - flo);
+                        if (!(m > lo && m < hi)) m = 0.5 * (lo + hi);
+                        const double fm = fz(m);
+                        if (fm > 0) {
+                            lo = m, flo = fm;
+                            if (side == -1) fhi *= 0.5;
+                            side = -1;
+                        } else {
+                            hi = m, fhi = fm;
+                            if (side == 1) flo *= 0.5;
+                            side = 1;
+                        }
                     }
                     q += dir * hi;
                 }
@@ -1221,6 +1241,7 @@ OpParams defaultParams(OpType type, const MachiningContext &ctx) {
         p.stepOverPct = 40;
         p.allowance = 0.3;
         p.resolution = 0.25;
+        p.detectFlats = true;  // düz tabanlarda paso kadar malzeme kalmasın (yalnız pay kalsın)
         break;
     case OpType::ParallelFinish:
         p.stepOverPct = 5;
@@ -1239,6 +1260,7 @@ OpParams defaultParams(OpType type, const MachiningContext &ctx) {
         p.stepOverPct = 40;
         p.allowance = 0.3;
         p.resolution = 0.2;
+        p.detectFlats = true;
         break;
     case OpType::Chamfer2D:
         p.topZ = modelTop;

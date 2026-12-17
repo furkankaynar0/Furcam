@@ -7,7 +7,8 @@
 
 QStringList testPartNames() {
     return {QStringLiteral("Yarım küre boşluk (120x120x40)"), QStringLiteral("Eğimli cep (150x100x40)"),
-            QStringLiteral("Derin kaburgalı cep (160x100x50)"), QStringLiteral("Delikli kalıp plakası (200x150x40)")};
+            QStringLiteral("Derin kaburgalı cep (160x100x50)"), QStringLiteral("Delikli kalıp plakası (200x150x40)"),
+            QStringLiteral("Maça / erkek kalıp (160x120x50)")};
 }
 
 namespace {
@@ -219,6 +220,25 @@ Mesh makeTestPart(TestPart part, double res) {
         m = moldPlate();
         m.name = QStringLiteral("test_kalip_plakasi");
         break;
+    case TestPart::Core: {
+        // 15 mm taban plakası üstünde 7° eğimli, R8 köşeli maça; üstü kubbe, yanında 25 mm'lik basamak
+        const double base = 15, coreTop = 42, slope = std::tan(7.0 * 3.14159265358979323846 / 180.0);
+        m = heightfieldSolid(160, 120, res, [=](double x, double y) {
+            const double d = roundedRectDist(x, y, 75, 60, 45, 35, 8);  // maça tabanı 90x70
+            double z = base;
+            if (d < 0) {
+                const double wall = base + (-d) / slope;  // eğimli duvar
+                const double dx = (x - 75) / 45.0, dy = (y - 60) / 35.0;
+                const double dome = coreTop + 8.0 * std::max(0.0, 1.0 - dx * dx - dy * dy);  // kubbe
+                z = std::min(wall, dome);
+            }
+            // Sağda basamak (dikdörtgen ada, dik duvar)
+            if (x >= 132 && x <= 152 && y >= 20 && y <= 100) z = std::max(z, 25.0);
+            return z;
+        });
+        m.name = QStringLiteral("test_maca");
+        break;
+    }
     }
     return m;
 }
