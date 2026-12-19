@@ -74,6 +74,8 @@ int main(int argc, char *argv[]) {
         w.showRibbonPage(args[shot + 2].toInt());
         if (qEnvironmentVariableIsSet("FURCAM_SNAPDEMO")) w.snapDemo();
         if (qEnvironmentVariableIsSet("FURCAM_WIRESHOT")) w.wireEdm();
+        if (qEnvironmentVariableIsSet("FURCAM_STRATSHOT")) w.strategyManager();
+        if (qEnvironmentVariableIsSet("FURCAM_AUTOPROG")) w.onAutoDrillHoles();
         if (qEnvironmentVariableIsSet("FURCAM_SIMAT")) w.simulateDemo(qEnvironmentVariable("FURCAM_SIMAT").toDouble());
         QTimer::singleShot(qEnvironmentVariableIsSet("FURCAM_SNAPDEMO") ? 2500 : 1500, &w, [&w, file] {
             w.grab().save(file);
