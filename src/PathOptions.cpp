@@ -1073,7 +1073,8 @@ void applyDrill(Operation &op, const MachiningContext &ctx, const Tool &tool) {
         }
     }
     const bool helix = p.holeStrategy == 4, gun = p.holeStrategy == 5;
-    bool explicitMoves = helix || gun || p.noCycle;
+    const bool zoned = p.entryDepth > 1e-9 || p.breakDepth > 1e-9 || p.voidTo > p.voidFrom + 1e-9;
+    bool explicitMoves = helix || gun || p.noCycle || zoned;
     for (const DrillCycle &c : op.path.cycles)
         if ((c.kind == DrillCycle::Peck || c.kind == DrillCycle::ChipBreak) && (p.peckClear > 1e-9 || p.peckReduce > 1e-9)) explicitMoves = true;
     bool tapKept = false;
@@ -1112,6 +1113,34 @@ void applyDrill(Operation &op, const MachiningContext &ctx, const Tool &tool) {
             else b.rapid(h.x(), h.y(), b.cur.z());
             b.rapid(h.x(), h.y(), rz);
             const double top = c.topZ, bot = c.depthZ;
+            // Bölgesel ilerleme: [za, zb] aralığında (za > zb) inişi bölgelere bölerek yazar
+            auto drillDown = [&](double za, double zb) {
+                if (!zoned) {
+                    feedTo(h.x(), h.y(), zb, 100);
+                    return;
+                }
+                std::vector<double> cuts{za, zb};
+                auto addCut = [&](double z) {
+                    if (z < za - 1e-6 && z > zb + 1e-6) cuts.push_back(z);
+                };
+                addCut(top);
+                if (p.entryDepth > 1e-9) addCut(top - p.entryDepth);
+                if (p.breakDepth > 1e-9) addCut(bot + p.breakDepth);
+                if (p.voidTo > p.voidFrom + 1e-9) {
+                    addCut(top - p.voidFrom);
+                    addCut(top - p.voidTo);
+                }
+                std::sort(cuts.begin(), cuts.end(), std::greater<double>());
+                for (size_t k = 1; k < cuts.size(); ++k) {
+                    const double mid = (cuts[k - 1] + cuts[k]) / 2, d = top - mid;
+                    double pct = 100;
+                    if (p.voidTo > p.voidFrom + 1e-9 && d > p.voidFrom && d < p.voidTo) pct = p.voidFeedPct;
+                    if (p.breakDepth > 1e-9 && mid < bot + p.breakDepth) pct = p.breakFeedPct;
+                    if (p.entryDepth > 1e-9 && d > 0 && d < p.entryDepth) pct = p.entryFeedPct;
+                    if (d < 0) pct = 100;  // ağzın üstü: yaklaşma
+                    feedTo(h.x(), h.y(), cuts[k], std::clamp(pct, 1.0, 1000.0));
+                }
+            };
             if (!explicitMoves) {
                 b.plunge(h.x(), h.y(), bot);
             } else if (helix) {
@@ -1235,7 +1264,7 @@ void applyDrill(Operation &op, const MachiningContext &ctx, const Tool &tool) {
                         const double q = std::max(q0 * 0.25, q0 - k * std::max(0.0, p.peckReduce));
                         const double zn = std::max(bot, z - q);
                         if (k > 0) b.rapid(h.x(), h.y(), z + clr);
-                        feedTo(h.x(), h.y(), zn, 100);
+                        drillDown(k > 0 ? z + clr : top + std::min(ad, 0.5), zn);
                         z = zn;
                         ++k;
                         if (z > bot + 1e-9) b.rapid(h.x(), h.y(), c.kind == DrillCycle::Peck ? rz : z + clr);
@@ -1244,7 +1273,7 @@ void applyDrill(Operation &op, const MachiningContext &ctx, const Tool &tool) {
                     break;
                 }
                 case DrillCycle::Ream:
-                    feedTo(h.x(), h.y(), bot, 100);
+                    drillDown(rz, bot);
                     if (c.dwell > 0) code(QStringLiteral("G4 P%1").arg(static_cast<int>(c.dwell * 1000)));
                     feedTo(h.x(), h.y(), rz, 100);
                     break;
@@ -1256,7 +1285,7 @@ void applyDrill(Operation &op, const MachiningContext &ctx, const Tool &tool) {
                     code(spindle(1, p.rpm));
                     break;
                 default:
-                    feedTo(h.x(), h.y(), bot, 100);
+                    drillDown(rz, bot);
                     if (c.dwell > 0) code(QStringLiteral("G4 P%1").arg(static_cast<int>(c.dwell * 1000)));
                     break;
                 }

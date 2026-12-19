@@ -114,6 +114,29 @@ DrillDialog::DrillDialog(const Operation &op, const MachiningContext &ctx, Mater
     m_peckClear->setToolTip(QStringLiteral("Gaga dönüşünde bir önceki dibin bu kadar üstüne hızlı inilir. Verilirse gagalar açık G0/G1 yazılır."));
     field(d, 0, QStringLiteral("Gagalama Güvenlik Mesafesi"), m_peckClear);
     next(d);
+    m_entryD = num(p.entryDepth, 0, 500, 3, QStringLiteral(" "));
+    m_entryD->setToolTip(QStringLiteral("Delik ağzından bu kadar derinliğe kadar düşük ilerleme (eğri / eğik yüzeye giriş, puntasız delme).\n"
+                                        "Verilirse delik açık G0/G1 ile yazılır."));
+    field(d, 0, QStringLiteral("Giriş Derinliği"), m_entryD);
+    m_entryF = num(p.entryFeedPct, 1, 1000, 0, QStringLiteral(" %"));
+    field(d, 1, QStringLiteral("Giriş İlerlemesi"), m_entryF);
+    next(d);
+    m_breakD = num(p.breakDepth, 0, 500, 3, QStringLiteral(" "));
+    m_breakD->setToolTip(QStringLiteral("Dipten önceki bu kadar mm düşük ilerlemeyle (boydan boya delikte delip çıkarken çapak ve kırılma azalır)."));
+    field(d, 0, QStringLiteral("Delip Çıkış Mesafesi"), m_breakD);
+    m_breakF = num(p.breakFeedPct, 1, 1000, 0, QStringLiteral(" %"));
+    field(d, 1, QStringLiteral("Çıkış İlerlemesi"), m_breakF);
+    next(d);
+    m_voidA = num(p.voidFrom, 0, 500, 3, QStringLiteral(" "));
+    m_voidA->setToolTip(QStringLiteral("Boşluk geçişi (çapraz delik, kanal): delik ağzından derinlik aralığı. Bu aralıkta ilerleme değişir."));
+    field(d, 0, QStringLiteral("Boşluk Başlangıcı"), m_voidA);
+    m_voidB = num(p.voidTo, 0, 500, 3, QStringLiteral(" "));
+    field(d, 1, QStringLiteral("Boşluk Bitişi"), m_voidB);
+    next(d);
+    m_voidF = num(p.voidFeedPct, 1, 1000, 0, QStringLiteral(" %"));
+    m_voidF->setToolTip(QStringLiteral("Boşluktan geçerken ilerleme yüzdesi (çıkış ve yeniden giriş kenarında matkap sapmasın diye düşük)."));
+    field(d, 0, QStringLiteral("Boşluk İlerlemesi"), m_voidF);
+    next(d);
     m_picDepth = addTab(QStringLiteral("Derinlik"), d, 8);
 
     // =================== KONTROL ===================
@@ -343,6 +366,13 @@ void DrillDialog::applyParams(OpParams &p) const {
     topdepth::depthFromUi(p, m_bottom->value(), false);
     p.peck = m_peck->value();
     p.peckReduce = m_reduce->value();
+    p.entryDepth = m_entryD->value();
+    p.entryFeedPct = m_entryF->value();
+    p.breakDepth = m_breakD->value();
+    p.breakFeedPct = m_breakF->value();
+    p.voidFrom = m_voidA->value();
+    p.voidTo = m_voidB->value();
+    p.voidFeedPct = m_voidF->value();
     p.peckClear = m_peckClear->value();
     // Kontrol
     p.holeOrder = m_order->currentIndex();
@@ -406,7 +436,8 @@ QString DrillDialog::helpText(int tab) const {
             "<b>Derinlik</b><ul>"
             "<li><b>Emniyet mesafesi referansı</b>: R düzlemi unsur / model / kütük üstünden Geri Çekilme kadar.</li>"
             "<li><b>Derinlik</b>: tam, şapka (havşa çapına), diş (diş boyu). <b>Derinlik tipi</b>: uç nokta / tam çap.</li>"
-            "<li><b>Gagalama</b> Q; <b>Gagalama güvenlik mesafesi</b> ve <b>Azalma</b> verilirse gagalar açık hareketle yazılır.</li></ul>");
+            "<li><b>Gagalama</b> Q; <b>Gagalama güvenlik mesafesi</b> ve <b>Azalma</b> verilirse gagalar açık hareketle yazılır.</li>"
+            "<li><b>Giriş / Delip çıkış / Boşluk</b>: bu bölgelerde ilerleme yüzdesi değişir; delik açık G0/G1 ile yazılır.</li></ul>");
     case 2:
         return QStringLiteral(
             "<b>Kontrol</b><ul>"

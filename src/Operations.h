@@ -370,6 +370,10 @@ struct OpParams {
     bool altSolution = false;     // Alternatif çözüm: diğer köşeden başlayan sıra kısaysa o
     bool holeSub = false;         // Altprogram: delik konumları M98 H
     bool noCycle = false;         // Çevrimsiz: G8x yerine açık G0 / G1
+    // Delmede bölgesel ilerleme (verilirse açık G0 / G1 yazılır): giriş, delip çıkış ve boşluk geçişi
+    double entryDepth = 0, entryFeedPct = 50;      // delik ağzından ilk mm'ler (eğri yüzey, punta yoksa)
+    double breakDepth = 0, breakFeedPct = 50;      // dipten önceki son mm'ler (boydan boya delikte delip çıkış)
+    double voidFrom = 0, voidTo = 0, voidFeedPct = 50; // boşluk (çapraz delik / kanal): ağızdan derinlik aralığı
     bool filterToolDia = false;   // Filtre: yalnız takım çapındaki delikler
     bool filterArcs = false;      // Tamamlanmamış yaylar da delik sayılır
     double filterMinDia = 0, filterMaxDia = 0, filterTol = 0.01;
