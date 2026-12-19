@@ -96,6 +96,8 @@ void MainWindow::onAutoDrillHoles() {
             op.p.stepDown = po.stepDown;
             op.p.side = po.side;
             op.p.selectedOnly = true;
+            if (qEnvironmentVariableIsSet("FURCAM_CONTOURCORNER")) op.p.contourCorner = qEnvironmentVariableIntValue("FURCAM_CONTOURCORNER");
+            if (qEnvironmentVariableIsSet("FURCAM_CHIPTHIN")) op.p.chipThinning = true;
             break;
         }
         const CuttingData c = suggestCutting(*tool, m_material, m_maxRpm);

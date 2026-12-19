@@ -243,6 +243,52 @@ void closeRing(PathBuilder &b, const std::vector<QPointF> &ring, double z) {
 
 bool computeFacing(Operation &op, const MachiningContext &ctx, const Tool &tool) { return computeFacingEc(op, ctx, tool); }
 
+// Döngü (twizzle) köşe: boş tarafa bakan keskin köşede takım kenar uzantısında ilerleyip bir döngüyle
+// sonraki kenarın uzantısına döner (köşe keskin kalır, takım durmaz). inside: malzeme poligonun dışında.
+static PathsD loopCorners(const PathsD &in, bool inside, double L) {
+    PathsD out;
+    for (const PathD &src : in) {
+        const size_t n = src.size();
+        if (n < 3) {
+            out.push_back(src);
+            continue;
+        }
+        const bool ccw = Area(src) > 0;
+        PathD r;
+        for (size_t i = 0; i < n; ++i) {
+            const PointD a = src[(i + n - 1) % n], v = src[i], b = src[(i + 1) % n];
+            double ux = v.x - a.x, uy = v.y - a.y, wx = b.x - v.x, wy = b.y - v.y;
+            const double lu = std::hypot(ux, uy), lw = std::hypot(wx, wy);
+            if (lu < 1e-6 || lw < 1e-6) {
+                r.push_back(v);
+                continue;
+            }
+            ux /= lu, uy /= lu, wx /= lw, wy /= lw;
+            double cr = ux * wy - uy * wx;
+            if (!ccw) cr = -cr;
+            const double turn = std::acos(std::clamp(ux * wx + uy * wy, -1.0, 1.0));
+            // Dış konturda dışbükey, iç konturda içbükey köşe boş tarafa bakar
+            const bool free = inside ? cr < 0 : cr > 0;
+            if (!free || turn < 30.0 * kPi / 180.0 || lu < L || lw < L) {
+                r.push_back(v);
+                continue;
+            }
+            const PointD A{v.x + ux * L, v.y + uy * L}, B{v.x - wx * L, v.y - wy * L};
+            const PointD P1{A.x + ux * L, A.y + uy * L}, P2{B.x - wx * L, B.y - wy * L};
+            r.push_back(v);
+            const int N = 16;
+            for (int k = 0; k <= N; ++k) {
+                const double t = double(k) / N, mt = 1 - t;
+                r.push_back({mt * mt * mt * A.x + 3 * mt * mt * t * P1.x + 3 * mt * t * t * P2.x + t * t * t * B.x,
+                             mt * mt * mt * A.y + 3 * mt * mt * t * P1.y + 3 * mt * t * t * P2.y + t * t * t * B.y});
+            }
+            r.push_back(v);
+        }
+        out.push_back(std::move(r));
+    }
+    return out;
+}
+
 bool computeContour(Operation &op, const MachiningContext &ctx, const Tool &tool) {
     const OpParams &p = op.p;
     if (!ctx.drawing || p.geometry.empty()) {
@@ -283,7 +329,9 @@ bool computeContour(Operation &op, const MachiningContext &ctx, const Tool &tool
             dists.push_back(R + p.allowance);                    // sonra duvar (son paso)
             for (double dd : dists) {
                 const double d = (j.side == 0 ? 1.0 : -1.0) * dd;
-                PathsD off = InflatePaths(PathsD{src}, d, JoinType::Round, EndType::Polygon, 2.0, 3);
+                const JoinType jt = p.contourCorner == 0 ? JoinType::Round : JoinType::Miter;
+                PathsD off = InflatePaths(PathsD{src}, d, jt, EndType::Polygon, 4.0, 3);
+                if (p.contourCorner == 2) off = loopCorners(off, j.side == 1, std::max(0.5, 0.5 * R));
                 if (p.smoothCorners) off = smoothPaths(off, rs, j.side == 1);
                 if (off.empty()) op.warnings << QStringLiteral("Kontur takım için çok küçük: %1").arg(pl.describe());
                 for (auto &o : off) {
@@ -1202,6 +1250,14 @@ QStringList opTypeNames() {
 
 QString Operation::typeName() const { return opTypeNames().value(static_cast<int>(type)); }
 
+double chipThinFactor(double aeOverD, double maxFactor) {
+    const double r = std::clamp(aeOverD, 0.0, 1.0);
+    if (r >= 0.5) return 1.0;
+    const double k = 1.0 - 2.0 * r;
+    const double s = std::sqrt(std::max(1e-9, 1.0 - k * k));
+    return std::clamp(1.0 / s, 1.0, std::max(1.0, maxFactor));
+}
+
 OpParams defaultParams(OpType type, const MachiningContext &ctx) {
     OpParams p;
     const double top = ctx.stock.valid ? ctx.stock.max.z() : 0.0;
@@ -1832,6 +1888,21 @@ static bool computeOperation3(Operation &op, const MachiningContext &ctx) {
         const float z = std::max(last.z(), float(ctx.stock.max.z() + std::max(1.0, op.p.safeZ)));
         if (last.z() < z - 1e-4f) op.path.moves.push_back({Move::Rapid, QVector3D(last.x(), last.y(), z)});
         op.path.moves.push_back({Move::Rapid, QVector3D(float(op.p.exitX), float(op.p.exitY), z)});
+    }
+    // Talaş inceltme: yan paso (ae) takım yarıçapından azsa talaş incelir; kesme ilerlemesi
+    // f = 1 / sqrt(1 - (1 - 2 ae/D)^2) ile artırılır (dalma, rampa, giriş / bağlantı hareketleri hariç)
+    if (ok && op.p.chipThinning &&
+        (fam == pathopt::Family::Rough || op.type == OpType::Pocket2D || op.type == OpType::TrochoidalSlot)) {
+        const double f = chipThinFactor(op.p.stepOverPct / 100.0, op.p.chipThinMax);
+        if (f > 1.0 + 1e-3) {
+            for (size_t k = 1; k < op.path.moves.size(); ++k) {
+                Move &m = op.path.moves[k];
+                if (m.type != Move::Feed || std::abs(m.feedPct - 100.f) > 1e-3f) continue;
+                if (m.p.z() < op.path.moves[k - 1].p.z() - 0.01f) continue;  // rampa / dalma
+                m.feedPct = float(100.0 * f);
+            }
+            op.path.notes << QStringLiteral("Talaş inceltme: kesme ilerlemesi ×%1").arg(f, 0, 'f', 2);
+        }
     }
     // Takım boyu kontrolü: en derin nokta, taşma boyunun yetip yetmediği
     if (ok && !op.path.moves.empty()) {

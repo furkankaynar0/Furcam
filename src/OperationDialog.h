@@ -108,6 +108,9 @@ private:
     // Kontrol
     QComboBox *m_order = nullptr;
     QCheckBox *m_smooth = nullptr, *m_regional = nullptr, *m_closeOpen = nullptr;
+    QComboBox *m_contourCorner = nullptr;
+    QCheckBox *m_chipThin = nullptr;
+    QDoubleSpinBox *m_chipThinMax = nullptr;
     QDoubleSpinBox *m_minRadius = nullptr;
     QComboBox *m_boundaryCtrl = nullptr;
     QDoubleSpinBox *m_boundaryOff = nullptr;

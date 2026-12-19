@@ -50,7 +50,7 @@ private:
     // Kontrol
     QComboBox *m_order = nullptr, *m_ncOut = nullptr, *m_bctrl = nullptr;
     QDoubleSpinBox *m_zigzag = nullptr, *m_minR = nullptr, *m_bofs = nullptr;
-    QCheckBox *m_prism = nullptr, *m_smooth = nullptr, *m_regional = nullptr, *m_closeOpen = nullptr;
+    QCheckBox *m_prism = nullptr, *m_smooth = nullptr, *m_regional = nullptr, *m_closeOpen = nullptr, *m_chipThin = nullptr;
     QCheckBox *m_highFeed = nullptr, *m_avoidSlot = nullptr, *m_slotNoRound = nullptr, *m_cleanup = nullptr, *m_autoStart = nullptr;
     QDoubleSpinBox *m_linkLift = nullptr, *m_slotFeed = nullptr, *m_smoothR = nullptr, *m_slotW = nullptr, *m_startX = nullptr, *m_startY = nullptr;
     QPushButton *m_trochBtn = nullptr, *m_adaptBtn = nullptr, *m_fixBtn = nullptr, *m_angledBtn = nullptr;

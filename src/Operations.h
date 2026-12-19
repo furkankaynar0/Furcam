@@ -86,6 +86,8 @@ enum class OpType {
 };
 
 QStringList opTypeNames();
+// Talaş inceltme ilerleme çarpanı (ae/D < 0,5 iken > 1)
+double chipThinFactor(double aeOverD, double maxFactor = 2.0);
 
 // 4. eksen: A ekseni (X'e paralel, (y, z)'den geçer) etrafında derece cinsinden dönüş
 QMatrix4x4 rotaryMatrix(double aDeg, double y, double z);
@@ -280,6 +282,9 @@ struct OpParams {
     bool deleteEmpty = false;     // Boş terskesimleri sil: takım çapından kısa konturlar atılır
     bool offset3D = false;        // 3D dikey ofset çıktısı: pay yüzey normali doğrultusunda tek değer (XY / Z ayrımı yok)
     int cornerMode = 0;           // Köşe stratejisi: 0 keskin, 1 yuvarlat (minimum yarıçap)
+    int contourCorner = 0;        // 2D kontur dış köşe tipi: 0 yuvarlak, 1 keskin (uzatma), 2 döngü (twizzle)
+    bool chipThinning = false;    // Talaş inceltme: yan paso takım yarıçapından azsa kesme ilerlemesi artırılır
+    double chipThinMax = 2.0;     // Talaş inceltme en büyük çarpanı
     bool cornerSlow = false;      // Köşede yavaşla
     double cornerAngle = 60, cornerFeedPct = 60, cornerDist = 2;
     std::vector<int> checkGeom;   // Kontrol yüzeyleri: takımın girmeyeceği kapalı çizimler

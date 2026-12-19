@@ -437,6 +437,21 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     m_minRadius = dspin(p.minRadius, 0, 50, mm, 2);
     m_minRadius->setSpecialValueText(QStringLiteral("Otomatik"));
     gc.pair(QStringLiteral("Minimum Yarıçap"), m_minRadius);
+    m_contourCorner = new QComboBox;
+    m_contourCorner->addItems({QStringLiteral("Yuvarlak"), QStringLiteral("Keskin"), QStringLiteral("Döngü")});
+    m_contourCorner->setCurrentIndex(std::clamp(p.contourCorner, 0, 2));
+    m_contourCorner->setToolTip(QStringLiteral("2D konturda boş tarafa bakan köşeler:\n"
+                                               "Yuvarlak: takım köşenin çevresinde yay çizer.\n"
+                                               "Keskin: kenarlar uzatılıp kesişir (takım köşede yön değiştirir).\n"
+                                               "Döngü: takım kenarın uzantısında ilerleyip bir döngüyle sonraki kenara döner, durmadan keskin köşe."));
+    gc.pair(QStringLiteral("Kontur Köşe Tipi"), m_contourCorner);
+    m_chipThin = new QCheckBox;
+    m_chipThin->setChecked(p.chipThinning);
+    m_chipThin->setToolTip(QStringLiteral("Cep / kanal / kaba: yan paso takım yarıçapından azsa talaş incelir; kesme ilerlemesi buna göre artırılır\n"
+                                          "(ör. %10 yan pasoda ×1,67). Dalma, rampa ve bağlantı hareketleri değişmez."));
+    m_chipThinMax = dspin(p.chipThinMax, 1, 4, {}, 2);
+    m_chipThinMax->setPrefix(QStringLiteral("× "));
+    gc.pair(QStringLiteral("Talaş İnceltme"), m_chipThin, QStringLiteral("En Fazla"), m_chipThinMax);
     {
         m_slopeMode = new QComboBox;
         m_slopeMode->addItems({QStringLiteral("Tüm yüzey"), QStringLiteral("Yalnız yatık alanlar"), QStringLiteral("Yalnız dik alanlar")});
@@ -1055,6 +1070,9 @@ Operation OperationDialog::result() const {
     // Kontrol
     p.order = m_order->currentIndex();
     p.smoothCorners = m_smooth->isChecked();
+    p.contourCorner = m_contourCorner->currentIndex();
+    p.chipThinning = m_chipThin->isChecked();
+    p.chipThinMax = m_chipThinMax->value();
     p.minRadius = m_minRadius->value();
     p.regional = m_regional->isChecked();
     p.closeOpenPockets = m_closeOpen->isChecked();
