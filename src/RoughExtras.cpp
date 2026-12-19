@@ -51,6 +51,32 @@ Mesh withFixtures(const Mesh &mesh, const OpParams &p) {
     return m;
 }
 
+Mesh withCappedHoles(const Mesh &mesh, const std::vector<Feature> &features, double maxDia, int *capped) {
+    Mesh m = mesh;
+    int n = 0;
+    for (const Feature &f : features) {
+        if (f.type != Feature::Hole || f.diameter <= 0) continue;
+        if (maxDia > 1e-6 && f.diameter > maxDia + 1e-6) continue;
+        const int seg = 64;
+        const float r = float(f.diameter / 2.0 + 0.02);  // ağız kenarıyla aralık kalmasın
+        const QVector3D c(float(f.center.x()), float(f.center.y()), float(f.topZ));
+        for (int k = 0; k < seg; ++k) {
+            const double a0 = 6.283185307179586 * k / seg, a1 = 6.283185307179586 * (k + 1) / seg;
+            Triangle t;
+            t.v[0] = c;
+            t.v[1] = c + QVector3D(float(r * std::cos(a0)), float(r * std::sin(a0)), 0.f);
+            t.v[2] = c + QVector3D(float(r * std::cos(a1)), float(r * std::sin(a1)), 0.f);
+            t.normal = QVector3D(0, 0, 1);
+            t.face = -1;  // gerçek yüzey yok: hesap üçgenin kendisiyle yapılır
+            m.triangles.push_back(t);
+        }
+        ++n;
+    }
+    if (!m.colors.empty()) m.colors.resize(m.triangles.size(), m.colors.back());
+    if (capped) *capped = n;
+    return m;
+}
+
 double fixtureTop(const OpParams &p) {
     double t = -1e30;
     if (p.fixtureCheck)

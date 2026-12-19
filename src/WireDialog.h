@@ -1,0 +1,61 @@
+#pragma once
+#include <QDialog>
+#include "Geometry2D.h"
+#include "WireEdm.h"
+
+class QComboBox;
+class QCheckBox;
+class QLineEdit;
+class QDoubleSpinBox;
+class QSpinBox;
+class QListWidget;
+class QPlainTextEdit;
+class QLabel;
+class QGroupBox;
+class QTableWidget;
+class QTabWidget;
+class WirePreview;
+
+// Tel erozyon penceresi: DXF konturlarından Sodick VZ300L / Mitsubishi FX30 programı.
+class WireDialog : public QDialog {
+    Q_OBJECT
+public:
+    WireDialog(const Drawing2D &drawing, QWidget *parent = nullptr);
+    QString ncText() const { return m_nc; }
+
+private:
+    void loadSettings();
+    void saveSettings();
+    void machineChanged();
+    void rebuild();
+    void saveNc();
+    wire::Settings settings() const;
+    // Koşul veritabanı
+    void importDb();
+    void loadDb();
+    void fillDbCombos(int level);
+    void applyDbRecipe();
+    QString dbCsvPath() const;
+    // Paso tablosu
+    void setPasses(const wire::Settings &s);
+    void updatePassColumns();
+
+    const Drawing2D &m_drawing;
+    QComboBox *m_machine, *m_kind, *m_dir;
+    QLineEdit *m_name, *m_c0;
+    QDoubleSpinBox *m_lead, *m_angle, *m_h0, *m_tp, *m_tn;
+    QDoubleSpinBox *m_z1, *m_z2, *m_z5, *m_back, *m_rate;
+    QCheckBox *m_core;
+    QDoubleSpinBox *m_adj;
+    QGroupBox *m_sodick, *m_fx;
+    QTableWidget *m_passes;
+    QComboBox *m_dbTable, *m_dbMat, *m_dbWire, *m_dbThick, *m_dbRecipe;
+    QLabel *m_dbInfo;
+    std::vector<wire::Recipe> m_db;
+    QListWidget *m_list;
+    WirePreview *m_preview;
+    QPlainTextEdit *m_text;
+    QLabel *m_info;
+    QString m_nc;
+    bool m_loading = false;
+};

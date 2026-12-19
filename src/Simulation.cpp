@@ -366,6 +366,7 @@ SimResult simulate(const std::vector<const Operation *> &ops, const MachiningCon
 struct SimPlayback::Impl {
     struct Seg {
         int op;
+        int mv;  // işlemin hareket listesindeki sıra (b noktası)
         QVector3D a, b;
         bool rapid;
         double s0, len;
@@ -432,7 +433,7 @@ SimPlayback::SimPlayback(const std::vector<const Operation *> &ops, const Machin
         for (size_t i = 1; i < mv.size(); ++i) {
             const double L = (mv[i].p - mv[i - 1].p).length();
             if (L < 1e-6) continue;
-            d->segs.push_back({oi, mv[i - 1].p, mv[i].p, mv[i].type == Move::Rapid, d->total, L});
+            d->segs.push_back({oi, int(i), mv[i - 1].p, mv[i].p, mv[i].type == Move::Rapid, d->total, L});
             d->total += L;
         }
     }
@@ -479,6 +480,29 @@ const Tool *SimPlayback::currentTool() const {
 QString SimPlayback::currentOpName() const {
     const int oi = currentOpIndex();
     return oi < 0 ? QString() : d->ops[oi].name;
+}
+int SimPlayback::opCount() const { return int(d->ops.size()); }
+double SimPlayback::opStart(int op) const {
+    for (const Impl::Seg &g : d->segs)
+        if (g.op == op) return g.s0;
+    return -1;
+}
+double SimPlayback::opEnd(int op) const {
+    for (auto it = d->segs.rbegin(); it != d->segs.rend(); ++it)
+        if (it->op == op) return it->s0 + it->len;
+    return -1;
+}
+int SimPlayback::currentMoveIndex() const {
+    if (d->segs.empty()) return -1;
+    return d->segs[std::min(d->k, d->segs.size() - 1)].mv;
+}
+double SimPlayback::moveStart(int op, int move) const {
+    // move: hedef hareket; o harekete giden parçanın başı (hareketin kendisi atlanmışsa sonraki)
+    const auto it = std::lower_bound(d->segs.begin(), d->segs.end(), std::make_pair(op, move), [](const Impl::Seg &g, const std::pair<int, int> &k) {
+        return g.op < k.first || (g.op == k.first && g.mv < k.second);
+    });
+    if (it == d->segs.end()) return d->total;
+    return it->s0;
 }
 bool SimPlayback::currentRapid() const {
     if (d->segs.empty()) return false;

@@ -1,6 +1,7 @@
 #include "Viewer.h"
 
 #include <QMouseEvent>
+#include <QVector4D>
 #include <QPainter>
 #include <QWheelEvent>
 #include <algorithm>
@@ -18,20 +19,30 @@ uniform mat4 uModel;
 uniform vec3 uOffset;
 out vec3 vNormal;
 out vec3 vColor;
+out vec3 vWorld;
 void main() {
     vNormal = mat3(uView) * (mat3(uModel) * aNormal);
     vColor = aColor;
-    gl_Position = uMvp * vec4((uModel * vec4(aPos, 1.0)).xyz + uOffset, 1.0);
+    vWorld = (uModel * vec4(aPos, 1.0)).xyz + uOffset;
+    gl_Position = uMvp * vec4(vWorld, 1.0);
 })";
 
 const char *kMeshFs = R"(#version 330 core
 in vec3 vNormal;
 in vec3 vColor;
+in vec3 vWorld;
+uniform vec4 uClip;     // kesit düzlemi: dot(xyz, p) > w olan taraf gizlenir
+uniform int uClipOn;
 out vec4 fragColor;
 void main() {
+    if (uClipOn != 0 && dot(uClip.xyz, vWorld) > uClip.w) discard;
     vec3 uColor = vColor;
     vec3 n = normalize(vNormal);
     if (!gl_FrontFacing) n = -n;
+    if (uClipOn != 0 && !gl_FrontFacing) {  // kesit yüzü: içi görünen kısım düz renkte
+        fragColor = vec4(0.86, 0.42, 0.30, 1.0);
+        return;
+    }
     vec3 l = normalize(vec3(0.3, 0.5, 1.0));
     vec3 l2 = normalize(vec3(-0.6, -0.2, 0.5));
     float diff = max(dot(n, l), 0.0);
@@ -286,6 +297,13 @@ void Viewer::setStockCylinder(bool cyl) {
     update();
 }
 
+void Viewer::setSection(int axis, double pos, bool flip) {
+    m_clipAxis = std::clamp(axis, 0, 3);
+    m_clipPos = pos;
+    m_clipFlip = flip;
+    update();
+}
+
 void Viewer::setMeshVisible(bool v) {
     m_meshVisible = v;
     update();
@@ -506,12 +524,21 @@ void Viewer::paintGL() {
         m_meshProg->setUniformValue("uView", view);
         m_meshProg->setUniformValue("uOffset", QVector3D());
         m_meshProg->setUniformValue("uModel", QMatrix4x4());
+        m_meshProg->setUniformValue("uClipOn", m_clipAxis > 0 ? 1 : 0);
+        if (m_clipAxis > 0) {
+            QVector4D pl(0, 0, 0, 0);
+            const float sgn = m_clipFlip ? -1.f : 1.f;
+            pl[m_clipAxis - 1] = sgn;
+            pl[3] = sgn * float(m_clipPos);
+            m_meshProg->setUniformValue("uClip", pl);
+        }
         m_meshVao.bind();
         glEnable(GL_POLYGON_OFFSET_FILL);
         glPolygonOffset(1.0f, 1.0f);
         glDrawArrays(GL_TRIANGLES, 0, m_meshVertexCount);
         glDisable(GL_POLYGON_OFFSET_FILL);
         m_meshVao.release();
+        m_meshProg->setUniformValue("uClipOn", 0);
         m_meshProg->release();
     }
 
@@ -519,6 +546,7 @@ void Viewer::paintGL() {
         m_meshProg->bind();
         m_meshProg->setUniformValue("uMvp", mvp);
         m_meshProg->setUniformValue("uView", view);
+        m_meshProg->setUniformValue("uClipOn", 0);
         m_meshProg->setUniformValue("uOffset", m_toolPos);
         m_meshProg->setUniformValue("uModel", m_toolXf);
         m_toolVao.bind();

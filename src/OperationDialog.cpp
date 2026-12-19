@@ -314,7 +314,11 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
         m_threadInt = new QComboBox;
         m_threadInt->addItems({QStringLiteral("İç diş (delik)"), QStringLiteral("Dış diş (zımba)")});
         m_threadInt->setCurrentIndex(p.threadInternal ? 0 : 1);
-        gg.pair(QStringLiteral("Diş tipi"), m_threadInt);
+        m_threadStarts = new QSpinBox;
+        m_threadStarts->setRange(1, 12);
+        m_threadStarts->setValue(std::max(1, p.threadStarts));
+        m_threadStarts->setToolTip(QStringLiteral("Çok ağızlı diş: her ağız 360/n derece kaydırılmış ayrı helisle açılır; helis hatvesi = adım × ağız sayısı."));
+        gg.pair(QStringLiteral("Diş tipi"), m_threadInt, QStringLiteral("Ağız sayısı"), m_threadStarts);
     }
     if (txt) {
         specialSection();
@@ -1086,6 +1090,7 @@ Operation OperationDialog::result() const {
     if (m_threadDia) p.threadDia = m_threadDia->value();
     if (m_threadPitch) p.threadPitch = m_threadPitch->value();
     if (m_threadInt) p.threadInternal = m_threadInt->currentIndex() == 0;
+    if (m_threadStarts) p.threadStarts = m_threadStarts->value();
     if (m_text) p.text = m_text->text();
     if (m_textFont) p.textFont = m_textFont->text();
     if (m_textHeight) p.textHeight = m_textHeight->value();

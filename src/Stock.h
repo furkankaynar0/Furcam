@@ -49,6 +49,12 @@ struct Stock {
     int shape = 0;
     double diameter = 0;  // Silindir çapı; 0 = otomatik (parçanın köşegeni + 2 x XY payı)
 
+    // 4. eksen (A, X ekseni etrafında döner tabla): eksen çizgisi Y, Z (model); otomatik = kütük merkezi
+    bool rotary = false;
+    bool rotAuto = true;
+    double rotY = 0, rotZ = 0;
+    bool rotaryCenter(const Bounds &model, double &y, double &z) const;
+
     Bounds box(const Bounds &model) const;
     // Silindir kütükse true; c = eksen (XY), r = yarıçap (box() kutusunun içine oturur)
     bool cylinder(const Bounds &model, QPointF &c, double &r) const;

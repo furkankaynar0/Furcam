@@ -1155,7 +1155,7 @@ QJsonObject OpParams::toJson() const {
     J(retractAngle) J(extStartStock) J(extEndStock) J(extStart) J(extEnd) J(linkType) J(toolAngleLimit) J(ignoreUndercuts) J(roughStrategy) J(docDecrement) J(docMin) J(avoidNotch) J(idFromSolid) J(idSolidMode) J(idSolidStep)
     J(toolWidthOverride) J(cutDir) J(minCutLen) J(lastDoc) J(limitX) J(xMin) J(xMax) J(straightDia) J(straightZ)
     J(rampAngle) J(docMinPct) J(profileShiftX) J(profileShiftZ) J(threadDia2) J(threadStarts) J(flankInfeed)
-    J(grooveFinishAllow) J(grooveFinishPass) J(fgInnerDia) J(fgOuterDia) J(fgDepth) J(fgFaceZ) J(drillCycle) J(rpmDirect)
+    J(grooveFinishAllow) J(grooveFinishPass) J(grooveOrder) J(fgInnerDia) J(fgOuterDia) J(fgDepth) J(fgFaceZ) J(drillCycle) J(rpmDirect)
     J(millDoc) J(millStepPct) J(millSideAllow) J(millFloorAllow) J(millPlungePct) J(millSideMode)
 #undef J
     return o;
@@ -1178,7 +1178,7 @@ void OpParams::fromJson(const QJsonObject &o) {
     JD(retractAngle) JB(extStartStock) JB(extEndStock) JD(extStart) JD(extEnd) JI(linkType) JB(toolAngleLimit) JB(ignoreUndercuts) JI(roughStrategy) JD(docDecrement) JD(docMin) JB(avoidNotch) JB(idFromSolid) JI(idSolidMode) JD(idSolidStep)
     JD(toolWidthOverride) JI(cutDir) JD(minCutLen) JD(lastDoc) JB(limitX) JD(xMin) JD(xMax) JD(straightDia) JD(straightZ)
     JD(rampAngle) JD(docMinPct) JD(profileShiftX) JD(profileShiftZ) JD(threadDia2) JI(threadStarts) JB(flankInfeed)
-    JD(grooveFinishAllow) JB(grooveFinishPass) JD(fgInnerDia) JD(fgOuterDia) JD(fgDepth) JD(fgFaceZ) JI(drillCycle) JB(rpmDirect)
+    JD(grooveFinishAllow) JB(grooveFinishPass) JI(grooveOrder) JD(fgInnerDia) JD(fgOuterDia) JD(fgDepth) JD(fgFaceZ) JI(drillCycle) JB(rpmDirect)
     JD(millDoc) JD(millStepPct) JD(millSideAllow) JD(millFloorAllow) JD(millPlungePct) JI(millSideMode)
     // v0.38: "İlerleme Yüzdesi" kaldırıldı (ilerleme tek yerde): eski yüzde ilerlemeye katılır
     if (std::abs(feedPct - 100) > 1e-6) {
@@ -2003,13 +2003,30 @@ void computeGroove(Operation &op, const Job &job, const Tool &t, bool finishOnly
                 pos.push_back(zl0);
             } else
                 pos.push_back(z1 + 0.5 * (z2 - z1 - w));
+            // Dalma sırası: ortadan iki yana ya da ada bırakarak (yan yük dengeli)
+            const std::vector<double> natural = pos;
+            if (p.grooveOrder == 1 && pos.size() > 2) {
+                std::vector<double> o;
+                const int mid = int(pos.size()) / 2;
+                o.push_back(pos[size_t(mid)]);
+                for (int d = 1; o.size() < pos.size(); ++d) {
+                    if (mid - d >= 0) o.push_back(pos[size_t(mid - d)]);
+                    if (mid + d < int(pos.size())) o.push_back(pos[size_t(mid + d)]);
+                }
+                pos = std::move(o);
+            } else if (p.grooveOrder == 2 && pos.size() > 2) {
+                std::vector<double> o;
+                for (size_t i = 0; i < pos.size(); i += 2) o.push_back(pos[i]);  // 1. tur: atlayarak (aralarda ada kalır)
+                for (size_t i = 1; i < pos.size(); i += 2) o.push_back(pos[i]);  // 2. tur: adalar
+                pos = std::move(o);
+            }
             bool flat = true;
             const double rb0 = bottomAt(pos.front());
             for (double zl : pos) flat = flat && std::abs(bottomAt(zl) - rb0) < 1e-3;
             Operation::NcCycle cy;
             cy.type = 0;
             cy.from = int(op.moves.size());
-            cy.zA = pos.front() + refOff;
+            cy.zA = natural.front() + refOff;
             cy.rA = rTop;
             for (double zl : pos) {
                 const double rb = bottomAt(zl) + sg * fin;
@@ -2027,11 +2044,13 @@ void computeGroove(Operation &op, const Job &job, const Tool &t, bool finishOnly
             }
             rapid(op.moves, cy.zA, cy.rA);
             cy.to = int(op.moves.size());
-            cy.zB = pos.back() + refOff;
+            cy.zB = natural.back() + refOff;
             cy.rB = rb0 + sg * fin;
-            cy.step = pos.size() > 1 ? std::abs(pos[0] - pos[1]) : w;
+            cy.step = natural.size() > 1 ? std::abs(natural[0] - natural[1]) : w;
             cy.peck = p.peck;
-            if (p.useCycle) {
+            if (p.useCycle && p.grooveOrder != 0 && pos.size() > 2)
+                op.warnings << QStringLiteral("Dalma sırası G75 çevrimiyle yazılamaz: açık yol yazıldı");
+            else if (p.useCycle) {
                 if (flat) op.cycles.push_back(cy);
                 else op.warnings << QStringLiteral("Kanal dibi düz değil: G75 yerine açık yol yazıldı");
             }

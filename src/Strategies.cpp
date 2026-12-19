@@ -2015,10 +2015,17 @@ bool computeScallopEc(Operation &op, const MachiningContext &ctx, const Tool &to
 bool computeCornerClean(Operation &op, const MachiningContext &ctx, const Tool &tool) {
     const OpParams &p = op.p;
     if (tool.diameter > 8.0) op.warnings << QStringLiteral("Köşe temizleme için küçük çaplı (≤6 mm) küre uçlu takım önerilir.");
+    // Artık köşe (Kütük Tipi = önceki takımın bıraktığı): köşe çizgisi büyük (önceki) takımın iki yüzeye değdiği yerden
+    // bulunur, bu takım o çizginin çevresindeki bandı pasolarla alır
+    const Tool *ref = (p.stockType == 1 && ctx.tools) ? ctx.tools->find(p.refToolNumber) : nullptr;
+    const bool restCorner = ref && ref->diameter > tool.diameter + 0.1;
+    if (p.stockType == 1 && ref && !restCorner)
+        op.warnings << QStringLiteral("Önceki takım (T%1) bu takımdan büyük değil: yalnız köşe çizgisi işlenir.").arg(ref->number);
+    const Tool &det = restCorner ? *ref : tool;
     Grid g;
     Operation tmp = op;
     tmp.p.allowance = 0;
-    if (!prepareGrid(tmp, ctx, tool, 0.05, 0.5, g, false)) {
+    if (!prepareGrid(tmp, ctx, det, 0.05, 0.5, g, false)) {
         op.warnings << tmp.warnings;
         return false;
     }
@@ -2029,7 +2036,7 @@ bool computeCornerClean(Operation &op, const MachiningContext &ctx, const Tool &
     const double rhoSet[3] = {0.45 * R, 0.75 * R, 0.97 * R};
     // Örnek noktaları ve takım yükselmeleri bir kez hesaplanır (hücre başına sin/cos ve profil hesabı yok)
     double ox[NAZ][3], oy[NAZ][3], up[3];
-    for (int r = 0; r < 3; ++r) up[r] = toolUp(tool, rhoSet[r]);
+    for (int r = 0; r < 3; ++r) up[r] = toolUp(det, rhoSet[r]);
     for (int a = 0; a < NAZ; ++a)
         for (int r = 0; r < 3; ++r) {
             ox[a][r] = rhoSet[r] * std::cos(2 * kPi * a / NAZ);
@@ -2162,8 +2169,30 @@ bool computeCornerClean(Operation &op, const MachiningContext &ctx, const Tool &
         return false;
     }
     PB b{op.path, ctx.stock.max.z() + p.safeZ};
-    std::vector<bool> used(keep.size(), false);
     QPointF at = keep.front().front();
+    // Artık köşe: dıştan içe eş aralıklı bant pasoları (ortak ayarlar artık malzeme olmayan yerleri ayrıca süzer)
+    if (restCorner) {
+        const double band = (det.diameter - tool.diameter) / 2.0;
+        const double step = std::max(0.05, tool.diameter * std::clamp(p.stepOverPct, 1.0, 100.0) / 100.0);
+        PathsD open;
+        for (const auto &c : keep) open.push_back(toPath(c));
+        const int n = std::min(200, static_cast<int>(std::ceil(band / step)));
+        int rings = 0;
+        for (int k = n; k >= 1; --k) {
+            const PathsD off = InflatePaths(open, band * k / n, JoinType::Round, EndType::Round, 2.0, 3);
+            for (const PathD &o : off) {
+                std::vector<QPointF> r = fromPath(o);
+                if (r.size() < 3) continue;
+                if ((Area(o) > 0) != p.climb) std::reverse(r.begin(), r.end());
+                r.push_back(r.front());
+                traceOnSurface(b, ctx, g, tool, p, densify(r, false, std::max(0.1, res)));
+                at = r.back();
+                ++rings;
+            }
+        }
+        op.path.notes << QStringLiteral("Artık köşe: T%1 (Ø%2) sonrası %3 bant pasosu").arg(ref->number).arg(ref->diameter).arg(rings);
+    }
+    std::vector<bool> used(keep.size(), false);
     for (size_t n = 0; n < keep.size(); ++n) {
         size_t best = 0;
         bool rev = false;
@@ -2334,8 +2363,17 @@ bool computeThreadMill(Operation &op, const MachiningContext &ctx, const Tool &t
             continue;
         }
         const double cx = pl.center.x(), cy = pl.center.y();
-        for (double r : radii) {
+        const int starts = std::clamp(p.threadStarts, 1, 12);
+        const double lead = p.threadPitch * starts;  // çok ağızlı dişte bir turda ilerleme
+        for (double r : radii)
+        for (int st = 0; st < starts; ++st) {
             const double sgn = p.climb ? 1.0 : -1.0;  // tırmanma: saat yönünün tersi, yukarı doğru
+            // Her ağız 360/n derece kaydırılmış aynı helis: noktalar merkez etrafında döndürülür
+            const double phi = 2 * kPi * st / starts, cph = std::cos(phi), sph = std::sin(phi);
+            auto feedR = [&](double x, double y, double z) {
+                const double dx = x - cx, dy = y - cy;
+                b.feed(cx + cph * dx - sph * dy, cy + sph * dx + cph * dy, z);
+            };
             b.rapidAbove(cx, cy);
             b.rapid(cx, cy, zt + std::max(0.05, p.approachDist));
             b.plunge(cx, cy, zb);
@@ -2343,15 +2381,15 @@ bool computeThreadMill(Operation &op, const MachiningContext &ctx, const Tool &t
             const int ent = 24;
             for (int k = 1; k <= ent; ++k) {
                 const double a = kPi * k / ent;  // 0..π
-                b.feed(cx + (r / 2) * (1 - std::cos(a)), cy + sgn * (r / 2) * std::sin(a), zb);
+                feedR(cx + (r / 2) * (1 - std::cos(a)), cy + sgn * (r / 2) * std::sin(a), zb);
             }
             // Girişin sonu (cx + r, cy) noktasıdır
-            const int turns = std::max(1, static_cast<int>(std::ceil((zt - zb) / p.threadPitch)));
+            const int turns = std::max(1, static_cast<int>(std::ceil((zt - zb) / lead)));
             const int steps = turns * perTurn;
             for (int k = 1; k <= steps; ++k) {
                 const double a = 2 * kPi * k / perTurn;
-                const double z = std::min(zt, zb + p.threadPitch * (double(k) / perTurn));
-                b.feed(cx + r * std::cos(sgn * a), cy + r * std::sin(sgn * a), z);
+                const double z = std::min(zt, zb + lead * (double(k) / perTurn));
+                feedR(cx + r * std::cos(sgn * a), cy + r * std::sin(sgn * a), z);
             }
             // Çıkış: yarım daire ile merkeze
             const double zend = b.cur.z();
@@ -2360,7 +2398,7 @@ bool computeThreadMill(Operation &op, const MachiningContext &ctx, const Tool &t
                 const double a = kPi * k / ent;
                 const QPointF center(cx + r * std::cos(a0) / 2, cy + r * std::sin(a0) / 2);
                 const double ang = std::atan2(r * std::sin(a0) / -2, r * std::cos(a0) / -2) + sgn * a;
-                b.feed(center.x() + (r / 2) * std::cos(ang), center.y() + (r / 2) * std::sin(ang), zend);
+                feedR(center.x() + (r / 2) * std::cos(ang), center.y() + (r / 2) * std::sin(ang), zend);
             }
             b.feed(cx, cy, zend);
             b.rapid(cx, cy, zt + std::max(0.05, p.approachDist));

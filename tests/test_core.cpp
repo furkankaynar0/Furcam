@@ -1,3 +1,4 @@
+#include <QTemporaryFile>
 // FurCAM çekirdek testleri: STL okuma/yazma, ham parça, G54, takım doğrulama, test parçaları.
 #include <QRegularExpression>
 #include <QSet>
@@ -17,6 +18,8 @@
 #include "Material.h"
 #include "Mesh.h"
 #include "Operations.h"
+#include "PathTransform.h"
+#include "WireEdm.h"
 #include "PathFit.h"
 #include "PostM80.h"
 
@@ -359,6 +362,52 @@ static void testDxf(const QString &dir) {
     CHECK(closedRects == 1);
     CHECK(circles == 1);
     CHECK(bulgeCircle == 1);
+}
+
+static void testPathTransform() {
+    Operation op;
+    op.path.moves = {{Move::Rapid, {10, 0, 5}}, {Move::Plunge, {10, 0, -1}}, {Move::Feed, {20, 0, -1}}, {Move::Rapid, {20, 0, 5}}};
+    op.path.codes = {{1, QStringLiteral("M8")}};
+    Operation a = op;
+    a.p.xfMode = 1;
+    a.p.xfDx = 50;
+    a.p.xfCopies = 2;
+    pathxf::apply(a, 10);
+    // 3 kopya (asıl + 2), aralarda güvenli yükseklikte geçiş
+    int plunges = 0;
+    float maxX = -1e9f;
+    for (const Move &m : a.path.moves) {
+        if (m.type == Move::Plunge) ++plunges;
+        maxX = std::max(maxX, m.p.x());
+    }
+    CHECK(plunges == 3 && near(maxX, 120));
+    CHECK(a.path.codes.size() == 3);
+    for (size_t i = 1; i < a.path.moves.size(); ++i)  // kesim yüksekliğinde hızlı yatay hareket yok
+        if (a.path.moves[i].type == Move::Rapid && a.path.moves[i - 1].p.z() < 0) CHECK(a.path.moves[i].p.z() > a.path.moves[i - 1].p.z());
+    Operation r = op;
+    r.p.xfMode = 2;
+    r.p.xfAngle = 90;
+    r.p.xfCopies = 1;
+    r.p.xfKeepOrig = false;
+    pathxf::apply(r, 10);
+    CHECK(r.path.moves.size() == 4 && near(r.path.moves[2].p.x(), 0) && near(r.path.moves[2].p.y(), 20));
+    Operation m = op;
+    m.p.xfMode = 3;
+    m.p.xfMirror = 1;
+    m.p.xfCx = 0;
+    m.p.xfKeepOrig = false;
+    pathxf::apply(m, 10);
+    CHECK(near(m.path.moves[2].p.x(), -20) && !m.warnings.isEmpty());
+    Operation d;
+    DrillCycle c;
+    c.holes = {{5, 5}};
+    c.dias = {6};
+    d.path.cycles.push_back(c);
+    d.p.xfMode = 1;
+    d.p.xfDy = 10;
+    d.p.xfCopies = 3;
+    pathxf::apply(d, 10);
+    CHECK(d.path.cycles[0].holes.size() == 4 && near(d.path.cycles[0].holes[3].y(), 35) && d.path.cycles[0].dias.size() == 4);
 }
 
 static MachiningContext makeCtx(const Mesh *mesh, const Drawing2D *dr, const ToolLibrary *lib, Bounds model, double off = 0) {
@@ -995,6 +1044,27 @@ static void testFaz6() {
         for (const Move &mv : o.path.moves)
             if (mv.type == Move::Feed && std::abs(mv.p.z() - 25) < 0.05) floor25 = true;
         CHECK(floor25);
+        // Delikleri kapat: paralel bitirmede takım Ø10.5 deliklere inmez
+        {
+            Operation pf;
+            pf.type = OpType::ParallelFinish;
+            pf.p = defaultParams(pf.type, c);
+            pf.p.toolNumber = 3;
+            pf.p.resolution = 0.5;
+            pf.p.stepOverPct = 20;
+            Operation cap = pf;
+            cap.p.capHoles = true;
+            CHECK(computeOperation(pf, c) && computeOperation(cap, c));
+            auto deepInHoles = [&](const Operation &o) {
+                int n = 0;
+                for (const Feature &f : F)
+                    if (f.type == Feature::Hole)
+                        for (const Move &mv : o.path.moves)
+                            if (mv.type != Move::Rapid && std::hypot(mv.p.x() - f.center.x(), mv.p.y() - f.center.y()) < 0.5 && mv.p.z() < f.topZ - 1) ++n;
+                return n;
+            };
+            CHECK(deepInHoles(cap) == 0);
+        }
         // Delik unsurundan diş açma: helis üst Z'ye çıkar, sabit yarıçapta
         int hole = -1;
         for (size_t i = 0; i < F.size(); ++i)
@@ -1019,6 +1089,16 @@ static void testFaz6() {
                 double maxz = -1e9;
                 for (const Move &mv : th2.path.moves) maxz = std::max<double>(maxz, mv.type == Move::Feed ? mv.p.z() : -1e9);
                 CHECK(maxz > 39 && maxz <= 40.01);
+            }
+            // Çok ağızlı diş: 2 ağız = iki helis, her biri yarı tur sayısında
+            Operation th3 = th2;
+            th3.p.threadStarts = 2;
+            if (okT && computeOperation(th3, c)) {
+                int plunges2 = 0, plunges1 = 0;
+                for (const Move &mv : th3.path.moves) plunges2 += mv.type == Move::Plunge;
+                for (const Move &mv : th2.path.moves) plunges1 += mv.type == Move::Plunge;
+                CHECK(plunges2 == 2 * plunges1);
+                CHECK(std::abs(double(th3.path.moves.size()) - double(th2.path.moves.size())) < th2.path.moves.size() * 0.2);
             }
         }
     }
@@ -1053,6 +1133,19 @@ static void testFaz6() {
         auto [ok, o] = run(OpType::CornerClean, 3, c, 0.2);
         CHECK(ok);
         CHECK(o.path.moves.size() > 50);
+        // Artık köşe: önceki takım D10 küre (T3) sonrası D4 küre (T5) köşe bandını pasolarla alır
+        Operation rc;
+        rc.type = OpType::CornerClean;
+        rc.p = defaultParams(rc.type, c);
+        rc.p.toolNumber = 5;
+        rc.p.resolution = 0.2;
+        rc.p.stockType = 1;
+        rc.p.refToolNumber = 3;
+        rc.p.stepOverPct = 30;
+        const bool okRc = computeOperation(rc, c);
+        if (!okRc) std::fprintf(stderr, "  artik kose: %s\n", rc.warnings.join(" | ").toUtf8().constData());
+        CHECK(okRc && rc.path.feedLength() > 20);
+        CHECK(rc.path.notes.join(" ").contains(QStringLiteral("Artık köşe")));
     }
 }
 
@@ -4155,6 +4248,35 @@ static void testLatheFeatures() {
             double zmin = 1e9, zmax = -1e9;
             for (const lathe::Move &mv : op.moves) if (mv.type == lathe::Move::Feed) { zmin = std::min(zmin, mv.z); zmax = std::max(zmax, mv.z); }
             CHECK(zmin > -64.5 && zmax < -59.5);
+            // Dalma sırası: ortadan iki yana / ada bırak, aynı dalma noktaları farklı sırayla
+            auto plunges = [](const lathe::Operation &o) {
+                std::vector<double> z;
+                for (size_t i = 1; i < o.moves.size(); ++i)
+                    if (o.moves[i].type == lathe::Move::Feed && o.moves[i - 1].type == lathe::Move::Rapid && std::abs(o.moves[i].z - o.moves[i - 1].z) < 1e-9)
+                        z.push_back(o.moves[i].z);
+                return z;
+            };
+            op.p.grooveFinishPass = false;
+            op.p.stepPct = 50;
+            op.p.autoGroove = false;
+            op.p.grooveZ = -30;
+            op.p.grooveWidth = 14;
+            op.p.grooveDia = 54;
+            CHECK(compute(op, job, 0));
+            const std::vector<double> z0 = plunges(op);
+            for (int ord : {1, 2}) {
+                lathe::Operation o2 = op;
+                o2.p.grooveOrder = ord;
+                CHECK(compute(o2, job, 0));
+                std::vector<double> z1 = plunges(o2);
+                if (z1.size() != z0.size() || z0.size() <= 2) std::fprintf(stderr, "  kanal dalma %zu %zu\n", z0.size(), z1.size());
+                CHECK(z1.size() == z0.size() && z0.size() > 2);
+                if (z1.size() > 2) CHECK(z1 != z0);
+                std::vector<double> a = z0, b = z1;
+                std::sort(a.begin(), a.end());
+                std::sort(b.begin(), b.end());
+                CHECK(a == b);
+            }
         }
     // Sadece arka
     o.onlyBack = true;
@@ -4802,6 +4924,225 @@ static void testMachineSim() {
                 lm.parts[0].triangles.size(), checked);
 }
 
+// v0.49: 4. eksen (A) endeksli 3+1 ve silindire sarma, M80 postunda A
+static void testAxis4() {
+    // Dönüş matrisi ve geri alma
+    {
+        Move m;
+        m.p = QVector3D(5, 0, 30);
+        m.a = 90;
+        const QVector3D q = partPoint(m, 0, 10);
+        // A+90 makinede (5,0,30) olan noktanın parçadaki yeri: eksen (y0, z10) etrafında -90
+        CHECK(near(q.x(), 5) && near(q.y(), 20) && near(q.z(), 10));
+        CHECK((rotaryMatrix(90, 0, 10).map(q) - m.p).length() < 1e-4f);
+    }
+    ToolLibrary lib = ToolLibrary::defaults();
+    const Mesh m = makeTestPart(TestPart::MoldPlate, 1.0);
+    MachiningContext c = makeCtx(&m, nullptr, &lib, m.bounds(), 0);
+    c.aAxis = true;
+    c.aY = c.stock.center().y();
+    c.aZ = c.stock.center().z();
+    Operation f;
+    f.type = OpType::Facing;
+    f.p = defaultParams(OpType::Facing, c);
+    f.p.toolNumber = 2;
+    f.p.axis4Mode = 1;
+    f.p.indexA = 90;
+    CHECK(computeOperation(f, c));
+    int feeds = 0, onSide = 0;
+    for (const Move &mv : f.path.moves) {
+        CHECK(near(mv.a, 90));
+        if (mv.type != Move::Feed) continue;
+        ++feeds;
+        // A90'da üstte kalan yüz parçanın +Y yan yüzü: kesme noktaları orada
+        if (partPoint(mv, c.aY, c.aZ).y() > m.bounds().max.y() - 1.5) ++onSide;
+    }
+    if (!(feeds > 0 && onSide > feeds * 0.8)) {
+        std::fprintf(stderr, "  A90 yuzey: %d/%d, model y %.2f..%.2f\n", onSide, feeds, m.bounds().min.y(), m.bounds().max.y());
+        for (const Move &mv : f.path.moves) if (mv.type == Move::Feed) { const QVector3D q = partPoint(mv, c.aY, c.aZ); std::fprintf(stderr, "   %.2f %.2f %.2f -> %.2f %.2f %.2f\n", mv.p.x(), mv.p.y(), mv.p.z(), q.x(), q.y(), q.z()); break; }
+    }
+    CHECK(feeds > 0 && onSide > feeds * 0.8);
+    {
+        double x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+        for (const Move &mv : f.path.moves) if (mv.type == Move::Feed) { const QVector3D q = partPoint(mv, c.aY, c.aZ); x0 = std::min<double>(x0, q.x()); x1 = std::max<double>(x1, q.x()); z0 = std::min<double>(z0, q.z()); z1 = std::max<double>(z1, q.z()); }
+        CHECK(x1 - x0 > 150 && z1 - z0 > 30);  // +Y yan yüzün tamamı
+    }
+    // Silindire sarma: Y boyunca çizgi gravürü, A değişir, Y eksen çizgisinde
+    Drawing2D dr;
+    Polyline2D ln;
+    ln.pts = {{10, 0}, {10, 40}};
+    dr.items.push_back(ln);
+    Bounds cylB;
+    cylB.expand({0, -25, -25});
+    cylB.expand({60, 25, 25});
+    MachiningContext w = makeCtx(nullptr, &dr, &lib, cylB, 0);
+    w.aAxis = true;
+    w.aY = 0;
+    w.aZ = 0;
+    Operation e;
+    e.type = OpType::Engrave;
+    e.p = defaultParams(OpType::Engrave, w);
+    e.p.toolNumber = 2;
+    e.p.geometry = {0};
+    e.p.topZ = w.stock.max.z();
+    e.p.bottomZ = w.stock.max.z() - 0.5;
+    e.p.axis4Mode = 2;
+    e.p.wrapDia = 50;
+    e.p.wrapY0 = 0;
+    const bool okE = computeOperation(e, w);
+    if (!okE) std::fprintf(stderr, "  sarma: %s\n", e.warnings.join(" | ").toUtf8().constData());
+    CHECK(okE);
+    double aMin = 1e9, aMax = -1e9;
+    bool depthOk = true;
+    for (const Move &mv : e.path.moves) {
+        CHECK(near(mv.p.y(), 0));
+        if (mv.type != Move::Feed) continue;
+        aMin = std::min<double>(aMin, mv.a);
+        aMax = std::max<double>(aMax, mv.a);
+        depthOk = depthOk && mv.p.z() <= 25.0f + 1e-3f && mv.p.z() > 22.f;  // yüzey (R25) altında
+    }
+    // 40 mm çevre / R25 = 91.67 derece
+    CHECK(near(aMax - aMin, 40.0 / 25.0 * 180.0 / 3.14159265358979, 0.5));
+    if (!depthOk) for (const Move &mv : e.path.moves) if (mv.type == Move::Feed) { std::fprintf(stderr, "  sarma z %.3f a %.2f\n", mv.p.z(), mv.a); break; }
+    CHECK(depthOk);
+    // Post: A kelimeleri
+    PostOptions po;
+    po.aAxis = true;
+    po.workOrigin = QVector3D(0, float(c.aY), float(c.aZ));
+    po.aY = c.aY;
+    po.aZ = c.aZ;
+    QStringList warn;
+    const QString g = postMitsubishiM80({&f}, lib, po, &warn);
+    CHECK(g.contains(QStringLiteral("G90 G0 A90.")));
+    CHECK(g.contains(QStringLiteral("G90 G0 A0")));
+    po.workOrigin = QVector3D(0, 0, 0);
+    po.aY = 0;
+    po.aZ = 0;
+    const QString gw = postMitsubishiM80({&e}, lib, po, &warn);
+    int aLines = 0;
+    for (const QString &l : gw.split(QLatin1Char('\n')))
+        if (l.startsWith(QLatin1Char('A')) || l.contains(QStringLiteral(" A"))) ++aLines;
+    CHECK(aLines > 20);
+}
+
+
+static void testWireEdm() {
+    // Furkan'ın Sodick VZ300L örneğinin (34KLP2.nc) ilk iki deliği birebir
+    Drawing2D d;
+    auto hole = [&](double x, double y) {
+        Polyline2D pl;
+        pl.isCircle = true;
+        pl.closed = true;
+        pl.center = QPointF(x, y);
+        pl.diameter = 1.6;
+        appendArc(pl.pts, pl.center, 0.8, 0, 6.283185307179586, true, 0.01);
+        d.items.push_back(pl);
+    };
+    hole(65.70195, -109.50353);
+    hole(67.24811, -101.97981);
+    wire::Settings s;
+    s.programName = QStringLiteral("34KLP2");
+    s.entryAngle = -10;  // örnekteki girişler 0° noktasının biraz altında
+    QStringList notes;
+    auto cuts = wire::plan(d, s, {}, &notes);
+    CHECK(cuts.size() == 2);
+    if (cuts.size() != 2) return;
+    CHECK(cuts[0].item == 1);  // sıfıra yakın olan önce
+    // Örnekteki giriş noktaları (EdgeCAM'in seçtiği)
+    const QPointF e0(68.04571, -102.04181), e1(66.49472, -109.61085);
+    cuts[0].entry = e0; cuts[0].segs.back().end = e0;
+    cuts[1].entry = e1; cuts[1].segs.back().end = e1;
+    const QString got = wire::post(cuts, s);
+    const QString exp = QStringLiteral("(1);\r\n(34KLP2);\r\n();\r\n(SODICK-PEPS NC MM);\r\n(           ON OFF   IP HRP MAO     SV   V   SF C PIK CTRL  WK  WT  WS  WP   PC SK);\r\nC000   =   012 012 2215 000 250 +045.0 8.0 9105 0 000 0000 025 160 130 045 0000 00;\r\nC001   =   014 014 2215 000 282 +040.0 8.0 0105 0 000 0000 025 160 130 050 0000 00;\r\n();\r\nH000   = + 000000.0100 (OP1-APPROACH)                                  ;\r\nH001   = + 000000.1450 (OP1-CUT1)                                      ;\r\n();\r\n();\r\nN10 G90;\r\nN20 T94;\r\nN30 G54;\r\nN40 G00 X0.0 Y0.0;\r\nN50 TP12.0;\r\nN60 TN0.0;\r\nN70 (2 AXIS PROFILING OF OP1-CUT1);\r\nN80 M03;\r\nN90 G00 X67.24811 Y-101.97981;\r\nN100 T91;\r\nN110 T94;\r\nN120 T84;\r\nN130 C000;\r\nN140 G42 H000;\r\nN150 G01 X68.04571 Y-102.04181;\r\nN160 C001;\r\nN170 H001;\r\nN180 G02 X68.04811 Y-101.97981 I-0.7976 J0.062;\r\nN190 G02 X68.04571 Y-102.04181 I-0.8 J0.0;\r\nN200 H000;\r\nN210 G40 G01 X67.24811 Y-101.97981;\r\nN220 T85;\r\nN230 (2 AXIS PROFILING OF OP1-CUT1);\r\nN240 M03;\r\nN250 T90;\r\nN260 G00 X65.70195 Y-109.50353;\r\nN270 T91;\r\nN280 T94;\r\nN290 T84;\r\nN300 C000;\r\nN310 G42 H000;\r\nN320 G01 X66.49472 Y-109.61085;\r\nN330 C001;\r\nN340 H001;\r\nN350 G02 X66.50195 Y-109.50353 I-0.79277 J0.10732;\r\nN360 G02 X66.49472 Y-109.61085 I-0.8 J0.0;\r\nN370 H000;\r\nN380 G40 G01 X65.70195 Y-109.50353;\r\nN390 T85;\r\nN400 T90;\r\nN410 M02;\r\n\r\n");
+    CHECK(got == exp);
+    if (got != exp) {
+        const QStringList a = got.split(QStringLiteral("\r\n")), b = exp.split(QStringLiteral("\r\n"));
+        for (int i = 0; i < std::max(a.size(), b.size()); ++i)
+            if (a.value(i) != b.value(i)) { qWarning("tel satir %d: '%s' != '%s'", i, qPrintable(a.value(i)), qPrintable(b.value(i))); break; }
+    }
+    CHECK(wire::num(0) == QStringLiteral("0.0") && wire::num(-0.8) == QStringLiteral("-0.8") && wire::num(12) == QStringLiteral("12.0"));
+    // Kare matris (iç) ve zımba (dış): telafi tarafı, başlangıç içeride/dışarıda, kontur kapalı
+    Drawing2D q;
+    Polyline2D sq;
+    sq.closed = true;
+    sq.pts = {QPointF(0, 0), QPointF(20, 0), QPointF(20, 10), QPointF(0, 10)};
+    q.items.push_back(sq);
+    s.leadLen = 2;
+    auto die = wire::plan(q, s);
+    CHECK(die.size() == 1);
+    if (die.size() == 1) {
+        CHECK(die[0].rightComp);
+        CHECK(die[0].start.x() > 0 && die[0].start.x() < 20 && die[0].start.y() > 0 && die[0].start.y() < 10);
+        CHECK(std::fabs(wire::cutLength(die) - 60) < 1e-3);
+        const auto pts = wire::tessellate(die[0]);
+        CHECK(std::hypot(pts.back().x() - pts.front().x(), pts.back().y() - pts.front().y()) < 1e-4);
+    }
+    s.kind = wire::CutKind::Punch;
+    auto punch = wire::plan(q, s);
+    CHECK(punch.size() == 1 && !punch[0].rightComp);
+    if (punch.size() == 1) CHECK(punch[0].start.x() < 0 || punch[0].start.x() > 20 || punch[0].start.y() < 0 || punch[0].start.y() > 10);
+    // Koşul veritabanı (uydurma değerler; gerçek tablolar depoya konmaz) + çok pasolu kesim
+    {
+        QTemporaryFile f;
+        CHECK(f.open());
+        f.write("FURCAM-TEL-KOSUL;1\nseq;machine;tech;material;wire_type;wire_dia_mm;wire;thickness_mm;cuts;nozzle;cutchar;surface;ra;cut_no;offset_mm;h;e;feed_mm_min;cond\n"
+                "7;VZ;T1;Steel;1;0.25;Brass 0.25;30;2;1;Close;3.0 Ry;0.5;1;0.2;1;1;3;11.0 12.0 2215.0 0.0 230.0 41.0 8.0 45.0 0.0 0.0 0.0 25.0 160.0 130.0 50.0 0.0 0.0\n"
+                "7;VZ;T1;Steel;1;0.25;Brass 0.25;30;2;1;Close;3.0 Ry;0.5;2;0.14;2;2;6;2.0 10.0 2215.0 0.0 0.0 -5.5 6.0 1078.0 0.0 0.0 0.0 25.0 180.0 130.0 140.0 0.0 0.0\n"
+                "7;VZ;T1;Steel;1;0.25;Brass 0.25;30;2;1;Close;3.0 Ry;0.5;100;0.01;0;0;0;12.0 13.0 2215.0 0.0 240.0 40.0 8.0 45.0 0.0 0.0 0.0 25.0 160.0 130.0 45.0 0.0 0.0\n"
+                "9;FXX;;Steel;1;0.25;Brass 0.25;30;2;0;STD;4 Rz;0.6;1;0.22;1;1331;2.1;\n"
+                "9;FXX;;Steel;1;0.25;Brass 0.25;30;2;0;STD;4 Rz;0.6;2;0.17;2;1332;4.4;\n");
+        f.close();
+        QString err;
+        const auto rec = wire::loadRecipes(f.fileName(), &err);
+        CHECK(rec.size() == 2);
+        if (rec.size() == 2) {
+            CHECK(rec[0].passes.size() == 3 && rec[0].passes.back().cutNo == 100 && rec[0].thickness == 30);
+            CHECK(wire::sodickCond(rec[0].pass(100)->cond) == QStringLiteral("012 013 2215 000 240 +040.0 8.0 0045 0 000 0000 025 160 130 045 0000 00"));
+            CHECK(wire::sodickCond(rec[0].pass(2)->cond).contains(QStringLiteral(" -005.5 6.0 1078 ")));
+            wire::Settings ss = wire::defaults(wire::Machine::Sodick);
+            wire::applyRecipe(rec[0], ss);
+            CHECK(ss.skims.size() == 1 && std::fabs(ss.offCut - 0.2) < 1e-9 && std::fabs(ss.skims[0].off - 0.14) < 1e-9);
+            const QString nc = wire::post(cuts, ss);
+            CHECK(nc.contains(QStringLiteral("C002   =   002 010 2215")) && nc.contains(QStringLiteral("H002   = + 000000.1400 (OP1-CUT2)")));
+            CHECK(nc.count(QStringLiteral("M00;")) == 2 && nc.count(QStringLiteral(" C002;")) == 2 && nc.count(QStringLiteral(" H002;")) == 2);
+            wire::Settings ms = wire::defaults(wire::Machine::MitsubishiFx);
+            wire::applyRecipe(rec[1], ms);
+            ms.offAdjust = -0.02;
+            CHECK(wire::post(cuts, ms).contains(QStringLiteral("H1=.2 \r\n")));
+            ms.offAdjust = 0;
+            CHECK(ms.eCode == 1331 && std::fabs(ms.feed - 2.1) < 1e-9 && ms.skims.size() == 1 && ms.skims[0].e == 1332);
+            const QString fx = wire::post(cuts, ms);
+            CHECK(fx.contains(QStringLiteral("H2=.17 \r\n")) && fx.contains(QStringLiteral("E1332 F4.4 ")) && fx.contains(QStringLiteral(" H2 \r\n")) && fx.count(QStringLiteral("M00 ")) == 2);
+        }
+    }
+    // Furkan'ın Mitsubishi FX30 örneği (121.NC): Ø10 delik, merkezden giriş
+    {
+        Drawing2D h;
+        Polyline2D pl;
+        pl.isCircle = true;
+        pl.closed = true;
+        pl.center = QPointF(213.27, 151.883);
+        pl.diameter = 10;
+        appendArc(pl.pts, pl.center, 5, 0, 6.283185307179586, true, 0.01);
+        h.items.push_back(pl);
+        wire::Settings m = wire::defaults(wire::Machine::MitsubishiFx);
+        const QString fx = wire::post(wire::plan(h, m), m);
+        const QString exp = QStringLiteral(
+            "%\r\nL/\r\nH1=.165 \r\nN0001 G90 \r\nN0003 Z1=0. Z2=15. Z5=30. \r\nN0005 M20 \r\nN0007 M90 \r\n"
+            "N0009 G92 X213.27 Y151.883 \r\nN0011 (2-axis mode)\r\nN0013 E1231 F2.5 \r\nN0015 M78 M78\r\nN0017 M80 M82 M84\r\n"
+            "N0019 G41 G01 X218.27 Y151.883 H1 \r\nN0021 G03 X208.27 I-5. \r\nN0023 G03 X218.27 I5. \r\nN0025 M01 \r\n"
+            "N0027 G40 G01 X217.77 \r\nN0029 M21 \r\nN0031 M91 \r\nN0033 G01 X213.27 F200. \r\n"
+            "N0035 ( Bearbeitungszeit:  36.92 min     )\r\nN0037 M02\r\n%\r\n");
+        CHECK(fx == exp);
+        if (fx != exp) {
+            const QStringList a = fx.split(QStringLiteral("\r\n")), b = exp.split(QStringLiteral("\r\n"));
+            for (int i = 0; i < std::max(a.size(), b.size()); ++i)
+                if (a.value(i) != b.value(i)) { qWarning("fx satir %d: '%s' != '%s'", i, qPrintable(a.value(i)), qPrintable(b.value(i))); break; }
+        }
+        CHECK(wire::numFx(0.165) == QStringLiteral(".165") && wire::numFx(-5) == QStringLiteral("-5.") && wire::numFx(-0.5) == QStringLiteral("-.5"));
+    }
+}
+
 int main() {
     testFastClMapExact();
 #ifndef _WIN32
@@ -4821,6 +5162,9 @@ int main() {
     testBadStl(tmp.path());
     testTestParts();
     testStock();
+    testPathTransform();
+    testAxis4();
+    testWireEdm();
     testTools(tmp.path());
     testHeightMapAndCl();
     testDxf(tmp.path());

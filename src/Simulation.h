@@ -50,6 +50,11 @@ public:
     QString currentOpName() const;
     int currentOpIndex() const;          // ops içindeki sıra (0'dan)
     bool currentRapid() const;
+    int opCount() const;
+    double opStart(int op) const;        // İşlemin ilk hareketinin konumu (mm); hareketi yoksa -1
+    double opEnd(int op) const;
+    int currentMoveIndex() const;        // Güncel işlemin hareket listesindeki sıra
+    double moveStart(int op, int move) const;  // Bu harekete başlanan konum (mm)
     int segmentCount() const;
     Mesh stockMesh(double maxCells = 9.0e4) const;  // Güncel ham parça (kesilen yerler koyu)
 

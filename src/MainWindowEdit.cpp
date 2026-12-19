@@ -2,8 +2,20 @@
 #include "MainWindow.h"
 #include "Ribbon.h"
 #include "RibbonIcons.h"
+#include "WireDialog.h"
+#include <QMessageBox>
 
 #include <QAction>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QHBoxLayout>
+#include <QDoubleSpinBox>
+#include <QFormLayout>
+#include <QPushButton>
+#include <QSpinBox>
+#include <QStackedWidget>
 #include <QDockWidget>
 #include <QHeaderView>
 #include <QKeySequence>
@@ -156,6 +168,218 @@ void MainWindow::duplicateSelectedOp() {
     c.name += QStringLiteral(" (kopya)");
     m_ops.insert(m_ops.begin() + idx + 1, c);
     m_selectedOp = idx + 1;
+    refreshTree();
+    refreshOverlay();
+    updateInfo();
+}
+
+// Takım yolunu dönüştür (Taşı / Döndür / Aynala): ayarlar işlemde saklanır, her hesapta yeniden uygulanır.
+// Pencerede koordinatlar G54 sıfırına göre gösterilir, işlemde model koordinatı tutulur.
+void MainWindow::transformSelectedOp() {
+    const int idx = m_selectedOp;
+    if (idx < 0 || idx >= static_cast<int>(m_ops.size())) {
+        statusBar()->showMessage(QStringLiteral("Önce işlem ağacından bir işlem seçin."), 4000);
+        return;
+    }
+    Operation &op = m_ops[static_cast<size_t>(idx)];
+    const Bounds mb = modelBounds();
+    const QVector3D g54 = mb.valid ? m_stock.originPoint(mb) : QVector3D();
+    const Bounds sb = m_stock.box(mb);
+    const QVector3D sc = sb.valid ? sb.center() : QVector3D();
+
+    QDialog dlg(this);
+    dlg.setWindowTitle(QStringLiteral("Takım Yolunu Dönüştür · %1").arg(op.name));
+    auto *lay = new QVBoxLayout(&dlg);
+    auto *top = new QFormLayout;
+    auto *mode = new QComboBox;
+    mode->addItems({QStringLiteral("Yok (asıl yol)"), QStringLiteral("Taşı"), QStringLiteral("Döndür"), QStringLiteral("Aynala")});
+    mode->setCurrentIndex(std::clamp(op.p.xfMode, 0, 3));
+    top->addRow(QStringLiteral("Dönüşüm"), mode);
+    lay->addLayout(top);
+    auto num = [](double v, double lo, double hi, int dec, const QString &suf) {
+        auto *b = new QDoubleSpinBox;
+        b->setRange(lo, hi);
+        b->setDecimals(dec);
+        b->setSuffix(suf);
+        b->setValue(v);
+        return b;
+    };
+    const QString mm = QStringLiteral(" mm");
+    auto *stack = new QStackedWidget;
+    stack->addWidget(new QLabel(QStringLiteral("Takım yolu hesaplandığı gibi kullanılır.")));
+    // Taşı
+    auto *wMove = new QWidget;
+    auto *fMove = new QFormLayout(wMove);
+    auto *dx = num(op.p.xfDx, -5000, 5000, 3, mm), *dy = num(op.p.xfDy, -5000, 5000, 3, mm), *dz = num(op.p.xfDz, -1000, 1000, 3, mm);
+    fMove->addRow(QStringLiteral("X adımı"), dx);
+    fMove->addRow(QStringLiteral("Y adımı"), dy);
+    fMove->addRow(QStringLiteral("Z adımı"), dz);
+    stack->addWidget(wMove);
+    // Döndür
+    auto *wRot = new QWidget;
+    auto *fRot = new QFormLayout(wRot);
+    const bool newCenter = op.p.xfMode != 2 && op.p.xfMode != 3;
+    auto *ang = num(op.p.xfAngle, -360, 360, 3, QStringLiteral("°"));
+    auto *cx = num((newCenter ? sc.x() : op.p.xfCx) - g54.x(), -5000, 5000, 3, mm);
+    auto *cy = num((newCenter ? sc.y() : op.p.xfCy) - g54.y(), -5000, 5000, 3, mm);
+    fRot->addRow(QStringLiteral("Açı adımı (saat tersi +)"), ang);
+    fRot->addRow(QStringLiteral("Merkez X (G54)"), cx);
+    fRot->addRow(QStringLiteral("Merkez Y (G54)"), cy);
+    stack->addWidget(wRot);
+    // Aynala
+    auto *wMir = new QWidget;
+    auto *fMir = new QFormLayout(wMir);
+    auto *axis = new QComboBox;
+    axis->addItems({QStringLiteral("X eksenine göre (Y ters döner)"), QStringLiteral("Y eksenine göre (X ters döner)")});
+    axis->setCurrentIndex(std::clamp(op.p.xfMirror, 0, 1));
+    auto *mx = num((newCenter ? sc.x() : op.p.xfCx) - g54.x(), -5000, 5000, 3, mm);
+    auto *my = num((newCenter ? sc.y() : op.p.xfCy) - g54.y(), -5000, 5000, 3, mm);
+    fMir->addRow(QStringLiteral("Aynalama"), axis);
+    fMir->addRow(QStringLiteral("Çizgi X (G54)"), mx);
+    fMir->addRow(QStringLiteral("Çizgi Y (G54)"), my);
+    fMir->addRow(new QLabel(QStringLiteral("Not: aynalanan yolda kesim yönü tersine döner.")));
+    stack->addWidget(wMir);
+    lay->addWidget(stack);
+
+    auto *common = new QFormLayout;
+    auto *copies = new QSpinBox;
+    copies->setRange(1, 500);
+    copies->setValue(std::max(1, op.p.xfCopies));
+    auto *keep = new QCheckBox(QStringLiteral("Asıl yolu da işle"));
+    keep->setChecked(op.p.xfKeepOrig);
+    common->addRow(QStringLiteral("Kopya sayısı"), copies);
+    common->addRow(QString(), keep);
+    auto *centerBtns = new QHBoxLayout;
+    auto *bStock = new QPushButton(QStringLiteral("Kütük merkezi"));
+    auto *bZero = new QPushButton(QStringLiteral("G54 sıfırı"));
+    centerBtns->addWidget(bStock);
+    centerBtns->addWidget(bZero);
+    centerBtns->addStretch();
+    common->addRow(QStringLiteral("Merkez"), centerBtns);
+    lay->addLayout(common);
+    connect(bStock, &QPushButton::clicked, &dlg, [=] {
+        cx->setValue(sc.x() - g54.x());
+        cy->setValue(sc.y() - g54.y());
+        mx->setValue(sc.x() - g54.x());
+        my->setValue(sc.y() - g54.y());
+    });
+    connect(bZero, &QPushButton::clicked, &dlg, [=] {
+        for (QDoubleSpinBox *b : {cx, cy, mx, my}) b->setValue(0);
+    });
+    auto sync = [=](int m) {
+        stack->setCurrentIndex(m);
+        copies->setEnabled(m == 1 || m == 2);
+        keep->setEnabled(m != 0);
+        bStock->setEnabled(m >= 2);
+        bZero->setEnabled(m >= 2);
+    };
+    connect(mode, qOverload<int>(&QComboBox::currentIndexChanged), &dlg, sync);
+    sync(mode->currentIndex());
+    auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    lay->addWidget(bb);
+    if (qEnvironmentVariableIsSet("FURCAM_XFSHOT")) {
+        mode->setCurrentIndex(2);
+        copies->setValue(3);
+        dlg.show();
+        dlg.adjustSize();
+        dlg.grab().save(qEnvironmentVariable("FURCAM_XFSHOT"));
+        dlg.accept();
+    } else if (dlg.exec() != QDialog::Accepted)
+        return;
+
+    pushUndo(QStringLiteral("\"%1\" dönüştürüldü").arg(op.name));
+    op.p.xfMode = mode->currentIndex();
+    op.p.xfDx = dx->value();
+    op.p.xfDy = dy->value();
+    op.p.xfDz = dz->value();
+    op.p.xfAngle = ang->value();
+    op.p.xfMirror = axis->currentIndex();
+    const bool mir = op.p.xfMode == 3;
+    op.p.xfCx = (mir ? mx->value() : cx->value()) + g54.x();
+    op.p.xfCy = (mir ? my->value() : cy->value()) + g54.y();
+    op.p.xfCopies = copies->value();
+    op.p.xfKeepOrig = keep->isChecked();
+    computeOp(op);
+    refreshTree();
+    refreshOverlay();
+    updateInfo();
+    statusBar()->showMessage(QStringLiteral("\"%1\" takım yolu dönüştürüldü.").arg(op.name), 4000);
+}
+
+// 4. eksen (A): endeksli 3+1 ya da silindire sarma. Ayar işlemde saklanır, her hesapta uygulanır.
+void MainWindow::axis4SelectedOp() {
+    const int idx = m_selectedOp;
+    if (idx < 0 || idx >= static_cast<int>(m_ops.size())) {
+        statusBar()->showMessage(QStringLiteral("Önce işlem ağacından bir işlem seçin."), 4000);
+        return;
+    }
+    Operation &op = m_ops[static_cast<size_t>(idx)];
+    const Bounds mb = modelBounds();
+    const QVector3D g54 = mb.valid ? m_stock.originPoint(mb) : QVector3D();
+    QDialog dlg(this);
+    dlg.setWindowTitle(QStringLiteral("4. Eksen (A) · %1").arg(op.name));
+    auto *lay = new QVBoxLayout(&dlg);
+    if (!m_stock.rotary) {
+        auto *note = new QLabel(QStringLiteral("Ayar panelinde (Kütük) <b>4. eksen döner tabla</b> açık değil; açılmadan işlem 3 eksen hesaplanır."));
+        note->setWordWrap(true);
+        lay->addWidget(note);
+    }
+    auto *f = new QFormLayout;
+    auto *mode = new QComboBox;
+    mode->addItems({QStringLiteral("Yok (3 eksen)"), QStringLiteral("Endeksli (3+1, A açısında)"), QStringLiteral("Silindire sarma (A ile)")});
+    mode->setCurrentIndex(std::clamp(op.p.axis4Mode, 0, 2));
+    f->addRow(QStringLiteral("Mod"), mode);
+    auto *ang = new QDoubleSpinBox;
+    ang->setRange(-360, 360);
+    ang->setDecimals(3);
+    ang->setSuffix(QStringLiteral("°"));
+    ang->setValue(op.p.indexA);
+    ang->setToolTip(QStringLiteral("Parça A ekseni etrafında bu açıya döndürülür, işlem o yüzde üstten 3 eksen yapılır."));
+    f->addRow(QStringLiteral("A açısı"), ang);
+    auto *dia = new QDoubleSpinBox;
+    dia->setRange(0, 2000);
+    dia->setDecimals(3);
+    dia->setSuffix(QStringLiteral(" mm"));
+    dia->setSpecialValueText(QStringLiteral("Otomatik (kütük)"));
+    dia->setValue(op.p.wrapDia);
+    dia->setToolTip(QStringLiteral("Sarılacak silindirin çapı. Çizimin Y'si bu çevreye sarılır, derinlik yüzeyden ölçülür."));
+    f->addRow(QStringLiteral("Sarma çapı"), dia);
+    auto *y0 = new QDoubleSpinBox;
+    y0->setRange(-5000, 5000);
+    y0->setDecimals(3);
+    y0->setSuffix(QStringLiteral(" mm"));
+    y0->setValue(op.p.wrapY0 - g54.y());
+    y0->setToolTip(QStringLiteral("A0 konumuna gelen çizim Y'si (G54'e göre)."));
+    f->addRow(QStringLiteral("A0'daki Y (G54)"), y0);
+    lay->addLayout(f);
+    auto sync = [=](int m) {
+        ang->setEnabled(m == 1);
+        dia->setEnabled(m == 2);
+        y0->setEnabled(m == 2);
+    };
+    connect(mode, qOverload<int>(&QComboBox::currentIndexChanged), &dlg, sync);
+    sync(mode->currentIndex());
+    auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    lay->addWidget(bb);
+    if (qEnvironmentVariableIsSet("FURCAM_A4SHOT")) {
+        mode->setCurrentIndex(qEnvironmentVariableIntValue("FURCAM_A4MODE") > 0 ? qEnvironmentVariableIntValue("FURCAM_A4MODE") : 1);
+        if (mode->currentIndex() == 1) ang->setValue(90);
+        dlg.show();
+        dlg.adjustSize();
+        dlg.grab().save(qEnvironmentVariable("FURCAM_A4SHOT"));
+        dlg.accept();
+    } else if (dlg.exec() != QDialog::Accepted)
+        return;
+    pushUndo(QStringLiteral("\"%1\" 4. eksen").arg(op.name));
+    op.p.axis4Mode = mode->currentIndex();
+    op.p.indexA = ang->value();
+    op.p.wrapDia = dia->value();
+    op.p.wrapY0 = y0->value() + g54.y();
+    computeOp(op);
     refreshTree();
     refreshOverlay();
     updateInfo();
@@ -366,4 +590,20 @@ void MainWindow::fillShortcutPanel(const QString &filter) {
         }
         if (gi) gi->setExpanded(true);
     }
+}
+
+// Tel erozyon: yüklü DXF/DWG çiziminin kapalı konturlarından Sodick / Mitsubishi programı
+void MainWindow::wireEdm() {
+    if (m_drawing.empty()) {
+        QMessageBox::information(this, QStringLiteral("Tel Erozyon"),
+                                 QStringLiteral("Önce kesilecek konturların olduğu DXF ya da DWG çizimini açın (DOSYA > DXF Aç)."));
+        return;
+    }
+    WireDialog dlg(m_drawing, this);
+    if (qEnvironmentVariableIsSet("FURCAM_WIRESHOT")) {
+        dlg.show();
+        dlg.grab().save(qEnvironmentVariable("FURCAM_WIRESHOT"));
+        return;
+    }
+    dlg.exec();
 }

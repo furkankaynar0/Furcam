@@ -304,6 +304,7 @@ void MainWindow::buildExtraPanels() {
         m_infoDock = panelDock(this, QStringLiteral("Bilgi Penceresi"), QStringLiteral("infoDock"), m_infoList);
         addDockWidget(Qt::BottomDockWidgetArea, m_infoDock);
         tabifyDockWidget(m_infoDock, m_trackDock);
+        if (m_movesDock) tabifyDockWidget(m_infoDock, m_movesDock);
         m_infoDock->raise();
         resizeDocks({m_infoDock}, {110}, Qt::Vertical);
     }
@@ -352,6 +353,7 @@ QMenu *MainWindow::makeWindowsMenu() {
             {m_opsDock, QStringLiteral("İşlem")},           {m_ncDock, QStringLiteral("NC Kod")},
             {m_layersDock, QStringLiteral("Katmanlar")},    {m_keysDock, QStringLiteral("Kısayollar")},
             {m_infoDock, QStringLiteral("Bilgi Penceresi")}, {m_trackDock, QStringLiteral("Takip")},
+            {m_movesDock, QStringLiteral("Hareketler")},
         };
         for (const auto &[d, name] : docks) {
             if (!d) continue;
