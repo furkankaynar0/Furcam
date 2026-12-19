@@ -195,6 +195,10 @@ RoughDialog::RoughDialog(const Operation &op, const MachiningContext &ctx, Mater
     m_smooth = check(c, 0, QStringLiteral("Köşeleri Yumuşat"), p.smoothCorners);
     m_smooth->setToolTip(QStringLiteral("Ofset halkalarının köşeleri Minimum Yarıçap ile yuvarlatılır."));
     next(c);
+    m_chipThin = check(c, 0, QStringLiteral("Talaş İnceltme"), p.chipThinning);
+    m_chipThin->setToolTip(QStringLiteral("Yan paso takım yarıçapından azsa talaş incelir; kesme ilerlemesi artırılır (ör. %10 yan pasoda ×1,67, en fazla ×2).\n"
+                                          "Dalma, rampa ve bağlantı hareketleri değişmez."));
+    next(c);
     m_regional = check(c, 0, QStringLiteral("Bölgesel İşle"), p.regional);
     m_regional->setToolTip(QStringLiteral("Her bölge tabanına kadar bitirilip diğerine geçilir."));
     next(c);
@@ -562,6 +566,7 @@ void RoughDialog::applyParams(OpParams &p) const {
     p.zigzagWidth = m_zigzag->value();
     p.prismatic = m_prism->isChecked();
     p.smoothCorners = m_smooth->isChecked();
+    p.chipThinning = m_chipThin->isChecked();
     p.regional = m_regional->isChecked();
     p.closeOpenPockets = m_closeOpen->isChecked();
     p.minRadius = m_minR->value();

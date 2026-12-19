@@ -472,6 +472,36 @@ static void testPocketContourDrill() {
     for (const Move &m : contour.path.moves)
         if (m.type != Move::Rapid) minX = std::min<double>(minX, m.p.x());
     CHECK(near(minX, -5, 0.02));
+    // Kontur köşe tipleri: keskin köşe (-5,-5)'e uzanır, döngü köşeden dışarı taşar; hiçbiri parçayı oymaz
+    for (int ct : {1, 2}) {
+        Operation c = contour;
+        c.p.contourCorner = ct;
+        c.path = Toolpath{};
+        CHECK(computeOperation(c, ctx));
+        bool corner = false, gouge = false;
+        double lx = 1e9;
+        for (const Move &m : c.path.moves) {
+            if (m.type == Move::Rapid) continue;
+            if (near(m.p.x(), -5, 0.02) && near(m.p.y(), -5, 0.02)) corner = true;
+            if (m.p.x() > -4.98 && m.p.x() < 104.98 && m.p.y() > -4.98 && m.p.y() < 64.98) gouge = true;
+            lx = std::min<double>(lx, m.p.x());
+        }
+        CHECK(corner && !gouge);
+        if (ct == 2) CHECK(lx < -7.5);
+    }
+    // Talaş inceltme: %10 yan pasoda ilerleme ×1,67
+    CHECK(near(chipThinFactor(0.1), 1.0 / 0.6, 1e-6) && near(chipThinFactor(0.5), 1.0) && near(chipThinFactor(0.02), 2.0));
+    {
+        Operation pt = pocket;
+        pt.path = Toolpath{};
+        pt.p.stepOverPct = 10;
+        pt.p.chipThinning = true;
+        CHECK(computeOperation(pt, ctx));
+        int boosted = 0, plain = 0;
+        for (const Move &m : pt.path.moves)
+            if (m.type == Move::Feed) (std::abs(m.feedPct - 100.f / 0.6f) < 0.1f ? boosted : plain)++;
+        CHECK(boosted > 10);
+    }
 
     // Delik: G83
     Operation drill;

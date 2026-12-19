@@ -1,4 +1,4 @@
-// ---- OpParams (297 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
+// ---- OpParams (300 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
 QJsonObject paramsToJson(const OpParams &v) {
     QJsonObject o;
     o["toolNumber"] = v.toolNumber;
@@ -161,6 +161,9 @@ QJsonObject paramsToJson(const OpParams &v) {
     o["deleteEmpty"] = v.deleteEmpty;
     o["offset3D"] = v.offset3D;
     o["cornerMode"] = v.cornerMode;
+    o["contourCorner"] = v.contourCorner;
+    o["chipThinning"] = v.chipThinning;
+    o["chipThinMax"] = v.chipThinMax;
     o["cornerSlow"] = v.cornerSlow;
     o["cornerAngle"] = v.cornerAngle;
     o["cornerFeedPct"] = v.cornerFeedPct;
@@ -461,6 +464,9 @@ void paramsFromJson(const QJsonObject &o, OpParams &v) {
     if (o.contains("deleteEmpty")) v.deleteEmpty = o["deleteEmpty"].toBool();
     if (o.contains("offset3D")) v.offset3D = o["offset3D"].toBool();
     if (o.contains("cornerMode")) v.cornerMode = o["cornerMode"].toInt();
+    if (o.contains("contourCorner")) v.contourCorner = o["contourCorner"].toInt();
+    if (o.contains("chipThinning")) v.chipThinning = o["chipThinning"].toBool();
+    if (o.contains("chipThinMax")) v.chipThinMax = o["chipThinMax"].toDouble();
     if (o.contains("cornerSlow")) v.cornerSlow = o["cornerSlow"].toBool();
     if (o.contains("cornerAngle")) v.cornerAngle = o["cornerAngle"].toDouble();
     if (o.contains("cornerFeedPct")) v.cornerFeedPct = o["cornerFeedPct"].toDouble();
@@ -599,7 +605,7 @@ void paramsFromJson(const QJsonObject &o, OpParams &v) {
     if (o.contains("xfCopies")) v.xfCopies = o["xfCopies"].toInt();
     if (o.contains("xfKeepOrig")) v.xfKeepOrig = o["xfKeepOrig"].toBool();
 }
-constexpr int kparamsFieldCount = 297;
+constexpr int kparamsFieldCount = 300;
 
 // ---- FeatureSearchOptions (12 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
 QJsonObject featOptsToJson(const FeatureSearchOptions &v) {
