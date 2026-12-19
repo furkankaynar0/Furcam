@@ -271,8 +271,11 @@ void MainWindow::buildMenus() {
         refreshOverlay();
     });
     QAction *aAutoDrill = act(Cmd::FeatGroupHoles, QStringLiteral("Unsur İşle"),
-                              QStringLiteral("Bulunan delikleri otomatik programla (punta + matkap, aynı çaplar tek işlemde)"),
+                              QStringLiteral("Bulunan unsurları (delik, cep, kontur, boşluk) Strateji Yöneticisi kurallarıyla otomatik programla"),
                               &MainWindow::onAutoDrillHoles);
+    QAction *aStratMgr = act(Cmd::Setup, QStringLiteral("Strateji Yöneticisi"),
+                             QStringLiteral("Otomatik programlama kuralları: delik (punta, matkap, kılavuz, rayba, pah) ve freze (kaba, bitirme) adımları"),
+                             &MainWindow::strategyManager);
     QAction *aShowStock = new QAction(cmdIcon(Cmd::StockShow), QStringLiteral("Kütüğü Göster"), this);
     aShowStock->setCheckable(true);
     aShowStock->setChecked(m_showStock->isChecked());
@@ -528,6 +531,7 @@ void MainWindow::buildMenus() {
         }));
         holeMenu->addSeparator();
         holeMenu->addAction(aAutoDrill);
+        holeMenu->addAction(aStratMgr);
         u->addLarge(sel(Cmd::FeatHole, QStringLiteral("Delik"), QStringLiteral("Delik unsurlarını seç"), {Feature::Hole}), QStringLiteral("Delik\n"), holeMenu);
         auto *millMenu = new QMenu(this);
         millMenu->addAction(sel(Cmd::FeatMill, QStringLiteral("Tüm freze unsurları"), QStringLiteral("Cep, boşluk ve adaları seç"),
@@ -570,6 +574,7 @@ void MainWindow::buildMenus() {
         t->addLarge(aToolLib, QStringLiteral("Takım\nDeposu"));
         RibbonGroup *o = pg->addGroup(QStringLiteral("Otomatik İşleme"));
         o->addLarge(aAutoDrill, QStringLiteral("Unsur\nİşle"));
+        o->addLarge(aStratMgr, QStringLiteral("Strateji\nYöneticisi"));
         o->addLarge(aRelief, QStringLiteral("Foto\nKabartma"));
         o->addLarge(aRecompute, QStringLiteral("Tümünü\nHesapla"));
         o->addLarge(aSim, QStringLiteral("Simüle\nEt"), simMenu);

@@ -20,6 +20,7 @@
 #include "Operations.h"
 #include "PathTransform.h"
 #include "WireEdm.h"
+#include "StrategyRules.h"
 #include "PathFit.h"
 #include "PostM80.h"
 
@@ -5202,6 +5203,109 @@ static void testWireEdm() {
     }
 }
 
+// Strateji Yöneticisi: kurallarla otomatik programlama
+static void testStrategyRules() {
+    using namespace strat;
+    auto rect = [](double x0, double y0, double x1, double y1) {
+        return std::vector<QPointF>{{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
+    };
+    auto hole = [](double x, double y, double d, double depth, bool through) {
+        Feature f;
+        f.type = Feature::Hole;
+        f.center = {x, y};
+        f.diameter = d;
+        f.topZ = 0;
+        f.bottomZ = -depth;
+        f.through = through;
+        for (int k = 0; k < 24; ++k) f.boundary.emplace_back(x + d / 2 * std::cos(k * 2 * M_PI / 24), y + d / 2 * std::sin(k * 2 * M_PI / 24));
+        return f;
+    };
+    std::vector<Feature> feats;
+    feats.push_back(hole(0, 0, 6.8, 25, false));   // M8 kılavuz deliği, derin: gagalı
+    feats.push_back(hole(20, 0, 5.0, 10, true));
+    feats.push_back(hole(30, 0, 5.0, 10, true));
+    Feature pocket;
+    pocket.type = Feature::Pocket;
+    pocket.boundary = rect(50, 0, 90, 20);
+    pocket.topZ = 0;
+    pocket.bottomZ = -8;
+    feats.push_back(pocket);
+    Feature flat;
+    flat.type = Feature::Flat;
+    flat.boundary = rect(-10, -10, 100, 30);
+    feats.push_back(flat);
+
+    CHECK(std::abs(inscribedDiameter(pocket.boundary) - 20.0) < 0.05);
+    double pitch = 0;
+    CHECK(tapForDrill(6.8, &pitch) == 8 && std::abs(pitch - 1.25) < 1e-9);
+    CHECK(tapForDrill(6.0) == 0);
+
+    ToolLibrary lib;
+    auto tool = [&](int n, ToolType t, double d) {
+        Tool x;
+        x.number = n;
+        x.type = t;
+        x.diameter = d;
+        x.pointAngle = t == ToolType::CenterDrill ? 90 : 118;
+        x.stickout = 40;
+        lib.tools.push_back(x);
+    };
+    tool(1, ToolType::CenterDrill, 6);
+    tool(2, ToolType::Drill, 6.8);
+    tool(3, ToolType::Drill, 5.0);
+    tool(4, ToolType::FlatEndMill, 10);
+    tool(5, ToolType::FlatEndMill, 6);
+    tool(6, ToolType::Tap, 8);
+
+    RuleSet rules = RuleSet::defaults();
+    Plan p = planFeatures(feats, {}, lib, rules, 0, 0);
+    // Cep kaba (Ø10) + bitirme (Ø6), punta (Ø6,8 ve Ø5 delikler ayrı derinlik), Ø6,8 gagalı, Ø5
+    CHECK(p.ops.size() == 6);
+    CHECK(p.missing.isEmpty());
+    if (p.ops.size() == 6) {
+        CHECK(p.ops[0].type == OpType::Pocket2D && p.ops[0].toolNumber == 4 && std::abs(p.ops[0].xyAllow - 0.3) < 1e-9);
+        CHECK(p.ops[1].type == OpType::Pocket2D && p.ops[1].toolNumber == 5 && std::abs(p.ops[1].xyAllow) < 1e-9 && std::abs(p.ops[1].stepDown - 3) < 1e-9);
+        CHECK(p.ops[2].toolNumber == 1 && p.ops[2].fixedDepth && p.ops[2].features.size() == 1 && std::abs(p.ops[2].depth - 3) < 1e-6);
+        CHECK(p.ops[3].toolNumber == 1 && p.ops[3].features.size() == 2 && std::abs(p.ops[3].depth - 2.5) < 1e-6);
+        CHECK(p.ops[4].toolNumber == 2 && p.ops[4].holeStrategy == 1 && p.ops[4].peck >= 1);
+        CHECK(p.ops[5].toolNumber == 3 && p.ops[5].holeStrategy == 0 && p.ops[5].features.size() == 2);
+        CHECK(p.ops[4].name == QStringLiteral("Delik Ø6.8 × 1") && p.ops[4].toolText.startsWith(QStringLiteral("T2  Ø6.8")));
+    }
+    // Kılavuz kuralı açılınca Ø6,8 delik M8 kılavuzla çekilir; Ø5 genel kurala düşer
+    rules.holes[0].enabled = true;
+    p = planFeatures(feats, {}, lib, rules, 0, 0);
+    CHECK(std::any_of(p.ops.begin(), p.ops.end(), [](const PlannedOp &o) { return o.toolNumber == 6 && o.stage == 40 && o.features.size() == 1; }));
+    // Seçim: yalnız Ø5 delikler; yüzey frezesi yok (kütük üstü = model üstü)
+    p = planFeatures(feats, {1, 2}, lib, rules, 0, 0);
+    CHECK(p.ops.size() == 2);
+    // Büyük delik: helisel freze kuralı
+    feats.push_back(hole(0, 50, 40, 10, true));
+    p = planFeatures(feats, {5}, lib, rules, 0, 0);
+    CHECK(p.ops.size() == 1 && p.ops[0].type == OpType::Pocket2D && p.ops[0].toolNumber == 4);  // Ø10 < Ø40/2: daire cep
+    feats.back().diameter = 18;
+    p = planFeatures(feats, {5}, lib, rules, 0, 0);
+    CHECK(p.ops.size() == 2 && p.ops[1].holeStrategy == 4 && p.ops[1].toolNumber == 4);  // punta + Ø10 ile helisel
+    feats.pop_back();
+    // Kütük yüksek: önce yüzey frezeleme (alın frezesi yoksa en büyük parmak freze)
+    p = planFeatures(feats, {1}, lib, rules, 2, 0);
+    CHECK(!p.ops.empty() && p.ops.front().type == OpType::Facing && p.ops.front().toolNumber == 4);
+    // Matkap yok -> helisel freze; freze de sığmıyorsa eksik takım
+    lib.tools.erase(lib.tools.begin() + 2);  // Ø5 matkap
+    p = planFeatures(feats, {1, 2}, lib, rules, 0, 0);
+    CHECK(std::any_of(p.ops.begin(), p.ops.end(), [](const PlannedOp &o) { return o.holeStrategy == 4 && o.features.size() == 2; }) == false);
+    CHECK(!p.missing.isEmpty());
+    tool(7, ToolType::FlatEndMill, 3);
+    p = planFeatures(feats, {1, 2}, lib, rules, 0, 0);
+    CHECK(std::any_of(p.ops.begin(), p.ops.end(), [](const PlannedOp &o) { return o.holeStrategy == 4 && o.toolNumber == 7 && o.features.size() == 2; }));
+    // JSON gidiş-dönüş
+    RuleSet back;
+    CHECK(back.fromJson(rules.toJson()));
+    CHECK(back.holes.size() == rules.holes.size() && back.mills.size() == rules.mills.size());
+    CHECK(back.holes[0].enabled && back.holes[1].steps[1].diaMode == DiaMode::FeatureOffset && std::abs(back.holes[1].steps[1].value + 0.2) < 1e-9);
+    CHECK(back.mills[4].steps[1].op == OpType::ZConstFinish);
+    CHECK(!back.fromJson("{}"));
+}
+
 int main() {
     testFastClMapExact();
 #ifndef _WIN32
@@ -5224,6 +5328,7 @@ int main() {
     testPathTransform();
     testAxis4();
     testWireEdm();
+    testStrategyRules();
     testTools(tmp.path());
     testHeightMapAndCl();
     testDxf(tmp.path());

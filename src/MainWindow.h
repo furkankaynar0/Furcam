@@ -78,7 +78,6 @@ private slots:
     void runFullSimulation(bool uptoSelected);  // renkli sonuç + çarpışma raporu
     void onShowModel();
     void onPointPicked(QVector3D p, bool additive);
-    void onAutoDrillHoles();
     void onStockOffsetEdited();
     void onFindFeatures();
 
@@ -237,6 +236,8 @@ public:
     void transformSelectedOp();
     void axis4SelectedOp();
     void wireEdm();
+    void onAutoDrillHoles();   // Unsur İşle: Strateji Yöneticisi kurallarıyla (MainWindowStrategy.cpp)
+    void strategyManager();
     void moveSelectedOp(int dir);
     // Kısayol listesi (Kısayollar paneli bundan doldurulur)
     struct KeyInfo { QString group, key, name, desc; };
