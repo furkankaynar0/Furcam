@@ -542,8 +542,8 @@ void WireDialog::loadDb() {
     for (const auto &r : m_db)
         if (!tables.contains(r.machine)) tables << r.machine;
     m_dbTable->addItems(tables);
-    // Varsayılan tablo: Sodick VZ, Mitsubishi FX30 = FXG (Furkan)
-    const QString want = m_machine->currentIndex() == 0 ? QStringLiteral("VZ") : QStringLiteral("FXG");
+    // Varsayılan tablo: Sodick VL (Furkan, örnek programındaki koşullar VL tablosunda), Mitsubishi FX30 = FXG
+    const QString want = m_machine->currentIndex() == 0 ? QStringLiteral("VL") : QStringLiteral("FXG");
     for (int i = 0; i < tables.size(); ++i)
         if (tables[i].contains(want, Qt::CaseInsensitive)) { m_dbTable->setCurrentIndex(i); break; }
     QSettings q;
