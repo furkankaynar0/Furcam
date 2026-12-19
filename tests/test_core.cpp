@@ -4246,6 +4246,35 @@ static void testLatheFeatures() {
             double zmin = 1e9, zmax = -1e9;
             for (const lathe::Move &mv : op.moves) if (mv.type == lathe::Move::Feed) { zmin = std::min(zmin, mv.z); zmax = std::max(zmax, mv.z); }
             CHECK(zmin > -64.5 && zmax < -59.5);
+            // Dalma sırası: ortadan iki yana / ada bırak, aynı dalma noktaları farklı sırayla
+            auto plunges = [](const lathe::Operation &o) {
+                std::vector<double> z;
+                for (size_t i = 1; i < o.moves.size(); ++i)
+                    if (o.moves[i].type == lathe::Move::Feed && o.moves[i - 1].type == lathe::Move::Rapid && std::abs(o.moves[i].z - o.moves[i - 1].z) < 1e-9)
+                        z.push_back(o.moves[i].z);
+                return z;
+            };
+            op.p.grooveFinishPass = false;
+            op.p.stepPct = 50;
+            op.p.autoGroove = false;
+            op.p.grooveZ = -30;
+            op.p.grooveWidth = 14;
+            op.p.grooveDia = 54;
+            CHECK(compute(op, job, 0));
+            const std::vector<double> z0 = plunges(op);
+            for (int ord : {1, 2}) {
+                lathe::Operation o2 = op;
+                o2.p.grooveOrder = ord;
+                CHECK(compute(o2, job, 0));
+                std::vector<double> z1 = plunges(o2);
+                if (z1.size() != z0.size() || z0.size() <= 2) std::fprintf(stderr, "  kanal dalma %zu %zu\n", z0.size(), z1.size());
+                CHECK(z1.size() == z0.size() && z0.size() > 2);
+                if (z1.size() > 2) CHECK(z1 != z0);
+                std::vector<double> a = z0, b = z1;
+                std::sort(a.begin(), a.end());
+                std::sort(b.begin(), b.end());
+                CHECK(a == b);
+            }
         }
     // Sadece arka
     o.onlyBack = true;
