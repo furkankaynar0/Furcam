@@ -511,6 +511,39 @@ static void testPocketContourDrill() {
     drill.p.geometry = {1};
     CHECK(computeOperation(drill, ctx));
     CHECK(drill.path.cycles.size() == 1 && drill.path.cycles[0].holes.size() == 1);
+    // Bölgesel ilerleme: giriş, boşluk ve delip çıkışta ayrı ilerleme; çevrim yerine açık hareket
+    {
+        Operation dz = drill;
+        dz.path = Toolpath{};
+        dz.p.entryDepth = 2;
+        dz.p.entryFeedPct = 50;
+        dz.p.voidFrom = 4;
+        dz.p.voidTo = 6;
+        dz.p.voidFeedPct = 30;
+        dz.p.breakDepth = 1;
+        dz.p.breakFeedPct = 40;
+        dz.p.cycle = DrillCycle::Spot;
+        dz.p.holeStrategy = 0;
+        dz.p.peck = 0;
+        CHECK(computeOperation(dz, ctx));
+        CHECK(dz.path.cycles.empty());
+        const double top = dz.p.topZ, bot = dz.p.bottomZ;
+        std::map<int, float> pctAt;  // derinlik (0,1 mm) -> yüzde
+        QVector3D prev;
+        for (const Move &m : dz.path.moves) {
+            if (m.type == Move::Feed && m.p.z() < prev.z() - 1e-3)
+                pctAt[int(std::lround((top - (m.p.z() + prev.z()) / 2) * 10))] = m.feedPct;
+            prev = m.p;
+        }
+        auto at = [&](double d) {
+            for (auto &kv : pctAt)
+                if (std::abs(kv.first / 10.0 - d) < 1.01) return kv.second;
+            return -1.f;
+        };
+        const float full = at(3.0);
+        CHECK(full > 0 && near(at(1.0) / full, 0.5, 1e-3) && near(at(5.0) / full, 0.3, 1e-3));
+        CHECK(near(at(top - bot - 0.5) / full, 0.4, 1e-3));
+    }
 
     // Post: G54 sıfırı üst merkez
     PostOptions po;

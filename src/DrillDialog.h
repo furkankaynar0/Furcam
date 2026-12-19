@@ -36,6 +36,7 @@ private:
     QButtonGroup *m_rRef = nullptr, *m_depthMode = nullptr, *m_depthType = nullptr;
     QPushButton *m_optBtn = nullptr;
     QDoubleSpinBox *m_safe = nullptr, *m_retract = nullptr, *m_top = nullptr, *m_bottom = nullptr, *m_peck = nullptr, *m_peckClear = nullptr, *m_reduce = nullptr;
+    QDoubleSpinBox *m_entryD = nullptr, *m_entryF = nullptr, *m_breakD = nullptr, *m_breakF = nullptr, *m_voidA = nullptr, *m_voidB = nullptr, *m_voidF = nullptr;
     // Kontrol
     QComboBox *m_order = nullptr, *m_startPos = nullptr;
     QDoubleSpinBox *m_zigzag = nullptr;

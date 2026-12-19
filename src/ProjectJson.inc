@@ -1,4 +1,4 @@
-// ---- OpParams (300 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
+// ---- OpParams (307 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
 QJsonObject paramsToJson(const OpParams &v) {
     QJsonObject o;
     o["toolNumber"] = v.toolNumber;
@@ -252,6 +252,13 @@ QJsonObject paramsToJson(const OpParams &v) {
     o["altSolution"] = v.altSolution;
     o["holeSub"] = v.holeSub;
     o["noCycle"] = v.noCycle;
+    o["entryDepth"] = v.entryDepth;
+    o["entryFeedPct"] = v.entryFeedPct;
+    o["breakDepth"] = v.breakDepth;
+    o["breakFeedPct"] = v.breakFeedPct;
+    o["voidFrom"] = v.voidFrom;
+    o["voidTo"] = v.voidTo;
+    o["voidFeedPct"] = v.voidFeedPct;
     o["filterToolDia"] = v.filterToolDia;
     o["filterArcs"] = v.filterArcs;
     o["filterMinDia"] = v.filterMinDia;
@@ -555,6 +562,13 @@ void paramsFromJson(const QJsonObject &o, OpParams &v) {
     if (o.contains("altSolution")) v.altSolution = o["altSolution"].toBool();
     if (o.contains("holeSub")) v.holeSub = o["holeSub"].toBool();
     if (o.contains("noCycle")) v.noCycle = o["noCycle"].toBool();
+    if (o.contains("entryDepth")) v.entryDepth = o["entryDepth"].toDouble();
+    if (o.contains("entryFeedPct")) v.entryFeedPct = o["entryFeedPct"].toDouble();
+    if (o.contains("breakDepth")) v.breakDepth = o["breakDepth"].toDouble();
+    if (o.contains("breakFeedPct")) v.breakFeedPct = o["breakFeedPct"].toDouble();
+    if (o.contains("voidFrom")) v.voidFrom = o["voidFrom"].toDouble();
+    if (o.contains("voidTo")) v.voidTo = o["voidTo"].toDouble();
+    if (o.contains("voidFeedPct")) v.voidFeedPct = o["voidFeedPct"].toDouble();
     if (o.contains("filterToolDia")) v.filterToolDia = o["filterToolDia"].toBool();
     if (o.contains("filterArcs")) v.filterArcs = o["filterArcs"].toBool();
     if (o.contains("filterMinDia")) v.filterMinDia = o["filterMinDia"].toDouble();
@@ -605,7 +619,7 @@ void paramsFromJson(const QJsonObject &o, OpParams &v) {
     if (o.contains("xfCopies")) v.xfCopies = o["xfCopies"].toInt();
     if (o.contains("xfKeepOrig")) v.xfKeepOrig = o["xfKeepOrig"].toBool();
 }
-constexpr int kparamsFieldCount = 300;
+constexpr int kparamsFieldCount = 307;
 
 // ---- FeatureSearchOptions (12 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
 QJsonObject featOptsToJson(const FeatureSearchOptions &v) {
