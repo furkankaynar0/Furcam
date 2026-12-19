@@ -953,6 +953,8 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
             B->dbl(f, QStringLiteral("Gagalama (0 = yok)"), p.peck, 0, 50, 2, QStringLiteral("mm"));
             B->dbl(f, QStringLiteral("Bitirme Payı"), p.grooveFinishAllow, 0, 2, 3, QStringLiteral("mm"), QStringLiteral("Duvarlarda ve dipte Finish Kanal'a bırakılan pay"));
             B->check(f, QStringLiteral("Sonunda bitirme pasosu"), p.grooveFinishPass);
+            B->combo(f, QStringLiteral("Dalma Sırası"), p.grooveOrder,
+                     {QStringLiteral("Sağdan sola"), QStringLiteral("Ortadan iki yana"), QStringLiteral("Ada bırak (önce atlayarak)")});
         }
         break;
     case OpKind::FaceGrooveRough: case OpKind::FaceGrooveFinish:

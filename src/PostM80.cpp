@@ -42,7 +42,8 @@ public:
     bool hasPos = false;
     QVector3D pos;
 
-    void move(int g, const QVector3D &p, double f) {
+    double aPos = 0;  // 4. eksen A (derece)
+    void move(int g, const QVector3D &p, double f, const double *a = nullptr) {
         QStringList words;
         if (g != gMotion) words << QStringLiteral("G%1").arg(g);
         bool any = false;
@@ -55,6 +56,11 @@ public:
         axis('X', p.x(), pos.x());
         axis('Y', p.y(), pos.y());
         axis('Z', p.z(), pos.z());
+        if (a && std::abs(*a - aPos) > 0.5 * std::pow(10.0, -opt.decimals)) {
+            words << QLatin1Char('A') + num(*a);
+            aPos = *a;
+            any = true;
+        }
         if (!any) return;
         if (g != 0 && std::abs(f - lastF) > 1e-6) {
             words << QStringLiteral("F%1").arg(static_cast<int>(std::lround(f)));
@@ -119,6 +125,12 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
         }
     }
     w.line(QStringLiteral("G21 G49 G80 G90 G40"));
+    if (opt.aAxis) {
+        w.line(QStringLiteral("(4. EKSEN A - G54 Y0 Z0 DONER EKSEN MERKEZINDE)"));
+        if (warnings && (std::abs(opt.aY - o.y()) > 0.01 || std::abs(opt.aZ - o.z()) > 0.01))
+            *warnings << QStringLiteral("4. eksen: G54 Y/Z döner eksen merkezinde değil (G54'e göre Y%1 Z%2). Endeksli işlemler için G54'ü eksen merkezine alın.")
+                             .arg(opt.aY - o.y(), 0, 'f', 3).arg(opt.aZ - o.z(), 0, 'f', 3);
+    }
 
     // Yazılabilir (hesaplanmış, takımı bulunan) işlemler; bir sonraki takımı önceden hazırlamak için gerekli
     std::vector<std::pair<const Operation *, const Tool *>> jobs;
@@ -205,6 +217,21 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
         else if (!op.path.cycles.empty() && !op.path.cycles.front().holes.empty()) {
             const DrillCycle &c = op.path.cycles.front();
             start = QVector3D(c.holes.front().x() - o.x(), c.holes.front().y() - o.y(), c.topZ + std::max(c.rPlane, 5.0) - o.z());
+        }
+        // 4. eksen: işlemin A açısı (ilk hareket). Dönmeden önce takım Z'de referansa çıkar
+        double opA = 0;
+        bool varA = false;
+        if (!op.path.moves.empty()) {
+            opA = op.path.moves.front().a;
+            for (const Move &m : op.path.moves) varA = varA || std::abs(m.a - op.path.moves.front().a) > 1e-6f;
+        }
+        if ((std::abs(opA) > 1e-9 || varA) && !opt.aAxis && warnings)
+            *warnings << QStringLiteral("%1: 4. eksen (A) hareketi var ama post ayarında 4. eksen kapalı.").arg(op.name);
+        if (opt.aAxis && std::abs(opA - w.aPos) > 1e-6) {
+            if (!toolChange) w.line(QStringLiteral("G91 G28 Z0"));
+            w.line(QStringLiteral("G90 G0 A%1").arg(w.num(opA)));
+            w.aPos = opA;
+            w.hasPos = false;
         }
         w.line(QStringLiteral("S%1 %2").arg(rpm).arg(tool->spindleCCW && tool->type != ToolType::Tap ? QStringLiteral("M4") : QStringLiteral("M3")));
         w.line(QStringLiteral("G17"));
@@ -301,6 +328,7 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
             fo.arcs = op.p.ncOutput == 1 ? false : op.p.ncOutput >= 2 ? true : opt.arcs;
             if (op.p.ncOutput == 2 && fo.tolerance <= 0) fo.tolerance = 0.01;
             if (op.p.ncOutput == 3) fo.tolerance = fo.tolerance > 0 ? std::min(fo.tolerance, 0.005) : 0.005;  // Spline: sıkı toleransla yay oturtma
+            if (varA) fo.tolerance = 0;  // silindire sarma: her nokta A ile yazılır
             std::vector<QVector3D> run;
             double runFeed = -1;
             QVector3D last = w.pos;  // ham (sadeleştirilmemiş) son nokta
@@ -378,7 +406,18 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
                             w.line(QStringLiteral("G40"));
                             compOn = false;
                         }
-                        w.move(0, p, 0);
+                        if (varA && opt.aAxis) {
+                            const double a = m.a;
+                            w.move(0, p, 0, &a);
+                        } else
+                            w.move(0, p, 0);
+                        last = p;
+                        continue;
+                    }
+                    if (varA && opt.aAxis) {  // A ile birlikte doğrudan yaz
+                        flush();
+                        const double a = m.a;
+                        w.move(1, p, feedFor(m, p, last), &a);
                         last = p;
                         continue;
                     }
@@ -512,6 +551,7 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
     w.line(QStringLiteral("M9"));
     w.line(QStringLiteral("M5"));
     w.line(QStringLiteral("G28 G91 Z0"));
+    if (opt.aAxis && std::abs(w.aPos) > 1e-9) w.line(QStringLiteral("G90 G0 A0"));
     w.line(QStringLiteral("G28 G91 Y0"));
     w.line(QStringLiteral("M30"));
     if (!subText.isEmpty()) {

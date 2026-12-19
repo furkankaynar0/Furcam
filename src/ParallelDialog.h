@@ -34,6 +34,8 @@ private:
     // Kontrol
     QDoubleSpinBox *m_minA = nullptr, *m_maxA = nullptr, *m_bofs = nullptr;
     QCheckBox *m_noFlat = nullptr, *m_noOuter = nullptr, *m_ofs3D = nullptr;
+    QCheckBox *m_capHoles = nullptr;
+    QDoubleSpinBox *m_capDia = nullptr;
     QComboBox *m_ncOut = nullptr, *m_bctrl = nullptr;
     QPushButton *m_steepBtn = nullptr, *m_extBtn = nullptr, *m_checkBtn = nullptr, *m_upDownBtn = nullptr, *m_cornerBtn = nullptr, *m_pointBtn = nullptr;
     // Yaklaşma

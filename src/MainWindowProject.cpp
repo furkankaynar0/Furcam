@@ -2,6 +2,8 @@
 // Proje dosyası (.fcam): model, çizim, kütük / sıfır, takımlar, işlemler ve takım yolları tek dosyada.
 #include "MainWindow.h"
 #include "CadImport.h"
+#include <QCheckBox>
+#include <QDoubleSpinBox>
 #include <QFile>
 #include <QTemporaryDir>
 #include <QJsonArray>
@@ -186,6 +188,16 @@ bool MainWindow::openProject(const QString &path) {
             m_stockShape->setCurrentIndex(std::clamp(m_stock.shape, 0, 1));
             m_stockDia->setValue(m_stock.diameter);
             m_stockDia->setEnabled(m_stock.shape == 1);
+        }
+        if (m_rotary) {
+            const QSignalBlocker b1(m_rotary), b2(m_rotAuto), b3(m_rotY), b4(m_rotZ);
+            m_rotary->setChecked(m_stock.rotary);
+            m_rotAuto->setChecked(m_stock.rotAuto);
+            m_rotY->setValue(m_stock.rotY);
+            m_rotZ->setValue(m_stock.rotZ);
+            m_rotAuto->setEnabled(m_stock.rotary);
+            m_rotY->setEnabled(m_stock.rotary && !m_stock.rotAuto);
+            m_rotZ->setEnabled(m_stock.rotary && !m_stock.rotAuto);
         }
         m_materialCombo->setCurrentIndex(static_cast<int>(m_material));
         m_maxRpmSpin->setValue(m_maxRpm);

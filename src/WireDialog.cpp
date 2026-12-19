@@ -1,0 +1,698 @@
+#include "WireDialog.h"
+#include <QCheckBox>
+#include <algorithm>
+#include <QTableWidget>
+#include <QTabWidget>
+#include <QStandardPaths>
+#include <QProgressDialog>
+#include <QProcess>
+#include <QLocale>
+#include <QHeaderView>
+#include <QDir>
+#include <QCoreApplication>
+#include <QComboBox>
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QFontDatabase>
+#include <QFormLayout>
+#include <QGroupBox>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMessageBox>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QSettings>
+#include <QSpinBox>
+#include <QSplitter>
+#include <QVBoxLayout>
+#include <cmath>
+
+// Konturları, giriş çizgilerini ve kesim sırasını gösteren 2B önizleme
+class WirePreview : public QWidget {
+public:
+    explicit WirePreview(const Drawing2D &d, QWidget *p = nullptr) : QWidget(p), m_d(d) {
+        setMinimumSize(420, 320);
+        setAutoFillBackground(false);
+    }
+    void setCuts(std::vector<wire::Cut> c) {
+        m_cuts = std::move(c);
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter g(this);
+        g.setRenderHint(QPainter::Antialiasing);
+        g.fillRect(rect(), QColor(28, 32, 38));
+        QPointF mn, mx;
+        if (!m_d.bounds(mn, mx)) {
+            g.setPen(Qt::lightGray);
+            g.drawText(rect(), Qt::AlignCenter, QStringLiteral("Çizim yok"));
+            return;
+        }
+        for (const auto &c : m_cuts) {
+            mn.setX(std::min(mn.x(), c.start.x())); mn.setY(std::min(mn.y(), c.start.y()));
+            mx.setX(std::max(mx.x(), c.start.x())); mx.setY(std::max(mx.y(), c.start.y()));
+        }
+        mn.setX(std::min(mn.x(), 0.0)); mn.setY(std::min(mn.y(), 0.0));
+        mx.setX(std::max(mx.x(), 0.0)); mx.setY(std::max(mx.y(), 0.0));
+        const double w = std::max(1e-3, mx.x() - mn.x()), h = std::max(1e-3, mx.y() - mn.y());
+        const double sc = std::min((width() - 40) / w, (height() - 40) / h);
+        const double ox = (width() - w * sc) / 2 - mn.x() * sc, oy = (height() + h * sc) / 2 + mn.y() * sc;
+        auto T = [&](QPointF p) { return QPointF(ox + p.x() * sc, oy - p.y() * sc); };
+        // sıfır noktası
+        g.setPen(QPen(QColor(120, 200, 120), 1));
+        const QPointF z = T({0, 0});
+        g.drawLine(z, z + QPointF(18, 0));
+        g.drawLine(z, z - QPointF(0, 18));
+        g.drawText(z + QPointF(4, 14), QStringLiteral("X0 Y0"));
+        g.setPen(QPen(QColor(110, 118, 130), 1));
+        for (const auto &pl : m_d.items) {
+            if (pl.pts.size() < 2) continue;
+            QPainterPath pp(T(pl.pts.front()));
+            for (size_t i = 1; i < pl.pts.size(); ++i) pp.lineTo(T(pl.pts[i]));
+            if (pl.closed) pp.closeSubpath();
+            g.drawPath(pp);
+        }
+        QPointF prev = QPointF(0, 0);
+        int k = 1;
+        for (const auto &c : m_cuts) {
+            g.setPen(QPen(QColor(90, 100, 120), 1, Qt::DotLine));
+            g.drawLine(T(prev), T(c.start));
+            const auto pts = wire::tessellate(c, 0.02);
+            QPainterPath pp(T(pts.front()));
+            for (size_t i = 1; i < pts.size(); ++i) pp.lineTo(T(pts[i]));
+            g.setPen(QPen(QColor(80, 170, 255), 2));
+            g.drawPath(pp);
+            g.setPen(QPen(QColor(255, 160, 60), 1.5));
+            g.drawLine(T(c.start), T(c.entry));
+            g.setBrush(QColor(230, 70, 70));
+            g.setPen(Qt::NoPen);
+            g.drawEllipse(T(c.start), 3.5, 3.5);
+            g.setBrush(Qt::NoBrush);
+            g.setPen(QColor(235, 235, 235));
+            g.drawText(T(c.start) + QPointF(5, -5), QString::number(k++));
+            prev = c.start;
+        }
+    }
+
+private:
+    const Drawing2D &m_d;
+    std::vector<wire::Cut> m_cuts;
+};
+
+namespace {
+QDoubleSpinBox *dspin(double lo, double hi, int dec, double step, const QString &suffix = {}) {
+    auto *s = new QDoubleSpinBox;
+    s->setRange(lo, hi);
+    s->setDecimals(dec);
+    s->setSingleStep(step);
+    if (!suffix.isEmpty()) s->setSuffix(suffix);
+    return s;
+}
+}  // namespace
+
+WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(parent), m_drawing(drawing) {
+    setWindowTitle(QStringLiteral("Tel Erozyon"));
+    resize(1240, 800);
+    auto *root = new QHBoxLayout(this);
+    const QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    auto *tabs = new QTabWidget;
+    tabs->setFixedWidth(470);
+
+    // ================= Genel =================
+    auto *genPage = new QWidget;
+    auto *left = new QVBoxLayout(genPage);
+    auto *gen = new QGroupBox(QStringLiteral("Genel"));
+    auto *gf = new QFormLayout(gen);
+    m_machine = new QComboBox;
+    m_machine->addItems({QStringLiteral("Sodick VZ300L"), QStringLiteral("Mitsubishi FX30")});
+    m_name = new QLineEdit;
+    m_kind = new QComboBox;
+    m_kind->addItems({QStringLiteral("Matris / delik (iç kontur)"), QStringLiteral("Zımba (dış kontur)")});
+    m_dir = new QComboBox;
+    m_dir->addItems({QStringLiteral("Saat yönünde (G02)"), QStringLiteral("Saatin tersine (G03)")});
+    m_lead = dspin(0.1, 50, 2, 0.5, QStringLiteral(" mm"));
+    m_angle = dspin(-360, 360, 1, 15, QStringLiteral("°"));
+    m_core = new QCheckBox(QStringLiteral("Kaba pasodan sonra dur (M00, göbeği al)"));
+    gf->addRow(QStringLiteral("Tezgah"), m_machine);
+    gf->addRow(QStringLiteral("Program adı"), m_name);
+    gf->addRow(QStringLiteral("Kesim tipi"), m_kind);
+    gf->addRow(QStringLiteral("Kesim yönü"), m_dir);
+    gf->addRow(QStringLiteral("Giriş uzunluğu"), m_lead);
+    gf->addRow(QStringLiteral("Daire giriş açısı"), m_angle);
+    gf->addRow(m_core);
+    left->addWidget(gen);
+    auto *lg = new QGroupBox(QStringLiteral("Kesilecek konturlar"));
+    auto *ll = new QVBoxLayout(lg);
+    m_list = new QListWidget;
+    for (int i = 0; i < int(m_drawing.items.size()); ++i) {
+        const Polyline2D &pl = m_drawing.items[i];
+        auto *it = new QListWidgetItem(QStringLiteral("%1. %2").arg(i + 1).arg(pl.describe()), m_list);
+        const bool ok = pl.closed || pl.isCircle;
+        it->setFlags(ok ? (Qt::ItemIsUserCheckable | Qt::ItemIsEnabled) : Qt::NoItemFlags);
+        it->setCheckState(ok ? Qt::Checked : Qt::Unchecked);
+        it->setData(Qt::UserRole, i);
+    }
+    ll->addWidget(m_list);
+    left->addWidget(lg, 1);
+    tabs->addTab(genPage, QStringLiteral("Genel"));
+
+    // ================= Koşullar =================
+    auto *condPage = new QWidget;
+    auto *cl = new QVBoxLayout(condPage);
+    auto *db = new QGroupBox(QStringLiteral("Koşul tablosu (tezgah veritabanı)"));
+    auto *df = new QFormLayout(db);
+    m_dbTable = new QComboBox;
+    m_dbMat = new QComboBox;
+    m_dbWire = new QComboBox;
+    m_dbThick = new QComboBox;
+    m_dbRecipe = new QComboBox;
+    m_dbInfo = new QLabel;
+    m_dbInfo->setWordWrap(true);
+    auto *imp = new QPushButton(QStringLiteral("Veritabanını Aktar (.mdb)…"));
+    auto *apply = new QPushButton(QStringLiteral("Reçeteyi Uygula"));
+    df->addRow(imp);
+    df->addRow(QStringLiteral("Tablo"), m_dbTable);
+    df->addRow(QStringLiteral("Malzeme"), m_dbMat);
+    df->addRow(QStringLiteral("Tel"), m_dbWire);
+    df->addRow(QStringLiteral("Kalınlık"), m_dbThick);
+    df->addRow(QStringLiteral("Reçete"), m_dbRecipe);
+    df->addRow(apply);
+    df->addRow(m_dbInfo);
+    cl->addWidget(db);
+
+    auto *pg = new QGroupBox(QStringLiteral("Pasolar (1 = kaba, sonrakiler bitirme)"));
+    auto *pl = new QVBoxLayout(pg);
+    m_passes = new QTableWidget(0, 4);
+    m_passes->setHorizontalHeaderLabels({QStringLiteral("C koşulu (ON OFF IP …)"), QStringLiteral("E"), QStringLiteral("F"), QStringLiteral("Ofset mm")});
+    m_passes->setFont(mono);
+    m_passes->horizontalHeader()->setStretchLastSection(false);
+    m_passes->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_passes->setMinimumHeight(150);
+    pl->addWidget(m_passes);
+    auto *pb = new QHBoxLayout;
+    auto *add = new QPushButton(QStringLiteral("+ Paso"));
+    auto *del = new QPushButton(QStringLiteral("− Paso"));
+    pb->addWidget(add);
+    pb->addWidget(del);
+    pb->addStretch();
+    pb->addWidget(new QLabel(QStringLiteral("Ofset düzeltmesi")));
+    m_adj = dspin(-1, 1, 4, 0.001, QStringLiteral(" mm"));
+    m_adj->setToolTip(QStringLiteral("Bütün kesim pasolarının ofsetine eklenir (tezgaha özel). Ör. tablo 0,162, tezgahta 0,145 kullanılıyorsa -0,017."));
+    pb->addWidget(m_adj);
+    pl->addLayout(pb);
+    cl->addWidget(pg);
+
+    m_sodick = new QGroupBox(QStringLiteral("Sodick"));
+    auto *sf = new QFormLayout(m_sodick);
+    m_c0 = new QLineEdit;
+    m_c0->setFont(mono);
+    m_c0->setToolTip(QStringLiteral("ON OFF IP HRP MAO SV V SF C PIK CTRL WK WT WS WP PC SK"));
+    m_h0 = dspin(-9, 9, 4, 0.005, QStringLiteral(" mm"));
+    m_tp = dspin(-999, 999, 3, 1, QStringLiteral(" mm"));
+    m_tn = dspin(-999, 999, 3, 1, QStringLiteral(" mm"));
+    sf->addRow(QStringLiteral("C000 (giriş)"), m_c0);
+    sf->addRow(QStringLiteral("H000 giriş telafisi"), m_h0);
+    sf->addRow(QStringLiteral("TP"), m_tp);
+    sf->addRow(QStringLiteral("TN"), m_tn);
+    cl->addWidget(m_sodick);
+
+    m_fx = new QGroupBox(QStringLiteral("Mitsubishi"));
+    auto *ff = new QFormLayout(m_fx);
+    m_z1 = dspin(-999, 999, 3, 1, QStringLiteral(" mm"));
+    m_z2 = dspin(-999, 999, 3, 1, QStringLiteral(" mm"));
+    m_z5 = dspin(-999, 999, 3, 1, QStringLiteral(" mm"));
+    m_back = dspin(0, 20, 2, 0.1, QStringLiteral(" mm"));
+    m_rate = dspin(0.1, 999, 2, 0.5, QStringLiteral(" mm²/dk"));
+    ff->addRow(QStringLiteral("Z1 (alt kılavuz)"), m_z1);
+    ff->addRow(QStringLiteral("Z2 (parça üstü)"), m_z2);
+    ff->addRow(QStringLiteral("Z5 (üst kılavuz)"), m_z5);
+    ff->addRow(QStringLiteral("Çıkışta geri çekme"), m_back);
+    ff->addRow(QStringLiteral("Kaba kesim hızı (süre için)"), m_rate);
+    cl->addWidget(m_fx);
+    cl->addStretch();
+    tabs->addTab(condPage, QStringLiteral("Koşullar"));
+    root->addWidget(tabs);
+
+    // ================= sağ: önizleme + NC =================
+    auto *right = new QVBoxLayout;
+    auto *split = new QSplitter(Qt::Vertical);
+    m_preview = new WirePreview(m_drawing);
+    m_text = new QPlainTextEdit;
+    m_text->setReadOnly(true);
+    m_text->setFont(mono);
+    m_text->setLineWrapMode(QPlainTextEdit::NoWrap);
+    split->addWidget(m_preview);
+    split->addWidget(m_text);
+    split->setStretchFactor(0, 3);
+    split->setStretchFactor(1, 2);
+    right->addWidget(split, 1);
+    m_info = new QLabel;
+    m_info->setWordWrap(true);
+    right->addWidget(m_info);
+    auto *bb = new QDialogButtonBox;
+    auto *save = bb->addButton(QStringLiteral("NC Kaydet…"), QDialogButtonBox::ActionRole);
+    bb->addButton(QStringLiteral("Kapat"), QDialogButtonBox::RejectRole);
+    connect(save, &QPushButton::clicked, this, &WireDialog::saveNc);
+    connect(bb, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    right->addWidget(bb);
+    root->addLayout(right, 1);
+
+    loadSettings();
+    if (m_name->text().isEmpty()) m_name->setText(m_drawing.name.isEmpty() ? QStringLiteral("FURCAM") : QFileInfo(m_drawing.name).baseName().toUpper());
+
+    auto re = [this] { if (!m_loading) rebuild(); };
+    connect(m_machine, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { if (!m_loading) machineChanged(); });
+    for (QComboBox *c : {m_kind, m_dir}) connect(c, qOverload<int>(&QComboBox::currentIndexChanged), this, re);
+    for (QLineEdit *e : {m_name, m_c0}) connect(e, &QLineEdit::textChanged, this, re);
+    for (QDoubleSpinBox *sp : {m_adj, m_lead, m_angle, m_h0, m_tp, m_tn, m_z1, m_z2, m_z5, m_back, m_rate})
+        connect(sp, qOverload<double>(&QDoubleSpinBox::valueChanged), this, re);
+    connect(m_core, &QCheckBox::toggled, this, re);
+    connect(m_list, &QListWidget::itemChanged, this, re);
+    connect(m_passes, &QTableWidget::itemChanged, this, re);
+    connect(add, &QPushButton::clicked, this, [this] {
+        const int r = m_passes->rowCount();
+        m_loading = true;
+        m_passes->insertRow(r);
+        for (int c = 0; c < 4; ++c) m_passes->setItem(r, c, new QTableWidgetItem(r > 0 && m_passes->item(r - 1, c) ? m_passes->item(r - 1, c)->text() : QString()));
+        m_passes->setVerticalHeaderItem(r, new QTableWidgetItem(QString::number(r + 1)));
+        m_loading = false;
+        rebuild();
+    });
+    connect(del, &QPushButton::clicked, this, [this] {
+        if (m_passes->rowCount() > 1) m_passes->removeRow(m_passes->rowCount() - 1);
+        rebuild();
+    });
+    connect(imp, &QPushButton::clicked, this, &WireDialog::importDb);
+    connect(apply, &QPushButton::clicked, this, &WireDialog::applyDbRecipe);
+    connect(m_dbTable, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { if (!m_loading) fillDbCombos(1); });
+    connect(m_dbMat, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { if (!m_loading) fillDbCombos(2); });
+    connect(m_dbWire, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { if (!m_loading) fillDbCombos(3); });
+    connect(m_dbThick, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { if (!m_loading) fillDbCombos(4); });
+    m_sodick->setVisible(m_machine->currentIndex() == 0);
+    m_fx->setVisible(m_machine->currentIndex() == 1);
+    updatePassColumns();
+    loadDb();
+    rebuild();
+    if (qEnvironmentVariableIsSet("FURCAM_WIRETAB")) {  // ekran görüntüsü: Koşullar sekmesi + reçete uygula
+        tabs->setCurrentIndex(qEnvironmentVariableIntValue("FURCAM_WIRETAB"));
+        if (!m_db.empty()) applyDbRecipe();
+    }
+}
+
+void WireDialog::updatePassColumns() {
+    const bool sod = m_machine->currentIndex() == 0;
+    m_passes->setColumnHidden(0, !sod);
+    m_passes->setColumnHidden(1, sod);
+    m_passes->setColumnHidden(2, sod);
+    if (!sod) {
+        m_passes->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+        m_passes->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
+        m_passes->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
+    } else {
+        m_passes->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Interactive);
+        m_passes->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Interactive);
+        m_passes->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
+    }
+}
+
+void WireDialog::setPasses(const wire::Settings &s) {
+    const bool old = m_loading;
+    m_loading = true;
+    m_passes->setRowCount(0);
+    auto row = [&](const QString &c, int e, double f, double off) {
+        const int r = m_passes->rowCount();
+        m_passes->insertRow(r);
+        m_passes->setVerticalHeaderItem(r, new QTableWidgetItem(QString::number(r + 1)));
+        m_passes->setItem(r, 0, new QTableWidgetItem(c));
+        m_passes->setItem(r, 1, new QTableWidgetItem(QString::number(e)));
+        m_passes->setItem(r, 2, new QTableWidgetItem(QString::number(f, 'g', 6)));
+        m_passes->setItem(r, 3, new QTableWidgetItem(QString::number(off, 'f', 4)));
+    };
+    row(s.condCut, s.eCode, s.feed, s.offCut);
+    for (const wire::Pass &p : s.skims) row(p.cond, p.e, p.feed, p.off);
+    m_loading = old;
+}
+
+wire::Settings WireDialog::settings() const {
+    wire::Settings s = wire::defaults(wire::Machine(m_machine->currentIndex()));
+    s.programName = m_name->text().trimmed().isEmpty() ? QStringLiteral("FURCAM") : m_name->text().trimmed();
+    s.kind = wire::CutKind(m_kind->currentIndex());
+    s.cw = m_dir->currentIndex() == 0;
+    s.leadLen = m_lead->value();
+    s.entryAngle = m_angle->value();
+    s.stopForCore = m_core->isChecked();
+    s.offAdjust = m_adj->value();
+    auto txt = [&](int r, int c) { return m_passes->item(r, c) ? m_passes->item(r, c)->text().trimmed() : QString(); };
+    auto dbl = [&](int r, int c) { return QLocale::c().toDouble(txt(r, c).replace(QLatin1Char(','), QLatin1Char('.'))); };
+    for (int r = 0; r < m_passes->rowCount(); ++r) {
+        wire::Pass p;
+        p.cond = txt(r, 0);
+        p.e = txt(r, 1).toInt();
+        p.feed = dbl(r, 2);
+        p.off = dbl(r, 3);
+        if (r == 0) {
+            s.condCut = p.cond;
+            s.eCode = p.e;
+            s.feed = p.feed;
+            s.offCut = p.off;
+        } else {
+            s.skims.push_back(p);
+        }
+    }
+    if (s.machine == wire::Machine::Sodick) {
+        s.condApproach = m_c0->text();
+        s.offApproach = m_h0->value();
+        s.tp = m_tp->value();
+        s.tn = m_tn->value();
+    } else {
+        s.z1 = m_z1->value();
+        s.z2 = m_z2->value();
+        s.z5 = m_z5->value();
+        s.exitBack = m_back->value();
+        s.areaRate = m_rate->value();
+    }
+    return s;
+}
+
+namespace {
+QString key(int machine, const char *k) { return QStringLiteral("%1/%2").arg(machine == 0 ? QStringLiteral("sodick") : QStringLiteral("fx"), QLatin1String(k)); }
+}  // namespace
+
+void WireDialog::loadSettings() {
+    m_loading = true;
+    QSettings q;
+    q.beginGroup(QStringLiteral("wire"));
+    const int mc = q.value(QStringLiteral("machine"), 0).toInt();
+    const wire::Settings d = wire::defaults(wire::Machine(mc));
+    m_machine->setCurrentIndex(mc);
+    m_kind->setCurrentIndex(q.value(QStringLiteral("kind"), 0).toInt());
+    m_dir->setCurrentIndex(q.value(key(mc, "cw"), d.cw).toBool() ? 0 : 1);
+    m_lead->setValue(q.value(QStringLiteral("lead"), d.leadLen).toDouble());
+    m_angle->setValue(q.value(QStringLiteral("angle"), d.entryAngle).toDouble());
+    m_core->setChecked(q.value(QStringLiteral("core"), true).toBool());
+    // Ofsetler tablodan aynen alınır (Furkan); düzeltme varsayılanı 0
+    m_adj->setValue(q.value(key(mc, "adj"), 0.0).toDouble());
+    const wire::Settings ds = wire::defaults(wire::Machine::Sodick), dm = wire::defaults(wire::Machine::MitsubishiFx);
+    m_c0->setText(q.value(QStringLiteral("c0"), ds.condApproach).toString());
+    m_h0->setValue(q.value(QStringLiteral("h0"), ds.offApproach).toDouble());
+    m_tp->setValue(q.value(QStringLiteral("tp"), ds.tp).toDouble());
+    m_tn->setValue(q.value(QStringLiteral("tn"), ds.tn).toDouble());
+    m_z1->setValue(q.value(QStringLiteral("z1"), dm.z1).toDouble());
+    m_z2->setValue(q.value(QStringLiteral("z2"), dm.z2).toDouble());
+    m_z5->setValue(q.value(QStringLiteral("z5"), dm.z5).toDouble());
+    m_back->setValue(q.value(QStringLiteral("back"), dm.exitBack).toDouble());
+    m_rate->setValue(q.value(QStringLiteral("rate"), dm.areaRate).toDouble());
+    // Pasolar: "koşul|E|F|ofset" listesi, tezgaha göre ayrı
+    wire::Settings ps = d;
+    const QStringList rows = q.value(key(mc, "passes")).toStringList();
+    if (!rows.isEmpty()) {
+        ps.skims.clear();
+        for (int i = 0; i < rows.size(); ++i) {
+            const QStringList f = rows[i].split(QLatin1Char('|'));
+            if (f.size() < 4) continue;
+            wire::Pass p{f[0], f[1].toInt(), f[2].toDouble(), f[3].toDouble()};
+            if (i == 0) {
+                ps.condCut = p.cond;
+                ps.eCode = p.e;
+                ps.feed = p.feed;
+                ps.offCut = p.off;
+            } else {
+                ps.skims.push_back(p);
+            }
+        }
+    }
+    setPasses(ps);
+    m_loading = false;
+}
+
+void WireDialog::saveSettings() {
+    QSettings q;
+    q.beginGroup(QStringLiteral("wire"));
+    const int mc = m_machine->currentIndex();
+    q.setValue(QStringLiteral("machine"), mc);
+    q.setValue(QStringLiteral("kind"), m_kind->currentIndex());
+    q.setValue(key(mc, "cw"), m_dir->currentIndex() == 0);
+    q.setValue(QStringLiteral("lead"), m_lead->value());
+    q.setValue(QStringLiteral("angle"), m_angle->value());
+    q.setValue(QStringLiteral("core"), m_core->isChecked());
+    q.setValue(key(mc, "adj"), m_adj->value());
+    q.setValue(QStringLiteral("c0"), m_c0->text());
+    q.setValue(QStringLiteral("h0"), m_h0->value());
+    q.setValue(QStringLiteral("tp"), m_tp->value());
+    q.setValue(QStringLiteral("tn"), m_tn->value());
+    q.setValue(QStringLiteral("z1"), m_z1->value());
+    q.setValue(QStringLiteral("z2"), m_z2->value());
+    q.setValue(QStringLiteral("z5"), m_z5->value());
+    q.setValue(QStringLiteral("back"), m_back->value());
+    q.setValue(QStringLiteral("rate"), m_rate->value());
+    const wire::Settings s = settings();
+    QStringList rows;
+    rows << QStringLiteral("%1|%2|%3|%4").arg(s.condCut).arg(s.eCode).arg(s.feed, 0, 'g', 8).arg(s.offCut, 0, 'g', 8);
+    for (const wire::Pass &p : s.skims) rows << QStringLiteral("%1|%2|%3|%4").arg(p.cond).arg(p.e).arg(p.feed, 0, 'g', 8).arg(p.off, 0, 'g', 8);
+    q.setValue(key(mc, "passes"), rows);
+}
+
+void WireDialog::machineChanged() {
+    // Yön, telafi tarafı ve pasolar tezgaha göre (her tezgahın kendi kaydı)
+    saveSettings();
+    const int mc = m_machine->currentIndex();
+    QSettings q;
+    q.setValue(QStringLiteral("wire/machine"), mc);
+    loadSettings();
+    m_sodick->setVisible(mc == 0);
+    m_fx->setVisible(mc == 1);
+    updatePassColumns();
+    loadDb();
+    rebuild();
+}
+
+// ---------------- koşul veritabanı ----------------
+
+QString WireDialog::dbCsvPath() const {
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    QDir().mkpath(dir);
+    return dir + (m_machine->currentIndex() == 0 ? QStringLiteral("/tel-kosul-sodick.csv") : QStringLiteral("/tel-kosul-mitsubishi.csv"));
+}
+
+void WireDialog::importDb() {
+    const bool sod = m_machine->currentIndex() == 0;
+    QSettings q;
+    const QString mdb = QFileDialog::getOpenFileName(this, sod ? QStringLiteral("Sodick koşul veritabanı") : QStringLiteral("Mitsubishi koşul veritabanı"),
+                                                     q.value(QStringLiteral("wire/mdbDir")).toString(),
+                                                     QStringLiteral("Access veritabanı (*.mdb);;FurCam koşul CSV (*.csv)"));
+    if (mdb.isEmpty()) return;
+    q.setValue(QStringLiteral("wire/mdbDir"), QFileInfo(mdb).absolutePath());
+    const QString out = dbCsvPath();
+    if (mdb.endsWith(QLatin1String(".csv"), Qt::CaseInsensitive)) {
+        QFile::remove(out);
+        QFile::copy(mdb, out);
+        loadDb();
+        return;
+    }
+#ifdef Q_OS_WIN
+    // Jet OLEDB yalnız 32 bit: aktarıcı betik 32 bit PowerShell ile çalışır, .mdb'nin kopyasını okur.
+    const QString script = QDir::temp().filePath(QStringLiteral("furcam-tel-kosul-aktar.ps1"));
+    QFile::remove(script);
+    QFile::copy(QStringLiteral(":/tel-kosul-aktar.ps1"), script);
+    QFile::setPermissions(script, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    const QString ps = QDir(qEnvironmentVariable("SystemRoot", QStringLiteral("C:\\Windows"))).filePath(QStringLiteral("SysWOW64/WindowsPowerShell/v1.0/powershell.exe"));
+    QProcess proc;
+    proc.setProgram(QFileInfo::exists(ps) ? ps : QStringLiteral("powershell.exe"));
+    proc.setArguments({QStringLiteral("-NoProfile"), QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"), QStringLiteral("-File"), script,
+                       QStringLiteral("-Mdb"), QDir::toNativeSeparators(mdb), QStringLiteral("-Out"), QDir::toNativeSeparators(out),
+                       QStringLiteral("-Like"), sod ? QStringLiteral("%VZ%,%VL%") : QStringLiteral("FX%")});
+    QProgressDialog pd(QStringLiteral("Koşul veritabanı aktarılıyor… (büyük dosyada birkaç dakika sürebilir)"), QString(), 0, 0, this);
+    pd.setWindowModality(Qt::WindowModal);
+    pd.setMinimumDuration(0);
+    pd.show();
+    proc.start();
+    while (!proc.waitForFinished(100)) {
+        QCoreApplication::processEvents();
+        if (proc.state() == QProcess::NotRunning) break;
+    }
+    pd.close();
+    const QString log = QString::fromLocal8Bit(proc.readAllStandardOutput() + proc.readAllStandardError()).trimmed();
+    if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0 || !log.contains(QLatin1String("OK"))) {
+        QMessageBox::warning(this, windowTitle(), QStringLiteral("Veritabanı aktarılamadı.\n\n%1").arg(log.left(1500)));
+        return;
+    }
+    QFile::remove(script);
+    loadDb();
+#else
+    QMessageBox::information(this, windowTitle(), QStringLiteral(".mdb aktarma yalnız Windows'ta çalışır (32 bit Jet sürücüsü). CSV seçebilirsiniz."));
+#endif
+}
+
+void WireDialog::loadDb() {
+    m_db.clear();
+    QString err;
+    if (QFileInfo::exists(dbCsvPath())) m_db = wire::loadRecipes(dbCsvPath(), &err);
+    const bool old = m_loading;
+    m_loading = true;
+    m_dbTable->clear();
+    QStringList tables;
+    for (const auto &r : m_db)
+        if (!tables.contains(r.machine)) tables << r.machine;
+    m_dbTable->addItems(tables);
+    // Varsayılan tablo: Sodick VL (Furkan, örnek programındaki koşullar VL tablosunda), Mitsubishi FX30 = FXG
+    const QString want = m_machine->currentIndex() == 0 ? QStringLiteral("VL") : QStringLiteral("FXG");
+    for (int i = 0; i < tables.size(); ++i)
+        if (tables[i].contains(want, Qt::CaseInsensitive)) { m_dbTable->setCurrentIndex(i); break; }
+    QSettings q;
+    const QString last = q.value(key(m_machine->currentIndex(), "dbTable")).toString();
+    if (tables.contains(last)) m_dbTable->setCurrentText(last);
+    m_loading = old;
+    for (QComboBox *c : {m_dbTable, m_dbMat, m_dbWire, m_dbThick, m_dbRecipe}) c->setEnabled(!m_db.empty());
+    if (m_db.empty())
+        m_dbInfo->setText(err.isEmpty() ? QStringLiteral("Henüz koşul veritabanı aktarılmadı. Tezgahın .mdb dosyasını seçin (ör. Masaüstü\\%1\\Data\\%1.mdb).")
+                                              .arg(m_machine->currentIndex() == 0 ? QStringLiteral("Sodick") : QStringLiteral("Mitsubishi"))
+                                        : err);
+    fillDbCombos(1);
+}
+
+void WireDialog::fillDbCombos(int level) {
+    const bool old = m_loading;
+    m_loading = true;
+    const QString tab = m_dbTable->currentText();
+    QSettings q;
+    const int mc = m_machine->currentIndex();
+    if (level <= 1) {
+        q.setValue(key(mc, "dbTable"), tab);
+        const QString prev = m_dbMat->currentText().isEmpty() ? q.value(key(mc, "dbMat")).toString() : m_dbMat->currentText();
+        m_dbMat->clear();
+        QStringList v;
+        for (const auto &r : m_db)
+            if (r.machine == tab && !v.contains(r.material)) v << r.material;
+        m_dbMat->addItems(v);
+        int idx = v.indexOf(prev);
+        if (idx < 0)
+            for (int i = 0; i < v.size(); ++i)
+                if (v[i].compare(QLatin1String("ST"), Qt::CaseInsensitive) == 0 || v[i].contains(QLatin1String("steel"), Qt::CaseInsensitive) ||
+                    v[i].contains(QStringLiteral("çelik"), Qt::CaseInsensitive)) { idx = i; break; }
+        m_dbMat->setCurrentIndex(std::max(0, idx));
+    }
+    const QString mat = m_dbMat->currentText();
+    if (level <= 2) {
+        const double prev = m_dbWire->currentData().isValid() ? m_dbWire->currentData().toDouble() : 0.25;  // Furkan: varsayılan 0,25
+        m_dbWire->clear();
+        std::vector<std::pair<double, QString>> v;
+        for (const auto &r : m_db)
+            if (r.machine == tab && r.material == mat &&
+                std::none_of(v.begin(), v.end(), [&](const auto &x) { return x.second == r.wire; }))
+                v.push_back({r.wireDia, r.wire});
+        std::sort(v.begin(), v.end());
+        int sel = 0;
+        double bd = 1e9;
+        for (size_t i = 0; i < v.size(); ++i) {
+            m_dbWire->addItem(QStringLiteral("%1  (Ø%2)").arg(v[i].second).arg(v[i].first, 0, 'f', 2), v[i].first);
+            m_dbWire->setItemData(int(i), v[i].second, Qt::UserRole + 1);
+            if (std::fabs(v[i].first - prev) < bd) { bd = std::fabs(v[i].first - prev); sel = int(i); }
+        }
+        m_dbWire->setCurrentIndex(sel);
+    }
+    const QString wireName = m_dbWire->currentData(Qt::UserRole + 1).toString();
+    if (level <= 3) {
+        const double prev = m_dbThick->currentData().isValid() ? m_dbThick->currentData().toDouble() : q.value(key(mc, "dbThick"), 20.0).toDouble();
+        m_dbThick->clear();
+        std::vector<double> v;
+        for (const auto &r : m_db)
+            if (r.machine == tab && r.material == mat && r.wire == wireName && std::find(v.begin(), v.end(), r.thickness) == v.end()) v.push_back(r.thickness);
+        std::sort(v.begin(), v.end());
+        int sel = 0;
+        for (size_t i = 0; i < v.size(); ++i) {
+            m_dbThick->addItem(QStringLiteral("%1 mm").arg(v[i], 0, 'g', 6), v[i]);
+            if (std::fabs(v[i] - prev) < std::fabs(v[size_t(sel)] - prev)) sel = int(i);
+        }
+        m_dbThick->setCurrentIndex(sel);
+    }
+    const double th = m_dbThick->currentData().toDouble();
+    q.setValue(key(mc, "dbThick"), th);
+    m_dbRecipe->clear();
+    int sel = -1, bestCuts = -1;
+    for (int i = 0; i < int(m_db.size()); ++i) {
+        const auto &r = m_db[size_t(i)];
+        if (r.machine != tab || r.material != mat || r.wire != wireName || std::fabs(r.thickness - th) > 1e-9) continue;
+        m_dbRecipe->addItem(r.label(), i);
+        // varsayılan: en çok pasolu STD / Close
+        const bool std = r.cutChar.contains(QLatin1String("STD"), Qt::CaseInsensitive) || r.cutChar.contains(QLatin1String("Close"), Qt::CaseInsensitive);
+        const int score = r.cuts * 2 + (std ? 1 : 0);
+        if (score > bestCuts) { bestCuts = score; sel = m_dbRecipe->count() - 1; }
+    }
+    if (sel >= 0) m_dbRecipe->setCurrentIndex(sel);
+    if (!m_db.empty())
+        m_dbInfo->setText(m_dbRecipe->count() ? QStringLiteral("%1 reçete bu seçime uyuyor. \"Reçeteyi Uygula\" pasoları, koşulları ve ofsetleri doldurur.").arg(m_dbRecipe->count())
+                                              : QStringLiteral("Bu malzeme / tel / kalınlık için kayıt yok. Başka telin değerleri kullanılmaz."));
+    m_loading = old;
+}
+
+void WireDialog::applyDbRecipe() {
+    const int i = m_dbRecipe->currentData().isValid() ? m_dbRecipe->currentData().toInt() : -1;
+    if (i < 0 || i >= int(m_db.size())) {
+        QMessageBox::information(this, windowTitle(), QStringLiteral("Uygulanacak reçete yok."));
+        return;
+    }
+    const wire::Recipe &r = m_db[size_t(i)];
+    wire::Settings s = settings();
+    wire::applyRecipe(r, s);
+    m_loading = true;
+    if (s.machine == wire::Machine::Sodick) {
+        m_c0->setText(s.condApproach);
+        m_h0->setValue(s.offApproach);
+    }
+    m_loading = false;
+    setPasses(s);
+    QString note = QStringLiteral("Uygulandı: %1, %2, %3 mm, %4.").arg(r.material, r.wire).arg(r.thickness, 0, 'g', 6).arg(r.label());
+    if (s.machine == wire::Machine::MitsubishiFx && !r.pass(100)) note += QStringLiteral(" Tabloda giriş koşulu yok: giriş 1. paso koşuluyla yapılır.");
+    note += QStringLiteral(" Değerleri ilk kesimden önce tezgahtaki koşulla karşılaştırın.");
+    m_dbInfo->setText(note);
+    rebuild();
+}
+
+void WireDialog::rebuild() {
+    std::vector<int> ids;
+    for (int i = 0; i < m_list->count(); ++i)
+        if (m_list->item(i)->checkState() == Qt::Checked) ids.push_back(m_list->item(i)->data(Qt::UserRole).toInt());
+    const wire::Settings s = settings();
+    QStringList notes;
+    std::vector<wire::Cut> cuts = ids.empty() ? std::vector<wire::Cut>{} : wire::plan(m_drawing, s, ids, &notes);
+    m_nc = cuts.empty() ? QString() : wire::post(cuts, s);
+    QString shown = m_nc;
+    shown.remove(QLatin1Char('\r'));
+    m_text->setPlainText(shown);
+    m_preview->setCuts(cuts);
+    QString info = QStringLiteral("%1 kontur, kesim uzunluğu %2 mm").arg(cuts.size()).arg(wire::cutLength(cuts), 0, 'f', 2);
+    if (s.machine == wire::Machine::MitsubishiFx) info += QStringLiteral(", tahmini süre %1 dk").arg(wire::cutMinutes(cuts, s), 0, 'f', 1);
+    info += QStringLiteral(". Koordinatlar çizimin sıfırına göre.");
+    if (!notes.isEmpty()) info += QStringLiteral("\n") + notes.join(QStringLiteral("\n"));
+    m_info->setText(info);
+    saveSettings();
+}
+
+void WireDialog::saveNc() {
+    if (m_nc.isEmpty()) {
+        QMessageBox::information(this, windowTitle(), QStringLiteral("Kesilecek kapalı kontur seçilmedi."));
+        return;
+    }
+    QSettings q;
+    const QString dir = q.value(QStringLiteral("wire/dir")).toString();
+    const QString ext = m_machine->currentIndex() == 0 ? QStringLiteral("nc") : QStringLiteral("NC");
+    const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("Tel erozyon programını kaydet"),
+                                                      QStringLiteral("%1/%2.%3").arg(dir, m_name->text().trimmed(), ext),
+                                                      QStringLiteral("NC programı (*.nc *.NC);;Tüm dosyalar (*)"));
+    if (path.isEmpty()) return;
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly) || f.write(m_nc.toLatin1()) < 0) {
+        QMessageBox::warning(this, windowTitle(), QStringLiteral("Dosya yazılamadı: %1").arg(path));
+        return;
+    }
+    q.setValue(QStringLiteral("wire/dir"), QFileInfo(path).absolutePath());
+}

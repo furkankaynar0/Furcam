@@ -320,6 +320,7 @@ struct OpParams {
     bool flankInfeed = true;      // Diş profili: yanaktan dalma (değiştirilmiş yanak)
     double grooveFinishAllow = 0.1; // Kaba kanal: bitirme payı
     bool grooveFinishPass = true;   // Kaba kanal: sonunda bitirme pasosu
+    int grooveOrder = 0;            // Kaba kanal dalma sırası: 0 sağdan sola, 1 ortadan iki yana, 2 ada bırak (önce atlayarak, sonra adalar)
     double fgInnerDia = 30, fgOuterDia = 40, fgDepth = 3, fgFaceZ = 0;  // Yan (alın) kanal
     // Kesim Stratejileri (EdgeCAM)
     bool ignoreUndercuts = true;  // Terskesimleri yoksay: takım geriye doğru inen (alt kesim) bölgelere girmez

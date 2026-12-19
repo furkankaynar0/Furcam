@@ -599,6 +599,20 @@ void MainWindow::buildMenus() {
                  {OpType::ParallelFinish, "Paralel"}, {OpType::FloorFinish, "Taban Finiş"}, {OpType::Scallop, "Sabit Aralıklı"},
                  {OpType::CornerClean, "Köşe Temizleme"}, {OpType::SpringPass, "Son Paso"}, {OpType::SurfaceForm, "Yüzey Formu"}})
             d3->addSmall(stratAct(ty, QString::fromUtf8(name)));
+        RibbonGroup *xf = pg->addGroup(QStringLiteral("Dönüştür"));
+        xf->addLarge(act(Cmd::Move, QStringLiteral("Taşı / Döndür / Aynala"),
+                         QStringLiteral("Seçili işlemin takım yolunu kopyalarla taşı, merkez etrafında döndür ya da aynala"),
+                         [this] { transformSelectedOp(); }),
+                     QStringLiteral("İşlemeyi\nDönüştür"));
+        xf->addLarge(act(Cmd::Rotate, QStringLiteral("4. Eksen (A)"),
+                         QStringLiteral("Seçili işlemi 4. eksende yap: endeksli A açısında (3+1) ya da çizimi silindire sararak"),
+                         [this] { axis4SelectedOp(); }),
+                     QStringLiteral("4. Eksen\n(A)"));
+        RibbonGroup *we = pg->addGroup(QStringLiteral("Tel Erozyon"));
+        we->addLarge(act(Cmd::FeatWire, QStringLiteral("Tel Erozyon"),
+                         QStringLiteral("Çizimdeki kapalı konturlardan Sodick VZ300L ya da Mitsubishi FX30 tel erozyon programı"),
+                         [this] { wireEdm(); }),
+                     QStringLiteral("Tel\nErozyon"));
     }
 
     // ================= NC KOD =================

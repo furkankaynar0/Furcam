@@ -16,6 +16,12 @@
 #include <QStyle>
 #include <QTimer>
 #include <QToolButton>
+#include <QVBoxLayout>
+#include <QTableView>
+#include <QHeaderView>
+#include <QDockWidget>
+#include <QCheckBox>
+#include <QAbstractTableModel>
 #include <algorithm>
 #include <cmath>
 
@@ -27,11 +33,57 @@ struct MillMachineHolder {
     machine::MillMachine m;
 };
 
+// Simülasyonda güncel işlemin hareketleri (G54'e göre): sıra, tip, X Y Z, ilerleme yüzdesi
+class SimMovesModel : public QAbstractTableModel {
+public:
+    using QAbstractTableModel::QAbstractTableModel;
+    void setMoves(const std::vector<Move> *moves, QVector3D origin) {
+        beginResetModel();
+        m_copy = moves ? *moves : std::vector<Move>{};  // kopya: işlem sonradan değişse de güvenli
+        m_moves = moves ? &m_copy : nullptr;
+        m_origin = origin;
+        endResetModel();
+    }
+    int rowCount(const QModelIndex &parent = {}) const override { return parent.isValid() || !m_moves ? 0 : int(m_moves->size()); }
+    int columnCount(const QModelIndex &parent = {}) const override { return parent.isValid() ? 0 : 6; }
+    QVariant headerData(int section, Qt::Orientation o, int role) const override {
+        if (role != Qt::DisplayRole) return {};
+        if (o == Qt::Vertical) return section + 1;
+        static const char *names[] = {"Tip", "X (G54)", "Y (G54)", "Z (G54)", "İlerleme %", "Uzunluk"};
+        return QString::fromUtf8(names[section]);
+    }
+    QVariant data(const QModelIndex &ix, int role) const override {
+        if (!m_moves || !ix.isValid() || ix.row() >= int(m_moves->size())) return {};
+        const Move &m = (*m_moves)[size_t(ix.row())];
+        if (role == Qt::ForegroundRole && m.type == Move::Rapid) return QColor(220, 60, 60);
+        if (role == Qt::TextAlignmentRole) return int(ix.column() == 0 ? Qt::AlignLeft | Qt::AlignVCenter : Qt::AlignRight | Qt::AlignVCenter);
+        if (role != Qt::DisplayRole) return {};
+        const QVector3D q = m.p - m_origin;
+        switch (ix.column()) {
+        case 0: return m.type == Move::Rapid ? QStringLiteral("G0 hızlı") : m.type == Move::Plunge ? QStringLiteral("G1 dalış") : QStringLiteral("G1 kesme");
+        case 1: return QString::number(q.x(), 'f', 3);
+        case 2: return QString::number(q.y(), 'f', 3);
+        case 3: return QString::number(q.z(), 'f', 3);
+        case 4: return m.type == Move::Rapid ? QString() : QString::number(m.feedPct, 'f', 0);
+        case 5: return ix.row() == 0 ? QString() : QString::number(((*m_moves)[size_t(ix.row())].p - (*m_moves)[size_t(ix.row() - 1)].p).length(), 'f', 3);
+        }
+        return {};
+    }
+
+private:
+    std::vector<Move> m_copy;
+    const std::vector<Move> *m_moves = nullptr;
+    QVector3D m_origin;
+};
+
 void MainWindow::buildSimBar() {
     m_simBar = new QWidget(this);
     m_simBar->setObjectName(QStringLiteral("simBar"));
-    auto *h = new QHBoxLayout(m_simBar);
-    h->setContentsMargins(8, 4, 8, 4);
+    auto *vbox = new QVBoxLayout(m_simBar);
+    vbox->setContentsMargins(8, 4, 8, 4);
+    vbox->setSpacing(2);
+    auto *h = new QHBoxLayout;
+    vbox->addLayout(h);
     auto btn = [&](QStyle::StandardPixmap px, const QString &tip) {
         auto *b = new QToolButton(m_simBar);
         b->setIcon(style()->standardIcon(px));
@@ -67,6 +119,75 @@ void MainWindow::buildSimBar() {
                                                "Tutucu / iş mili / kafa ile mengene ve tabla çarpışması, strok sınırları kontrol edilir."));
     h->insertWidget(h->indexOf(m_simLabel), m_simMachineBtn);
     QToolButton *close = btn(QStyle::SP_DialogCloseButton, QStringLiteral("Simülasyonu kapat, modele dön"));
+    // İkinci satır: işlem işlem oynatma, kesit, hareket listesi
+    auto *h2 = new QHBoxLayout;
+    vbox->addLayout(h2);
+    auto btn2 = [&](QStyle::StandardPixmap px, const QString &text, const QString &tip) {
+        auto *b = new QToolButton(m_simBar);
+        b->setIcon(style()->standardIcon(px));
+        b->setText(text);
+        b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        b->setToolTip(tip);
+        b->setAutoRaise(true);
+        h2->addWidget(b);
+        return b;
+    };
+    QToolButton *prevOp = btn2(QStyle::SP_MediaSeekBackward, QStringLiteral("Önceki işlem"), QStringLiteral("Bir önceki işlemin başına git"));
+    QToolButton *nextOp = btn2(QStyle::SP_MediaSeekForward, QStringLiteral("Sonraki işlem"), QStringLiteral("Güncel işlemi bitir, sonraki işlemin başına git"));
+    m_simStopOp = new QCheckBox(QStringLiteral("İşlem sonunda dur"), m_simBar);
+    m_simStopOp->setToolTip(QStringLiteral("Oynatma her işlemin sonunda durur (işlem işlem inceleme)"));
+    m_simStopOp->setChecked(QSettings().value(QStringLiteral("sim/stopAtOp"), false).toBool());
+    h2->addWidget(m_simStopOp);
+    h2->addSpacing(16);
+    h2->addWidget(new QLabel(QStringLiteral("Kesit:"), m_simBar));
+    m_secAxis = new QComboBox(m_simBar);
+    m_secAxis->addItems({QStringLiteral("Yok"), QStringLiteral("X"), QStringLiteral("Y"), QStringLiteral("Z")});
+    m_secAxis->setToolTip(QStringLiteral("Kesit görünümü: parça bu eksene dik düzlemle kesilir, kesilen yüz renkli görünür"));
+    h2->addWidget(m_secAxis);
+    m_secSlider = new QSlider(Qt::Horizontal, m_simBar);
+    m_secSlider->setRange(0, 1000);
+    m_secSlider->setValue(500);
+    m_secSlider->setMaximumWidth(220);
+    m_secSlider->setToolTip(QStringLiteral("Kesit düzleminin konumu (kütük boyunca)"));
+    h2->addWidget(m_secSlider);
+    m_secFlip = new QCheckBox(QStringLiteral("Ters"), m_simBar);
+    m_secFlip->setToolTip(QStringLiteral("Düzlemin diğer yanını göster"));
+    h2->addWidget(m_secFlip);
+    h2->addSpacing(16);
+    QToolButton *movesBtn = btn2(QStyle::SP_FileDialogDetailedView, QStringLiteral("Hareketler"), QStringLiteral("Güncel işlemin hareket listesi (satıra tıklayınca o harekete gider)"));
+    h2->addStretch(1);
+    connect(prevOp, &QToolButton::clicked, this, [this] { simStep(-1); });
+    connect(nextOp, &QToolButton::clicked, this, [this] { simStep(+1); });
+    connect(m_simStopOp, &QCheckBox::toggled, this, [](bool on) { QSettings().setValue(QStringLiteral("sim/stopAtOp"), on); });
+    connect(m_secAxis, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { applySection(); });
+    connect(m_secSlider, &QSlider::valueChanged, this, [this] { applySection(); });
+    connect(m_secFlip, &QCheckBox::toggled, this, [this] { applySection(); });
+    connect(movesBtn, &QToolButton::clicked, this, [this] {
+        if (!m_movesDock) return;
+        m_movesDock->show();
+        m_movesDock->raise();
+        refreshMovesList();
+    });
+
+    // Hareket listesi paneli (alt bölge, Bilgi / Takip ile sekmeli)
+    m_movesModel = new SimMovesModel(this);
+    m_movesView = new QTableView;
+    m_movesView->setModel(m_movesModel);
+    m_movesView->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_movesView->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_movesView->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_movesView->verticalHeader()->setDefaultSectionSize(20);
+    m_movesView->horizontalHeader()->setStretchLastSection(true);
+    connect(m_movesView, &QTableView::clicked, this, [this](const QModelIndex &ix) {
+        if (!m_player || m_movesOp < 0) return;
+        simSetPlaying(false);
+        simSeek(m_player->moveStart(m_movesOp, ix.row()), true);
+    });
+    m_movesDock = new QDockWidget(QStringLiteral("Hareketler"), this);
+    m_movesDock->setObjectName(QStringLiteral("movesDock"));
+    m_movesDock->setWidget(m_movesView);
+    addDockWidget(Qt::BottomDockWidgetArea, m_movesDock);
+    m_movesDock->hide();
     connect(m_simMachineBtn, &QToolButton::toggled, this, [this](bool on) {
         QSettings().setValue(QStringLiteral("sim/machine"), on);
         simApplyMachine(on);
@@ -117,7 +238,24 @@ bool MainWindow::prepareSimOps(bool uptoSelected, std::vector<const Operation *>
         }
     list.clear();
     const int lastOp = uptoSelected && m_selectedOp >= 0 ? m_selectedOp : static_cast<int>(m_ops.size()) - 1;
-    for (int i = 0; i <= lastOp; ++i) list.push_back(&m_ops[static_cast<size_t>(i)]);
+    int skipped4 = 0;
+    m_simOpMap.clear();
+    for (int i = 0; i <= lastOp; ++i) {
+        const Operation &op = m_ops[static_cast<size_t>(i)];
+        bool rot = false;
+        for (const Move &m : op.path.moves) rot = rot || m.a != 0.f;
+        if (rot) {  // 4. eksen işlemleri (A ≠ 0) Z-harita simülasyonunda gösterilemez
+            ++skipped4;
+            continue;
+        }
+        list.push_back(&op);
+        m_simOpMap.push_back(i);
+    }
+    if (skipped4) statusBar()->showMessage(QStringLiteral("%1 adet 4. eksen işlemi (A ≠ 0) simülasyonda atlandı.").arg(skipped4), 6000);
+    if (list.empty()) {
+        QMessageBox::information(this, QStringLiteral("Simülasyon"), QStringLiteral("Simüle edilecek 3 eksen işlemi yok."));
+        return false;
+    }
     const Bounds sb = m_stock.box(modelBounds());
     const double area = std::max(1.0, double(sb.size().x()) * double(sb.size().y()));
     res = std::clamp(std::sqrt(area / 1.0e6), 0.2, 2.0);
@@ -176,7 +314,16 @@ void MainWindow::simTick() {
     m_simSpin = std::fmod(m_simSpin + dt * (m_player->currentRapid() ? 0.0 : 1440.0), 360.0);  // görsel iş mili dönüşü (derece)
     double speed = m_simSpeed->currentData().toDouble();
     if (m_player->currentRapid()) speed *= 4;  // hızlı hareketler (G00) daha çabuk geçer
-    const double s = m_player->position() + speed * dt;
+    double s = m_player->position() + speed * dt;
+    if (m_simStopOp && m_simStopOp->isChecked()) {
+        const double e = m_player->opEnd(m_player->currentOpIndex());
+        if (e >= 0 && m_player->position() < e - 1e-6 && s >= e - 1e-6 && e < m_player->totalLength() - 1e-6) {
+            simSetPlaying(false);
+            simSeek(e, true);
+            statusBar()->showMessage(QStringLiteral("İşlem bitti: %1").arg(m_player->currentOpName()), 4000);
+            return;
+        }
+    }
     if (s >= m_player->totalLength()) {
         simSetPlaying(false);
         simFinish();
@@ -214,6 +361,7 @@ void MainWindow::simSeek(double s, bool forceMesh) {
 
 void MainWindow::simUpdateUi() {
     if (!m_player) return;
+    refreshMovesList();
     const double L = m_player->totalLength();
     const double f = L > 0 ? m_player->position() / L : 0;
     if (!m_simSlider->isSliderDown()) {
@@ -293,6 +441,13 @@ void MainWindow::simFinish() {
 void MainWindow::simClose() {
     simSetPlaying(false);
     m_player.reset();
+    m_movesOp = m_movesRow = -1;
+    if (m_movesModel) m_movesModel->setMoves(nullptr, {});
+    m_viewer->setSection(0, 0);
+    if (m_secAxis) {
+        QSignalBlocker b(m_secAxis);
+        m_secAxis->setCurrentIndex(0);
+    }
     m_simShownTool = nullptr;
     if (m_simBar) m_simBar->hide();
     m_viewer->setToolMesh(Mesh());
@@ -309,6 +464,13 @@ void MainWindow::simulateDemo(double fraction) {
     if (!m_player) return;
     simSetPlaying(false);
     simSeek(m_player->totalLength() * std::clamp(fraction, 0.0, 1.0), true);
+    // Ekran görüntüsü: FURCAM_SIMSEC=<eksen 1-3> kesit, FURCAM_SIMMOVES=1 hareket listesi
+    if (const int ax = qEnvironmentVariableIntValue("FURCAM_SIMSEC"); ax > 0 && m_secAxis) m_secAxis->setCurrentIndex(std::min(ax, 3));
+    if (qEnvironmentVariableIsSet("FURCAM_SIMMOVES") && m_movesDock) {
+        m_movesDock->show();
+        m_movesDock->raise();
+        refreshMovesList();
+    }
     // Tanıtım / ekran görüntüsü: FURCAM_SIMVIEW=close takım çevresine yakınlaştırır
     if (qEnvironmentVariable("FURCAM_SIMVIEW") == QLatin1String("close") && m_player) {
         Bounds b;
@@ -318,5 +480,62 @@ void MainWindow::simulateDemo(double fraction) {
         b.expand(p + QVector3D(zr, zr, zr * 1.35f));
         m_viewer->setFitBox(b);
         m_viewer->fitAll();
+    }
+}
+
+// Önceki / sonraki işlemin başına git (işlem işlem oynatma)
+void MainWindow::simStep(int dir) {
+    if (!m_player) return;
+    simSetPlaying(false);
+    const int cur = m_player->currentOpIndex();
+    const double pos = m_player->position();
+    if (dir < 0) {
+        // İşlemin ortasındaysa önce kendi başına, baştaysa bir öncekinin başına
+        const double st = m_player->opStart(cur);
+        int target = cur;
+        if (st < 0 || pos <= st + 1e-6) target = cur - 1;
+        while (target >= 0 && m_player->opStart(target) < 0) --target;
+        simSeek(target < 0 ? 0.0 : m_player->opStart(target), true);
+        return;
+    }
+    int target = cur + 1;
+    while (target < m_player->opCount() && m_player->opStart(target) < 0) ++target;
+    if (target >= m_player->opCount()) {
+        simFinish();
+        return;
+    }
+    simSeek(m_player->opStart(target), false);
+}
+
+void MainWindow::applySection() {
+    if (!m_secAxis || !m_viewer) return;
+    const int ax = m_secAxis->currentIndex();
+    const Bounds b = m_stock.box(modelBounds());
+    if (ax == 0 || !b.valid) {
+        m_viewer->setSection(0, 0);
+        return;
+    }
+    const double f = m_secSlider->value() / 1000.0;
+    const double lo = b.min[ax - 1], hi = b.max[ax - 1];
+    m_viewer->setSection(ax, lo + (hi - lo) * f, m_secFlip->isChecked());
+}
+
+void MainWindow::refreshMovesList() {
+    if (!m_movesDock || !m_movesDock->isVisible() || !m_player) return;
+    const int op = m_player->currentOpIndex();  // simülasyon listesindeki sıra
+    const int oi = op >= 0 && op < int(m_simOpMap.size()) ? m_simOpMap[size_t(op)] : op;
+    if (op < 0 || oi < 0 || oi >= int(m_ops.size())) return;
+    if (op != m_movesOp) {
+        m_movesOp = op;
+        m_movesRow = -1;
+        const Bounds mb = modelBounds();
+        m_movesModel->setMoves(&m_ops[size_t(oi)].path.moves, mb.valid ? m_stock.originPoint(mb) : QVector3D());
+        m_movesDock->setWindowTitle(QStringLiteral("Hareketler · %1. %2").arg(oi + 1).arg(m_ops[size_t(oi)].name));
+    }
+    const int row = m_player->currentMoveIndex();
+    if (row != m_movesRow && row >= 0 && row < m_movesModel->rowCount()) {
+        m_movesRow = row;
+        m_movesView->selectRow(row);
+        m_movesView->scrollTo(m_movesModel->index(row, 0), QAbstractItemView::PositionAtCenter);
     }
 }

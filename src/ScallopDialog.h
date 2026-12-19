@@ -34,6 +34,8 @@ private:
     // Kontrol
     QDoubleSpinBox *m_minA = nullptr, *m_maxA = nullptr, *m_bofs = nullptr;
     QCheckBox *m_spline = nullptr, *m_ofs3D = nullptr;
+    QCheckBox *m_capHoles = nullptr;
+    QDoubleSpinBox *m_capDia = nullptr;
     QComboBox *m_bctrl = nullptr;
     // Yaklaşma
     QButtonGroup *m_leadType = nullptr;

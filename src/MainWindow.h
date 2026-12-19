@@ -185,6 +185,8 @@ private:
     QDoubleSpinBox *m_offTop = nullptr;
     QDoubleSpinBox *m_offBottom = nullptr;
     QDoubleSpinBox *m_dxfThickness = nullptr;
+    QCheckBox *m_rotary = nullptr, *m_rotAuto = nullptr;   // 4. eksen döner tabla
+    QDoubleSpinBox *m_rotY = nullptr, *m_rotZ = nullptr;
     QComboBox *m_stockShape = nullptr;      // Kütük şekli: Dörtgen / Silindir
     QDoubleSpinBox *m_stockDia = nullptr;   // Silindir çapı (0 = otomatik)
     QComboBox *m_materialCombo = nullptr;
@@ -232,6 +234,9 @@ public:
     int redoCount() const { return static_cast<int>(m_redo.size()); }
     void deleteSelectedOp();
     void duplicateSelectedOp();
+    void transformSelectedOp();
+    void axis4SelectedOp();
+    void wireEdm();
     void moveSelectedOp(int dir);
     // Kısayol listesi (Kısayollar paneli bundan doldurulur)
     struct KeyInfo { QString group, key, name, desc; };
@@ -269,6 +274,18 @@ private:
     class QStackedWidget *m_centerStack = nullptr;
     class QListWidget *m_recentList = nullptr, *m_recentDirs = nullptr, *m_infoList = nullptr;
     QDockWidget *m_layersDock = nullptr, *m_trackDock = nullptr, *m_infoDock = nullptr;
+    // Simülasyon: hareket listesi, işlem işlem oynatma, kesit
+    QDockWidget *m_movesDock = nullptr;
+    class QTableView *m_movesView = nullptr;
+    class SimMovesModel *m_movesModel = nullptr;
+    int m_movesOp = -1, m_movesRow = -1;
+    std::vector<int> m_simOpMap;  // simülasyon listesi sırası -> m_ops sırası
+    class QCheckBox *m_simStopOp = nullptr, *m_secFlip = nullptr;
+    QComboBox *m_secAxis = nullptr;
+    class QSlider *m_secSlider = nullptr;
+    void simStep(int dir);
+    void applySection();
+    void refreshMovesList();
     QTreeWidget *m_layerTree = nullptr;
     QLabel *m_trackX = nullptr, *m_trackY = nullptr, *m_trackZ = nullptr, *m_trackWhat = nullptr;
     std::set<QString> m_layerOff;

@@ -35,6 +35,8 @@ public:
     void setStockCylinder(bool cyl);
     // Modeli göster / gizle (Katmanlar)
     void setMeshVisible(bool v);
+    // Kesit görünümü: axis 0 kapalı, 1 X, 2 Y, 3 Z; pos düzlemin konumu (model), flip: diğer yarı gizlenir
+    void setSection(int axis, double pos, bool flip = false);
     // Sıfır eksenlerini göster / gizle (Katmanlar)
     void setAxesVisible(bool v);
     void setOverlay(std::vector<Segment> segs);
@@ -138,6 +140,9 @@ private:
     bool m_stockVisible = true;
     bool m_stockCyl = false;
     bool m_meshVisible = true;
+    int m_clipAxis = 0;
+    double m_clipPos = 0;
+    bool m_clipFlip = false;
     bool m_axesVisible = true;
     bool m_lathe = false;
     Bounds m_fitBox;
