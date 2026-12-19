@@ -270,6 +270,17 @@ private:
     class QStackedWidget *m_centerStack = nullptr;
     class QListWidget *m_recentList = nullptr, *m_recentDirs = nullptr, *m_infoList = nullptr;
     QDockWidget *m_layersDock = nullptr, *m_trackDock = nullptr, *m_infoDock = nullptr;
+    // Simülasyon: hareket listesi, işlem işlem oynatma, kesit
+    QDockWidget *m_movesDock = nullptr;
+    class QTableView *m_movesView = nullptr;
+    class SimMovesModel *m_movesModel = nullptr;
+    int m_movesOp = -1, m_movesRow = -1;
+    class QCheckBox *m_simStopOp = nullptr, *m_secFlip = nullptr;
+    QComboBox *m_secAxis = nullptr;
+    class QSlider *m_secSlider = nullptr;
+    void simStep(int dir);
+    void applySection();
+    void refreshMovesList();
     QTreeWidget *m_layerTree = nullptr;
     QLabel *m_trackX = nullptr, *m_trackY = nullptr, *m_trackZ = nullptr, *m_trackWhat = nullptr;
     std::set<QString> m_layerOff;
