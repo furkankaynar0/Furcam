@@ -399,7 +399,8 @@ void WireDialog::loadSettings() {
     m_lead->setValue(q.value(QStringLiteral("lead"), d.leadLen).toDouble());
     m_angle->setValue(q.value(QStringLiteral("angle"), d.entryAngle).toDouble());
     m_core->setChecked(q.value(QStringLiteral("core"), true).toBool());
-    m_adj->setValue(q.value(key(mc, "adj"), 0.0).toDouble());
+    // Sodick: Furkan tablodaki ofsetten 0,017 küçük kullanıyor (34KLP2: tablo 0,162, programda 0,145)
+    m_adj->setValue(q.value(key(mc, "adj"), mc == 0 ? -0.017 : 0.0).toDouble());
     const wire::Settings ds = wire::defaults(wire::Machine::Sodick), dm = wire::defaults(wire::Machine::MitsubishiFx);
     m_c0->setText(q.value(QStringLiteral("c0"), ds.condApproach).toString());
     m_h0->setValue(q.value(QStringLiteral("h0"), ds.offApproach).toDouble());
