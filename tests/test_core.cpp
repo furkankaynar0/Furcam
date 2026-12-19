@@ -5107,6 +5107,9 @@ static void testWireEdm() {
             CHECK(nc.count(QStringLiteral("M00;")) == 2 && nc.count(QStringLiteral(" C002;")) == 2 && nc.count(QStringLiteral(" H002;")) == 2);
             wire::Settings ms = wire::defaults(wire::Machine::MitsubishiFx);
             wire::applyRecipe(rec[1], ms);
+            ms.offAdjust = -0.02;
+            CHECK(wire::post(cuts, ms).contains(QStringLiteral("H1=.2 \r\n")));
+            ms.offAdjust = 0;
             CHECK(ms.eCode == 1331 && std::fabs(ms.feed - 2.1) < 1e-9 && ms.skims.size() == 1 && ms.skims[0].e == 1332);
             const QString fx = wire::post(cuts, ms);
             CHECK(fx.contains(QStringLiteral("H2=.17 \r\n")) && fx.contains(QStringLiteral("E1332 F4.4 ")) && fx.contains(QStringLiteral(" H2 \r\n")) && fx.count(QStringLiteral("M00 ")) == 2);

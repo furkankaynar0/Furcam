@@ -38,6 +38,7 @@ struct Settings {
     double areaRate = 12.764; // Süre tahmini için kesim hızı (mm²/dk, kalınlık × uzunluk)
     double offApproach = 0.01;  // H000 (giriş telafisi, mm)
     double offCut = 0.145;      // H001 (kesim telafisi, mm: tel yarıçapı + kıvılcım aralığı)
+    double offAdjust = 0.0;     // tüm kesim pasolarının ofsetine eklenir (tezgaha özel düzeltme, mm)
     std::vector<Pass> skims;    // boşsa tek paso
     bool stopForCore = true;    // kaba pasodan sonra M00: göbeği (düşen parçayı) almak için
     double tp = 12.0;           // Sodick TP (üst kılavuz / iş parçası üst yüzey yüksekliği)

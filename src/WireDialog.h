@@ -46,6 +46,7 @@ private:
     QDoubleSpinBox *m_lead, *m_angle, *m_h0, *m_tp, *m_tn;
     QDoubleSpinBox *m_z1, *m_z2, *m_z5, *m_back, *m_rate;
     QCheckBox *m_core;
+    QDoubleSpinBox *m_adj;
     QGroupBox *m_sodick, *m_fx;
     QTableWidget *m_passes;
     QComboBox *m_dbTable, *m_dbMat, *m_dbWire, *m_dbThick, *m_dbRecipe;

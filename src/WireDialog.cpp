@@ -204,6 +204,10 @@ WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(pare
     pb->addWidget(add);
     pb->addWidget(del);
     pb->addStretch();
+    pb->addWidget(new QLabel(QStringLiteral("Ofset düzeltmesi")));
+    m_adj = dspin(-1, 1, 4, 0.001, QStringLiteral(" mm"));
+    m_adj->setToolTip(QStringLiteral("Bütün kesim pasolarının ofsetine eklenir (tezgaha özel). Ör. tablo 0,162, tezgahta 0,145 kullanılıyorsa -0,017."));
+    pb->addWidget(m_adj);
     pl->addLayout(pb);
     cl->addWidget(pg);
 
@@ -269,7 +273,7 @@ WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(pare
     connect(m_machine, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { if (!m_loading) machineChanged(); });
     for (QComboBox *c : {m_kind, m_dir}) connect(c, qOverload<int>(&QComboBox::currentIndexChanged), this, re);
     for (QLineEdit *e : {m_name, m_c0}) connect(e, &QLineEdit::textChanged, this, re);
-    for (QDoubleSpinBox *sp : {m_lead, m_angle, m_h0, m_tp, m_tn, m_z1, m_z2, m_z5, m_back, m_rate})
+    for (QDoubleSpinBox *sp : {m_adj, m_lead, m_angle, m_h0, m_tp, m_tn, m_z1, m_z2, m_z5, m_back, m_rate})
         connect(sp, qOverload<double>(&QDoubleSpinBox::valueChanged), this, re);
     connect(m_core, &QCheckBox::toggled, this, re);
     connect(m_list, &QListWidget::itemChanged, this, re);
@@ -346,6 +350,7 @@ wire::Settings WireDialog::settings() const {
     s.leadLen = m_lead->value();
     s.entryAngle = m_angle->value();
     s.stopForCore = m_core->isChecked();
+    s.offAdjust = m_adj->value();
     auto txt = [&](int r, int c) { return m_passes->item(r, c) ? m_passes->item(r, c)->text().trimmed() : QString(); };
     auto dbl = [&](int r, int c) { return QLocale::c().toDouble(txt(r, c).replace(QLatin1Char(','), QLatin1Char('.'))); };
     for (int r = 0; r < m_passes->rowCount(); ++r) {
@@ -394,6 +399,7 @@ void WireDialog::loadSettings() {
     m_lead->setValue(q.value(QStringLiteral("lead"), d.leadLen).toDouble());
     m_angle->setValue(q.value(QStringLiteral("angle"), d.entryAngle).toDouble());
     m_core->setChecked(q.value(QStringLiteral("core"), true).toBool());
+    m_adj->setValue(q.value(key(mc, "adj"), 0.0).toDouble());
     const wire::Settings ds = wire::defaults(wire::Machine::Sodick), dm = wire::defaults(wire::Machine::MitsubishiFx);
     m_c0->setText(q.value(QStringLiteral("c0"), ds.condApproach).toString());
     m_h0->setValue(q.value(QStringLiteral("h0"), ds.offApproach).toDouble());
@@ -437,6 +443,7 @@ void WireDialog::saveSettings() {
     q.setValue(QStringLiteral("lead"), m_lead->value());
     q.setValue(QStringLiteral("angle"), m_angle->value());
     q.setValue(QStringLiteral("core"), m_core->isChecked());
+    q.setValue(key(mc, "adj"), m_adj->value());
     q.setValue(QStringLiteral("c0"), m_c0->text());
     q.setValue(QStringLiteral("h0"), m_h0->value());
     q.setValue(QStringLiteral("tp"), m_tp->value());
@@ -501,7 +508,7 @@ void WireDialog::importDb() {
     proc.setProgram(QFileInfo::exists(ps) ? ps : QStringLiteral("powershell.exe"));
     proc.setArguments({QStringLiteral("-NoProfile"), QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"), QStringLiteral("-File"), script,
                        QStringLiteral("-Mdb"), QDir::toNativeSeparators(mdb), QStringLiteral("-Out"), QDir::toNativeSeparators(out),
-                       QStringLiteral("-Like"), sod ? QStringLiteral("%VZ%") : QStringLiteral("FX%")});
+                       QStringLiteral("-Like"), sod ? QStringLiteral("%VZ%,%VL%") : QStringLiteral("FX%")});
     QProgressDialog pd(QStringLiteral("Koşul veritabanı aktarılıyor… (büyük dosyada birkaç dakika sürebilir)"), QString(), 0, 0, this);
     pd.setWindowModality(Qt::WindowModal);
     pd.setMinimumDuration(0);

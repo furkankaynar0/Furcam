@@ -23,12 +23,16 @@ FROM ((((Cut AS c INNER JOIN [Sequence] AS s ON c.[Sequence] = s.Sequence_PK)
         INNER JOIN Machine AS m ON s.Machine = m.Machine_PK)
         INNER JOIN Material AS mat ON s.Material = mat.Material_PK)
         INNER JOIN Wire AS w ON s.Wire1 = w.Wire_PK)
-WHERE m.Description_DS LIKE ?
+WHERE __WHERE__
 ORDER BY s.Sequence_PK, c.Cut_number
 "@
     $cmd = $cn.CreateCommand()
-    $cmd.CommandText = $sql
-    [void]$cmd.Parameters.AddWithValue("p1", $Like)
+    # -Like birden çok desen alabilir: "%VZ%,%VL%"
+    $pats = @($Like.Split(",") | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })
+    if ($pats.Count -eq 0) { $pats = @("%") }
+    $cmd.CommandText = $sql.Replace("__WHERE__", [string]::Join(" OR ", @($pats | ForEach-Object { "m.Description_DS LIKE ?" })))
+    $i = 0
+    foreach ($p in $pats) { [void]$cmd.Parameters.AddWithValue("p$i", $p); $i++ }
     $r = $cmd.ExecuteReader()
     $inv = [System.Globalization.CultureInfo]::InvariantCulture
     function Clean($v) { if ($v -is [DBNull] -or $null -eq $v) { return "" }; return ([string]$v).Replace(";", ",").Replace("`r", " ").Replace("`n", " ").Trim() }

@@ -268,9 +268,9 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s) {
       << QStringLiteral("C000   =   %1").arg(s.condApproach.simplified()) << QStringLiteral("C001   =   %1").arg(s.condCut.simplified());
     for (size_t k = 0; k < s.skims.size(); ++k)
         L << QStringLiteral("C%1   =   %2").arg(int(k) + 2, 3, 10, QLatin1Char('0')).arg(s.skims[k].cond.simplified());
-    L << QStringLiteral("()") << hLine(0, s.offApproach, s.opName + QStringLiteral("-APPROACH")) << hLine(1, s.offCut, s.opName + QStringLiteral("-CUT1"));
+    L << QStringLiteral("()") << hLine(0, s.offApproach, s.opName + QStringLiteral("-APPROACH")) << hLine(1, s.offCut + s.offAdjust, s.opName + QStringLiteral("-CUT1"));
     for (size_t k = 0; k < s.skims.size(); ++k)
-        L << hLine(int(k) + 2, s.skims[k].off, QStringLiteral("%1-CUT%2").arg(s.opName).arg(k + 2));
+        L << hLine(int(k) + 2, s.skims[k].off + s.offAdjust, QStringLiteral("%1-CUT%2").arg(s.opName).arg(k + 2));
     L << QStringLiteral("()") << QStringLiteral("()");
     int n = 10;
     auto N = [&](const QString &t) { L << QStringLiteral("N%1 %2").arg(n).arg(t); n += 10; };
@@ -334,8 +334,8 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s) {
 // Değişmeyen X/Y yazılmaz. Satır sonu boşlukları örnektekiyle aynı.
 QString postMitsubishi(const std::vector<Cut> &cuts, const Settings &s) {
     QStringList L;
-    L << QStringLiteral("%") << QStringLiteral("L/") << QStringLiteral("H1=%1 ").arg(numFx(s.offCut));
-    for (size_t k = 0; k < s.skims.size(); ++k) L << QStringLiteral("H%1=%2 ").arg(k + 2).arg(numFx(s.skims[k].off));
+    L << QStringLiteral("%") << QStringLiteral("L/") << QStringLiteral("H1=%1 ").arg(numFx(s.offCut + s.offAdjust));
+    for (size_t k = 0; k < s.skims.size(); ++k) L << QStringLiteral("H%1=%2 ").arg(k + 2).arg(numFx(s.skims[k].off + s.offAdjust));
     int n = 1;
     auto N = [&](const QString &t) { L << QStringLiteral("N%1 %2").arg(n, 4, 10, QLatin1Char('0')).arg(t); n += 2; };
     double cx = std::numeric_limits<double>::quiet_NaN(), cy = cx;
