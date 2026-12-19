@@ -1,5 +1,7 @@
 #include "WireEdm.h"
 #include "PathFit.h"
+#include <QFile>
+#include <QTextStream>
 #include <QVector3D>
 #include <algorithm>
 #include <cmath>
@@ -80,7 +82,11 @@ Settings defaults(Machine m) {
 
 double cutMinutes(const std::vector<Cut> &cuts, const Settings &s) {
     const double t = std::max(0.1, s.z2 - s.z1);
-    return s.areaRate > 0 ? cutLength(cuts) * t / s.areaRate : 0.0;
+    const double L = cutLength(cuts);
+    double m = s.areaRate > 0 ? L * t / s.areaRate : 0.0;
+    for (const Pass &p : s.skims)  // bitirme pasoları: F mm/dk kabul edilir
+        if (p.feed > 0) m += L / p.feed;
+    return m;
 }
 
 QString num(double v) {
@@ -259,9 +265,13 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s) {
     QStringList L;
     L << QStringLiteral("(1)") << QStringLiteral("(%1)").arg(s.programName) << QStringLiteral("()") << QStringLiteral("(SODICK-PEPS NC MM)")
       << QStringLiteral("(           ON OFF   IP HRP MAO     SV   V   SF C PIK CTRL  WK  WT  WS  WP   PC SK)")
-      << QStringLiteral("C000   =   %1").arg(s.condApproach.simplified()) << QStringLiteral("C001   =   %1").arg(s.condCut.simplified())
-      << QStringLiteral("()") << hLine(0, s.offApproach, s.opName + QStringLiteral("-APPROACH")) << hLine(1, s.offCut, s.opName + QStringLiteral("-CUT1"))
-      << QStringLiteral("()") << QStringLiteral("()");
+      << QStringLiteral("C000   =   %1").arg(s.condApproach.simplified()) << QStringLiteral("C001   =   %1").arg(s.condCut.simplified());
+    for (size_t k = 0; k < s.skims.size(); ++k)
+        L << QStringLiteral("C%1   =   %2").arg(int(k) + 2, 3, 10, QLatin1Char('0')).arg(s.skims[k].cond.simplified());
+    L << QStringLiteral("()") << hLine(0, s.offApproach, s.opName + QStringLiteral("-APPROACH")) << hLine(1, s.offCut, s.opName + QStringLiteral("-CUT1"));
+    for (size_t k = 0; k < s.skims.size(); ++k)
+        L << hLine(int(k) + 2, s.skims[k].off, QStringLiteral("%1-CUT%2").arg(s.opName).arg(k + 2));
+    L << QStringLiteral("()") << QStringLiteral("()");
     int n = 10;
     auto N = [&](const QString &t) { L << QStringLiteral("N%1 %2").arg(n).arg(t); n += 10; };
     N(QStringLiteral("G90"));
@@ -283,20 +293,32 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s) {
         N(QStringLiteral("C000"));
         N(QStringLiteral("%1 H000").arg(c.rightComp ? QStringLiteral("G42") : QStringLiteral("G41")));
         N(QStringLiteral("G01 X%1 Y%2").arg(num(c.entry.x()), num(c.entry.y())));
-        N(QStringLiteral("C001"));
-        N(QStringLiteral("H001"));
-        QPointF p = c.entry;
-        for (const Seg &sg : c.segs) {
-            if (sg.arc)
-                N(QStringLiteral("%1 X%2 Y%3 I%4 J%5").arg(sg.cw ? QStringLiteral("G02") : QStringLiteral("G03"), num(sg.end.x()), num(sg.end.y()),
-                                                          num(sg.center.x() - p.x()), num(sg.center.y() - p.y())));
-            else
-                N(QStringLiteral("G01 X%1 Y%2").arg(num(sg.end.x()), num(sg.end.y())));
-            p = sg.end;
-        }
-        N(QStringLiteral("H000"));
-        N(QStringLiteral("G40 G01 X%1 Y%2").arg(num(c.start.x()), num(c.start.y())));
+        auto loop = [&](int k) {
+            N(QStringLiteral("C%1").arg(k, 3, 10, QLatin1Char('0')));
+            N(QStringLiteral("H%1").arg(k, 3, 10, QLatin1Char('0')));
+            QPointF p = c.entry;
+            for (const Seg &sg : c.segs) {
+                if (sg.arc)
+                    N(QStringLiteral("%1 X%2 Y%3 I%4 J%5").arg(sg.cw ? QStringLiteral("G02") : QStringLiteral("G03"), num(sg.end.x()), num(sg.end.y()),
+                                                              num(sg.center.x() - p.x()), num(sg.center.y() - p.y())));
+                else
+                    N(QStringLiteral("G01 X%1 Y%2").arg(num(sg.end.x()), num(sg.end.y())));
+                p = sg.end;
+            }
+            N(QStringLiteral("H000"));
+            N(QStringLiteral("G40 G01 X%1 Y%2").arg(num(c.start.x()), num(c.start.y())));
+        };
+        loop(1);
         N(QStringLiteral("T85"));
+        // Bitirme pasoları: tel takılı kalır, basınçlı su kapalı (koşul tablolarındaki gibi yalnız kaba pasoda açık)
+        for (size_t k = 0; k < s.skims.size(); ++k) {
+            if (k == 0 && s.stopForCore) N(QStringLiteral("M00"));
+            N(QStringLiteral("(2 AXIS PROFILING OF %1-CUT%2)").arg(s.opName).arg(k + 2));
+            N(QStringLiteral("C000"));
+            N(QStringLiteral("%1 H000").arg(c.rightComp ? QStringLiteral("G42") : QStringLiteral("G41")));
+            N(QStringLiteral("G01 X%1 Y%2").arg(num(c.entry.x()), num(c.entry.y())));
+            loop(int(k) + 2);
+        }
     }
     N(QStringLiteral("T90"));
     N(QStringLiteral("M02"));
@@ -313,6 +335,7 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s) {
 QString postMitsubishi(const std::vector<Cut> &cuts, const Settings &s) {
     QStringList L;
     L << QStringLiteral("%") << QStringLiteral("L/") << QStringLiteral("H1=%1 ").arg(numFx(s.offCut));
+    for (size_t k = 0; k < s.skims.size(); ++k) L << QStringLiteral("H%1=%2 ").arg(k + 2).arg(numFx(s.skims[k].off));
     int n = 1;
     auto N = [&](const QString &t) { L << QStringLiteral("N%1 %2").arg(n, 4, 10, QLatin1Char('0')).arg(t); n += 2; };
     double cx = std::numeric_limits<double>::quiet_NaN(), cy = cx;
@@ -341,26 +364,36 @@ QString postMitsubishi(const std::vector<Cut> &cuts, const Settings &s) {
         N(QStringLiteral("E%1 F%2 ").arg(s.eCode).arg(numFx(s.feed)));
         N(QStringLiteral("M78 M78"));
         N(QStringLiteral("M80 M82 M84"));
-        cx = cy = std::numeric_limits<double>::quiet_NaN();  // telafi girişinde X ve Y ikisi de yazılır
-        N(QStringLiteral("%1 G01%2 H1 ").arg(c.rightComp ? QStringLiteral("G42") : QStringLiteral("G41"), xy(c.entry)));
-        QPointF p = c.entry;
-        for (const Seg &sg : c.segs) {
-            if (sg.arc) {
-                QString t = (sg.cw ? QStringLiteral("G02") : QStringLiteral("G03")) + xy(sg.end);
-                const double i = sg.center.x() - p.x(), j = sg.center.y() - p.y();
-                if (std::fabs(i) >= 5e-5) t += QStringLiteral(" I") + numFx(i);
-                if (std::fabs(j) >= 5e-5) t += QStringLiteral(" J") + numFx(j);
-                N(t + QStringLiteral(" "));
-            } else {
-                N(QStringLiteral("G01%1 ").arg(xy(sg.end)));
-            }
-            p = sg.end;
-        }
-        N(QStringLiteral("M01 "));
         QPointF ex = c.entry;
         const double dl = dist(c.start, c.entry);
         if (dl > 1e-6) ex = c.entry + (c.start - c.entry) * (std::min(s.exitBack, dl) / dl);
+        auto loop = [&](int h) {
+            cx = cy = std::numeric_limits<double>::quiet_NaN();  // telafi girişinde X ve Y ikisi de yazılır
+            N(QStringLiteral("%1 G01%2 H%3 ").arg(c.rightComp ? QStringLiteral("G42") : QStringLiteral("G41"), xy(c.entry)).arg(h));
+            QPointF p = c.entry;
+            for (const Seg &sg : c.segs) {
+                if (sg.arc) {
+                    QString t = (sg.cw ? QStringLiteral("G02") : QStringLiteral("G03")) + xy(sg.end);
+                    const double i = sg.center.x() - p.x(), j = sg.center.y() - p.y();
+                    if (std::fabs(i) >= 5e-5) t += QStringLiteral(" I") + numFx(i);
+                    if (std::fabs(j) >= 5e-5) t += QStringLiteral(" J") + numFx(j);
+                    N(t + QStringLiteral(" "));
+                } else {
+                    N(QStringLiteral("G01%1 ").arg(xy(sg.end)));
+                }
+                p = sg.end;
+            }
+        };
+        loop(1);
+        N(QStringLiteral("M01 "));
         N(QStringLiteral("G40 G01%1 ").arg(xy(ex)));
+        for (size_t k = 0; k < s.skims.size(); ++k) {
+            if (k == 0 && s.stopForCore) N(QStringLiteral("M00 "));
+            N(QStringLiteral("E%1 F%2 ").arg(s.skims[k].e).arg(numFx(s.skims[k].feed)));
+            N(QStringLiteral("M80 M82 M84"));
+            loop(int(k) + 2);
+            N(QStringLiteral("G40 G01%1 ").arg(xy(ex)));
+        }
         N(QStringLiteral("M21 "));
         N(QStringLiteral("M91 "));
         N(QStringLiteral("G01%1 F200. ").arg(xy(c.start)));
@@ -377,6 +410,113 @@ QString postMitsubishi(const std::vector<Cut> &cuts, const Settings &s) {
 
 QString post(const std::vector<Cut> &cuts, const Settings &s) {
     return s.machine == Machine::Sodick ? postSodick(cuts, s) : postMitsubishi(cuts, s);
+}
+
+// ---------------- koşul veritabanı ----------------
+
+const CondPass *Recipe::pass(int cutNo) const {
+    for (const CondPass &p : passes)
+        if (p.cutNo == cutNo) return &p;
+    return nullptr;
+}
+
+QString Recipe::label() const {
+    QString t = QStringLiteral("%1 paso").arg(cuts);
+    if (!cutChar.isEmpty()) t += QStringLiteral(", ") + cutChar;
+    if (!surface.isEmpty()) t += QStringLiteral(", ") + surface;
+    if (ra > 0) t += QStringLiteral(" (Ra %1)").arg(ra, 0, 'g', 3);
+    if (!tech.isEmpty()) t += QStringLiteral("  [%1]").arg(tech);
+    return t;
+}
+
+std::vector<Recipe> loadRecipes(const QString &csvPath, QString *error) {
+    std::vector<Recipe> out;
+    QFile f(csvPath);
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        if (error) *error = QStringLiteral("Dosya açılamadı: %1").arg(csvPath);
+        return out;
+    }
+    QTextStream in(&f);
+    in.setEncoding(QStringConverter::Utf8);
+    if (!in.readLine().startsWith(QLatin1String("FURCAM-TEL-KOSUL"))) {
+        if (error) *error = QStringLiteral("FurCam tel koşul dosyası değil: %1").arg(csvPath);
+        return out;
+    }
+    in.readLine();  // başlıklar
+    while (!in.atEnd()) {
+        const QStringList c = in.readLine().split(QLatin1Char(';'));
+        if (c.size() < 19) continue;
+        const int seq = c[0].toInt();
+        if (out.empty() || out.back().seq != seq) {
+            Recipe r;
+            r.seq = seq;
+            r.machine = c[1].simplified();
+            r.tech = c[2];
+            r.material = c[3];
+            r.wireType = c[4].toInt();
+            r.wireDia = c[5].toDouble();
+            r.wire = c[6];
+            r.thickness = c[7].toDouble();
+            r.cuts = c[8].toInt();
+            r.nozzle = c[9];
+            r.cutChar = c[10];
+            r.surface = c[11];
+            r.ra = c[12].toDouble();
+            out.push_back(r);
+        }
+        CondPass p;
+        p.cutNo = c[13].toInt();
+        p.off = c[14].toDouble();
+        p.h = c[15].toInt();
+        p.e = c[16].toInt();
+        p.feed = c[17].toDouble();
+        p.cond = c[18].simplified();
+        out.back().passes.push_back(p);
+    }
+    for (Recipe &r : out)
+        std::sort(r.passes.begin(), r.passes.end(), [](const CondPass &a, const CondPass &b) { return a.cutNo < b.cutNo; });
+    if (out.empty() && error) *error = QStringLiteral("Dosyada koşul yok: %1").arg(csvPath);
+    return out;
+}
+
+QString sodickCond(const QString &raw17) {
+    const QStringList v = raw17.simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    if (v.size() < 17) return raw17.simplified();
+    auto I = [&](int i, int w) { return QStringLiteral("%1").arg(qRound(v[i].toDouble()), w, 10, QLatin1Char('0')); };
+    const double sv = v[5].toDouble();
+    QStringList o;
+    o << I(0, 3) << I(1, 3) << I(2, 4) << I(3, 3) << I(4, 3)
+      << QStringLiteral("%1%2").arg(sv < 0 ? QLatin1Char('-') : QLatin1Char('+')).arg(std::fabs(sv), 5, 'f', 1, QLatin1Char('0'))
+      << QString::number(v[6].toDouble(), 'f', 1) << I(7, 4) << I(8, 1) << I(9, 3) << I(10, 4) << I(11, 3) << I(12, 3) << I(13, 3)
+      << I(14, 3) << I(15, 4) << I(16, 2);
+    return o.join(QLatin1Char(' '));
+}
+
+void applyRecipe(const Recipe &r, Settings &s) {
+    s.skims.clear();
+    const bool sodick = s.machine == Machine::Sodick;
+    if (const CondPass *a = r.pass(100); a && sodick) {
+        s.condApproach = sodickCond(a->cond);
+        s.offApproach = a->off;
+    }
+    for (const CondPass &p : r.passes) {
+        if (p.cutNo == 100 || p.cutNo < 1) continue;
+        if (p.cutNo == 1) {
+            s.condCut = sodickCond(p.cond);
+            s.offCut = p.off;
+            if (!sodick) {
+                s.eCode = p.e;
+                s.feed = p.feed;
+            }
+        } else {
+            Pass k;
+            k.cond = sodickCond(p.cond);
+            k.e = p.e;
+            k.feed = p.feed;
+            k.off = p.off;
+            s.skims.push_back(k);
+        }
+    }
 }
 
 }  // namespace wire

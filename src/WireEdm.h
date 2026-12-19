@@ -14,6 +14,14 @@ namespace wire {
 enum class Machine { Sodick = 0, MitsubishiFx = 1 };
 enum class CutKind { Die = 0, Punch = 1 };  // Die: iç kontur (matris / delik), Punch: dış kontur (zımba)
 
+// Bitirme (ikinci ve sonraki) pasoları. Kaba paso condCut/eCode/feed/offCut'tur.
+struct Pass {
+    QString cond;     // Sodick C satırı alanları
+    int e = 0;        // Mitsubishi E koşul no
+    double feed = 0;  // Mitsubishi F
+    double off = 0;   // telafi (mm)
+};
+
 struct Settings {
     Machine machine = Machine::Sodick;
     QString programName = QStringLiteral("FURCAM");
@@ -30,6 +38,8 @@ struct Settings {
     double areaRate = 12.764; // Süre tahmini için kesim hızı (mm²/dk, kalınlık × uzunluk)
     double offApproach = 0.01;  // H000 (giriş telafisi, mm)
     double offCut = 0.145;      // H001 (kesim telafisi, mm: tel yarıçapı + kıvılcım aralığı)
+    std::vector<Pass> skims;    // boşsa tek paso
+    bool stopForCore = true;    // kaba pasodan sonra M00: göbeği (düşen parçayı) almak için
     double tp = 12.0;           // Sodick TP (üst kılavuz / iş parçası üst yüzey yüksekliği)
     double tn = 0.0;            // Sodick TN
     double leadLen = 3.0;       // Daire olmayan konturlarda başlangıç noktasının kontura uzaklığı
@@ -80,5 +90,38 @@ QString num(double v);
 
 // Kontur noktaları (önizleme için kiriş toleransıyla)
 std::vector<QPointF> tessellate(const Cut &c, double chordTol = 0.01);
+
+// ---- Kesme koşulu veritabanı ----
+// tel-kosul-aktar.ps1 ile .mdb'den aktarılan CSV (her paso bir satır). Veri tezgah/CAM üreticisine
+// aittir: FurCam'in içine gömülmez, kullanıcının bilgisayarındaki dosyadan okunur.
+struct CondPass {
+    int cutNo = 0;      // 100 = yaklaşma, 1..n paso
+    double off = 0;     // mm
+    int h = 0;          // ofset yazmacı
+    int e = 0;          // Mitsubishi E (Power_Register)
+    double feed = 0;    // mm/dk
+    QString cond;       // Sodick: 17 ham değer (boşlukla)
+};
+
+struct Recipe {
+    int seq = 0;
+    QString machine, tech, material, wire, nozzle, cutChar, surface;
+    int wireType = 0;
+    double wireDia = 0, thickness = 0, ra = 0;
+    int cuts = 0;
+    std::vector<CondPass> passes;  // cutNo sırasıyla (yaklaşma varsa en sonda, 100)
+    const CondPass *pass(int cutNo) const;
+    QString label() const;
+};
+
+// CSV okuma. Hatalıysa boş döner ve error doldurulur.
+std::vector<Recipe> loadRecipes(const QString &csvPath, QString *error = nullptr);
+
+// Sodick koşul satırı: 17 ham sayıyı tezgah biçimine çevir
+// ("12.0 13.0 2215.0 ..." -> "012 013 2215 000 240 +040.0 8.0 0045 0 000 0000 025 160 130 045 0000 00")
+QString sodickCond(const QString &raw17);
+
+// Reçeteyi ayarlara uygula: Sodick C000/H000 + C001..; Mitsubishi E/F/H pasoları
+void applyRecipe(const Recipe &r, Settings &s);
 
 }  // namespace wire

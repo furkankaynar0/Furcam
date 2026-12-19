@@ -1,3 +1,4 @@
+#include <QTemporaryFile>
 // FurCAM çekirdek testleri: STL okuma/yazma, ham parça, G54, takım doğrulama, test parçaları.
 #include <QRegularExpression>
 #include <QSet>
@@ -5080,6 +5081,37 @@ static void testWireEdm() {
     auto punch = wire::plan(q, s);
     CHECK(punch.size() == 1 && !punch[0].rightComp);
     if (punch.size() == 1) CHECK(punch[0].start.x() < 0 || punch[0].start.x() > 20 || punch[0].start.y() < 0 || punch[0].start.y() > 10);
+    // Koşul veritabanı (uydurma değerler; gerçek tablolar depoya konmaz) + çok pasolu kesim
+    {
+        QTemporaryFile f;
+        CHECK(f.open());
+        f.write("FURCAM-TEL-KOSUL;1\nseq;machine;tech;material;wire_type;wire_dia_mm;wire;thickness_mm;cuts;nozzle;cutchar;surface;ra;cut_no;offset_mm;h;e;feed_mm_min;cond\n"
+                "7;VZ;T1;Steel;1;0.25;Brass 0.25;30;2;1;Close;3.0 Ry;0.5;1;0.2;1;1;3;11.0 12.0 2215.0 0.0 230.0 41.0 8.0 45.0 0.0 0.0 0.0 25.0 160.0 130.0 50.0 0.0 0.0\n"
+                "7;VZ;T1;Steel;1;0.25;Brass 0.25;30;2;1;Close;3.0 Ry;0.5;2;0.14;2;2;6;2.0 10.0 2215.0 0.0 0.0 -5.5 6.0 1078.0 0.0 0.0 0.0 25.0 180.0 130.0 140.0 0.0 0.0\n"
+                "7;VZ;T1;Steel;1;0.25;Brass 0.25;30;2;1;Close;3.0 Ry;0.5;100;0.01;0;0;0;12.0 13.0 2215.0 0.0 240.0 40.0 8.0 45.0 0.0 0.0 0.0 25.0 160.0 130.0 45.0 0.0 0.0\n"
+                "9;FXX;;Steel;1;0.25;Brass 0.25;30;2;0;STD;4 Rz;0.6;1;0.22;1;1331;2.1;\n"
+                "9;FXX;;Steel;1;0.25;Brass 0.25;30;2;0;STD;4 Rz;0.6;2;0.17;2;1332;4.4;\n");
+        f.close();
+        QString err;
+        const auto rec = wire::loadRecipes(f.fileName(), &err);
+        CHECK(rec.size() == 2);
+        if (rec.size() == 2) {
+            CHECK(rec[0].passes.size() == 3 && rec[0].passes.back().cutNo == 100 && rec[0].thickness == 30);
+            CHECK(wire::sodickCond(rec[0].pass(100)->cond) == QStringLiteral("012 013 2215 000 240 +040.0 8.0 0045 0 000 0000 025 160 130 045 0000 00"));
+            CHECK(wire::sodickCond(rec[0].pass(2)->cond).contains(QStringLiteral(" -005.5 6.0 1078 ")));
+            wire::Settings ss = wire::defaults(wire::Machine::Sodick);
+            wire::applyRecipe(rec[0], ss);
+            CHECK(ss.skims.size() == 1 && std::fabs(ss.offCut - 0.2) < 1e-9 && std::fabs(ss.skims[0].off - 0.14) < 1e-9);
+            const QString nc = wire::post(cuts, ss);
+            CHECK(nc.contains(QStringLiteral("C002   =   002 010 2215")) && nc.contains(QStringLiteral("H002   = + 000000.1400 (OP1-CUT2)")));
+            CHECK(nc.count(QStringLiteral("M00;")) == 2 && nc.count(QStringLiteral(" C002;")) == 2 && nc.count(QStringLiteral(" H002;")) == 2);
+            wire::Settings ms = wire::defaults(wire::Machine::MitsubishiFx);
+            wire::applyRecipe(rec[1], ms);
+            CHECK(ms.eCode == 1331 && std::fabs(ms.feed - 2.1) < 1e-9 && ms.skims.size() == 1 && ms.skims[0].e == 1332);
+            const QString fx = wire::post(cuts, ms);
+            CHECK(fx.contains(QStringLiteral("H2=.17 \r\n")) && fx.contains(QStringLiteral("E1332 F4.4 ")) && fx.contains(QStringLiteral(" H2 \r\n")) && fx.count(QStringLiteral("M00 ")) == 2);
+        }
+    }
     // Furkan'ın Mitsubishi FX30 örneği (121.NC): Ø10 delik, merkezden giriş
     {
         Drawing2D h;
