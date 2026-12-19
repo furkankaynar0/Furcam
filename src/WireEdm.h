@@ -102,6 +102,7 @@ struct CondPass {
     int e = 0;          // Mitsubishi E (Power_Register)
     double feed = 0;    // mm/dk
     QString cond;       // Sodick: 17 ham değer (boşlukla)
+    QString ints;       // MC_Dependant_Ints (Sodick: sayı, WC, pompa, WP; Mitsubishi: sayı, yıkama 1 düşük / 2 yüksek, ...)
 };
 
 struct Recipe {

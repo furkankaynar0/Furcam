@@ -471,6 +471,7 @@ std::vector<Recipe> loadRecipes(const QString &csvPath, QString *error) {
         p.e = c[16].toInt();
         p.feed = c[17].toDouble();
         p.cond = c[18].simplified();
+        if (c.size() > 19) p.ints = c[19].simplified();
         out.back().passes.push_back(p);
     }
     for (Recipe &r : out)
