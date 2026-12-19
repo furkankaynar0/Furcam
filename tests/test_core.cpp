@@ -5081,6 +5081,65 @@ static void testWireEdm() {
     auto punch = wire::plan(q, s);
     CHECK(punch.size() == 1 && !punch[0].rightComp);
     if (punch.size() == 1) CHECK(punch[0].start.x() < 0 || punch[0].start.x() > 20 || punch[0].start.y() < 0 || punch[0].start.y() > 10);
+    // Faz 1: yay girişi, pulsuz kesim, elle başlangıç, sıra
+    {
+        Drawing2D q2;
+        Polyline2D sq2;
+        sq2.closed = true;
+        sq2.pts = {QPointF(0, 0), QPointF(20, 0), QPointF(20, 10), QPointF(0, 10)};
+        q2.items.push_back(sq2);
+        Polyline2D h2;
+        h2.isCircle = true;
+        h2.closed = true;
+        h2.center = QPointF(40, 5);
+        h2.diameter = 3;
+        appendArc(h2.pts, h2.center, 1.5, 0, 6.283185307179586, true, 0.01);
+        q2.items.push_back(h2);
+        wire::Settings a = wire::defaults(wire::Machine::Sodick);
+        a.leadArc = true;
+        a.leadArcR = 1.0;
+        a.noCore = true;
+        a.noCoreMaxDia = 4;
+        a.order = 1;
+        const auto cs = wire::plan(q2, a);
+        CHECK(cs.size() == 2 && cs[0].item == 0 && cs[1].item == 1);
+        if (cs.size() == 2) {
+            // yay girişi: doğru + yay, yay giriş noktasında biter ve yarıçapı R
+            CHECK(cs[0].lead.size() == 2 && cs[0].lead[1].arc);
+            if (cs[0].lead.size() == 2) {
+                const auto &l = cs[0].lead;
+                CHECK(std::hypot(l[1].end.x() - cs[0].entry.x(), l[1].end.y() - cs[0].entry.y()) < 1e-9);
+                CHECK(std::fabs(std::hypot(l[0].end.x() - l[1].center.x(), l[0].end.y() - l[1].center.y()) - 1.0) < 1e-9);
+                CHECK(std::fabs(std::hypot(cs[0].entry.x() - l[1].center.x(), cs[0].entry.y() - l[1].center.y()) - 1.0) < 1e-9);
+                // yay merkezi içeride (matris), giriş kenara teğet: merkez-giriş kenara dik
+                CHECK(l[1].center.y() > 0 && l[1].center.y() < 10);
+            }
+            // pulsuz: halkalar merkezden, en dış halka r - telafi - pay, sonunda merkeze dönüş
+            const auto &r = cs[1].rough;
+            CHECK(r.size() >= 4 && !r.back().arc && std::hypot(r.back().end.x() - 40, r.back().end.y() - 5) < 1e-9);
+            double rmax = 0;
+            for (const auto &sg : r) rmax = std::max(rmax, std::hypot(sg.end.x() - 40, sg.end.y() - 5));
+            CHECK(std::fabs(rmax - (1.5 - a.offCut - a.noCoreAllowance)) < 1e-9);
+            a.skims.push_back({QStringLiteral("1 2 3"), 0, 0, 0.1});
+            const QString nc = wire::post(cs, a);
+            CHECK(nc.contains(QStringLiteral("(NO CORE ROUGHING);")) && nc.count(QStringLiteral("M00;")) == 1);  // pulsuz delikte göbek durması yok
+            a.machine = wire::Machine::MitsubishiFx;
+            const QString fx = wire::post(cs, a);
+            CHECK(fx.contains(QStringLiteral("(no core roughing)")));
+        }
+        // elle başlangıç: kare içinde (5,8) -> giriş üst kenarda (5,10)
+        wire::Settings b = wire::defaults(wire::Machine::Sodick);
+        std::map<int, QPointF> st{{0, QPointF(5, 8)}, {1, QPointF(40, 6)}};
+        const auto cm = wire::plan(q2, b, {}, nullptr, st);
+        CHECK(cm.size() == 2);
+        for (const auto &c : cm) {
+            if (c.item == 0) CHECK(std::hypot(c.entry.x() - 5, c.entry.y() - 10) < 1e-6 && std::hypot(c.start.x() - 5, c.start.y() - 8) < 1e-9);
+            if (c.item == 1) CHECK(std::hypot(c.entry.x() - 40, c.entry.y() - 6.5) < 1e-6);
+        }
+        b.order = 2;
+        const auto co = wire::plan(q2, b);
+        CHECK(co.size() == 2 && co[0].item == 0);
+    }
     // Koşul veritabanı (uydurma değerler; gerçek tablolar depoya konmaz) + çok pasolu kesim
     {
         QTemporaryFile f;
