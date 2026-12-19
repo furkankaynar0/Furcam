@@ -222,6 +222,8 @@ void MainWindow::simUpdateUi() {
     }
     const Tool *t = m_player->currentTool();
     const QVector3D p = m_player->toolPosition();
+    setTrackPosition(p, QStringLiteral("Takım ucu · %1. %2%3").arg(m_player->currentOpIndex() + 1).arg(m_player->currentOpName(),
+                         t ? QStringLiteral(" · T%1").arg(t->number) : QString()));
     m_simLabel->setText(QStringLiteral("%1. %2  |  %3  |  X%4 Y%5 Z%6  |  %%7")
                             .arg(m_player->currentOpIndex() + 1)
                             .arg(m_player->currentOpName())

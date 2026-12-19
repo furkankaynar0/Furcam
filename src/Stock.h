@@ -1,5 +1,6 @@
 #pragma once
 #include "Mesh.h"
+#include <QPointF>
 #include <QString>
 #include <QStringList>
 
@@ -44,7 +45,13 @@ struct Stock {
     bool manual = false;
     Bounds manualBox;
 
+    // Kütük şekli: 0 dörtgen (blok), 1 silindir (ekseni Z, parçanın XY merkezinde)
+    int shape = 0;
+    double diameter = 0;  // Silindir çapı; 0 = otomatik (parçanın köşegeni + 2 x XY payı)
+
     Bounds box(const Bounds &model) const;
+    // Silindir kütükse true; c = eksen (XY), r = yarıçap (box() kutusunun içine oturur)
+    bool cylinder(const Bounds &model, QPointF &c, double &r) const;
     // G54 sıfır noktasının model koordinatlarındaki yeri
     QVector3D originPoint(const Bounds &model) const;
     // Ham parça makine stroğuna sığıyor mu? Sığmıyorsa açıklama döner, sığıyorsa boş string.

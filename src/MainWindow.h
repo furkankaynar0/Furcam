@@ -13,6 +13,7 @@
 #include <QMainWindow>
 #include <atomic>
 #include <QVector3D>
+#include <set>
 #include <vector>
 
 class Viewer;
@@ -184,6 +185,8 @@ private:
     QDoubleSpinBox *m_offTop = nullptr;
     QDoubleSpinBox *m_offBottom = nullptr;
     QDoubleSpinBox *m_dxfThickness = nullptr;
+    QComboBox *m_stockShape = nullptr;      // Kütük şekli: Dörtgen / Silindir
+    QDoubleSpinBox *m_stockDia = nullptr;   // Silindir çapı (0 = otomatik)
     QComboBox *m_materialCombo = nullptr;
     QSpinBox *m_maxRpmSpin = nullptr;
     std::vector<QAbstractButton *> m_gridXY;  // 9 düğme, satır satır (üst satır = Y max)
@@ -246,5 +249,30 @@ private:
     QAction *m_aUndo = nullptr, *m_aRedo = nullptr;
     std::vector<KeyInfo> m_keys;
     QDockWidget *m_keysDock = nullptr;
+
+    // ---- MainWindowPanels.cpp: başlangıç ekranı, katmanlar, takip, bilgi penceresi ----
+public:
+    void showWorkspace();   // başlangıç ekranından 3B çalışma alanına geç
+    void showStartPage();
+private:
+    QWidget *buildStartPage();
+    void refreshStartPage();
+    void addRecent(const QString &path);
+    void openRecent(const QString &path);
+    void buildExtraPanels();
+    void refreshLayers();
+    void applyLayers();
+    bool layerOn(const QString &key) const;
+    void logInfo(const QString &msg);
+    void setTrackPosition(const QVector3D &world, const QString &what);
+    class QMenu *makeWindowsMenu();
+    class QStackedWidget *m_centerStack = nullptr;
+    class QListWidget *m_recentList = nullptr, *m_recentDirs = nullptr, *m_infoList = nullptr;
+    QDockWidget *m_layersDock = nullptr, *m_trackDock = nullptr, *m_infoDock = nullptr;
+    QTreeWidget *m_layerTree = nullptr;
+    QLabel *m_trackX = nullptr, *m_trackY = nullptr, *m_trackZ = nullptr, *m_trackWhat = nullptr;
+    std::set<QString> m_layerOff;
+    QStringList m_layerKeys;
+    QString m_lastInfo;
     QTreeWidget *m_keysTree = nullptr;
 };

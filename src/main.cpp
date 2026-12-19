@@ -64,7 +64,7 @@ int main(int argc, char *argv[]) {
         w.openProject(args[1]);
     else if (args.size() >= 2 && args[1].endsWith(QLatin1String(".dxf"), Qt::CaseInsensitive))
         w.openDxf(args[1]);
-    else if (args.size() >= 2)
+    else if (args.size() >= 2 && !args[1].startsWith(QLatin1String("--")))
         w.openModel(args[1]);
 
     // Ekran görüntüsü (belgeler ve CI için): --shot dosya.png <sekme> [sonraki argümanlar yukarıdaki gibi]

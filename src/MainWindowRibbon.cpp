@@ -381,6 +381,9 @@ void MainWindow::buildMenus() {
     {
         RibbonPage *pg = m_ribbon->addPage(QStringLiteral("DOSYA"));
         RibbonGroup *pj = pg->addGroup(QStringLiteral("Proje"));
+        pj->addLarge(act(Cmd::Open, QStringLiteral("Başlangıç"), QStringLiteral("Başlangıç ekranı: yeni oturum, son kullanılan dosyalar ve klasörler"),
+                         [this] { showStartPage(); }),
+                     QStringLiteral("Başlangıç\n"));
         pj->addLarge(aOpenPrj, QStringLiteral("Proje\nAç"));
         pj->addLarge(aSavePrj, QStringLiteral("Projeyi\nKaydet"));
         pj->addLarge(aSavePrjAs, QStringLiteral("Farklı\nKaydet"));
@@ -478,6 +481,14 @@ void MainWindow::buildMenus() {
                          m_keysDock->raise();
                      }),
                      QStringLiteral("Kısayol\nTuşları"));
+        QAction *aWin = new QAction(cmdIcon(Cmd::SetupPanel), QStringLiteral("Pencereler"), this);
+        aWin->setToolTip(QStringLiteral("Panelleri aç / kapat: Ayar, Unsurlar, İşlem, NC Kod, Katmanlar, Bilgi Penceresi, Takip"));
+        pn->addLarge(aWin, QStringLiteral("Pencereler\n"), makeWindowsMenu());
+        pn->addLarge(act(Cmd::FeatMixed, QStringLiteral("Katmanlar"), QStringLiteral("Katmanlar paneli: model, kütük, çizim, unsurlar ve takım yollarını göster / gizle"), [this] {
+                         m_layersDock->show();
+                         m_layersDock->raise();
+                     }),
+                     QStringLiteral("Katmanlar\n"));
     }
 
     // ================= UNSURLAR =================

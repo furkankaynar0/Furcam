@@ -606,7 +606,7 @@ bool computeAdaptiveRough(Operation &op, const MachiningContext &ctx, const Tool
     };
     auto inStock = [&](int I, int J) {
         const double x = g.xAt(I), y = g.yAt(J);
-        return x >= sx0 && x <= sx1 && y >= sy0 && y <= sy1;
+        return x >= sx0 && x <= sx1 && y >= sy0 && y <= sy1 && ctx.inStockXY(x, y, sOff);
     };
 
     const double stockTopZ = ctx.stock.max.z() + sOff;

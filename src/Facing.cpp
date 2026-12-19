@@ -219,7 +219,18 @@ bool computeFacingEc(Operation &op, const MachiningContext &ctx, const Tool &too
     } else if (p.faceStock == 1 && ctx.model.valid) {
         region.push_back(rectPath(ctx.model.min.x() - so, ctx.model.min.y() - so, ctx.model.max.x() + so, ctx.model.max.y() + so));
     }
-    if (region.empty()) region.push_back(rectPath(ctx.stock.min.x(), ctx.stock.min.y(), ctx.stock.max.x(), ctx.stock.max.y()));
+    if (region.empty()) {
+        if (ctx.stockCyl) {
+            PathD c;
+            const int n = 128;
+            for (int k = 0; k < n; ++k) {
+                const double a = 6.283185307179586 * k / n;
+                c.emplace_back(ctx.stockC.x() + (ctx.stockR + so) * std::cos(a), ctx.stockC.y() + (ctx.stockR + so) * std::sin(a));
+            }
+            region.push_back(c);
+        } else
+            region.push_back(rectPath(ctx.stock.min.x(), ctx.stock.min.y(), ctx.stock.max.x(), ctx.stock.max.y()));
+    }
     region = Union(region, FillRule::NonZero, 4);
     // Bölgeler: yalnız dış sınırlar (yüzey frezede delikler üstünden geçilir)
     std::vector<PathD> comps;

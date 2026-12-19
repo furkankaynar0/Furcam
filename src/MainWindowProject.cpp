@@ -78,6 +78,7 @@ bool MainWindow::saveProjectTo(const QString &path) {
     updateWindowTitle();
     QSettings().setValue(QStringLiteral("project/lastDir"), QFileInfo(path).absolutePath());
     statusBar()->showMessage(QStringLiteral("Proje kaydedildi: %1 (%2 işlem)").arg(QFileInfo(path).fileName()).arg(m_ops.size()), 6000);
+    addRecent(path);
     return true;
 }
 
@@ -180,6 +181,12 @@ bool MainWindow::openProject(const QString &path) {
         m_offXY->setValue(m_stock.offsetXY);
         m_offTop->setValue(m_stock.offsetTop);
         m_offBottom->setValue(m_stock.offsetBottom);
+        if (m_stockShape) {
+            const QSignalBlocker b1(m_stockShape), b2(m_stockDia);
+            m_stockShape->setCurrentIndex(std::clamp(m_stock.shape, 0, 1));
+            m_stockDia->setValue(m_stock.diameter);
+            m_stockDia->setEnabled(m_stock.shape == 1);
+        }
         m_materialCombo->setCurrentIndex(static_cast<int>(m_material));
         m_maxRpmSpin->setValue(m_maxRpm);
     }
@@ -207,7 +214,10 @@ bool MainWindow::openProject(const QString &path) {
     }
     m_viewer->setMesh(m_mesh);
     const Bounds mb = modelBounds();
+    showWorkspace();
+    addRecent(path);
     m_viewer->setStock(m_stock.box(mb));
+    m_viewer->setStockCylinder(m_stock.shape == 1);
     m_viewer->setOrigin(mb.valid ? m_stock.originPoint(mb) : QVector3D());
     m_viewer->setView(Viewer::View::Iso);
     refreshTree();

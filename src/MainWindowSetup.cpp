@@ -365,6 +365,22 @@ QWidget *MainWindow::buildAyarWidget() {
     m_dxfThickness->setToolTip(QStringLiteral("3D model yokken DXF çizimi için parça kalınlığı. Çizim Z = kalınlık seviyesine yerleşir."));
     form->addRow(picture(cmdIcon(Cmd::Stock).pixmap(48, 48), QStringLiteral("Kütük = parça + paylar")),
                  new QLabel(QStringLiteral("Kütük, parçanın etrafına\nverilen paylarla oluşur.")));
+    m_stockShape = new QComboBox;
+    m_stockShape->addItems({QStringLiteral("Dörtgen"), QStringLiteral("Silindir")});
+    m_stockShape->setToolTip(QStringLiteral("Silindir: ekseni Z, parçanın XY merkezinde. Çap 0 ise parçanın köşegeni + 2 x XY payı."));
+    m_stockDia = new QDoubleSpinBox;
+    m_stockDia->setRange(0, 2000);
+    m_stockDia->setDecimals(2);
+    m_stockDia->setSuffix(QStringLiteral(" mm"));
+    m_stockDia->setSpecialValueText(QStringLiteral("Otomatik"));
+    m_stockDia->setEnabled(false);
+    connect(m_stockDia, &QDoubleSpinBox::valueChanged, this, &MainWindow::onStockOffsetEdited);
+    connect(m_stockShape, &QComboBox::currentIndexChanged, this, [this](int i) {
+        m_stockDia->setEnabled(i == 1);
+        onStockOffsetEdited();
+    });
+    form->addRow(bold(QStringLiteral("Şekil")), m_stockShape);
+    form->addRow(bold(QStringLiteral("Çap (silindir)")), m_stockDia);
     form->addRow(bold(QStringLiteral("X/Y payı (her yana)")), m_offXY);
     form->addRow(bold(QStringLiteral("Üst pay")), m_offTop);
     form->addRow(bold(QStringLiteral("Alt pay")), m_offBottom);

@@ -1,5 +1,8 @@
 #include "Stock.h"
 
+#include <algorithm>
+#include <cmath>
+
 QStringList originModeNames() {
     return {QStringLiteral("Üst yüzey, merkez"), QStringLiteral("Üst yüzey, sol ön köşe (X- Y-)"),
             QStringLiteral("Üst yüzey, sol arka köşe (X- Y+)"), QStringLiteral("Alt yüzey, merkez")};
@@ -12,8 +15,26 @@ Bounds Stock::box(const Bounds &m) const {
     const float xy = static_cast<float>(offsetXY);
     b.min = m.min - QVector3D(xy, xy, static_cast<float>(offsetBottom));
     b.max = m.max + QVector3D(xy, xy, static_cast<float>(offsetTop));
+    if (shape == 1) {
+        const QVector3D c = m.center(), sz = m.size();
+        const double r = diameter > 1e-6 ? diameter / 2.0 : 0.5 * std::hypot(double(sz.x()), double(sz.y())) + offsetXY;
+        b.min.setX(float(c.x() - r));
+        b.min.setY(float(c.y() - r));
+        b.max.setX(float(c.x() + r));
+        b.max.setY(float(c.y() + r));
+    }
     b.valid = true;
     return b;
+}
+
+bool Stock::cylinder(const Bounds &model, QPointF &c, double &r) const {
+    if (shape != 1) return false;
+    const Bounds b = box(model);
+    if (!b.valid) return false;
+    const QVector3D bc = b.center(), sz = b.size();
+    c = QPointF(bc.x(), bc.y());
+    r = 0.5 * std::min(double(sz.x()), double(sz.y()));
+    return r > 1e-6;
 }
 
 QVector3D Stock::originPoint(const Bounds &model) const {
