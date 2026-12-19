@@ -422,7 +422,7 @@ bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &
     for (int j = 0; j < ny; ++j)
         for (int i = 0; i < nx; ++i) {
             const double x = cl.xAt(i), y = cl.yAt(j);
-            if (x < sx0 - 1e-9 || x > sx1 + 1e-9 || y < sy0 - 1e-9 || y > sy1 + 1e-9) stockTop[static_cast<size_t>(j) * nx + i] = hm.at(i, j);
+            if (x < sx0 - 1e-9 || x > sx1 + 1e-9 || y < sy0 - 1e-9 || y > sy1 + 1e-9 || !ctx.inStockXY(x, y, sOff)) stockTop[static_cast<size_t>(j) * nx + i] = hm.at(i, j);
         }
     // Bir doğru parçasının etrafındaki (kapsül) hücreler: satır satır yalnız kapsülün kestiği aralık gezilir
     auto forCapsule = [&](QPointF a, QPointF c, double rad, auto &&fn) {

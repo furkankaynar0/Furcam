@@ -280,6 +280,23 @@ void Viewer::setStockVisible(bool v) {
     update();
 }
 
+void Viewer::setStockCylinder(bool cyl) {
+    m_stockCyl = cyl;
+    m_linesDirty = true;
+    update();
+}
+
+void Viewer::setMeshVisible(bool v) {
+    m_meshVisible = v;
+    update();
+}
+
+void Viewer::setAxesVisible(bool v) {
+    m_axesVisible = v;
+    m_linesDirty = true;
+    update();
+}
+
 void Viewer::setView(Viewer::View v) {
     switch (v) {
     case View::Iso: m_yaw = m_lathe ? -30 : -45; m_pitch = m_lathe ? 25 : 35; break;
@@ -392,7 +409,18 @@ void Viewer::rebuildLines() {
     }
 
     // Ham parça tel kafes
-    if (m_stockVisible && m_stock.valid) {
+    if (m_stockVisible && m_stock.valid && m_stockCyl) {
+        const QVector3D a = m_stock.min, b = m_stock.max, col(0.95f, 0.75f, 0.2f);
+        const float cx = 0.5f * (a.x() + b.x()), cy = 0.5f * (a.y() + b.y()), r = 0.5f * std::min(b.x() - a.x(), b.y() - a.y());
+        const int n = 72;
+        for (int k = 0; k < n; ++k) {
+            const float t0 = 6.2831853f * k / n, t1 = 6.2831853f * (k + 1) / n;
+            const QVector3D p0(cx + r * std::cos(t0), cy + r * std::sin(t0), 0), p1(cx + r * std::cos(t1), cy + r * std::sin(t1), 0);
+            line(p0 + QVector3D(0, 0, a.z()), p1 + QVector3D(0, 0, a.z()), col);
+            line(p0 + QVector3D(0, 0, b.z()), p1 + QVector3D(0, 0, b.z()), col);
+            if (k % (n / 4) == 0) line(p0 + QVector3D(0, 0, a.z()), p0 + QVector3D(0, 0, b.z()), col);
+        }
+    } else if (m_stockVisible && m_stock.valid) {
         const QVector3D a = m_stock.min, b = m_stock.max, col(0.95f, 0.75f, 0.2f);
         const QVector3D p[8] = {{a.x(), a.y(), a.z()}, {b.x(), a.y(), a.z()}, {b.x(), b.y(), a.z()}, {a.x(), b.y(), a.z()},
                                 {a.x(), a.y(), b.z()}, {b.x(), a.y(), b.z()}, {b.x(), b.y(), b.z()}, {a.x(), b.y(), b.z()}};
@@ -410,7 +438,7 @@ void Viewer::rebuildLines() {
         line(m_origin, m_origin + QVector3D(0, 0, axLen), {0.85f, 0.15f, 0.15f});
         const float x0 = sb.min.x() - 20, x1 = sb.max.x() + 20;
         for (float x = x0; x < x1; x += 6) line({x, 0, 0}, {std::min(x + 3.5f, x1), 0, 0}, {0.75f, 0.25f, 0.25f});
-    } else {
+    } else if (m_axesVisible) {
         line(m_origin, m_origin + QVector3D(axLen, 0, 0), {0.95f, 0.3f, 0.3f});
         line(m_origin, m_origin + QVector3D(0, axLen, 0), {0.3f, 0.9f, 0.3f});
         line(m_origin, m_origin + QVector3D(0, 0, axLen), {0.35f, 0.55f, 1.0f});
@@ -472,7 +500,7 @@ void Viewer::paintGL() {
     const QMatrix4x4 view = viewMatrix();
     const QMatrix4x4 mvp = projMatrix() * view;
 
-    if (m_meshVertexCount > 0) {
+    if (m_meshVertexCount > 0 && m_meshVisible) {
         m_meshProg->bind();
         m_meshProg->setUniformValue("uMvp", mvp);
         m_meshProg->setUniformValue("uView", view);

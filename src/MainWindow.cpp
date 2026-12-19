@@ -76,9 +76,12 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         cl->setSpacing(0);
         m_viewer = new Viewer(central);
         cl->addWidget(m_viewer, 1);
-        setCentralWidget(central);
+        m_centerStack = new QStackedWidget;
+        setCentralWidget(m_centerStack);
         buildSimBar();
         cl->addWidget(m_simBar);
+        m_centerStack->addWidget(new QWidget);  // 0: başlangıç ekranı (aşağıda kurulur)
+        m_centerStack->addWidget(central);       // 1: 3B çalışma alanı
     }
     connect(m_viewer, &Viewer::pointPicked, this, &MainWindow::onPointPicked);
     connect(m_viewer, &Viewer::emptyPicked, this, [this](bool add) {
@@ -110,6 +113,20 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
 
     buildSetupPanel();
     buildMenus();
+    {
+        QWidget *old = m_centerStack->widget(0);
+        m_centerStack->removeWidget(old);
+        old->deleteLater();
+        m_centerStack->insertWidget(0, buildStartPage());
+        m_centerStack->setCurrentIndex(0);
+    }
+    buildExtraPanels();
+    connect(m_showStock, &QCheckBox::toggled, this, [this](bool on) {
+        if (on == layerOn(QStringLiteral("stock"))) return;
+        if (on) m_layerOff.erase(QStringLiteral("stock")); else m_layerOff.insert(QStringLiteral("stock"));
+        m_layerKeys.clear();
+        refreshLayers();
+    });
     refreshTree();
     updateInfo();
     statusBar()->showMessage(QStringLiteral("Hazır. DOSYA sekmesinden STL modeli veya DXF çizimi açın, ya da test parçası oluşturun."));
@@ -140,6 +157,7 @@ MachiningContext MainWindow::context() const {
     c.drawing = m_drawing.empty() ? nullptr : &m_drawing;
     c.model = modelBounds();
     c.stock = m_stock.box(c.model);
+    c.stockCyl = m_stock.cylinder(c.model, c.stockC, c.stockR);
     c.tools = &m_tools;
     c.features = m_features.empty() ? nullptr : &m_features;
     return c;
@@ -186,6 +204,7 @@ bool MainWindow::openModel(const QString &path) {
     onStockChanged();
     m_viewer->setView(Viewer::View::Iso);
     statusBar()->showMessage(QStringLiteral("%1 açıldı (%2 üçgen)").arg(QFileInfo(path).fileName()).arg(m_mesh.triangles.size()));
+    addRecent(path);
     return true;
 }
 
@@ -218,6 +237,7 @@ bool MainWindow::openDxf(const QString &pathIn) {
                                  .arg(closed)
                                  .arg(circles)
                                  .arg(int(m_drawing.items.size()) - closed - circles));
+    addRecent(pathIn);
     return true;
 }
 
@@ -286,9 +306,13 @@ void MainWindow::onStockChanged() {
     m_stock.offsetXY = m_offXY->value();
     m_stock.offsetTop = m_offTop->value();
     m_stock.offsetBottom = m_offBottom->value();
+    if (m_stockShape) m_stock.shape = m_stockShape->currentIndex();
+    if (m_stockDia) m_stock.diameter = m_stockDia->value();
     syncOriginFromUi();
     const Bounds mb = modelBounds();
+    if (mb.valid) showWorkspace();
     m_viewer->setStock(m_stock.box(mb));
+    m_viewer->setStockCylinder(m_stock.shape == 1);
     m_viewer->setOrigin(mb.valid ? m_stock.originPoint(mb) : QVector3D());
     for (auto &op : m_ops) op.dirty = true;  // Ham parça değişti: yollar yeniden hesaplanmalı
     refreshTree();
@@ -634,6 +658,7 @@ std::vector<int> MainWindow::selectedFeatures() const {
 
 
 void MainWindow::onPointPicked(QVector3D p, bool additive) {
+    setTrackPosition(p, QStringLiteral("Tıklanan nokta (G54'e göre)"));
     if (m_pickMode != 0) {
         if (m_pickMode == 1) {
             m_stock.useCustom = true;
@@ -968,6 +993,7 @@ int MainWindow::selfTest() {
 
 void MainWindow::addFeatureDemo() {
     m_quiet = true;
+    if (qEnvironmentVariableIsSet("FURCAM_STOCKCYL") && m_stockShape) m_stockShape->setCurrentIndex(1);  // silindir kütük ekran görüntüsü
     const MachiningContext ctx = context();
     int pocket = -1;
     for (size_t k = 0; k < m_features.size(); ++k)
@@ -1002,7 +1028,8 @@ void MainWindow::addFeatureDemo() {
 void MainWindow::refreshOverlay() {
     std::vector<Viewer::Segment> segs;
     // 2D çizim: model üstünde (veya DXF kalınlığında) mor çizgiler
-    if (!m_drawing.empty()) {
+    refreshLayers();
+    if (!m_drawing.empty() && layerOn(QStringLiteral("drawing"))) {
         const float z = modelBounds().max.z();
         const QVector3D col(0.85f, 0.35f, 0.95f);
         for (const auto &pl : m_drawing.items) {
@@ -1020,6 +1047,7 @@ void MainWindow::refreshOverlay() {
         const Feature &f = m_features[k];
         const bool on = k < m_featSel.size() && m_featSel[k];
         if (!on && f.type == Feature::Flat) continue;
+        if (!layerOn(QStringLiteral("feat:%1").arg(int(f.type)))) continue;
         const QVector3D col = on ? QVector3D(1.0f, 0.92f, 0.1f) : QVector3D(0.55f, 0.4f, 0.2f);
         auto loop = [&](const std::vector<QPointF> &pl, double z) {
             for (size_t i = 0; i < pl.size(); ++i) {
@@ -1036,6 +1064,7 @@ void MainWindow::refreshOverlay() {
     // Takım yolları: seçili işlem parlak, diğerleri soluk
     for (int k = 0; k < static_cast<int>(m_ops.size()); ++k) {
         const Operation &op = m_ops[static_cast<size_t>(k)];
+        if (!layerOn(QStringLiteral("tool:%1").arg(op.p.toolNumber))) continue;
         const bool selected = (m_selectedOp < 0) || k == m_selectedOp;
         const float dim = selected ? 1.0f : 0.35f;
         const QVector3D cRapid = QVector3D(0.9f, 0.3f, 0.3f) * dim;

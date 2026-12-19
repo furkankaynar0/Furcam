@@ -159,6 +159,16 @@ void initStock(HeightMap &st, const Bounds &stock, double res) {
     st.z.assign(static_cast<size_t>(st.nx) * st.ny, float(stock.max.z()));
 }
 
+// Silindir kütük: dairenin dışındaki hücreler boş (taban yüksekliğinde, çizilmez)
+void maskCylinder(HeightMap &st, bool cyl, QPointF c, double r) {
+    if (!cyl) return;
+    for (int j = 0; j < st.ny; ++j)
+        for (int i = 0; i < st.nx; ++i) {
+            const double dx = st.xAt(i) - c.x(), dy = st.yAt(j) - c.y();
+            if (dx * dx + dy * dy > r * r) st.z[static_cast<size_t>(j) * st.nx + i] = float(st.floorZ);
+        }
+}
+
 // Ham parça ağı (üst yüzey + yan duvarlar). colOf: blok rengi (sapma verilmişse en kötü sapma)
 Mesh stockMesh(const HeightMap &st, const std::vector<float> *dev, const std::function<QVector3D(float)> &colOf, double maxCells) {
     const int step = std::max(1, static_cast<int>(std::ceil(std::sqrt(double(st.nx) * st.ny / maxCells))));
@@ -187,10 +197,16 @@ Mesh stockMesh(const HeightMap &st, const std::vector<float> *dev, const std::fu
         for (size_t a = 0; a + 1 < gi.size(); ++a) {
             const int i = gi[a], i2 = gi[a + 1], j = gj[b], j2 = gj[b + 1];
             const QVector3D c = colOf(dev ? blockDev(i, i2, j, j2) : 0.0f);
-            m.triangles.push_back({{P(i, j), P(i2, j), P(i2, j2)}, {}});
-            m.colors.push_back(c);
-            m.triangles.push_back({{P(i, j), P(i2, j2), P(i, j2)}, {}});
-            m.colors.push_back(c);
+            const float fz = static_cast<float>(st.floorZ) + 1e-4f;
+            auto atFloor = [&](const QVector3D &a, const QVector3D &b, const QVector3D &d) { return a.z() <= fz && b.z() <= fz && d.z() <= fz; };
+            if (!atFloor(P(i, j), P(i2, j), P(i2, j2))) {
+                m.triangles.push_back({{P(i, j), P(i2, j), P(i2, j2)}, {}});
+                m.colors.push_back(c);
+            }
+            if (!atFloor(P(i, j), P(i2, j2), P(i, j2))) {
+                m.triangles.push_back({{P(i, j), P(i2, j2), P(i, j2)}, {}});
+                m.colors.push_back(c);
+            }
         }
     const float zb = static_cast<float>(st.floorZ);
     const QVector3D side(0.55f, 0.57f, 0.6f);
@@ -224,6 +240,7 @@ SimResult simulate(const std::vector<const Operation *> &ops, const MachiningCon
     if (!ctx.stock.valid) return r;
     HeightMap &st = r.stock;
     initStock(st, ctx.stock, res);
+    maskCylinder(st, ctx.stockCyl, ctx.stockC, ctx.stockR);
     const float topZ = ctx.stock.max.z();
     const std::vector<float> initial = st.z;
 
@@ -362,6 +379,9 @@ struct SimPlayback::Impl {
     std::vector<Tool> tools;
     std::vector<ToolShape> shapes;
     Bounds stock;
+    bool cyl = false;
+    QPointF cylC;
+    double cylR = 0;
     double res = 0.5;
     HeightMap st;
     float topZ = 0;
@@ -373,6 +393,7 @@ struct SimPlayback::Impl {
 
     void reset() {
         initStock(st, stock, res);
+        maskCylinder(st, cyl, cylC, cylR);
         k = 0;
         pos = 0;
         cutPt = segs.empty() ? QVector3D() : segs[0].a;
@@ -388,6 +409,9 @@ struct SimPlayback::Impl {
 
 SimPlayback::SimPlayback(const std::vector<const Operation *> &ops, const MachiningContext &ctx, double res) : d(std::make_unique<Impl>()) {
     d->stock = ctx.stock;
+    d->cyl = ctx.stockCyl;
+    d->cylC = ctx.stockC;
+    d->cylR = ctx.stockR;
     d->res = res;
     d->topZ = ctx.stock.valid ? ctx.stock.max.z() : 0.0f;
     for (const Operation *op : ops) {

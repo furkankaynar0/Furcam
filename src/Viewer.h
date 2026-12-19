@@ -31,6 +31,12 @@ public:
     void setStock(const Bounds &stock);
     void setOrigin(const QVector3D &origin);
     void setStockVisible(bool v);
+    // Kütük silindir mi (ekseni Z, kütük kutusunun içine oturur)
+    void setStockCylinder(bool cyl);
+    // Modeli göster / gizle (Katmanlar)
+    void setMeshVisible(bool v);
+    // Sıfır eksenlerini göster / gizle (Katmanlar)
+    void setAxesVisible(bool v);
     void setOverlay(std::vector<Segment> segs);
     // Simülasyon için hareketli takım + tutucu modeli (uç noktası orijinde). Boş ağ = gizle.
     void setToolMesh(const Mesh &mesh);
@@ -130,6 +136,9 @@ private:
     Bounds m_stock;
     QVector3D m_origin;
     bool m_stockVisible = true;
+    bool m_stockCyl = false;
+    bool m_meshVisible = true;
+    bool m_axesVisible = true;
     bool m_lathe = false;
     Bounds m_fitBox;
     QWidget *m_triad = nullptr;

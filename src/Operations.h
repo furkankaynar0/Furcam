@@ -403,6 +403,18 @@ struct MachiningContext {
     const Drawing2D *drawing = nullptr;
     Bounds model;   // Model sınırları (mesh yoksa çizim + kalınlık)
     Bounds stock;   // Ham parça kutusu
+    // Silindir kütük (ekseni Z): stockCyl ise ham parça kutunun içindeki bu dairedir
+    bool stockCyl = false;
+    QPointF stockC;
+    double stockR = 0;
+    // (x, y) ham parçanın XY izinde mi? grow: her yana büyütme (mm)
+    bool inStockXY(double x, double y, double grow = 0) const {
+        if (stockCyl) {
+            const double dx = x - stockC.x(), dy = y - stockC.y(), rr = stockR + grow;
+            return dx * dx + dy * dy <= rr * rr + 1e-9;
+        }
+        return x >= stock.min.x() - grow - 1e-9 && x <= stock.max.x() + grow + 1e-9 && y >= stock.min.y() - grow - 1e-9 && y <= stock.max.y() + grow + 1e-9;
+    }
     const ToolLibrary *tools = nullptr;
     const std::vector<Feature> *features = nullptr;  // Modelde bulunan unsurlar
     // İşleme sınırı (XY, çift-tek kuralı). Doluysa 3D işlemler takım merkezini bu bölgede tutar. computeOperation doldurur.

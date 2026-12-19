@@ -133,6 +133,28 @@ static void testStock() {
     o = s.originPoint(model);
     CHECK(near(o.z(), 0));
 
+    // Silindir kütük: çap 0 = model köşegeninden otomatik
+    {
+        Stock c;
+        c.offsetXY = 2;
+        c.shape = 1;
+        QPointF cc;
+        double r = 0;
+        CHECK(c.cylinder(model, cc, r));
+        CHECK(near(cc.x(), 50) && near(cc.y(), 25));
+        CHECK(near(r, std::hypot(100.0, 50.0) / 2 + 2));
+        const Bounds cb = c.box(model);
+        CHECK(near(cb.max.x() - cb.min.x(), 2 * r) && near(cb.max.y() - cb.min.y(), 2 * r));
+        c.diameter = 150;
+        CHECK(c.cylinder(model, cc, r) && near(r, 75));
+        c.shape = 0;
+        CHECK(!c.cylinder(model, cc, r));
+        MachiningContext k;
+        k.stockCyl = true;
+        k.stockC = {50, 25};
+        k.stockR = 10;
+        CHECK(k.inStockXY(55, 25) && !k.inStockXY(61, 25) && k.inStockXY(61, 25, 2));
+    }
     MachineLimits m;
     CHECK(s.checkFits(model, m).isEmpty());
     Bounds big;

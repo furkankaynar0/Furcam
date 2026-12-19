@@ -600,7 +600,7 @@ void featOptsFromJson(const QJsonObject &o, FeatureSearchOptions &v) {
 }
 constexpr int kfeatOptsFieldCount = 12;
 
-// ---- Stock (13 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
+// ---- Stock (15 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
 QJsonObject stockToJson(const Stock &v) {
     QJsonObject o;
     o["offsetXY"] = v.offsetXY;
@@ -616,6 +616,8 @@ QJsonObject stockToJson(const Stock &v) {
     o["refPart"] = v.refPart;
     o["manual"] = v.manual;
     o["manualBox"] = boundsJson(v.manualBox);
+    o["shape"] = v.shape;
+    o["diameter"] = v.diameter;
     return o;
 }
 void stockFromJson(const QJsonObject &o, Stock &v) {
@@ -632,8 +634,10 @@ void stockFromJson(const QJsonObject &o, Stock &v) {
     if (o.contains("refPart")) v.refPart = o["refPart"].toBool();
     if (o.contains("manual")) v.manual = o["manual"].toBool();
     if (o.contains("manualBox")) v.manualBox = boundsFrom(o["manualBox"].toObject());
+    if (o.contains("shape")) v.shape = o["shape"].toInt();
+    if (o.contains("diameter")) v.diameter = o["diameter"].toDouble();
 }
-constexpr int kstockFieldCount = 13;
+constexpr int kstockFieldCount = 15;
 
 // ---- MachineLimits (8 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
 QJsonObject machineToJson(const MachineLimits &v) {
