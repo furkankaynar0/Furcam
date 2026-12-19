@@ -1042,6 +1042,27 @@ static void testFaz6() {
         for (const Move &mv : o.path.moves)
             if (mv.type == Move::Feed && std::abs(mv.p.z() - 25) < 0.05) floor25 = true;
         CHECK(floor25);
+        // Delikleri kapat: paralel bitirmede takım Ø10.5 deliklere inmez
+        {
+            Operation pf;
+            pf.type = OpType::ParallelFinish;
+            pf.p = defaultParams(pf.type, c);
+            pf.p.toolNumber = 3;
+            pf.p.resolution = 0.5;
+            pf.p.stepOverPct = 20;
+            Operation cap = pf;
+            cap.p.capHoles = true;
+            CHECK(computeOperation(pf, c) && computeOperation(cap, c));
+            auto deepInHoles = [&](const Operation &o) {
+                int n = 0;
+                for (const Feature &f : F)
+                    if (f.type == Feature::Hole)
+                        for (const Move &mv : o.path.moves)
+                            if (mv.type != Move::Rapid && std::hypot(mv.p.x() - f.center.x(), mv.p.y() - f.center.y()) < 0.5 && mv.p.z() < f.topZ - 1) ++n;
+                return n;
+            };
+            CHECK(deepInHoles(cap) == 0);
+        }
         // Delik unsurundan diş açma: helis üst Z'ye çıkar, sabit yarıçapta
         int hole = -1;
         for (size_t i = 0; i < F.size(); ++i)
@@ -1066,6 +1087,16 @@ static void testFaz6() {
                 double maxz = -1e9;
                 for (const Move &mv : th2.path.moves) maxz = std::max<double>(maxz, mv.type == Move::Feed ? mv.p.z() : -1e9);
                 CHECK(maxz > 39 && maxz <= 40.01);
+            }
+            // Çok ağızlı diş: 2 ağız = iki helis, her biri yarı tur sayısında
+            Operation th3 = th2;
+            th3.p.threadStarts = 2;
+            if (okT && computeOperation(th3, c)) {
+                int plunges2 = 0, plunges1 = 0;
+                for (const Move &mv : th3.path.moves) plunges2 += mv.type == Move::Plunge;
+                for (const Move &mv : th2.path.moves) plunges1 += mv.type == Move::Plunge;
+                CHECK(plunges2 == 2 * plunges1);
+                CHECK(std::abs(double(th3.path.moves.size()) - double(th2.path.moves.size())) < th2.path.moves.size() * 0.2);
             }
         }
     }
@@ -1100,6 +1131,19 @@ static void testFaz6() {
         auto [ok, o] = run(OpType::CornerClean, 3, c, 0.2);
         CHECK(ok);
         CHECK(o.path.moves.size() > 50);
+        // Artık köşe: önceki takım D10 küre (T3) sonrası D4 küre (T5) köşe bandını pasolarla alır
+        Operation rc;
+        rc.type = OpType::CornerClean;
+        rc.p = defaultParams(rc.type, c);
+        rc.p.toolNumber = 5;
+        rc.p.resolution = 0.2;
+        rc.p.stockType = 1;
+        rc.p.refToolNumber = 3;
+        rc.p.stepOverPct = 30;
+        const bool okRc = computeOperation(rc, c);
+        if (!okRc) std::fprintf(stderr, "  artik kose: %s\n", rc.warnings.join(" | ").toUtf8().constData());
+        CHECK(okRc && rc.path.feedLength() > 20);
+        CHECK(rc.path.notes.join(" ").contains(QStringLiteral("Artık köşe")));
     }
 }
 

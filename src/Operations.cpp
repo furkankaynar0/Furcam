@@ -1534,7 +1534,8 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
         }
     }
     // Kaba işleme: kısmi işleme kutusu sınırla kesişir, fikstürler modele eklenir
-    Mesh fixtureMesh;
+    Mesh fixtureMesh, cappedMesh;
+    int cappedCount = 0;
     if (fam == pathopt::Family::Rough) {
         if (op.p.partial) {
             const double x0 = std::min(op.p.partX0, op.p.partX1), x1 = std::max(op.p.partX0, op.p.partX1);
@@ -1567,6 +1568,15 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
     if ((fam == pathopt::Family::Rough || op.type == OpType::ZConstFinish) && op.p.fixtureCheck && !op.p.fixtures.empty() && ctx.mesh) {
         fixtureMesh = roughx::withFixtures(*ctx.mesh, op.p);
         c2.mesh = &fixtureMesh;
+    }
+    // Yüzeydeki delikleri kapat: 3D bitirmede takım delik ağızlarının üstünden geçer
+    if (op.p.capHoles && pathopt::familyOf(op.type) == pathopt::Family::Surface3D && c2.mesh && !c2.mesh->empty() && ctx.features) {
+        cappedMesh = roughx::withCappedHoles(*c2.mesh, *ctx.features, op.p.capMaxDia, &cappedCount);
+        if (cappedCount > 0) {
+            c2.mesh = &cappedMesh;
+        } else {
+            op.warnings << QStringLiteral("Delikleri kapat: kapatılacak delik unsuru bulunamadı (Unsur Bul ile delikleri tanıtın).");
+        }
     }
     // Kontrol yüzeyleri (Z seviye): seçili kapalı çizimlerin içine takım girmez (pay + takım yarıçapı)
     if ((op.type == OpType::ZConstFinish || op.type == OpType::ParallelFinish || op.type == OpType::Scallop) && !op.p.checkGeom.empty() && ctx.drawing) {
@@ -1813,6 +1823,7 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
             ok = false;
         }
     }
+    if (ok && cappedCount > 0) op.path.notes << QStringLiteral("Yüzeydeki %1 delik kapatıldı").arg(cappedCount);
     // Takım yolunu dönüştür: taşı / döndür / aynala (kopyalarla)
     if (ok && op.p.xfMode != 0) pathxf::apply(op, ctx.stock.max.z() + std::max(1.0, op.p.safeZ));
     // Çıkış noktası (tüm stratejiler): işlem bitince takım emniyet yüksekliğinde bu noktaya gider

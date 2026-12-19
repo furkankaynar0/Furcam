@@ -1,4 +1,4 @@
-// ---- OpParams (290 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
+// ---- OpParams (293 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
 QJsonObject paramsToJson(const OpParams &v) {
     QJsonObject o;
     o["toolNumber"] = v.toolNumber;
@@ -281,6 +281,9 @@ QJsonObject paramsToJson(const OpParams &v) {
     o["gunRetFeed"] = v.gunRetFeed;
     o["gunRetCool"] = v.gunRetCool;
     o["gunRetInCool"] = v.gunRetInCool;
+    o["capHoles"] = v.capHoles;
+    o["capMaxDia"] = v.capMaxDia;
+    o["threadStarts"] = v.threadStarts;
     o["xfMode"] = v.xfMode;
     o["xfDx"] = v.xfDx;
     o["xfDy"] = v.xfDy;
@@ -574,6 +577,9 @@ void paramsFromJson(const QJsonObject &o, OpParams &v) {
     if (o.contains("gunRetFeed")) v.gunRetFeed = o["gunRetFeed"].toDouble();
     if (o.contains("gunRetCool")) v.gunRetCool = o["gunRetCool"].toBool();
     if (o.contains("gunRetInCool")) v.gunRetInCool = o["gunRetInCool"].toBool();
+    if (o.contains("capHoles")) v.capHoles = o["capHoles"].toBool();
+    if (o.contains("capMaxDia")) v.capMaxDia = o["capMaxDia"].toDouble();
+    if (o.contains("threadStarts")) v.threadStarts = o["threadStarts"].toInt();
     if (o.contains("xfMode")) v.xfMode = o["xfMode"].toInt();
     if (o.contains("xfDx")) v.xfDx = o["xfDx"].toDouble();
     if (o.contains("xfDy")) v.xfDy = o["xfDy"].toDouble();
@@ -585,7 +591,7 @@ void paramsFromJson(const QJsonObject &o, OpParams &v) {
     if (o.contains("xfCopies")) v.xfCopies = o["xfCopies"].toInt();
     if (o.contains("xfKeepOrig")) v.xfKeepOrig = o["xfKeepOrig"].toBool();
 }
-constexpr int kparamsFieldCount = 290;
+constexpr int kparamsFieldCount = 293;
 
 // ---- FeatureSearchOptions (12 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
 QJsonObject featOptsToJson(const FeatureSearchOptions &v) {

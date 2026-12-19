@@ -86,6 +86,7 @@ private:
     QLineEdit *m_text = nullptr, *m_textFont = nullptr;
     QDoubleSpinBox *m_textHeight = nullptr, *m_textX = nullptr, *m_textY = nullptr, *m_textAngle = nullptr;
     QSpinBox *m_passes = nullptr;
+    QSpinBox *m_threadStarts = nullptr;
     QCheckBox *m_insideOut = nullptr;
 
     // Derinlik

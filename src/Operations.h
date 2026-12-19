@@ -382,6 +382,11 @@ struct OpParams {
     int gunRetDir = 0;
     double gunRetRpm = 8000, gunRetFeed = 400;
     bool gunRetCool = false, gunRetInCool = false;
+    // ---- Yüzeydeki delikleri kapat (3D bitirme) ----
+    bool capHoles = false;        // Delik unsurları ağzından kapatılır: takım deliğe inmeden üstünden geçer
+    double capMaxDia = 0;         // Bundan büyük delikler kapatılmaz (0 = hepsi)
+    // ---- Diş frezeleme ----
+    int threadStarts = 1;         // Ağız sayısı (çok ağızlı diş: her ağız 360/n kaydırılmış helis, hatve = adım x ağız)
     // ---- Takım yolunu dönüştür (Taşı / Döndür / Aynala, tekrar ile) ----
     int xfMode = 0;               // 0 yok, 1 taşı, 2 döndür, 3 aynala
     double xfDx = 0, xfDy = 0, xfDz = 0;  // Taşı: her kopyada bu kadar

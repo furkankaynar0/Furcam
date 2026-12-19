@@ -100,6 +100,12 @@ ParallelDialog::ParallelDialog(const Operation &op, const MachiningContext &ctx,
     m_ofs3D = check(c, 0, QStringLiteral("3D Dikey Ofset Çıktısı"), p.offset3D);
     m_ofs3D->setToolTip(QStringLiteral("İşaretli: ofset yüzey normalinde (takım şişirilir). Değilse ofset düşeyde eklenir."));
     next(c);
+    m_capHoles = check(c, 0, QStringLiteral("Delikleri Kapat"), p.capHoles);
+    m_capHoles->setToolTip(QStringLiteral("Yüzeydeki delik unsurları ağzından kapatılır: takım deliğe inmeden üstünden geçer."));
+    m_capDia = num(p.capMaxDia, 0, 500, 2);
+    m_capDia->setToolTip(QStringLiteral("Bundan büyük delikler kapatılmaz (0 = hepsi)."));
+    field(c, 1, QStringLiteral("En Büyük Delik Çapı"), m_capDia);
+    next(c);
     section(c, QStringLiteral("Sınır Kontrolü"));
     m_bctrl = combo({QStringLiteral("Merkezde"), QStringLiteral("İçerde"), QStringLiteral("Dışarda")}, std::clamp(p.boundaryCtrl, 0, 2));
     field(c, 0, QStringLiteral("Takım Kontrolü"), m_bctrl);
@@ -341,6 +347,8 @@ void ParallelDialog::applyParams(OpParams &p) const {
     p.ignoreOuter = m_noOuter->isChecked();
     p.ncOutput = m_ncOut->currentIndex() == 2 ? 3 : m_ncOut->currentIndex() == 1 ? 2 : 0;
     p.offset3D = m_ofs3D->isChecked();
+    p.capHoles = m_capHoles->isChecked();
+    p.capMaxDia = m_capDia->value();
     p.boundaryCtrl = m_bctrl->currentIndex();
     p.boundaryOffset = m_bofs->value();
     p.leadType = m_leadType->checkedId();
