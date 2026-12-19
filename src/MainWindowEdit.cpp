@@ -2,6 +2,8 @@
 #include "MainWindow.h"
 #include "Ribbon.h"
 #include "RibbonIcons.h"
+#include "WireDialog.h"
+#include <QMessageBox>
 
 #include <QAction>
 #include <QCheckBox>
@@ -588,4 +590,20 @@ void MainWindow::fillShortcutPanel(const QString &filter) {
         }
         if (gi) gi->setExpanded(true);
     }
+}
+
+// Tel erozyon: yüklü DXF/DWG çiziminin kapalı konturlarından Sodick / Mitsubishi programı
+void MainWindow::wireEdm() {
+    if (m_drawing.empty()) {
+        QMessageBox::information(this, QStringLiteral("Tel Erozyon"),
+                                 QStringLiteral("Önce kesilecek konturların olduğu DXF ya da DWG çizimini açın (DOSYA > DXF Aç)."));
+        return;
+    }
+    WireDialog dlg(m_drawing, this);
+    if (qEnvironmentVariableIsSet("FURCAM_WIRESHOT")) {
+        dlg.show();
+        dlg.grab().save(qEnvironmentVariable("FURCAM_WIRESHOT"));
+        return;
+    }
+    dlg.exec();
 }

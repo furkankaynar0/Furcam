@@ -18,6 +18,7 @@
 #include "Mesh.h"
 #include "Operations.h"
 #include "PathTransform.h"
+#include "WireEdm.h"
 #include "PathFit.h"
 #include "PostM80.h"
 
@@ -5023,6 +5024,90 @@ static void testAxis4() {
     CHECK(aLines > 20);
 }
 
+
+static void testWireEdm() {
+    // Furkan'ın Sodick VZ300L örneğinin (34KLP2.nc) ilk iki deliği birebir
+    Drawing2D d;
+    auto hole = [&](double x, double y) {
+        Polyline2D pl;
+        pl.isCircle = true;
+        pl.closed = true;
+        pl.center = QPointF(x, y);
+        pl.diameter = 1.6;
+        appendArc(pl.pts, pl.center, 0.8, 0, 6.283185307179586, true, 0.01);
+        d.items.push_back(pl);
+    };
+    hole(65.70195, -109.50353);
+    hole(67.24811, -101.97981);
+    wire::Settings s;
+    s.programName = QStringLiteral("34KLP2");
+    s.entryAngle = -10;  // örnekteki girişler 0° noktasının biraz altında
+    QStringList notes;
+    auto cuts = wire::plan(d, s, {}, &notes);
+    CHECK(cuts.size() == 2);
+    if (cuts.size() != 2) return;
+    CHECK(cuts[0].item == 1);  // sıfıra yakın olan önce
+    // Örnekteki giriş noktaları (EdgeCAM'in seçtiği)
+    const QPointF e0(68.04571, -102.04181), e1(66.49472, -109.61085);
+    cuts[0].entry = e0; cuts[0].segs.back().end = e0;
+    cuts[1].entry = e1; cuts[1].segs.back().end = e1;
+    const QString got = wire::post(cuts, s);
+    const QString exp = QStringLiteral("(1);\r\n(34KLP2);\r\n();\r\n(SODICK-PEPS NC MM);\r\n(           ON OFF   IP HRP MAO     SV   V   SF C PIK CTRL  WK  WT  WS  WP   PC SK);\r\nC000   =   012 012 2215 000 250 +045.0 8.0 9105 0 000 0000 025 160 130 045 0000 00;\r\nC001   =   014 014 2215 000 282 +040.0 8.0 0105 0 000 0000 025 160 130 050 0000 00;\r\n();\r\nH000   = + 000000.0100 (OP1-APPROACH)                                  ;\r\nH001   = + 000000.1450 (OP1-CUT1)                                      ;\r\n();\r\n();\r\nN10 G90;\r\nN20 T94;\r\nN30 G54;\r\nN40 G00 X0.0 Y0.0;\r\nN50 TP12.0;\r\nN60 TN0.0;\r\nN70 (2 AXIS PROFILING OF OP1-CUT1);\r\nN80 M03;\r\nN90 G00 X67.24811 Y-101.97981;\r\nN100 T91;\r\nN110 T94;\r\nN120 T84;\r\nN130 C000;\r\nN140 G42 H000;\r\nN150 G01 X68.04571 Y-102.04181;\r\nN160 C001;\r\nN170 H001;\r\nN180 G02 X68.04811 Y-101.97981 I-0.7976 J0.062;\r\nN190 G02 X68.04571 Y-102.04181 I-0.8 J0.0;\r\nN200 H000;\r\nN210 G40 G01 X67.24811 Y-101.97981;\r\nN220 T85;\r\nN230 (2 AXIS PROFILING OF OP1-CUT1);\r\nN240 M03;\r\nN250 T90;\r\nN260 G00 X65.70195 Y-109.50353;\r\nN270 T91;\r\nN280 T94;\r\nN290 T84;\r\nN300 C000;\r\nN310 G42 H000;\r\nN320 G01 X66.49472 Y-109.61085;\r\nN330 C001;\r\nN340 H001;\r\nN350 G02 X66.50195 Y-109.50353 I-0.79277 J0.10732;\r\nN360 G02 X66.49472 Y-109.61085 I-0.8 J0.0;\r\nN370 H000;\r\nN380 G40 G01 X65.70195 Y-109.50353;\r\nN390 T85;\r\nN400 T90;\r\nN410 M02;\r\n\r\n");
+    CHECK(got == exp);
+    if (got != exp) {
+        const QStringList a = got.split(QStringLiteral("\r\n")), b = exp.split(QStringLiteral("\r\n"));
+        for (int i = 0; i < std::max(a.size(), b.size()); ++i)
+            if (a.value(i) != b.value(i)) { qWarning("tel satir %d: '%s' != '%s'", i, qPrintable(a.value(i)), qPrintable(b.value(i))); break; }
+    }
+    CHECK(wire::num(0) == QStringLiteral("0.0") && wire::num(-0.8) == QStringLiteral("-0.8") && wire::num(12) == QStringLiteral("12.0"));
+    // Kare matris (iç) ve zımba (dış): telafi tarafı, başlangıç içeride/dışarıda, kontur kapalı
+    Drawing2D q;
+    Polyline2D sq;
+    sq.closed = true;
+    sq.pts = {QPointF(0, 0), QPointF(20, 0), QPointF(20, 10), QPointF(0, 10)};
+    q.items.push_back(sq);
+    s.leadLen = 2;
+    auto die = wire::plan(q, s);
+    CHECK(die.size() == 1);
+    if (die.size() == 1) {
+        CHECK(die[0].rightComp);
+        CHECK(die[0].start.x() > 0 && die[0].start.x() < 20 && die[0].start.y() > 0 && die[0].start.y() < 10);
+        CHECK(std::fabs(wire::cutLength(die) - 60) < 1e-3);
+        const auto pts = wire::tessellate(die[0]);
+        CHECK(std::hypot(pts.back().x() - pts.front().x(), pts.back().y() - pts.front().y()) < 1e-4);
+    }
+    s.kind = wire::CutKind::Punch;
+    auto punch = wire::plan(q, s);
+    CHECK(punch.size() == 1 && !punch[0].rightComp);
+    if (punch.size() == 1) CHECK(punch[0].start.x() < 0 || punch[0].start.x() > 20 || punch[0].start.y() < 0 || punch[0].start.y() > 10);
+    // Furkan'ın Mitsubishi FX30 örneği (121.NC): Ø10 delik, merkezden giriş
+    {
+        Drawing2D h;
+        Polyline2D pl;
+        pl.isCircle = true;
+        pl.closed = true;
+        pl.center = QPointF(213.27, 151.883);
+        pl.diameter = 10;
+        appendArc(pl.pts, pl.center, 5, 0, 6.283185307179586, true, 0.01);
+        h.items.push_back(pl);
+        wire::Settings m = wire::defaults(wire::Machine::MitsubishiFx);
+        const QString fx = wire::post(wire::plan(h, m), m);
+        const QString exp = QStringLiteral(
+            "%\r\nL/\r\nH1=.165 \r\nN0001 G90 \r\nN0003 Z1=0. Z2=15. Z5=30. \r\nN0005 M20 \r\nN0007 M90 \r\n"
+            "N0009 G92 X213.27 Y151.883 \r\nN0011 (2-axis mode)\r\nN0013 E1231 F2.5 \r\nN0015 M78 M78\r\nN0017 M80 M82 M84\r\n"
+            "N0019 G41 G01 X218.27 Y151.883 H1 \r\nN0021 G03 X208.27 I-5. \r\nN0023 G03 X218.27 I5. \r\nN0025 M01 \r\n"
+            "N0027 G40 G01 X217.77 \r\nN0029 M21 \r\nN0031 M91 \r\nN0033 G01 X213.27 F200. \r\n"
+            "N0035 ( Bearbeitungszeit:  36.92 min     )\r\nN0037 M02\r\n%\r\n");
+        CHECK(fx == exp);
+        if (fx != exp) {
+            const QStringList a = fx.split(QStringLiteral("\r\n")), b = exp.split(QStringLiteral("\r\n"));
+            for (int i = 0; i < std::max(a.size(), b.size()); ++i)
+                if (a.value(i) != b.value(i)) { qWarning("fx satir %d: '%s' != '%s'", i, qPrintable(a.value(i)), qPrintable(b.value(i))); break; }
+        }
+        CHECK(wire::numFx(0.165) == QStringLiteral(".165") && wire::numFx(-5) == QStringLiteral("-5.") && wire::numFx(-0.5) == QStringLiteral("-.5"));
+    }
+}
+
 int main() {
     testFastClMapExact();
 #ifndef _WIN32
@@ -5044,6 +5129,7 @@ int main() {
     testStock();
     testPathTransform();
     testAxis4();
+    testWireEdm();
     testTools(tmp.path());
     testHeightMapAndCl();
     testDxf(tmp.path());

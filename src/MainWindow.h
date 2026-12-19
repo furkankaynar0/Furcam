@@ -236,6 +236,7 @@ public:
     void duplicateSelectedOp();
     void transformSelectedOp();
     void axis4SelectedOp();
+    void wireEdm();
     void moveSelectedOp(int dir);
     // Kısayol listesi (Kısayollar paneli bundan doldurulur)
     struct KeyInfo { QString group, key, name, desc; };

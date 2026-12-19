@@ -608,6 +608,11 @@ void MainWindow::buildMenus() {
                          QStringLiteral("Seçili işlemi 4. eksende yap: endeksli A açısında (3+1) ya da çizimi silindire sararak"),
                          [this] { axis4SelectedOp(); }),
                      QStringLiteral("4. Eksen\n(A)"));
+        RibbonGroup *we = pg->addGroup(QStringLiteral("Tel Erozyon"));
+        we->addLarge(act(Cmd::FeatWire, QStringLiteral("Tel Erozyon"),
+                         QStringLiteral("Çizimdeki kapalı konturlardan Sodick VZ300L ya da Mitsubishi FX30 tel erozyon programı"),
+                         [this] { wireEdm(); }),
+                     QStringLiteral("Tel\nErozyon"));
     }
 
     // ================= NC KOD =================
