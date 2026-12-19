@@ -389,6 +389,39 @@ QWidget *MainWindow::buildAyarWidget() {
     m_showStock->setChecked(true);
     connect(m_showStock, &QCheckBox::toggled, m_viewer, &Viewer::setStockVisible);
     form->addRow(QString(), m_showStock);
+    // 4. eksen (A): X'e paralel döner eksen
+    m_rotary = new QCheckBox(QStringLiteral("4. eksen döner tabla (A, X etrafında)"));
+    m_rotary->setToolTip(QStringLiteral("İşlemde sağ tık > 4. Eksen ile endeksli (3+1) işleme ya da silindire sarma kullanılır; posta A ekseni yazılır.\n"
+                                        "G54 Y0 Z0 döner eksenin merkezinde olmalıdır."));
+    m_rotAuto = new QCheckBox(QStringLiteral("Eksen merkezi = kütük merkezi"));
+    m_rotAuto->setChecked(true);
+    m_rotY = new QDoubleSpinBox;
+    m_rotZ = new QDoubleSpinBox;
+    for (QDoubleSpinBox *b : {m_rotY, m_rotZ}) {
+        b->setRange(-5000, 5000);
+        b->setDecimals(3);
+        b->setSuffix(QStringLiteral(" mm"));
+        b->setEnabled(false);
+        connect(b, &QDoubleSpinBox::valueChanged, this, &MainWindow::onStockOffsetEdited);
+    }
+    auto syncRot = [this] {
+        m_rotAuto->setEnabled(m_rotary->isChecked());
+        m_rotY->setEnabled(m_rotary->isChecked() && !m_rotAuto->isChecked());
+        m_rotZ->setEnabled(m_rotary->isChecked() && !m_rotAuto->isChecked());
+    };
+    connect(m_rotary, &QCheckBox::toggled, this, [this, syncRot] { syncRot(); onStockOffsetEdited(); });
+    connect(m_rotAuto, &QCheckBox::toggled, this, [this, syncRot] { syncRot(); onStockOffsetEdited(); });
+    syncRot();
+    form->addRow(QString(), m_rotary);
+    form->addRow(QString(), m_rotAuto);
+    form->addRow(bold(QStringLiteral("Eksen Y / Z (model)")), [&] {
+        auto *w2 = new QWidget;
+        auto *h2 = new QHBoxLayout(w2);
+        h2->setContentsMargins(0, 0, 0, 0);
+        h2->addWidget(m_rotY);
+        h2->addWidget(m_rotZ);
+        return w2;
+    }());
     m_stockSection = section(Cmd::StockSetup, QStringLiteral("Kütük"), stockW);
     lay->addWidget(m_stockSection);
 

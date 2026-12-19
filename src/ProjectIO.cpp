@@ -28,7 +28,7 @@ Bounds boundsFrom(const QJsonObject &o) {
 #include "ProjectJson.inc"
 
 constexpr char kMagic[] = "FURCAMPJ";
-constexpr qint32 kVersion = 1;
+constexpr qint32 kVersion = 2;  // 2: harekette 4. eksen A açısı
 
 void writeToolpath(QDataStream &s, const Toolpath &t) {
     s << quint32(t.moves.size());
@@ -48,9 +48,15 @@ void writeToolpath(QDataStream &s, const Toolpath &t) {
     for (const QVector3D &p : t.preDrill) s << p;
     s << quint32(t.codes.size());
     for (const auto &c : t.codes) s << quint64(c.first) << c.second;
+    // Biçim 2: 4. eksen A açıları (hepsi 0 ise yazılmaz)
+    bool anyA = false;
+    for (const Move &m : t.moves) anyA = anyA || m.a != 0.f;
+    s << quint32(anyA ? t.moves.size() : 0);
+    if (anyA)
+        for (const Move &m : t.moves) s << m.a;
 }
 
-void readToolpath(QDataStream &s, Toolpath &t) {
+void readToolpath(QDataStream &s, Toolpath &t, qint32 ver) {
     quint32 n = 0;
     s >> n;
     t.moves.resize(n);
@@ -92,6 +98,14 @@ void readToolpath(QDataStream &s, Toolpath &t) {
         quint64 i;
         s >> i >> c.second;
         c.first = size_t(i);
+    }
+    if (ver >= 2) {
+        s >> n;
+        for (quint32 i = 0; i < n; ++i) {
+            float a = 0;
+            s >> a;
+            if (i < t.moves.size()) t.moves[i].a = a;
+        }
     }
 }
 }  // namespace
@@ -234,7 +248,7 @@ bool loadProject(const QString &path, ProjectData &d, QString *error) {
         if (error) *error = QStringLiteral("Proje dosyası bozuk (takım yolu sayısı).");
         return false;
     }
-    for (Operation &op : r.ops) readToolpath(s, op.path);
+    for (Operation &op : r.ops) readToolpath(s, op.path, ver);
     if (s.status() != QDataStream::Ok) {
         if (error) *error = QStringLiteral("Proje dosyası eksik ya da bozuk.");
         return false;

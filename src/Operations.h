@@ -1,4 +1,5 @@
 #pragma once
+#include <QMatrix4x4>
 #include "Features.h"
 #include "Geometry2D.h"
 #include "Mesh.h"
@@ -20,6 +21,7 @@ struct Move {
     QVector3D p;
     float feedPct = 100.f;  // İlerleme yüzdesi (giriş / çıkış / bağlantı hareketleri için); G-kodda F buna göre ölçeklenir
     float rpmPct = 100.f;   // Devir yüzdesi (yaklaşma hareketleri); G-kodda S buna göre değişir
+    float a = 0.f;          // 4. eksen A açısı (derece). p makine (döndürülmüş) koordinatında; parçadaki yeri = A ekseni etrafında -a döndürülmüş p
 };
 
 struct DrillCycle {
@@ -84,6 +86,11 @@ enum class OpType {
 };
 
 QStringList opTypeNames();
+
+// 4. eksen: A ekseni (X'e paralel, (y, z)'den geçer) etrafında derece cinsinden dönüş
+QMatrix4x4 rotaryMatrix(double aDeg, double y, double z);
+// Hareketin parçadaki yeri (A açısı geri alınmış)
+QVector3D partPoint(const Move &m, double aY, double aZ);
 
 enum class ContourSide { Outside, Inside, On };
 
@@ -387,6 +394,11 @@ struct OpParams {
     double capMaxDia = 0;         // Bundan büyük delikler kapatılmaz (0 = hepsi)
     // ---- Diş frezeleme ----
     int threadStarts = 1;         // Ağız sayısı (çok ağızlı diş: her ağız 360/n kaydırılmış helis, hatve = adım x ağız)
+    // ---- 4. eksen (A) ----
+    int axis4Mode = 0;            // 0 yok, 1 endeksli (3+1: işlem A açısında), 2 silindire sarma (çizimin Y'si çevreye sarılır)
+    double indexA = 0;            // Endeksli: A açısı (derece)
+    double wrapDia = 0;           // Sarma çapı (0 = kütük / parça çapı)
+    double wrapY0 = 0;            // Sarma: A0 olan çizim Y'si (model)
     // ---- Takım yolunu dönüştür (Taşı / Döndür / Aynala, tekrar ile) ----
     int xfMode = 0;               // 0 yok, 1 taşı, 2 döndür, 3 aynala
     double xfDx = 0, xfDy = 0, xfDz = 0;  // Taşı: her kopyada bu kadar
@@ -420,6 +432,9 @@ struct MachiningContext {
     bool stockCyl = false;
     QPointF stockC;
     double stockR = 0;
+    // 4. eksen: döner eksen (X'e paralel) bu Y, Z'den geçer
+    bool aAxis = false;
+    double aY = 0, aZ = 0;
     // (x, y) ham parçanın XY izinde mi? grow: her yana büyütme (mm)
     bool inStockXY(double x, double y, double grow = 0) const {
         if (stockCyl) {

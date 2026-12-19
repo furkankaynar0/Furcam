@@ -1,4 +1,4 @@
-// ---- OpParams (293 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
+// ---- OpParams (297 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
 QJsonObject paramsToJson(const OpParams &v) {
     QJsonObject o;
     o["toolNumber"] = v.toolNumber;
@@ -284,6 +284,10 @@ QJsonObject paramsToJson(const OpParams &v) {
     o["capHoles"] = v.capHoles;
     o["capMaxDia"] = v.capMaxDia;
     o["threadStarts"] = v.threadStarts;
+    o["axis4Mode"] = v.axis4Mode;
+    o["indexA"] = v.indexA;
+    o["wrapDia"] = v.wrapDia;
+    o["wrapY0"] = v.wrapY0;
     o["xfMode"] = v.xfMode;
     o["xfDx"] = v.xfDx;
     o["xfDy"] = v.xfDy;
@@ -580,6 +584,10 @@ void paramsFromJson(const QJsonObject &o, OpParams &v) {
     if (o.contains("capHoles")) v.capHoles = o["capHoles"].toBool();
     if (o.contains("capMaxDia")) v.capMaxDia = o["capMaxDia"].toDouble();
     if (o.contains("threadStarts")) v.threadStarts = o["threadStarts"].toInt();
+    if (o.contains("axis4Mode")) v.axis4Mode = o["axis4Mode"].toInt();
+    if (o.contains("indexA")) v.indexA = o["indexA"].toDouble();
+    if (o.contains("wrapDia")) v.wrapDia = o["wrapDia"].toDouble();
+    if (o.contains("wrapY0")) v.wrapY0 = o["wrapY0"].toDouble();
     if (o.contains("xfMode")) v.xfMode = o["xfMode"].toInt();
     if (o.contains("xfDx")) v.xfDx = o["xfDx"].toDouble();
     if (o.contains("xfDy")) v.xfDy = o["xfDy"].toDouble();
@@ -591,7 +599,7 @@ void paramsFromJson(const QJsonObject &o, OpParams &v) {
     if (o.contains("xfCopies")) v.xfCopies = o["xfCopies"].toInt();
     if (o.contains("xfKeepOrig")) v.xfKeepOrig = o["xfKeepOrig"].toBool();
 }
-constexpr int kparamsFieldCount = 293;
+constexpr int kparamsFieldCount = 297;
 
 // ---- FeatureSearchOptions (12 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
 QJsonObject featOptsToJson(const FeatureSearchOptions &v) {
@@ -626,7 +634,7 @@ void featOptsFromJson(const QJsonObject &o, FeatureSearchOptions &v) {
 }
 constexpr int kfeatOptsFieldCount = 12;
 
-// ---- Stock (15 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
+// ---- Stock (19 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
 QJsonObject stockToJson(const Stock &v) {
     QJsonObject o;
     o["offsetXY"] = v.offsetXY;
@@ -644,6 +652,10 @@ QJsonObject stockToJson(const Stock &v) {
     o["manualBox"] = boundsJson(v.manualBox);
     o["shape"] = v.shape;
     o["diameter"] = v.diameter;
+    o["rotary"] = v.rotary;
+    o["rotAuto"] = v.rotAuto;
+    o["rotY"] = v.rotY;
+    o["rotZ"] = v.rotZ;
     return o;
 }
 void stockFromJson(const QJsonObject &o, Stock &v) {
@@ -662,8 +674,12 @@ void stockFromJson(const QJsonObject &o, Stock &v) {
     if (o.contains("manualBox")) v.manualBox = boundsFrom(o["manualBox"].toObject());
     if (o.contains("shape")) v.shape = o["shape"].toInt();
     if (o.contains("diameter")) v.diameter = o["diameter"].toDouble();
+    if (o.contains("rotary")) v.rotary = o["rotary"].toBool();
+    if (o.contains("rotAuto")) v.rotAuto = o["rotAuto"].toBool();
+    if (o.contains("rotY")) v.rotY = o["rotY"].toDouble();
+    if (o.contains("rotZ")) v.rotZ = o["rotZ"].toDouble();
 }
-constexpr int kstockFieldCount = 15;
+constexpr int kstockFieldCount = 19;
 
 // ---- MachineLimits (8 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
 QJsonObject machineToJson(const MachineLimits &v) {

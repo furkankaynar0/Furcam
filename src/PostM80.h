@@ -20,6 +20,8 @@ struct PostOptions {
     QString shopName;                // Program başında yorum olarak yazılan firma / atölye adı (boşsa yazılmaz)
     double cycleMinutes = -1;        // Tahmini çevrim süresi (dk), <0 ise yazılmaz
     bool toolPrestage = true;        // M06'dan sonra sıradaki takımı T ile hazırla
+    bool aAxis = false;              // 4. eksen döner tabla (A, X etrafında)
+    double aY = 0, aZ = 0;           // A ekseni çizgisi (model Y, Z); G54 Y/Z burada olmalı
     bool highSpeed = false;          // Yüksek hızlı işleme modu (G5 P10000 ... G5 P0), makinede opsiyon olmalı                // Yaya oturan noktaları G2/G3 olarak yaz
 };
 

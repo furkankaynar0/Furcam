@@ -37,6 +37,20 @@ bool Stock::cylinder(const Bounds &model, QPointF &c, double &r) const {
     return r > 1e-6;
 }
 
+bool Stock::rotaryCenter(const Bounds &model, double &y, double &z) const {
+    if (!rotary) return false;
+    if (rotAuto) {
+        const Bounds b = box(model);
+        if (!b.valid) return false;
+        y = b.center().y();
+        z = b.center().z();
+    } else {
+        y = rotY;
+        z = rotZ;
+    }
+    return true;
+}
+
 QVector3D Stock::originPoint(const Bounds &model) const {
     const Bounds b = box(model);
     if (!b.valid) return {};

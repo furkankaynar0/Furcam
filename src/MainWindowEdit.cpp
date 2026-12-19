@@ -306,6 +306,83 @@ void MainWindow::transformSelectedOp() {
     statusBar()->showMessage(QStringLiteral("\"%1\" takım yolu dönüştürüldü.").arg(op.name), 4000);
 }
 
+// 4. eksen (A): endeksli 3+1 ya da silindire sarma. Ayar işlemde saklanır, her hesapta uygulanır.
+void MainWindow::axis4SelectedOp() {
+    const int idx = m_selectedOp;
+    if (idx < 0 || idx >= static_cast<int>(m_ops.size())) {
+        statusBar()->showMessage(QStringLiteral("Önce işlem ağacından bir işlem seçin."), 4000);
+        return;
+    }
+    Operation &op = m_ops[static_cast<size_t>(idx)];
+    const Bounds mb = modelBounds();
+    const QVector3D g54 = mb.valid ? m_stock.originPoint(mb) : QVector3D();
+    QDialog dlg(this);
+    dlg.setWindowTitle(QStringLiteral("4. Eksen (A) · %1").arg(op.name));
+    auto *lay = new QVBoxLayout(&dlg);
+    if (!m_stock.rotary) {
+        auto *note = new QLabel(QStringLiteral("Ayar panelinde (Kütük) <b>4. eksen döner tabla</b> açık değil; açılmadan işlem 3 eksen hesaplanır."));
+        note->setWordWrap(true);
+        lay->addWidget(note);
+    }
+    auto *f = new QFormLayout;
+    auto *mode = new QComboBox;
+    mode->addItems({QStringLiteral("Yok (3 eksen)"), QStringLiteral("Endeksli (3+1, A açısında)"), QStringLiteral("Silindire sarma (A ile)")});
+    mode->setCurrentIndex(std::clamp(op.p.axis4Mode, 0, 2));
+    f->addRow(QStringLiteral("Mod"), mode);
+    auto *ang = new QDoubleSpinBox;
+    ang->setRange(-360, 360);
+    ang->setDecimals(3);
+    ang->setSuffix(QStringLiteral("°"));
+    ang->setValue(op.p.indexA);
+    ang->setToolTip(QStringLiteral("Parça A ekseni etrafında bu açıya döndürülür, işlem o yüzde üstten 3 eksen yapılır."));
+    f->addRow(QStringLiteral("A açısı"), ang);
+    auto *dia = new QDoubleSpinBox;
+    dia->setRange(0, 2000);
+    dia->setDecimals(3);
+    dia->setSuffix(QStringLiteral(" mm"));
+    dia->setSpecialValueText(QStringLiteral("Otomatik (kütük)"));
+    dia->setValue(op.p.wrapDia);
+    dia->setToolTip(QStringLiteral("Sarılacak silindirin çapı. Çizimin Y'si bu çevreye sarılır, derinlik yüzeyden ölçülür."));
+    f->addRow(QStringLiteral("Sarma çapı"), dia);
+    auto *y0 = new QDoubleSpinBox;
+    y0->setRange(-5000, 5000);
+    y0->setDecimals(3);
+    y0->setSuffix(QStringLiteral(" mm"));
+    y0->setValue(op.p.wrapY0 - g54.y());
+    y0->setToolTip(QStringLiteral("A0 konumuna gelen çizim Y'si (G54'e göre)."));
+    f->addRow(QStringLiteral("A0'daki Y (G54)"), y0);
+    lay->addLayout(f);
+    auto sync = [=](int m) {
+        ang->setEnabled(m == 1);
+        dia->setEnabled(m == 2);
+        y0->setEnabled(m == 2);
+    };
+    connect(mode, qOverload<int>(&QComboBox::currentIndexChanged), &dlg, sync);
+    sync(mode->currentIndex());
+    auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    lay->addWidget(bb);
+    if (qEnvironmentVariableIsSet("FURCAM_A4SHOT")) {
+        mode->setCurrentIndex(qEnvironmentVariableIntValue("FURCAM_A4MODE") > 0 ? qEnvironmentVariableIntValue("FURCAM_A4MODE") : 1);
+        if (mode->currentIndex() == 1) ang->setValue(90);
+        dlg.show();
+        dlg.adjustSize();
+        dlg.grab().save(qEnvironmentVariable("FURCAM_A4SHOT"));
+        dlg.accept();
+    } else if (dlg.exec() != QDialog::Accepted)
+        return;
+    pushUndo(QStringLiteral("\"%1\" 4. eksen").arg(op.name));
+    op.p.axis4Mode = mode->currentIndex();
+    op.p.indexA = ang->value();
+    op.p.wrapDia = dia->value();
+    op.p.wrapY0 = y0->value() + g54.y();
+    computeOp(op);
+    refreshTree();
+    refreshOverlay();
+    updateInfo();
+}
+
 void MainWindow::moveSelectedOp(int dir) {
     const int idx = m_selectedOp, to = idx + dir;
     if (idx < 0 || idx >= static_cast<int>(m_ops.size()) || to < 0 || to >= static_cast<int>(m_ops.size())) return;

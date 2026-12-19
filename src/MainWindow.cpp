@@ -158,6 +158,7 @@ MachiningContext MainWindow::context() const {
     c.model = modelBounds();
     c.stock = m_stock.box(c.model);
     c.stockCyl = m_stock.cylinder(c.model, c.stockC, c.stockR);
+    c.aAxis = m_stock.rotaryCenter(c.model, c.aY, c.aZ);
     c.tools = &m_tools;
     c.features = m_features.empty() ? nullptr : &m_features;
     return c;
@@ -308,6 +309,22 @@ void MainWindow::onStockChanged() {
     m_stock.offsetBottom = m_offBottom->value();
     if (m_stockShape) m_stock.shape = m_stockShape->currentIndex();
     if (m_stockDia) m_stock.diameter = m_stockDia->value();
+    if (m_rotary) {
+        m_stock.rotary = m_rotary->isChecked();
+        m_stock.rotAuto = m_rotAuto->isChecked();
+        if (m_stock.rotAuto) {  // otomatikte kutular güncel merkezi gösterir
+            double y = 0, z = 0;
+            Stock t = m_stock;
+            t.rotary = true;
+            if (t.rotaryCenter(modelBounds(), y, z)) {
+                const QSignalBlocker b1(m_rotY), b2(m_rotZ);
+                m_rotY->setValue(y);
+                m_rotZ->setValue(z);
+            }
+        }
+        m_stock.rotY = m_rotY->value();
+        m_stock.rotZ = m_rotZ->value();
+    }
     syncOriginFromUi();
     const Bounds mb = modelBounds();
     if (mb.valid) showWorkspace();
@@ -605,6 +622,7 @@ void MainWindow::onTreeContextMenu(const QPoint &pos) {
     m_selectedOp = idx;
     menu.addAction(QStringLiteral("Kopyala\tCtrl+D"), this, [this] { duplicateSelectedOp(); });
     menu.addAction(QStringLiteral("Taşı / Döndür / Aynala…"), this, [this] { transformSelectedOp(); });
+    menu.addAction(QStringLiteral("4. Eksen (A)…"), this, [this] { axis4SelectedOp(); });
     menu.addSeparator();
     QAction *up = menu.addAction(QStringLiteral("Yukarı taşı\tCtrl+Yukarı"), this, [this] { moveSelectedOp(-1); });
     up->setEnabled(idx > 0);
@@ -1020,6 +1038,17 @@ void MainWindow::addFeatureDemo() {
     onAutoDrillHoles();
     if (pocket >= 0) m_featSel[static_cast<size_t>(pocket)] = 1;
     m_selectedOp = -1;
+    if (qEnvironmentVariableIsSet("FURCAM_A4SHOT") && !m_ops.empty() && m_rotary) {  // 4. eksen penceresi + A90 yüzey işlemi
+        m_rotary->setChecked(true);
+        Operation fo;
+        fo.type = OpType::Facing;
+        fo.name = QStringLiteral("Yan yüzey A90");
+        fo.p = defaultParams(fo.type, context());
+        fo.p.toolNumber = 2;
+        m_ops.push_back(fo);
+        m_selectedOp = static_cast<int>(m_ops.size()) - 1;
+        axis4SelectedOp();
+    }
     if (qEnvironmentVariableIsSet("FURCAM_XFSHOT") && !m_ops.empty()) {  // dönüştürme penceresi + sonucu ekran görüntüsü
         m_selectedOp = static_cast<int>(m_ops.size()) - 1;  // son delik: kütük merkezi etrafında 4'lü dizi
         transformSelectedOp();
@@ -1076,9 +1105,13 @@ void MainWindow::refreshOverlay() {
         const QVector3D cFeed = QVector3D(0.2f, 0.85f, 0.95f) * dim;
         const QVector3D cPlunge = QVector3D(0.95f, 0.85f, 0.2f) * dim;
         const auto &mv = op.path.moves;
+        // 4. eksen: yol makine koordinatında; parça üzerinde göstermek için A açısı geri alınır
+        double ay = 0, az = 0;
+        m_stock.rotaryCenter(modelBounds(), ay, az);
         for (size_t i = 1; i < mv.size(); ++i) {
             const QVector3D c = mv[i].type == Move::Rapid ? cRapid : (mv[i].type == Move::Plunge ? cPlunge : cFeed);
-            segs.push_back({mv[i - 1].p, mv[i].p, c});
+            if (mv[i].a != 0.f || mv[i - 1].a != 0.f) segs.push_back({partPoint(mv[i - 1], ay, az), partPoint(mv[i], ay, az), c});
+            else segs.push_back({mv[i - 1].p, mv[i].p, c});
         }
     }
     m_viewer->setOverlay(std::move(segs));
@@ -1160,6 +1193,7 @@ bool MainWindow::generateGcode(QString &code, QStringList &warnings, const QStri
     po.arcs = m_postArcs;
     po.shopName = m_shopName;
     po.highSpeed = m_postHighSpeed;
+    po.aAxis = m_stock.rotaryCenter(modelBounds(), po.aY, po.aZ);
     po.cycleMinutes = estimateProgramSeconds(list, m_machine) / 60.0;
     warnings.clear();
     code = postMitsubishiM80(list, m_tools, po, &warnings);

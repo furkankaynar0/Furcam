@@ -238,7 +238,24 @@ bool MainWindow::prepareSimOps(bool uptoSelected, std::vector<const Operation *>
         }
     list.clear();
     const int lastOp = uptoSelected && m_selectedOp >= 0 ? m_selectedOp : static_cast<int>(m_ops.size()) - 1;
-    for (int i = 0; i <= lastOp; ++i) list.push_back(&m_ops[static_cast<size_t>(i)]);
+    int skipped4 = 0;
+    m_simOpMap.clear();
+    for (int i = 0; i <= lastOp; ++i) {
+        const Operation &op = m_ops[static_cast<size_t>(i)];
+        bool rot = false;
+        for (const Move &m : op.path.moves) rot = rot || m.a != 0.f;
+        if (rot) {  // 4. eksen işlemleri (A ≠ 0) Z-harita simülasyonunda gösterilemez
+            ++skipped4;
+            continue;
+        }
+        list.push_back(&op);
+        m_simOpMap.push_back(i);
+    }
+    if (skipped4) statusBar()->showMessage(QStringLiteral("%1 adet 4. eksen işlemi (A ≠ 0) simülasyonda atlandı.").arg(skipped4), 6000);
+    if (list.empty()) {
+        QMessageBox::information(this, QStringLiteral("Simülasyon"), QStringLiteral("Simüle edilecek 3 eksen işlemi yok."));
+        return false;
+    }
     const Bounds sb = m_stock.box(modelBounds());
     const double area = std::max(1.0, double(sb.size().x()) * double(sb.size().y()));
     res = std::clamp(std::sqrt(area / 1.0e6), 0.2, 2.0);
@@ -505,14 +522,15 @@ void MainWindow::applySection() {
 
 void MainWindow::refreshMovesList() {
     if (!m_movesDock || !m_movesDock->isVisible() || !m_player) return;
-    const int op = m_player->currentOpIndex();
-    if (op < 0 || op >= int(m_ops.size())) return;
+    const int op = m_player->currentOpIndex();  // simülasyon listesindeki sıra
+    const int oi = op >= 0 && op < int(m_simOpMap.size()) ? m_simOpMap[size_t(op)] : op;
+    if (op < 0 || oi < 0 || oi >= int(m_ops.size())) return;
     if (op != m_movesOp) {
         m_movesOp = op;
         m_movesRow = -1;
         const Bounds mb = modelBounds();
-        m_movesModel->setMoves(&m_ops[size_t(op)].path.moves, mb.valid ? m_stock.originPoint(mb) : QVector3D());
-        m_movesDock->setWindowTitle(QStringLiteral("Hareketler · %1. %2").arg(op + 1).arg(m_ops[size_t(op)].name));
+        m_movesModel->setMoves(&m_ops[size_t(oi)].path.moves, mb.valid ? m_stock.originPoint(mb) : QVector3D());
+        m_movesDock->setWindowTitle(QStringLiteral("Hareketler · %1. %2").arg(oi + 1).arg(m_ops[size_t(oi)].name));
     }
     const int row = m_player->currentMoveIndex();
     if (row != m_movesRow && row >= 0 && row < m_movesModel->rowCount()) {

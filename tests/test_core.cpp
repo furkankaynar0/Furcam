@@ -4922,6 +4922,107 @@ static void testMachineSim() {
                 lm.parts[0].triangles.size(), checked);
 }
 
+// v0.49: 4. eksen (A) endeksli 3+1 ve silindire sarma, M80 postunda A
+static void testAxis4() {
+    // Dönüş matrisi ve geri alma
+    {
+        Move m;
+        m.p = QVector3D(5, 0, 30);
+        m.a = 90;
+        const QVector3D q = partPoint(m, 0, 10);
+        // A+90 makinede (5,0,30) olan noktanın parçadaki yeri: eksen (y0, z10) etrafında -90
+        CHECK(near(q.x(), 5) && near(q.y(), 20) && near(q.z(), 10));
+        CHECK((rotaryMatrix(90, 0, 10).map(q) - m.p).length() < 1e-4f);
+    }
+    ToolLibrary lib = ToolLibrary::defaults();
+    const Mesh m = makeTestPart(TestPart::MoldPlate, 1.0);
+    MachiningContext c = makeCtx(&m, nullptr, &lib, m.bounds(), 0);
+    c.aAxis = true;
+    c.aY = c.stock.center().y();
+    c.aZ = c.stock.center().z();
+    Operation f;
+    f.type = OpType::Facing;
+    f.p = defaultParams(OpType::Facing, c);
+    f.p.toolNumber = 2;
+    f.p.axis4Mode = 1;
+    f.p.indexA = 90;
+    CHECK(computeOperation(f, c));
+    int feeds = 0, onSide = 0;
+    for (const Move &mv : f.path.moves) {
+        CHECK(near(mv.a, 90));
+        if (mv.type != Move::Feed) continue;
+        ++feeds;
+        // A90'da üstte kalan yüz parçanın +Y yan yüzü: kesme noktaları orada
+        if (partPoint(mv, c.aY, c.aZ).y() > m.bounds().max.y() - 1.5) ++onSide;
+    }
+    if (!(feeds > 0 && onSide > feeds * 0.8)) {
+        std::fprintf(stderr, "  A90 yuzey: %d/%d, model y %.2f..%.2f\n", onSide, feeds, m.bounds().min.y(), m.bounds().max.y());
+        for (const Move &mv : f.path.moves) if (mv.type == Move::Feed) { const QVector3D q = partPoint(mv, c.aY, c.aZ); std::fprintf(stderr, "   %.2f %.2f %.2f -> %.2f %.2f %.2f\n", mv.p.x(), mv.p.y(), mv.p.z(), q.x(), q.y(), q.z()); break; }
+    }
+    CHECK(feeds > 0 && onSide > feeds * 0.8);
+    {
+        double x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+        for (const Move &mv : f.path.moves) if (mv.type == Move::Feed) { const QVector3D q = partPoint(mv, c.aY, c.aZ); x0 = std::min<double>(x0, q.x()); x1 = std::max<double>(x1, q.x()); z0 = std::min<double>(z0, q.z()); z1 = std::max<double>(z1, q.z()); }
+        CHECK(x1 - x0 > 150 && z1 - z0 > 30);  // +Y yan yüzün tamamı
+    }
+    // Silindire sarma: Y boyunca çizgi gravürü, A değişir, Y eksen çizgisinde
+    Drawing2D dr;
+    Polyline2D ln;
+    ln.pts = {{10, 0}, {10, 40}};
+    dr.items.push_back(ln);
+    Bounds cylB;
+    cylB.expand({0, -25, -25});
+    cylB.expand({60, 25, 25});
+    MachiningContext w = makeCtx(nullptr, &dr, &lib, cylB, 0);
+    w.aAxis = true;
+    w.aY = 0;
+    w.aZ = 0;
+    Operation e;
+    e.type = OpType::Engrave;
+    e.p = defaultParams(OpType::Engrave, w);
+    e.p.toolNumber = 2;
+    e.p.geometry = {0};
+    e.p.topZ = w.stock.max.z();
+    e.p.bottomZ = w.stock.max.z() - 0.5;
+    e.p.axis4Mode = 2;
+    e.p.wrapDia = 50;
+    e.p.wrapY0 = 0;
+    const bool okE = computeOperation(e, w);
+    if (!okE) std::fprintf(stderr, "  sarma: %s\n", e.warnings.join(" | ").toUtf8().constData());
+    CHECK(okE);
+    double aMin = 1e9, aMax = -1e9;
+    bool depthOk = true;
+    for (const Move &mv : e.path.moves) {
+        CHECK(near(mv.p.y(), 0));
+        if (mv.type != Move::Feed) continue;
+        aMin = std::min<double>(aMin, mv.a);
+        aMax = std::max<double>(aMax, mv.a);
+        depthOk = depthOk && mv.p.z() <= 25.0f + 1e-3f && mv.p.z() > 22.f;  // yüzey (R25) altında
+    }
+    // 40 mm çevre / R25 = 91.67 derece
+    CHECK(near(aMax - aMin, 40.0 / 25.0 * 180.0 / 3.14159265358979, 0.5));
+    if (!depthOk) for (const Move &mv : e.path.moves) if (mv.type == Move::Feed) { std::fprintf(stderr, "  sarma z %.3f a %.2f\n", mv.p.z(), mv.a); break; }
+    CHECK(depthOk);
+    // Post: A kelimeleri
+    PostOptions po;
+    po.aAxis = true;
+    po.workOrigin = QVector3D(0, float(c.aY), float(c.aZ));
+    po.aY = c.aY;
+    po.aZ = c.aZ;
+    QStringList warn;
+    const QString g = postMitsubishiM80({&f}, lib, po, &warn);
+    CHECK(g.contains(QStringLiteral("G90 G0 A90.")));
+    CHECK(g.contains(QStringLiteral("G90 G0 A0")));
+    po.workOrigin = QVector3D(0, 0, 0);
+    po.aY = 0;
+    po.aZ = 0;
+    const QString gw = postMitsubishiM80({&e}, lib, po, &warn);
+    int aLines = 0;
+    for (const QString &l : gw.split(QLatin1Char('\n')))
+        if (l.startsWith(QLatin1Char('A')) || l.contains(QStringLiteral(" A"))) ++aLines;
+    CHECK(aLines > 20);
+}
+
 int main() {
     testFastClMapExact();
 #ifndef _WIN32
@@ -4942,6 +5043,7 @@ int main() {
     testTestParts();
     testStock();
     testPathTransform();
+    testAxis4();
     testTools(tmp.path());
     testHeightMapAndCl();
     testDxf(tmp.path());

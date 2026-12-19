@@ -1387,7 +1387,7 @@ OpParams defaultParams(OpType type, const MachiningContext &ctx) {
     return p;
 }
 
-bool computeOperation(Operation &op, const MachiningContext &ctx) {
+static bool computeOperation3(Operation &op, const MachiningContext &ctx) {
     op.path = Toolpath{};
     op.warnings.clear();
     const Tool *tool = findTool(ctx, op.p.toolNumber);
@@ -1848,4 +1848,111 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
     }
     op.dirty = !ok;
     return ok;
+}
+
+// ============================================================================================
+// 4. eksen (A): endeksli 3+1 ve silindire sarma
+QMatrix4x4 rotaryMatrix(double aDeg, double y, double z) {
+    QMatrix4x4 m;
+    m.translate(0, float(y), float(z));
+    m.rotate(float(aDeg), 1, 0, 0);
+    m.translate(0, float(-y), float(-z));
+    return m;
+}
+
+QVector3D partPoint(const Move &m, double aY, double aZ) {
+    if (std::abs(m.a) < 1e-9f) return m.p;
+    return rotaryMatrix(-m.a, aY, aZ).map(m.p);
+}
+
+static Bounds mapBounds(const Bounds &b, const QMatrix4x4 &m) {
+    Bounds r;
+    if (!b.valid) return r;
+    for (int k = 0; k < 8; ++k) r.expand(m.map(QVector3D(k & 1 ? b.max.x() : b.min.x(), k & 2 ? b.max.y() : b.min.y(), k & 4 ? b.max.z() : b.min.z())));
+    r.valid = true;
+    return r;
+}
+
+bool computeOperation(Operation &op, const MachiningContext &ctx) {
+    const int mode = ctx.aAxis ? op.p.axis4Mode : 0;
+    if (op.p.axis4Mode != 0 && !ctx.aAxis) {
+        const bool ok = computeOperation3(op, ctx);
+        op.warnings << QStringLiteral("4. eksen ayarı var ama Ayar panelinde döner tabla açık değil: 3 eksen hesaplandı.");
+        return ok;
+    }
+    if (mode == 1) {
+        // Endeksli: parça A kadar döndürülmüş gibi hesaplanır; yol makine koordinatındadır
+        const double A = op.p.indexA;
+        const QMatrix4x4 R = rotaryMatrix(A, ctx.aY, ctx.aZ);
+        Mesh rotated;
+        MachiningContext c = ctx;
+        if (ctx.mesh && !ctx.mesh->empty()) {
+            rotated = *ctx.mesh;
+            rotated.transform(R);
+            c.mesh = &rotated;
+            c.model = rotated.bounds();
+        } else {
+            c.model = mapBounds(ctx.model, R);
+        }
+        c.stock = mapBounds(ctx.stock, R);
+        c.stockCyl = false;
+        c.features = nullptr;  // unsurlar A0'da bulundu
+        Operation work = op;
+        work.p.features.clear();
+        // Mutlak Z ayarları (üst / alt Z) A0'daki kütüğe göredir: döndürülmüş kütüğe kaydırılır
+        const double dz = double(c.stock.max.z()) - double(ctx.stock.max.z());
+        work.p.topZ += dz;
+        work.p.bottomZ += dz;
+        const bool ok = computeOperation3(work, c);
+        op.path = std::move(work.path);
+        op.warnings = work.warnings;
+        op.dirty = work.dirty;
+        for (Move &m : op.path.moves) m.a = float(A);
+        if (!op.path.cycles.empty() || !op.path.moves.empty()) op.path.notes.prepend(QStringLiteral("4. eksen endeksli A%1").arg(A, 0, 'f', 3));
+        if (!op.p.features.empty()) op.warnings << QStringLiteral("Endeksli işlemde unsur sınırı kullanılmaz (tüm yüzey).");
+        return ok;
+    }
+    const bool ok = computeOperation3(op, ctx);
+    if (!ok || mode != 2) return ok;
+    // Silindire sarma: düz hesaplanan yolda Y çevreye sarılır, Z yüzeyden derinlik olur
+    if (!op.path.cycles.empty()) {
+        op.warnings << QStringLiteral("Silindire sarma delik çevrimlerinde yapılmaz.");
+        return false;
+    }
+    double R = op.p.wrapDia > 1e-6 ? op.p.wrapDia / 2.0 : 0.0;
+    if (R <= 0) {
+        // Otomatik: kütüğün A eksenine en uzak üst noktası
+        R = std::max(1.0, double(ctx.stock.max.z()) - ctx.aZ);
+    }
+    const double topZ = ctx.stock.max.z();   // düz hesapta yüzey = kütük üstü
+    const double step = 0.5;                 // çevrede en fazla aralık (mm)
+    std::vector<Move> out;
+    out.reserve(op.path.moves.size() * 2);
+    auto wrapPt = [&](const QVector3D &q, Move proto) {
+        const double depth = topZ - q.z();   // yüzeyden derinlik (negatif = yüzeyin üstü)
+        const double r = R - depth;
+        proto.p = QVector3D(q.x(), float(ctx.aY), float(ctx.aZ + r));
+        proto.a = float((q.y() - op.p.wrapY0) / R * 180.0 / 3.14159265358979323846);
+        return proto;
+    };
+    QVector3D prev;
+    bool have = false;
+    std::vector<size_t> firstOut(op.path.moves.size(), 0);  // hareket i'nin çıktıdaki ilk noktası
+    for (size_t i = 0; i < op.path.moves.size(); ++i) {
+        const Move &m = op.path.moves[i];
+        firstOut[i] = out.size();
+        if (have && m.type != Move::Rapid) {
+            const double L = std::hypot(m.p.x() - prev.x(), m.p.y() - prev.y());
+            const int n = std::max(1, int(std::ceil(L / step)));
+            for (int k = 1; k < n; ++k) out.push_back(wrapPt(prev + (m.p - prev) * float(double(k) / n), m));
+        }
+        out.push_back(wrapPt(m.p, m));
+        prev = m.p;
+        have = true;
+    }
+    for (auto &c : op.path.codes) c.first = c.first < firstOut.size() ? firstOut[c.first] : out.size();
+    op.path.moves = std::move(out);
+    op.path.levelStarts.clear();
+    op.path.notes.prepend(QStringLiteral("4. eksen silindire sarma: cap %1").arg(2 * R, 0, 'f', 3));
+    return true;
 }

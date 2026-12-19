@@ -604,6 +604,10 @@ void MainWindow::buildMenus() {
                          QStringLiteral("Seçili işlemin takım yolunu kopyalarla taşı, merkez etrafında döndür ya da aynala"),
                          [this] { transformSelectedOp(); }),
                      QStringLiteral("İşlemeyi\nDönüştür"));
+        xf->addLarge(act(Cmd::Rotate, QStringLiteral("4. Eksen (A)"),
+                         QStringLiteral("Seçili işlemi 4. eksende yap: endeksli A açısında (3+1) ya da çizimi silindire sararak"),
+                         [this] { axis4SelectedOp(); }),
+                     QStringLiteral("4. Eksen\n(A)"));
     }
 
     // ================= NC KOD =================
