@@ -1,5 +1,7 @@
 #include "WireDialog.h"
 #include <QCheckBox>
+#include <QMouseEvent>
+#include <functional>
 #include <algorithm>
 #include <QTableWidget>
 #include <QTabWidget>
@@ -45,6 +47,14 @@ public:
         m_cuts = std::move(c);
         update();
     }
+    std::function<void(QPointF, bool)> onPick;  // tıklanan çizim noktası, sağ tık mı
+
+protected:
+    void mousePressEvent(QMouseEvent *e) override {
+        if (!onPick || m_sc <= 0) return;
+        const QPointF w((e->position().x() - m_ox) / m_sc, (m_oy - e->position().y()) / m_sc);
+        onPick(w, e->button() == Qt::RightButton);
+    }
 
 protected:
     void paintEvent(QPaintEvent *) override {
@@ -66,7 +76,15 @@ protected:
         const double w = std::max(1e-3, mx.x() - mn.x()), h = std::max(1e-3, mx.y() - mn.y());
         const double sc = std::min((width() - 40) / w, (height() - 40) / h);
         const double ox = (width() - w * sc) / 2 - mn.x() * sc, oy = (height() + h * sc) / 2 + mn.y() * sc;
+        m_sc = sc;
+        m_ox = ox;
+        m_oy = oy;
         auto T = [&](QPointF p) { return QPointF(ox + p.x() * sc, oy - p.y() * sc); };
+        auto poly = [&](const std::vector<QPointF> &pts) {
+            QPainterPath pp(T(pts.front()));
+            for (size_t i = 1; i < pts.size(); ++i) pp.lineTo(T(pts[i]));
+            return pp;
+        };
         // sıfır noktası
         g.setPen(QPen(QColor(120, 200, 120), 1));
         const QPointF z = T({0, 0});
@@ -91,8 +109,13 @@ protected:
             for (size_t i = 1; i < pts.size(); ++i) pp.lineTo(T(pts[i]));
             g.setPen(QPen(QColor(80, 170, 255), 2));
             g.drawPath(pp);
+            if (!c.rough.empty()) {
+                g.setPen(QPen(QColor(110, 200, 120), 1));
+                g.drawPath(poly(wire::tessellateSegs(c.start, c.rough, 0.02)));
+            }
             g.setPen(QPen(QColor(255, 160, 60), 1.5));
-            g.drawLine(T(c.start), T(c.entry));
+            if (c.lead.empty()) g.drawLine(T(c.start), T(c.entry));
+            else g.drawPath(poly(wire::tessellateSegs(c.start, c.lead, 0.01)));
             g.setBrush(QColor(230, 70, 70));
             g.setPen(Qt::NoPen);
             g.drawEllipse(T(c.start), 3.5, 3.5);
@@ -106,6 +129,7 @@ protected:
 private:
     const Drawing2D &m_d;
     std::vector<wire::Cut> m_cuts;
+    double m_sc = 0, m_ox = 0, m_oy = 0;
 };
 
 namespace {
@@ -142,13 +166,30 @@ WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(pare
     m_lead = dspin(0.1, 50, 2, 0.5, QStringLiteral(" mm"));
     m_angle = dspin(-360, 360, 1, 15, QStringLiteral("°"));
     m_core = new QCheckBox(QStringLiteral("Kaba pasodan sonra dur (M00, göbeği al)"));
+    m_leadType = new QComboBox;
+    m_leadType->addItems({QStringLiteral("Doğru"), QStringLiteral("Doğru + teğet yay")});
+    m_leadR = dspin(0.05, 20, 2, 0.25, QStringLiteral(" mm"));
+    m_order = new QComboBox;
+    m_order->addItems({QStringLiteral("En yakın"), QStringLiteral("Çizim sırası"), QStringLiteral("Satır satır (soldan sağa)")});
+    m_noCore = new QCheckBox(QStringLiteral("Küçük deliklerde pulsuz kes (göbek bırakma)"));
+    m_noCoreDia = dspin(0.5, 50, 2, 0.5, QStringLiteral(" mm"));
+    m_noCoreStep = dspin(0.02, 2, 3, 0.01, QStringLiteral(" mm"));
     gf->addRow(QStringLiteral("Tezgah"), m_machine);
     gf->addRow(QStringLiteral("Program adı"), m_name);
     gf->addRow(QStringLiteral("Kesim tipi"), m_kind);
     gf->addRow(QStringLiteral("Kesim yönü"), m_dir);
     gf->addRow(QStringLiteral("Giriş uzunluğu"), m_lead);
     gf->addRow(QStringLiteral("Daire giriş açısı"), m_angle);
+    gf->addRow(QStringLiteral("Giriş tipi"), m_leadType);
+    gf->addRow(QStringLiteral("Giriş yayı yarıçapı"), m_leadR);
+    gf->addRow(QStringLiteral("Kesim sırası"), m_order);
     gf->addRow(m_core);
+    gf->addRow(m_noCore);
+    gf->addRow(QStringLiteral("Pulsuz: en büyük çap"), m_noCoreDia);
+    gf->addRow(QStringLiteral("Pulsuz: halka aralığı"), m_noCoreStep);
+    auto *hint = new QLabel(QStringLiteral("Başlangıç deliği: önizlemede konturun yanına tıklayın, sağ tık geri alır."));
+    hint->setWordWrap(true);
+    gf->addRow(hint);
     left->addWidget(gen);
     auto *lg = new QGroupBox(QStringLiteral("Kesilecek konturlar"));
     auto *ll = new QVBoxLayout(lg);
@@ -271,9 +312,11 @@ WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(pare
 
     auto re = [this] { if (!m_loading) rebuild(); };
     connect(m_machine, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { if (!m_loading) machineChanged(); });
-    for (QComboBox *c : {m_kind, m_dir}) connect(c, qOverload<int>(&QComboBox::currentIndexChanged), this, re);
+    for (QComboBox *c : {m_kind, m_dir, m_leadType, m_order}) connect(c, qOverload<int>(&QComboBox::currentIndexChanged), this, re);
+    connect(m_noCore, &QCheckBox::toggled, this, re);
+    m_preview->onPick = [this](QPointF w, bool right) { pickStart(w, right); };
     for (QLineEdit *e : {m_name, m_c0}) connect(e, &QLineEdit::textChanged, this, re);
-    for (QDoubleSpinBox *sp : {m_adj, m_lead, m_angle, m_h0, m_tp, m_tn, m_z1, m_z2, m_z5, m_back, m_rate})
+    for (QDoubleSpinBox *sp : {m_leadR, m_noCoreDia, m_noCoreStep, m_adj, m_lead, m_angle, m_h0, m_tp, m_tn, m_z1, m_z2, m_z5, m_back, m_rate})
         connect(sp, qOverload<double>(&QDoubleSpinBox::valueChanged), this, re);
     connect(m_core, &QCheckBox::toggled, this, re);
     connect(m_list, &QListWidget::itemChanged, this, re);
@@ -351,6 +394,12 @@ wire::Settings WireDialog::settings() const {
     s.entryAngle = m_angle->value();
     s.stopForCore = m_core->isChecked();
     s.offAdjust = m_adj->value();
+    s.leadArc = m_leadType->currentIndex() == 1;
+    s.leadArcR = m_leadR->value();
+    s.order = m_order->currentIndex();
+    s.noCore = m_noCore->isChecked();
+    s.noCoreMaxDia = m_noCoreDia->value();
+    s.noCoreStep = m_noCoreStep->value();
     auto txt = [&](int r, int c) { return m_passes->item(r, c) ? m_passes->item(r, c)->text().trimmed() : QString(); };
     auto dbl = [&](int r, int c) { return QLocale::c().toDouble(txt(r, c).replace(QLatin1Char(','), QLatin1Char('.'))); };
     for (int r = 0; r < m_passes->rowCount(); ++r) {
@@ -401,6 +450,12 @@ void WireDialog::loadSettings() {
     m_core->setChecked(q.value(QStringLiteral("core"), true).toBool());
     // Ofsetler tablodan aynen alınır (Furkan); düzeltme varsayılanı 0
     m_adj->setValue(q.value(key(mc, "adj"), 0.0).toDouble());
+    m_leadType->setCurrentIndex(q.value(QStringLiteral("leadArc"), false).toBool() ? 1 : 0);
+    m_leadR->setValue(q.value(QStringLiteral("leadR"), d.leadArcR).toDouble());
+    m_order->setCurrentIndex(q.value(QStringLiteral("order"), 0).toInt());
+    m_noCore->setChecked(q.value(QStringLiteral("noCore"), false).toBool());
+    m_noCoreDia->setValue(q.value(QStringLiteral("noCoreDia"), d.noCoreMaxDia).toDouble());
+    m_noCoreStep->setValue(q.value(QStringLiteral("noCoreStep"), d.noCoreStep).toDouble());
     const wire::Settings ds = wire::defaults(wire::Machine::Sodick), dm = wire::defaults(wire::Machine::MitsubishiFx);
     m_c0->setText(q.value(QStringLiteral("c0"), ds.condApproach).toString());
     m_h0->setValue(q.value(QStringLiteral("h0"), ds.offApproach).toDouble());
@@ -445,6 +500,12 @@ void WireDialog::saveSettings() {
     q.setValue(QStringLiteral("angle"), m_angle->value());
     q.setValue(QStringLiteral("core"), m_core->isChecked());
     q.setValue(key(mc, "adj"), m_adj->value());
+    q.setValue(QStringLiteral("leadArc"), m_leadType->currentIndex() == 1);
+    q.setValue(QStringLiteral("leadR"), m_leadR->value());
+    q.setValue(QStringLiteral("order"), m_order->currentIndex());
+    q.setValue(QStringLiteral("noCore"), m_noCore->isChecked());
+    q.setValue(QStringLiteral("noCoreDia"), m_noCoreDia->value());
+    q.setValue(QStringLiteral("noCoreStep"), m_noCoreStep->value());
     q.setValue(QStringLiteral("c0"), m_c0->text());
     q.setValue(QStringLiteral("h0"), m_h0->value());
     q.setValue(QStringLiteral("tp"), m_tp->value());
@@ -657,13 +718,40 @@ void WireDialog::applyDbRecipe() {
     rebuild();
 }
 
+// Önizlemede tıklama: en yakın seçili konturun başlangıç deliği bu nokta olur (sağ tık: geri al)
+void WireDialog::pickStart(QPointF w, bool clear) {
+    int best = -1;
+    double bd = 1e18;
+    for (int i = 0; i < m_list->count(); ++i) {
+        if (m_list->item(i)->checkState() != Qt::Checked) continue;
+        const int id = m_list->item(i)->data(Qt::UserRole).toInt();
+        const Polyline2D &pl = m_drawing.items[size_t(id)];
+        double d = 1e18;
+        const size_t n = pl.pts.size();
+        for (size_t k = 0; k + 1 < n || (pl.closed && k < n && n > 1); ++k) {
+            const QPointF a = pl.pts[k], b = pl.pts[(k + 1) % n];
+            const QPointF ab = b - a;
+            const double l2 = ab.x() * ab.x() + ab.y() * ab.y();
+            double t = l2 > 0 ? ((w.x() - a.x()) * ab.x() + (w.y() - a.y()) * ab.y()) / l2 : 0;
+            t = std::clamp(t, 0.0, 1.0);
+            const QPointF q = a + ab * t;
+            d = std::min(d, std::hypot(q.x() - w.x(), q.y() - w.y()));
+        }
+        if (d < bd) { bd = d; best = id; }
+    }
+    if (best < 0) return;
+    if (clear) m_starts.erase(best);
+    else m_starts[best] = w;
+    rebuild();
+}
+
 void WireDialog::rebuild() {
     std::vector<int> ids;
     for (int i = 0; i < m_list->count(); ++i)
         if (m_list->item(i)->checkState() == Qt::Checked) ids.push_back(m_list->item(i)->data(Qt::UserRole).toInt());
     const wire::Settings s = settings();
     QStringList notes;
-    std::vector<wire::Cut> cuts = ids.empty() ? std::vector<wire::Cut>{} : wire::plan(m_drawing, s, ids, &notes);
+    std::vector<wire::Cut> cuts = ids.empty() ? std::vector<wire::Cut>{} : wire::plan(m_drawing, s, ids, &notes, m_starts);
     m_nc = cuts.empty() ? QString() : wire::post(cuts, s);
     QString shown = m_nc;
     shown.remove(QLatin1Char('\r'));

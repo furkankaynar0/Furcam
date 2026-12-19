@@ -2,6 +2,7 @@
 #include <QPointF>
 #include <QString>
 #include <QStringList>
+#include <map>
 #include <vector>
 #include "Geometry2D.h"
 
@@ -49,6 +50,17 @@ struct Settings {
     // Yay uydurma toleransı (mm). DXF yayları 0.01 kiriş toleransıyla noktalara bölündüğü için
     // kiriş sehimini kabul edecek kadar (yarısı > 0.01) olmalı; noktalar yayın üstünde kalır.
     double tolerance = 0.021;
+    // Giriş: false = doğru, true = doğru + kontura teğet çeyrek yay
+    bool leadArc = false;
+    double leadArcR = 1.0;
+    // Pulsuz kesim: bu çaptan küçük matris deliklerinde göbek bırakılmaz, merkezden
+    // halkalarla boşaltılır (telafisiz, kaba koşulla), sonra kontur kesilir.
+    bool noCore = false;
+    double noCoreMaxDia = 6.0;
+    double noCoreStep = 0.15;      // halkalar arası (mm), tel çapının yarısı kadar
+    double noCoreAllowance = 0.05; // kontura bırakılan pay (telafiye ek, mm)
+    // Kesim sırası: 0 en yakın, 1 çizim sırası, 2 soldan sağa (Y'ye göre satırlar)
+    int order = 0;
 };
 
 // Tezgaha göre varsayılanlar (örnek programlardan): Sodick saat yönünde + G42, H001 0.145;
@@ -68,11 +80,15 @@ struct Cut {
     QPointF entry;        // kontur üzerindeki giriş noktası
     std::vector<Seg> segs;  // entry'den başlayıp entry'de biten kontur
     bool rightComp = true;  // G42 (true) / G41
+    std::vector<Seg> lead;  // start'tan entry'ye giriş (boşsa düz doğru)
+    std::vector<Seg> rough; // pulsuz kesimde start'tan başlayıp start'ta biten boşaltma (telafisiz)
 };
 
 // Kesilecek konturları hazırla. items boşsa tüm kapalı konturlar kesilir.
 // Sıra: makine sıfırından başlayıp en yakın komşu.
-std::vector<Cut> plan(const Drawing2D &d, const Settings &s, const std::vector<int> &items = {}, QStringList *notes = nullptr);
+// starts: elle seçilmiş başlangıç deliği (çizim elemanı -> nokta); giriş o noktaya en yakın kontur noktasıdır.
+std::vector<Cut> plan(const Drawing2D &d, const Settings &s, const std::vector<int> &items = {}, QStringList *notes = nullptr,
+                      const std::map<int, QPointF> &starts = {});
 
 // NC programı. Satır sonu CRLF (tezgahların beklediği gibi).
 QString post(const std::vector<Cut> &cuts, const Settings &s);
@@ -91,6 +107,8 @@ QString num(double v);
 
 // Kontur noktaları (önizleme için kiriş toleransıyla)
 std::vector<QPointF> tessellate(const Cut &c, double chordTol = 0.01);
+// from noktasından başlayan parça dizisi
+std::vector<QPointF> tessellateSegs(QPointF from, const std::vector<Seg> &segs, double chordTol = 0.01);
 
 // ---- Kesme koşulu veritabanı ----
 // tel-kosul-aktar.ps1 ile .mdb'den aktarılan CSV (her paso bir satır). Veri tezgah/CAM üreticisine
