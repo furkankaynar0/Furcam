@@ -575,7 +575,8 @@ void WireDialog::fillDbCombos(int level) {
         int idx = v.indexOf(prev);
         if (idx < 0)
             for (int i = 0; i < v.size(); ++i)
-                if (v[i].contains(QLatin1String("steel"), Qt::CaseInsensitive) || v[i].contains(QStringLiteral("çelik"), Qt::CaseInsensitive)) { idx = i; break; }
+                if (v[i].compare(QLatin1String("ST"), Qt::CaseInsensitive) == 0 || v[i].contains(QLatin1String("steel"), Qt::CaseInsensitive) ||
+                    v[i].contains(QStringLiteral("çelik"), Qt::CaseInsensitive)) { idx = i; break; }
         m_dbMat->setCurrentIndex(std::max(0, idx));
     }
     const QString mat = m_dbMat->currentText();
