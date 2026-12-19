@@ -604,6 +604,7 @@ void MainWindow::onTreeContextMenu(const QPoint &pos) {
     });
     m_selectedOp = idx;
     menu.addAction(QStringLiteral("Kopyala\tCtrl+D"), this, [this] { duplicateSelectedOp(); });
+    menu.addAction(QStringLiteral("Taşı / Döndür / Aynala…"), this, [this] { transformSelectedOp(); });
     menu.addSeparator();
     QAction *up = menu.addAction(QStringLiteral("Yukarı taşı\tCtrl+Yukarı"), this, [this] { moveSelectedOp(-1); });
     up->setEnabled(idx > 0);
@@ -1019,6 +1020,10 @@ void MainWindow::addFeatureDemo() {
     onAutoDrillHoles();
     if (pocket >= 0) m_featSel[static_cast<size_t>(pocket)] = 1;
     m_selectedOp = -1;
+    if (qEnvironmentVariableIsSet("FURCAM_XFSHOT") && !m_ops.empty()) {  // dönüştürme penceresi + sonucu ekran görüntüsü
+        m_selectedOp = static_cast<int>(m_ops.size()) - 1;  // son delik: kütük merkezi etrafında 4'lü dizi
+        transformSelectedOp();
+    }
     refreshTree();
     refreshOverlay();
     updateInfo();

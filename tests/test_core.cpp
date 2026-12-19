@@ -17,6 +17,7 @@
 #include "Material.h"
 #include "Mesh.h"
 #include "Operations.h"
+#include "PathTransform.h"
 #include "PathFit.h"
 #include "PostM80.h"
 
@@ -359,6 +360,52 @@ static void testDxf(const QString &dir) {
     CHECK(closedRects == 1);
     CHECK(circles == 1);
     CHECK(bulgeCircle == 1);
+}
+
+static void testPathTransform() {
+    Operation op;
+    op.path.moves = {{Move::Rapid, {10, 0, 5}}, {Move::Plunge, {10, 0, -1}}, {Move::Feed, {20, 0, -1}}, {Move::Rapid, {20, 0, 5}}};
+    op.path.codes = {{1, QStringLiteral("M8")}};
+    Operation a = op;
+    a.p.xfMode = 1;
+    a.p.xfDx = 50;
+    a.p.xfCopies = 2;
+    pathxf::apply(a, 10);
+    // 3 kopya (asıl + 2), aralarda güvenli yükseklikte geçiş
+    int plunges = 0;
+    float maxX = -1e9f;
+    for (const Move &m : a.path.moves) {
+        if (m.type == Move::Plunge) ++plunges;
+        maxX = std::max(maxX, m.p.x());
+    }
+    CHECK(plunges == 3 && near(maxX, 120));
+    CHECK(a.path.codes.size() == 3);
+    for (size_t i = 1; i < a.path.moves.size(); ++i)  // kesim yüksekliğinde hızlı yatay hareket yok
+        if (a.path.moves[i].type == Move::Rapid && a.path.moves[i - 1].p.z() < 0) CHECK(a.path.moves[i].p.z() > a.path.moves[i - 1].p.z());
+    Operation r = op;
+    r.p.xfMode = 2;
+    r.p.xfAngle = 90;
+    r.p.xfCopies = 1;
+    r.p.xfKeepOrig = false;
+    pathxf::apply(r, 10);
+    CHECK(r.path.moves.size() == 4 && near(r.path.moves[2].p.x(), 0) && near(r.path.moves[2].p.y(), 20));
+    Operation m = op;
+    m.p.xfMode = 3;
+    m.p.xfMirror = 1;
+    m.p.xfCx = 0;
+    m.p.xfKeepOrig = false;
+    pathxf::apply(m, 10);
+    CHECK(near(m.path.moves[2].p.x(), -20) && !m.warnings.isEmpty());
+    Operation d;
+    DrillCycle c;
+    c.holes = {{5, 5}};
+    c.dias = {6};
+    d.path.cycles.push_back(c);
+    d.p.xfMode = 1;
+    d.p.xfDy = 10;
+    d.p.xfCopies = 3;
+    pathxf::apply(d, 10);
+    CHECK(d.path.cycles[0].holes.size() == 4 && near(d.path.cycles[0].holes[3].y(), 35) && d.path.cycles[0].dias.size() == 4);
 }
 
 static MachiningContext makeCtx(const Mesh *mesh, const Drawing2D *dr, const ToolLibrary *lib, Bounds model, double off = 0) {
@@ -4821,6 +4868,7 @@ int main() {
     testBadStl(tmp.path());
     testTestParts();
     testStock();
+    testPathTransform();
     testTools(tmp.path());
     testHeightMapAndCl();
     testDxf(tmp.path());

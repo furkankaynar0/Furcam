@@ -1,4 +1,4 @@
-// ---- OpParams (280 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
+// ---- OpParams (290 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
 QJsonObject paramsToJson(const OpParams &v) {
     QJsonObject o;
     o["toolNumber"] = v.toolNumber;
@@ -281,6 +281,16 @@ QJsonObject paramsToJson(const OpParams &v) {
     o["gunRetFeed"] = v.gunRetFeed;
     o["gunRetCool"] = v.gunRetCool;
     o["gunRetInCool"] = v.gunRetInCool;
+    o["xfMode"] = v.xfMode;
+    o["xfDx"] = v.xfDx;
+    o["xfDy"] = v.xfDy;
+    o["xfDz"] = v.xfDz;
+    o["xfAngle"] = v.xfAngle;
+    o["xfCx"] = v.xfCx;
+    o["xfCy"] = v.xfCy;
+    o["xfMirror"] = v.xfMirror;
+    o["xfCopies"] = v.xfCopies;
+    o["xfKeepOrig"] = v.xfKeepOrig;
     return o;
 }
 void paramsFromJson(const QJsonObject &o, OpParams &v) {
@@ -564,8 +574,18 @@ void paramsFromJson(const QJsonObject &o, OpParams &v) {
     if (o.contains("gunRetFeed")) v.gunRetFeed = o["gunRetFeed"].toDouble();
     if (o.contains("gunRetCool")) v.gunRetCool = o["gunRetCool"].toBool();
     if (o.contains("gunRetInCool")) v.gunRetInCool = o["gunRetInCool"].toBool();
+    if (o.contains("xfMode")) v.xfMode = o["xfMode"].toInt();
+    if (o.contains("xfDx")) v.xfDx = o["xfDx"].toDouble();
+    if (o.contains("xfDy")) v.xfDy = o["xfDy"].toDouble();
+    if (o.contains("xfDz")) v.xfDz = o["xfDz"].toDouble();
+    if (o.contains("xfAngle")) v.xfAngle = o["xfAngle"].toDouble();
+    if (o.contains("xfCx")) v.xfCx = o["xfCx"].toDouble();
+    if (o.contains("xfCy")) v.xfCy = o["xfCy"].toDouble();
+    if (o.contains("xfMirror")) v.xfMirror = o["xfMirror"].toInt();
+    if (o.contains("xfCopies")) v.xfCopies = o["xfCopies"].toInt();
+    if (o.contains("xfKeepOrig")) v.xfKeepOrig = o["xfKeepOrig"].toBool();
 }
-constexpr int kparamsFieldCount = 280;
+constexpr int kparamsFieldCount = 290;
 
 // ---- FeatureSearchOptions (12 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
 QJsonObject featOptsToJson(const FeatureSearchOptions &v) {

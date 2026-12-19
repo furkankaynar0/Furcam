@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.44.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.45.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -56,6 +56,7 @@ add_library(furcamcore STATIC
   src/Strategies.cpp
   src/Roughing.cpp
   src/PathOptions.cpp
+  src/PathTransform.cpp
   src/ImageRelief.cpp
   src/ImageRelief.h
   src/LeadLink.cpp

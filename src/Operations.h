@@ -382,6 +382,14 @@ struct OpParams {
     int gunRetDir = 0;
     double gunRetRpm = 8000, gunRetFeed = 400;
     bool gunRetCool = false, gunRetInCool = false;
+    // ---- Takım yolunu dönüştür (Taşı / Döndür / Aynala, tekrar ile) ----
+    int xfMode = 0;               // 0 yok, 1 taşı, 2 döndür, 3 aynala
+    double xfDx = 0, xfDy = 0, xfDz = 0;  // Taşı: her kopyada bu kadar
+    double xfAngle = 90;          // Döndür: her kopyada açı (derece, saat tersi +)
+    double xfCx = 0, xfCy = 0;    // Döndürme merkezi / aynalama çizgisinin geçtiği nokta (model koordinatı)
+    int xfMirror = 0;             // Aynala: 0 X ekseni boyunca (Y ters), 1 Y ekseni boyunca (X ters)
+    int xfCopies = 1;             // Kopya sayısı (aynalamada 1)
+    bool xfKeepOrig = true;       // Asıl yol da işlensin
 
     double effXY() const { return useXYZAllowance ? xyAllowance : allowance; }
     double effZ() const { return useXYZAllowance ? zAllowance : allowance; }

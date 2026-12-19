@@ -232,6 +232,7 @@ public:
     int redoCount() const { return static_cast<int>(m_redo.size()); }
     void deleteSelectedOp();
     void duplicateSelectedOp();
+    void transformSelectedOp();
     void moveSelectedOp(int dir);
     // Kısayol listesi (Kısayollar paneli bundan doldurulur)
     struct KeyInfo { QString group, key, name, desc; };

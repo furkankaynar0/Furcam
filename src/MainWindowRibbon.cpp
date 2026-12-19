@@ -599,6 +599,11 @@ void MainWindow::buildMenus() {
                  {OpType::ParallelFinish, "Paralel"}, {OpType::FloorFinish, "Taban Finiş"}, {OpType::Scallop, "Sabit Aralıklı"},
                  {OpType::CornerClean, "Köşe Temizleme"}, {OpType::SpringPass, "Son Paso"}, {OpType::SurfaceForm, "Yüzey Formu"}})
             d3->addSmall(stratAct(ty, QString::fromUtf8(name)));
+        RibbonGroup *xf = pg->addGroup(QStringLiteral("Dönüştür"));
+        xf->addLarge(act(Cmd::Move, QStringLiteral("Taşı / Döndür / Aynala"),
+                         QStringLiteral("Seçili işlemin takım yolunu kopyalarla taşı, merkez etrafında döndür ya da aynala"),
+                         [this] { transformSelectedOp(); }),
+                     QStringLiteral("İşlemeyi\nDönüştür"));
     }
 
     // ================= NC KOD =================

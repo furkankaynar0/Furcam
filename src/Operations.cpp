@@ -5,6 +5,7 @@
 #include "Checks.h"
 #include "HeightMap.h"
 #include "Roughing.h"
+#include "PathTransform.h"
 #include "PathOptions.h"
 #include "Facing.h"
 #include "RoughExtras.h"
@@ -1812,6 +1813,8 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
             ok = false;
         }
     }
+    // Takım yolunu dönüştür: taşı / döndür / aynala (kopyalarla)
+    if (ok && op.p.xfMode != 0) pathxf::apply(op, ctx.stock.max.z() + std::max(1.0, op.p.safeZ));
     // Çıkış noktası (tüm stratejiler): işlem bitince takım emniyet yüksekliğinde bu noktaya gider
     if (ok && op.p.exitMode == 1 && !op.path.moves.empty()) {
         const QVector3D last = op.path.moves.back().p;
