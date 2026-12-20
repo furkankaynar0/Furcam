@@ -1324,6 +1324,32 @@ void LatheWorkspace::postSettingsDialog() {
     f->addRow(QStringLiteral("C ekseni açma kodu"), con);
     f->addRow(QStringLiteral("C ekseni kapama kodu"), coff);
     f->addRow(QStringLiteral("Tahrikli takım yönü"), live);
+    // Çubuk sürücü ve parça tutucu
+    auto *bar = new QCheckBox(QStringLiteral("Çubuk sürücü: program sonunda çubuk sür, başa dön"));
+    bar->setChecked(m_post.barFeed);
+    auto *barSt = new QSpinBox; barSt->setRange(0, 99); barSt->setValue(m_post.barStopStation); barSt->setSpecialValueText(QStringLiteral("yok"));
+    barSt->setToolTip(QStringLiteral("Dayama takımının istasyonu (takım listesinde olmalı)."));
+    auto *barZ = new QDoubleSpinBox; barZ->setRange(-500, 500); barZ->setDecimals(2); barZ->setValue(m_post.barStopZ); barZ->setPrefix(QStringLiteral("Z "));
+    barZ->setToolTip(QStringLiteral("Dayamanın durduğu Z: bir sonraki parçanın çubuk ön yüzü (alın payı dahil)."));
+    auto *barOpen = new QLineEdit(m_post.barOpenM); barOpen->setPlaceholderText(QStringLiteral("ayna aç (tezgahınıza göre)"));
+    auto *barClose = new QLineEdit(m_post.barCloseM); barClose->setPlaceholderText(QStringLiteral("ayna kapa"));
+    auto *barPush = new QLineEdit(m_post.barPushM); barPush->setPlaceholderText(QStringLiteral("boş: yazılmaz"));
+    auto *barCount = new QLineEdit(m_post.partCountM); barCount->setPlaceholderText(QStringLiteral("parça sayacı, boş: yazılmaz"));
+    auto *barDw = new QDoubleSpinBox; barDw->setRange(0, 10); barDw->setDecimals(1); barDw->setValue(m_post.barDwell); barDw->setSuffix(QStringLiteral(" sn"));
+    auto *barLoop = new QCheckBox(QStringLiteral("Sonda M99 ile başa dön (yoksa M30)")); barLoop->setChecked(m_post.barLoop);
+    auto *catIn = new QLineEdit(m_post.catcherInM); catIn->setPlaceholderText(QStringLiteral("parça tutucu ileri, boş: yazılmaz"));
+    auto *catOut = new QLineEdit(m_post.catcherOutM); catOut->setPlaceholderText(QStringLiteral("parça tutucu geri"));
+    f->addRow(bar);
+    auto *bz = new QHBoxLayout; bz->addWidget(barSt); bz->addWidget(barZ);
+    f->addRow(QStringLiteral("Dayama takımı / Z"), bz);
+    auto *bm = new QHBoxLayout; bm->addWidget(barOpen); bm->addWidget(barClose);
+    f->addRow(QStringLiteral("Ayna aç / kapa kodu"), bm);
+    f->addRow(QStringLiteral("Çubuk sür kodu"), barPush);
+    f->addRow(QStringLiteral("Bekleme"), barDw);
+    f->addRow(QStringLiteral("Parça sayacı kodu"), barCount);
+    f->addRow(barLoop);
+    auto *cm = new QHBoxLayout; cm->addWidget(catIn); cm->addWidget(catOut);
+    f->addRow(QStringLiteral("Parça tutucu ileri / geri"), cm);
     auto *note = new QLabel(QStringLiteral("C ekseni fren: M68 tak / M67 çöz. Tahrikli takım M13/M14, durdur M15. Uç telafisi CAM'de yapılır: ofset sayfasında R ve T sıfır olmalı."));
     note->setWordWrap(true);
     f->addRow(note);
@@ -1331,6 +1357,12 @@ void LatheWorkspace::postSettingsDialog() {
     f->addRow(bb);
     connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
     connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+    if (qEnvironmentVariableIsSet("FURCAM_LATHE_POSTSHOT")) {  // ekran görüntüsü
+        d.show();
+        QCoreApplication::processEvents();
+        d.grab().save(qEnvironmentVariable("FURCAM_LATHE_POSTSHOT"));
+        return;
+    }
     if (d.exec() != QDialog::Accepted) return;
     m_post.programNumber = prog->value();
     m_post.programName = name->text();
@@ -1348,6 +1380,17 @@ void LatheWorkspace::postSettingsDialog() {
     m_post.cAxisOff = coff->text().trimmed();
     m_post.liveDir = live->currentIndex() == 1 ? 14 : 13;
     m_post.workOffset = 54 + wo->currentIndex();
+    m_post.barFeed = bar->isChecked();
+    m_post.barStopStation = barSt->value();
+    m_post.barStopZ = barZ->value();
+    m_post.barOpenM = barOpen->text().trimmed();
+    m_post.barCloseM = barClose->text().trimmed();
+    m_post.barPushM = barPush->text().trimmed();
+    m_post.partCountM = barCount->text().trimmed();
+    m_post.barDwell = barDw->value();
+    m_post.barLoop = barLoop->isChecked();
+    m_post.catcherInM = catIn->text().trimmed();
+    m_post.catcherOutM = catOut->text().trimmed();
     QSettings().setValue(QStringLiteral("lathe/post"), QJsonDocument(m_post.toJson()).toJson(QJsonDocument::Compact));
     if (!m_nc->toPlainText().isEmpty()) generateNc();
     emit changed();

@@ -4121,6 +4121,34 @@ static void testLathe() {
     CHECK(nc.contains("M68"));
     CHECK(nc.contains("M30"));
     CHECK(!nc.contains("nan") && !nc.contains("inf"));
+    // Çubuk sürücü + parça tutucu: dayama takımıyla sür, M99 ile başa dön; tutucu kesmede ileri / geri
+    {
+        PostSettings pb = ps;
+        pb.barFeed = true;
+        pb.barStopStation = job.ops.front().p.station;
+        pb.barStopZ = 1.5;
+        pb.barOpenM = "M11";
+        pb.barCloseM = "M10";
+        pb.partCountM = "M70";
+        pb.catcherInM = "M73";
+        pb.catcherOutM = "M74";
+        QStringList w2;
+        const QString nb = postFanuc(job, pb, &w2);
+        const int iOpen = nb.indexOf("M11 (AYNA AC)"), iClose = nb.indexOf("M10 (AYNA KAPA)"), iZ = nb.indexOf("G01 Z1.5 F0.5");
+        CHECK(iZ > 0 && iOpen > iZ && iClose > iOpen);
+        CHECK(nb.contains("M70 (PARCA SAYACI)") && nb.contains("M99") && !nb.contains("M30"));
+        const int iIn = nb.indexOf("M73 (PARCA TUTUCU ILERI)"), iOut = nb.indexOf("M74 (PARCA TUTUCU GERI)");
+        CHECK(iIn > 0 && iOut > iIn && iOut < iZ);
+        pb.barOpenM.clear();  // kod yoksa sürme yazılmaz, uyarı
+        w2.clear();
+        const QString nc2 = postFanuc(job, pb, &w2);
+        CHECK(!nc2.contains("CUBUK SURME") && nc2.contains("M30") && !w2.isEmpty());
+        // ayar JSON gidiş-dönüş
+        PostSettings back;
+        pb.barOpenM = "M11";
+        back.fromJson(pb.toJson());
+        CHECK(back.barFeed && back.barOpenM == "M11" && back.catcherOutM == "M74" && near(back.barStopZ, 1.5));
+    }
     QFile f(QDir::tempPath() + "/furcam_torna.nc");
     if (f.open(QIODevice::WriteOnly)) f.write(nc.toUtf8());
     // proje JSON gidiş-dönüş
