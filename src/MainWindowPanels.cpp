@@ -113,6 +113,13 @@ QWidget *MainWindow::buildStartPage() {
 #endif
         if (!QProcess::startDetached(exe, {})) statusBar()->showMessage(QStringLiteral("FurCam Torna başlatılamadı: %1").arg(exe), 6000);
     }));
+    c1->addWidget(tile(Cmd::FeatWire, QStringLiteral("Tel Erozyon"), QStringLiteral("FurCam Tel Erozyon'u açar"), [this] {
+        QString exe = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("FurCamTel"));
+#ifdef Q_OS_WIN
+        exe += QStringLiteral(".exe");
+#endif
+        if (!QProcess::startDetached(exe, {})) statusBar()->showMessage(QStringLiteral("FurCam Tel Erozyon başlatılamadı: %1").arg(exe), 6000);
+    }));
     c1->addWidget(tile(Cmd::Open, QStringLiteral("Model Aç"), QStringLiteral("STEP, IGES veya STL"), [this] { onOpen(); }));
     c1->addWidget(tile(Cmd::Open, QStringLiteral("Proje Aç"), QStringLiteral("Kayıtlı FurCam projesi (.fcam)"), [this] { onOpenProject(); }));
     c1->addWidget(tile(Cmd::ImportDxf, QStringLiteral("DXF / DWG İçe Aktar"), QStringLiteral("2B çizimden program"), [this] { onImportDxf(); }));

@@ -47,6 +47,10 @@ public:
         m_cuts = std::move(c);
         update();
     }
+    void setHighlight(std::vector<int> h) {
+        m_hl = std::move(h);
+        update();
+    }
     std::function<void(QPointF, bool)> onPick;  // tıklanan çizim noktası, sağ tık mı
 
 protected:
@@ -124,11 +128,22 @@ protected:
             g.drawText(T(c.start) + QPointF(5, -5), QString::number(k++));
             prev = c.start;
         }
+        // Unsur ağacında seçilen konturlar
+        g.setBrush(Qt::NoBrush);
+        g.setPen(QPen(QColor(255, 220, 60), 3.5));
+        for (int i : m_hl) {
+            if (i < 0 || i >= int(m_d.items.size()) || m_d.items[size_t(i)].pts.size() < 2) continue;
+            const Polyline2D &pl = m_d.items[size_t(i)];
+            QPainterPath pp = poly(pl.pts);
+            if (pl.closed) pp.closeSubpath();
+            g.drawPath(pp);
+        }
     }
 
 private:
     const Drawing2D &m_d;
     std::vector<wire::Cut> m_cuts;
+    std::vector<int> m_hl;
     double m_sc = 0, m_ox = 0, m_oy = 0;
 };
 
@@ -192,6 +207,7 @@ WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(pare
     gf->addRow(hint);
     left->addWidget(gen);
     auto *lg = new QGroupBox(QStringLiteral("Kesilecek konturlar"));
+    m_listGroup = lg;
     auto *ll = new QVBoxLayout(lg);
     m_list = new QListWidget;
     for (int i = 0; i < int(m_drawing.items.size()); ++i) {
@@ -301,7 +317,7 @@ WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(pare
     right->addWidget(m_info);
     auto *bb = new QDialogButtonBox;
     auto *save = bb->addButton(QStringLiteral("NC Kaydet…"), QDialogButtonBox::ActionRole);
-    bb->addButton(QStringLiteral("Kapat"), QDialogButtonBox::RejectRole);
+    m_closeBtn = bb->addButton(QStringLiteral("Kapat"), QDialogButtonBox::RejectRole);
     connect(save, &QPushButton::clicked, this, &WireDialog::saveNc);
     connect(bb, &QDialogButtonBox::rejected, this, &QDialog::reject);
     right->addWidget(bb);
@@ -350,6 +366,38 @@ WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(pare
         if (!m_db.empty()) applyDbRecipe();
     }
 }
+
+void WireDialog::setEmbedded() {
+    setWindowFlags(Qt::Widget);
+    if (m_listGroup) m_listGroup->hide();
+    if (m_closeBtn) m_closeBtn->hide();
+    // liste gizlenince Genel sekmesinin altı boş kalmasın
+    if (auto *v = qobject_cast<QVBoxLayout *>(m_listGroup ? m_listGroup->parentWidget()->layout() : nullptr)) v->addStretch(1);
+}
+
+void WireDialog::setCutItems(const std::vector<int> &items) {
+    const bool old = m_loading;
+    m_loading = true;
+    for (int r = 0; r < m_list->count(); ++r) {
+        QListWidgetItem *it = m_list->item(r);
+        if (!(it->flags() & Qt::ItemIsUserCheckable)) continue;
+        const int idx = it->data(Qt::UserRole).toInt();
+        it->setCheckState(std::find(items.begin(), items.end(), idx) != items.end() ? Qt::Checked : Qt::Unchecked);
+    }
+    m_loading = old;
+    rebuild();
+}
+
+std::vector<int> WireDialog::cutItems() const {
+    std::vector<int> out;
+    for (int r = 0; r < m_list->count(); ++r)
+        if (m_list->item(r)->checkState() == Qt::Checked) out.push_back(m_list->item(r)->data(Qt::UserRole).toInt());
+    return out;
+}
+
+void WireDialog::setHighlight(const std::vector<int> &items) { m_preview->setHighlight(items); }
+
+int WireDialog::cutKind() const { return m_kind->currentIndex(); }
 
 void WireDialog::updatePassColumns() {
     const bool sod = m_machine->currentIndex() == 0;
@@ -763,6 +811,7 @@ void WireDialog::rebuild() {
     if (!notes.isEmpty()) info += QStringLiteral("\n") + notes.join(QStringLiteral("\n"));
     m_info->setText(info);
     saveSettings();
+    emit rebuilt(int(cuts.size()), wire::cutLength(cuts), s.machine == wire::Machine::MitsubishiFx ? wire::cutMinutes(cuts, s) : -1.0);
 }
 
 void WireDialog::saveNc() {

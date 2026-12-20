@@ -1,0 +1,514 @@
+#include "TelWindow.h"
+#include "CrashGuard.h"
+#include "DwgImport.h"
+#include "RecentFiles.h"
+#include "Ribbon.h"
+#include "RibbonIcons.h"
+#include "Theme.h"
+#include "WireDialog.h"
+
+#include <QAction>
+#include <QApplication>
+#include <QCoreApplication>
+#include <QDir>
+#include <QDockWidget>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QHeaderView>
+#include <QLabel>
+#include <QMessageBox>
+#include <QProcess>
+#include <QSettings>
+#include <QStatusBar>
+#include <QToolBar>
+#include <QTreeWidget>
+#include <QVBoxLayout>
+#include <cmath>
+#include <map>
+
+namespace {
+constexpr int kRoleItem = Qt::UserRole + 1;  // yaprak: Drawing2D::items indeksi, düğüm: -1
+
+bool insidePoly(const std::vector<QPointF> &poly, QPointF p) {
+    bool in = false;
+    const size_t n = poly.size();
+    for (size_t i = 0, j = n - 1; i < n; j = i++) {
+        const QPointF &a = poly[i], &b = poly[j];
+        if ((a.y() > p.y()) != (b.y() > p.y()) && p.x() < (b.x() - a.x()) * (p.y() - a.y()) / (b.y() - a.y()) + a.x()) in = !in;
+    }
+    return in;
+}
+
+QString mm(double v) { return QString::number(v, 'f', 2); }
+
+QString launchExe(const QString &name) {
+    QString exe = QDir(QCoreApplication::applicationDirPath()).filePath(name);
+#ifdef Q_OS_WIN
+    exe += QStringLiteral(".exe");
+#endif
+    return exe;
+}
+
+Polyline2D rectPl(double x0, double y0, double x1, double y1, double r) {
+    Polyline2D pl;
+    pl.closed = true;
+    if (r <= 0) {
+        pl.pts = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
+        return pl;
+    }
+    appendArc(pl.pts, {x1 - r, y0 + r}, r, -M_PI / 2, 0, true, 0.01);
+    appendArc(pl.pts, {x1 - r, y1 - r}, r, 0, M_PI / 2, true, 0.01);
+    appendArc(pl.pts, {x0 + r, y1 - r}, r, M_PI / 2, M_PI, true, 0.01);
+    appendArc(pl.pts, {x0 + r, y0 + r}, r, M_PI, 1.5 * M_PI, true, 0.01);
+    return pl;
+}
+
+Polyline2D circlePl(double cx, double cy, double d) {
+    Polyline2D pl;
+    pl.closed = true;
+    pl.isCircle = true;
+    pl.center = {cx, cy};
+    pl.diameter = d;
+    appendArc(pl.pts, pl.center, d / 2, 0, 2 * M_PI, true, 0.01);
+    if (pl.pts.size() > 2) pl.pts.pop_back();
+    return pl;
+}
+}  // namespace
+
+// ============================================================================
+TelWindow::TelWindow(QWidget *parent) : QMainWindow(parent) {
+    resize(1500, 950);
+    m_ribbon = new Ribbon(this);
+    setMenuWidget(m_ribbon);
+
+    // ---- Sol: Unsur Ağacı ----
+    auto *panel = new QWidget;
+    auto *v = new QVBoxLayout(panel);
+    v->setContentsMargins(4, 4, 4, 4);
+    m_tree = new QTreeWidget;
+    m_tree->setColumnCount(2);
+    m_tree->setHeaderLabels({QStringLiteral("Unsur"), QStringLiteral("Bilgi")});
+    m_tree->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    m_tree->header()->setSectionResizeMode(1, QHeaderView::Stretch);
+    m_tree->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    m_tree->setStyleSheet(QStringLiteral("QTreeWidget { font-size: 14px; } QTreeWidget::item { padding: 3px; }"));
+    connect(m_tree, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem *, int col) {
+        if (col == 0 && !m_filling) treeChanged();
+    });
+    connect(m_tree, &QTreeWidget::itemSelectionChanged, this, &TelWindow::treeSelection);
+    v->addWidget(m_tree, 1);
+    auto *hint = new QLabel(QStringLiteral("İşaretli unsurlar telle kesilir. Seçilen unsur önizlemede sarı görünür. "
+                                           "Başlangıç deliği: önizlemede konturun yanına tıklayın, sağ tık geri alır."));
+    hint->setWordWrap(true);
+    hint->setStyleSheet(QStringLiteral("color: palette(mid);"));
+    v->addWidget(hint);
+    m_summary = new QLabel;
+    m_summary->setWordWrap(true);
+    m_summary->setStyleSheet(QStringLiteral("font-weight: 600; padding: 4px;"));
+    v->addWidget(m_summary);
+    m_treeDock = new QDockWidget(QStringLiteral("Unsur Ağacı"), this);
+    m_treeDock->setObjectName(QStringLiteral("telTreeDock"));
+    m_treeDock->setWidget(panel);
+    m_treeDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
+    m_treeDock->setStyleSheet(QStringLiteral("QDockWidget { font-size: 15px; } QDockWidget::title { padding: 4px 6px; background: palette(window); }"));
+    addDockWidget(Qt::LeftDockWidgetArea, m_treeDock);
+    resizeDocks({m_treeDock}, {360}, Qt::Horizontal);
+
+    m_center = new QWidget;
+    auto *cl = new QVBoxLayout(m_center);
+    cl->setContentsMargins(0, 0, 0, 0);
+    setCentralWidget(m_center);
+
+    buildRibbon();
+    applyTheme(QSettings().value(QStringLiteral("ui/theme"), 0).toInt());
+    resetWire();
+    rebuildTree();
+    updateTitle();
+    statusBar()->showMessage(QStringLiteral("FurCam Tel Erozyon: Sodick VZ300L / Mitsubishi FX30. DOSYA > Çizim Aç ile DXF / DWG açın."), 8000);
+}
+
+void TelWindow::showRibbonPage(int page) { m_ribbon->setCurrentPage(page); }
+
+void TelWindow::updateTitle() {
+    QString t = QStringLiteral("FurCam Tel Erozyon %1").arg(QApplication::applicationVersion());
+    if (!m_drawing.name.isEmpty()) t = QFileInfo(m_drawing.name).fileName() + QStringLiteral(" - ") + t;
+    setWindowTitle(t);
+}
+
+void TelWindow::applyTheme(int index) {
+    const auto &list = themes();
+    if (index < 0 || index >= static_cast<int>(list.size())) index = 0;
+    const Theme &t = list[size_t(index)];
+    applyAppTheme(t);
+    m_ribbon->setColors(t.ribbon);
+    for (QWidget *w : findChildren<QWidget *>())
+        if (!w->styleSheet().isEmpty()) w->setStyleSheet(w->styleSheet());
+}
+
+// ============================================================================
+// Şerit
+// ============================================================================
+void TelWindow::buildRibbon() {
+    auto act = [this](Cmd icon, const QString &text, const QString &tip, const QString &key, auto fn) {
+        auto *a = new QAction(cmdIcon(icon), text, this);
+        a->setToolTip(key.isEmpty() ? tip : tip + QStringLiteral(" (") + key + QStringLiteral(")"));
+        a->setStatusTip(a->toolTip());
+        if (!key.isEmpty()) {
+            a->setShortcut(QKeySequence(key));
+            addAction(a);
+        }
+        connect(a, &QAction::triggered, this, fn);
+        return a;
+    };
+    auto openDlg = [this] {
+        const QString dir = QSettings().value(QStringLiteral("tel/dir")).toString();
+        const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Tel erozyon çizimi aç"), dir,
+                                                          QStringLiteral("Çizimler (*.dxf *.DXF *.dwg *.DWG);;DXF (*.dxf *.DXF);;DWG (*.dwg *.DWG)"));
+        if (path.isEmpty()) return;
+        QSettings().setValue(QStringLiteral("tel/dir"), QFileInfo(path).absolutePath());
+        openDrawing(path);
+    };
+    auto start = [this](const QString &exe) {
+        if (!QProcess::startDetached(launchExe(exe), {})) statusBar()->showMessage(QStringLiteral("%1 başlatılamadı").arg(exe), 6000);
+    };
+
+    // ---- DOSYA ----
+    RibbonPage *pg = m_ribbon->addPage(QStringLiteral("DOSYA"));
+    {
+        RibbonGroup *g = pg->addGroup(QStringLiteral("Çizim"));
+        g->addLarge(act(Cmd::Session, QStringLiteral("Yeni"), QStringLiteral("Çizimi kapat, boş başla (tezgah ve koşul ayarları kalır)"), QStringLiteral("Ctrl+N"),
+                        [this] {
+                            m_drawing = Drawing2D();
+                            resetWire();
+                            rebuildTree();
+                            updateTitle();
+                        }),
+                    QStringLiteral("Yeni"));
+        g->addLarge(act(Cmd::ImportDxf, QStringLiteral("Çizim Aç"), QStringLiteral("DXF / DWG çizimi aç: kapalı konturlar unsur ağacına gelir"), QStringLiteral("Ctrl+O"), openDlg),
+                    QStringLiteral("Çizim\nAç"));
+        g->addLarge(act(Cmd::TestPart, QStringLiteral("Örnek Plaka"), QStringLiteral("Deneme için matris delikli kalıp plakası"), QString(), [this] { loadSample(); }),
+                    QStringLiteral("Örnek\nPlaka"));
+    }
+    {
+        RibbonGroup *g = pg->addGroup(QStringLiteral("Çıktı"));
+        g->addLarge(act(Cmd::SaveGcode, QStringLiteral("NC Kaydet"), QStringLiteral("Tel erozyon programını dosyaya kaydet"), QStringLiteral("Ctrl+G"),
+                        [this] { if (m_wire) m_wire->saveNcFile(); }),
+                    QStringLiteral("NC\nKaydet"));
+    }
+    {
+        RibbonGroup *g = pg->addGroup(QStringLiteral("FurCam"));
+        g->addLarge(act(Cmd::Machine, QStringLiteral("Freze"), QStringLiteral("FurCam Freze'yi aç"), QString(), [start] { start(QStringLiteral("FurCamFreze")); }),
+                    QStringLiteral("Freze"));
+        g->addLarge(act(Cmd::Part, QStringLiteral("Torna"), QStringLiteral("FurCam Torna'yı aç"), QString(), [start] { start(QStringLiteral("FurCamTorna")); }),
+                    QStringLiteral("Torna"));
+        g->addLarge(act(Cmd::Exit, QStringLiteral("Çıkış"), QStringLiteral("Programı kapat"), QString(), [this] { close(); }), QStringLiteral("Çıkış"));
+    }
+
+    // ---- UNSURLAR ----
+    pg = m_ribbon->addPage(QStringLiteral("UNSURLAR"));
+    {
+        RibbonGroup *g = pg->addGroup(QStringLiteral("Unsurlar"));
+        g->addLarge(act(Cmd::FindFeatures, QStringLiteral("Unsurları Bul"),
+                        QStringLiteral("Çizimdeki konturları yeniden sınıflandır (matris, delik, dış kontur) ve kesim tipine göre varsayılan seçimi yap"),
+                        QStringLiteral("F6"), [this] {
+                            rebuildTree();
+                            statusBar()->showMessage(QStringLiteral("Unsurlar yeniden bulundu"), 4000);
+                        }),
+                    QStringLiteral("Unsurları\nBul"));
+        g->addSmall(act(Cmd::SelectAll, QStringLiteral("Hepsini Seç"), QStringLiteral("Kesilebilen bütün konturları işaretle"), QString(), [this] {
+            std::vector<bool> on(m_drawing.items.size());
+            for (size_t i = 0; i < on.size(); ++i) on[i] = m_groups[i] != GroupOpen;
+            setChecks(on);
+        }));
+        g->addSmall(act(Cmd::ClearSel, QStringLiteral("Seçimi Temizle"), QStringLiteral("Hiçbir kontur kesilmez"), QString(),
+                        [this] { setChecks(std::vector<bool>(m_drawing.items.size(), false)); }));
+        g->addSmall(act(Cmd::FeatWire, QStringLiteral("Varsayılan Seçim"), QStringLiteral("Matris: iç konturlar ve delikler; Zımba: dış konturlar"), QString(),
+                        [this] { defaultChecks(); }));
+    }
+    {
+        RibbonGroup *g = pg->addGroup(QStringLiteral("Tür"));
+        auto only = [this](std::initializer_list<int> gs) {
+            std::vector<bool> on(m_drawing.items.size());
+            for (size_t i = 0; i < on.size(); ++i) on[i] = std::find(gs.begin(), gs.end(), m_groups[i]) != gs.end();
+            setChecks(on);
+        };
+        g->addLarge(act(Cmd::FeatMill, QStringLiteral("Matris"), QStringLiteral("Yalnız iç konturlar (matris boşlukları)"), QString(), [only] { only({GroupInner}); }),
+                    QStringLiteral("Yalnız\nMatris"));
+        g->addLarge(act(Cmd::FeatHole, QStringLiteral("Delikler"), QStringLiteral("Yalnız daire delikler (pim, kılavuz)"), QString(), [only] { only({GroupHoles}); }),
+                    QStringLiteral("Yalnız\nDelik"));
+        g->addLarge(act(Cmd::FeatOpen, QStringLiteral("Zımba"), QStringLiteral("Yalnız dış konturlar (zımba)"), QString(), [only] { only({GroupOuter}); }),
+                    QStringLiteral("Yalnız\nZımba"));
+    }
+    {
+        RibbonGroup *g = pg->addGroup(QStringLiteral("Görünüm"));
+        g->addSmall(act(Cmd::ExpandAll, QStringLiteral("Hepsini Aç"), QStringLiteral("Ağacı genişlet"), QString(), [this] { m_tree->expandAll(); }));
+        g->addSmall(act(Cmd::CollapseAll, QStringLiteral("Hepsini Kapat"), QStringLiteral("Ağacı daralt"), QString(), [this] { m_tree->collapseAll(); }));
+    }
+
+    QToolBar *qa = m_ribbon->quickAccess();
+    auto *logo = new QLabel;
+    logo->setPixmap(windowIcon().pixmap(18, 18));
+    logo->setContentsMargins(2, 0, 6, 0);
+    qa->addWidget(logo);
+    QAction *a = qa->addAction(cmdIcon(Cmd::ImportDxf), QString());
+    a->setToolTip(QStringLiteral("Çizim aç (Ctrl+O)"));
+    connect(a, &QAction::triggered, this, openDlg);
+    a = qa->addAction(cmdIcon(Cmd::SaveGcode), QString());
+    a->setToolTip(QStringLiteral("NC kaydet (Ctrl+G)"));
+    connect(a, &QAction::triggered, this, [this] { if (m_wire) m_wire->saveNcFile(); });
+}
+
+// ============================================================================
+// Çizim
+// ============================================================================
+bool TelWindow::openDrawing(const QString &pathIn) {
+    CrashGuard::breadcrumb(QStringLiteral("Tel çizimi açılıyor: %1").arg(pathIn));
+    QString path = pathIn, err;
+    const bool dwgFile = pathIn.endsWith(QLatin1String(".dwg"), Qt::CaseInsensitive);
+    if (dwgFile && !dwg::toDxf(pathIn, path, &err)) {
+        QMessageBox::warning(this, QStringLiteral("DWG açılamadı"), err + QStringLiteral("\n\n") + dwg::downloadHint());
+        return false;
+    }
+    Drawing2D d;
+    const bool ok = d.loadDxf(path, &err);
+    if (dwgFile) QFile::remove(path);
+    if (!ok) {
+        QMessageBox::warning(this, QStringLiteral("Çizim açılamadı"), err);
+        return false;
+    }
+    d.name = QFileInfo(pathIn).fileName();
+    m_drawing = std::move(d);
+    m_path = pathIn;
+    recent::add(QStringLiteral("tel/recent"), pathIn);
+    resetWire();
+    rebuildTree();
+    updateTitle();
+    m_ribbon->setCurrentPage(1);
+    statusBar()->showMessage(QStringLiteral("%1 açıldı: %2 eleman").arg(m_drawing.name).arg(m_drawing.items.size()), 6000);
+    return true;
+}
+
+void TelWindow::loadSample() {
+    Drawing2D d;
+    d.name = QStringLiteral("ornek-plaka.dxf");
+    d.items.push_back(rectPl(0, 0, 160, 100, 0));          // plaka dışı
+    d.items.push_back(rectPl(20, 30, 70, 70, 4));          // matris 1
+    d.items.push_back(rectPl(90, 35, 140, 65, 2));         // matris 2
+    {
+        Polyline2D l;  // L biçimli matris
+        l.closed = true;
+        l.pts = {{100, 75}, {140, 75}, {140, 90}, {115, 90}, {115, 85}, {100, 85}};
+        d.items.push_back(l);
+    }
+    for (QPointF c : {QPointF(10, 10), QPointF(150, 10), QPointF(150, 90), QPointF(10, 90)}) d.items.push_back(circlePl(c.x(), c.y(), 8));
+    d.items.push_back(circlePl(45, 15, 6));
+    d.items.push_back(circlePl(80, 15, 6));
+    {
+        Polyline2D l;  // açık çizgi (ölçü / yardımcı): kesilemez
+        l.pts = {{0, -8}, {160, -8}};
+        d.items.push_back(l);
+    }
+    m_drawing = std::move(d);
+    m_path.clear();
+    resetWire();
+    rebuildTree();
+    updateTitle();
+    m_ribbon->setCurrentPage(1);
+}
+
+void TelWindow::resetWire() {
+    if (m_wire) {
+        m_center->layout()->removeWidget(m_wire);
+        delete m_wire;
+        m_wire = nullptr;
+    }
+    m_wire = new WireDialog(m_drawing, m_center);
+    m_wire->setEmbedded();
+    m_center->layout()->addWidget(m_wire);
+    m_wire->show();
+    connect(m_wire, &WireDialog::rebuilt, this, [this](int n, double len, double min) {
+        QString t = QStringLiteral("%1 kontur kesilecek, %2 mm").arg(n).arg(len, 0, 'f', 1);
+        if (min >= 0) t += QStringLiteral(", ~%1 dk").arg(min, 0, 'f', 1);
+        m_summary->setText(t);
+    });
+}
+
+// ============================================================================
+// Unsur Ağacı
+// ============================================================================
+std::vector<int> TelWindow::classify(const Drawing2D &d) {
+    const size_t n = d.items.size();
+    std::vector<int> g(n, GroupOpen);
+    std::vector<double> area(n, 0);
+    for (size_t i = 0; i < n; ++i)
+        if ((d.items[i].closed || d.items[i].isCircle) && d.items[i].pts.size() >= 3) area[i] = std::abs(d.items[i].signedArea());
+    for (size_t i = 0; i < n; ++i) {
+        const Polyline2D &pl = d.items[i];
+        if (!(pl.closed || pl.isCircle) || pl.pts.size() < 3) continue;
+        if (pl.isCircle) {
+            g[i] = GroupHoles;
+            continue;
+        }
+        bool inside = false;
+        for (size_t j = 0; j < n && !inside; ++j) {
+            if (j == i || area[j] <= area[i] || d.items[j].isCircle || area[j] <= 0) continue;
+            inside = insidePoly(d.items[j].pts, pl.pts.front());
+        }
+        g[i] = inside ? GroupInner : GroupOuter;
+    }
+    return g;
+}
+
+void TelWindow::rebuildTree() {
+    m_groups = classify(m_drawing);
+    m_filling = true;
+    m_tree->clear();
+    const QString names[GroupCount] = {QStringLiteral("Matris / İç Konturlar"), QStringLiteral("Delikler"), QStringLiteral("Dış Konturlar (Zımba)"),
+                                       QStringLiteral("Açık Konturlar (kesilemez)")};
+    const Cmd icons[GroupCount] = {Cmd::FeatMill, Cmd::FeatHole, Cmd::FeatOpen, Cmd::FeatMixed};
+    auto *root = new QTreeWidgetItem(m_tree, {m_drawing.name.isEmpty() ? QStringLiteral("Çizim yok") : m_drawing.name,
+                                              QStringLiteral("%1 eleman").arg(m_drawing.items.size())});
+    root->setIcon(0, cmdIcon(Cmd::ImportDxf));
+    root->setData(0, kRoleItem, -1);
+    QFont bold = root->font(0);
+    bold.setBold(true);
+    root->setFont(0, bold);
+    auto node = [](QTreeWidgetItem *parent, const QString &t, const QString &info, bool checkable) {
+        auto *it = new QTreeWidgetItem(parent, {t, info});
+        it->setData(0, kRoleItem, -1);
+        if (checkable) {
+            it->setFlags(it->flags() | Qt::ItemIsUserCheckable | Qt::ItemIsAutoTristate);
+            it->setCheckState(0, Qt::Unchecked);
+        }
+        return it;
+    };
+    auto leaf = [](QTreeWidgetItem *parent, int idx, const QString &t, const QString &info, bool checkable) {
+        auto *it = new QTreeWidgetItem(parent, {t, info});
+        it->setData(0, kRoleItem, idx);
+        if (checkable) {
+            it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
+            it->setCheckState(0, Qt::Unchecked);
+        } else {
+            it->setForeground(0, QApplication::palette().color(QPalette::Disabled, QPalette::Text));
+        }
+        return it;
+    };
+    for (int gi = 0; gi < GroupCount; ++gi) {
+        std::vector<int> idx;
+        for (size_t i = 0; i < m_groups.size(); ++i)
+            if (m_groups[i] == gi) idx.push_back(int(i));
+        if (idx.empty()) continue;
+        const bool cut = gi != GroupOpen;
+        QTreeWidgetItem *gn = node(root, names[gi], QStringLiteral("%1 adet").arg(idx.size()), cut);
+        gn->setIcon(0, cmdIcon(icons[gi]));
+        if (gi == GroupHoles) {
+            // çapa göre alt gruplar
+            std::map<long long, std::vector<int>> byDia;
+            for (int i : idx) byDia[std::llround(m_drawing.items[size_t(i)].diameter * 1000)].push_back(i);
+            for (const auto &[key, list] : byDia) {
+                QTreeWidgetItem *dn = node(gn, QStringLiteral("Ø%1").arg(mm(key / 1000.0)), QStringLiteral("%1 adet").arg(list.size()), true);
+                for (int i : list) {
+                    const Polyline2D &pl = m_drawing.items[size_t(i)];
+                    leaf(dn, i, QStringLiteral("Delik %1").arg(i + 1), QStringLiteral("X%1 Y%2").arg(mm(pl.center.x()), mm(pl.center.y())), true);
+                }
+            }
+        } else {
+            int k = 1;
+            for (int i : idx) {
+                const Polyline2D &pl = m_drawing.items[size_t(i)];
+                QPointF a, b;
+                pl.bounds(a, b);
+                const QString base = gi == GroupInner ? QStringLiteral("Matris") : gi == GroupOuter ? QStringLiteral("Dış kontur") : QStringLiteral("Açık");
+                leaf(gn, i, QStringLiteral("%1 %2").arg(base).arg(k++), QStringLiteral("%1 × %2 mm").arg(mm(b.x() - a.x()), mm(b.y() - a.y())), cut);
+            }
+        }
+    }
+    m_tree->expandAll();
+    m_filling = false;
+    defaultChecks();
+}
+
+void TelWindow::defaultChecks() {
+    const size_t n = m_drawing.items.size();
+    std::vector<bool> on(n, false);
+    const bool punch = m_wire && m_wire->cutKind() == 1;
+    for (size_t i = 0; i < n; ++i) {
+        if (punch) {
+            on[i] = m_groups[i] == GroupOuter;
+        } else if (m_groups[i] == GroupInner || m_groups[i] == GroupHoles) {
+            on[i] = true;
+        } else if (m_groups[i] == GroupOuter) {
+            // içinde başka kontur olmayan dış kontur tek başına bir parçadır: kesilir; plaka sınırı kesilmez
+            bool parent = false;
+            for (size_t j = 0; j < n && !parent; ++j)
+                if (j != i && m_groups[j] != GroupOpen && m_groups[j] != GroupOuter) parent = true;
+            on[i] = !parent;
+        }
+    }
+    setChecks(on);
+}
+
+void TelWindow::setChecks(const std::vector<bool> &on) {
+    m_filling = true;
+    for (QTreeWidgetItemIterator it(m_tree); *it; ++it) {
+        const int idx = (*it)->data(0, kRoleItem).toInt();
+        if (idx >= 0 && ((*it)->flags() & Qt::ItemIsUserCheckable))
+            (*it)->setCheckState(0, size_t(idx) < on.size() && on[size_t(idx)] ? Qt::Checked : Qt::Unchecked);
+    }
+    m_filling = false;
+    treeChanged();
+}
+
+void TelWindow::treeChanged() {
+    std::vector<int> items;
+    for (QTreeWidgetItemIterator it(m_tree); *it; ++it) {
+        const int idx = (*it)->data(0, kRoleItem).toInt();
+        if (idx >= 0 && (*it)->checkState(0) == Qt::Checked) items.push_back(idx);
+    }
+    std::sort(items.begin(), items.end());
+    if (m_wire) m_wire->setCutItems(items);
+}
+
+void TelWindow::treeSelection() {
+    std::vector<int> hl;
+    std::function<void(QTreeWidgetItem *)> walk = [&](QTreeWidgetItem *it) {
+        const int idx = it->data(0, kRoleItem).toInt();
+        if (idx >= 0) hl.push_back(idx);
+        for (int i = 0; i < it->childCount(); ++i) walk(it->child(i));
+    };
+    for (QTreeWidgetItem *it : m_tree->selectedItems()) walk(it);
+    if (m_wire) m_wire->setHighlight(hl);
+}
+
+void TelWindow::selectFeatureGroup(int group) {
+    QTreeWidgetItem *root = m_tree->topLevelItem(0);
+    if (!root) return;
+    const QString names[GroupCount] = {QStringLiteral("Matris"), QStringLiteral("Delikler"), QStringLiteral("Dış"), QStringLiteral("Açık")};
+    for (int i = 0; i < root->childCount(); ++i)
+        if (root->child(i)->text(0).startsWith(names[std::clamp(group, 0, GroupCount - 1)])) {
+            m_tree->setCurrentItem(root->child(i));
+            return;
+        }
+}
+
+int TelWindow::selfTest() {
+    loadSample();
+    int fails = 0;
+    auto check = [&](bool ok, const QString &what) {
+        if (!ok) {
+            ++fails;
+            CrashGuard::breadcrumb(QStringLiteral("SINAMA HATASI: %1").arg(what));
+            qWarning("%s", qPrintable(what));
+        }
+    };
+    const std::vector<int> g = classify(m_drawing);
+    check(g.size() == 11, QStringLiteral("eleman sayısı"));
+    check(g[0] == GroupOuter && g[1] == GroupInner && g[3] == GroupInner && g[4] == GroupHoles && g[10] == GroupOpen, QStringLiteral("sınıflandırma"));
+    // varsayılan (matris): plaka sınırı ve açık çizgi kesilmez, 3 matris + 6 delik kesilir
+    check(m_wire && m_wire->cutItems().size() == 9, QStringLiteral("varsayılan seçim 9 kontur olmalı"));
+    check(m_wire && !m_wire->ncText().isEmpty(), QStringLiteral("NC üretilmedi"));
+    setChecks(std::vector<bool>(m_drawing.items.size(), false));
+    check(m_wire && m_wire->ncText().isEmpty(), QStringLiteral("seçim temizlenince NC boş olmalı"));
+    return fails == 0 ? 0 : 1;
+}

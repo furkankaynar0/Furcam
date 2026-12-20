@@ -4,8 +4,10 @@
 
 Kalıp işleme odaklı, Windows için C++ ile yazılmış CAM programı. İki ayrı programdan oluşur, tek kurulumla ikisi birden kurulur:
 
+- **FurCam** (`FurCam.exe`, v0.58): tek kısayol. Açılınca yalnız başlangıç ekranı gelir; Freze, Torna veya Tel Erozyon seçilir, seçilen program bütün özellikleriyle açılır. Son kullanılan dosyalar üç programdan birlikte listelenir.
 - **FurCam Freze** (`FurCamFreze.exe`): 3 eksen freze, proje dosyası `.fcam`
 - **FurCam Torna** (`FurCamTorna.exe`): CNC torna (C ekseni dahil), proje dosyası `.tcam`
+- **FurCam Tel Erozyon** (`FurCamTel.exe`, v0.58): DXF / DWG çiziminden Sodick VZ300L / Mitsubishi FX30 programı. Solda Unsur Ağacı: matris (iç konturlar), delikler (çapa göre gruplu), dış konturlar (zımba), açık konturlar. İşaretli unsurlar kesilir; seçilen unsur önizlemede sarı görünür.
 
 Hedef makine: **Wellon VMC 1160, Mitsubishi M80 kontrol**, takım tutucu **BT40 ER32 pens**.
 
@@ -15,8 +17,8 @@ Hedef makine: **Wellon VMC 1160, Mitsubishi M80 kontrol**, takım tutucu **BT40 
 
 En son sürüm GitHub'daki **Releases (Yayınlar)** bölümündedir.
 
-- **Kurulum sihirbazı (önerilen):** `FurCAM-Setup-vX.Y.Z.exe` dosyasını indirip çalıştırın. FurCam Freze ve FurCam Torna birlikte kurulur; Başlat menüsünde ve (isteğe bağlı) masaüstünde iki kısayol oluşur. `.fcam` dosyaları FurCam Freze, `.tcam` dosyaları FurCam Torna ile açılır. Denetim Masası'ndan kaldırılabilir. Eski FurCAM kuruluysa üzerine güncellenir.
-- **Taşınabilir sürüm:** `FurCAM-vX.Y.Z-windows-x64.zip` dosyasını bir klasöre çıkarıp `FurCamFreze.exe` veya `FurCamTorna.exe`yi çalıştırın.
+- **Kurulum sihirbazı (önerilen):** `FurCAM-Setup-vX.Y.Z.exe` dosyasını indirip çalıştırın. FurCam Freze, Torna ve Tel Erozyon birlikte kurulur; Başlat menüsünde ve (isteğe bağlı) masaüstünde tek **FurCam** kısayolu oluşur (eski iki kısayol silinir). `.fcam` dosyaları FurCam Freze, `.tcam` dosyaları FurCam Torna ile açılır. Denetim Masası'ndan kaldırılabilir. Eski FurCAM kuruluysa üzerine güncellenir.
+- **Taşınabilir sürüm:** `FurCAM-vX.Y.Z-windows-x64.zip` dosyasını bir klasöre çıkarıp `FurCam.exe`yi çalıştırın.
 
 Windows SmartScreen "tanınmayan uygulama" uyarısı verirse "Ek bilgi > Yine de çalıştır" deyin (program dijital olarak imzalı değil).
 

@@ -94,10 +94,14 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist/FurCAM | Out-Null
           Copy-Item build/FurCamFreze.exe dist/FurCAM/
           Copy-Item build/FurCamTorna.exe dist/FurCAM/
+          Copy-Item build/FurCamTel.exe dist/FurCAM/
+          Copy-Item build/FurCam.exe dist/FurCAM/
           # OpenCASCADE ve bağımlı DLL'ler (vcpkg derleme klasörüne kopyalar)
           Get-ChildItem build -Filter *.dll | Copy-Item -Destination dist/FurCAM/
           windeployqt --release --no-translations --compiler-runtime dist/FurCAM/FurCamFreze.exe
           windeployqt --release --no-translations --compiler-runtime dist/FurCAM/FurCamTorna.exe
+          windeployqt --release --no-translations --compiler-runtime dist/FurCAM/FurCamTel.exe
+          windeployqt --release --no-translations --compiler-runtime dist/FurCAM/FurCam.exe
           Copy-Item README.md dist/FurCAM/BENIOKU.md
           Compress-Archive -Path dist/FurCAM -DestinationPath "dist/FurCAM-$name-windows-x64.zip"
           "ZIP=dist/FurCAM-$name-windows-x64.zip" | Out-File -FilePath $env:GITHUB_ENV -Append
@@ -131,6 +135,16 @@ jobs:
           if (Test-Path "$dir\torna-last-session.log") { Write-Host '--- torna-last-session.log'; Get-Content -Encoding UTF8 "$dir\torna-last-session.log" }
           if (Test-Path "$dir\torna-crash.log") { Write-Host '--- torna-crash.log'; Get-Content -Encoding UTF8 "$dir\torna-crash.log" }
           Remove-Item dist/FurCAM/FurCamTorna.pdb -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { exit 1 }
+
+      - name: Arayüz akışı sınaması (FurCam Tel Erozyon, unsur ağacı)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $env:QT_OPENGL = 'software'
+          $p = Start-Process -FilePath dist/FurCAM/FurCamTel.exe -ArgumentList '--selftest' -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Host 'ZAMAN AŞIMI' }
+          Write-Host "Çıkış kodu: $($p.ExitCode)"
           if ($p.ExitCode -ne 0) { exit 1 }
 
       - name: Kurulum sihirbazını derle

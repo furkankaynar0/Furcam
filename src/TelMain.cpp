@@ -1,0 +1,53 @@
+// FurCam Tel Erozyon: DXF / DWG çiziminden tel erozyon programı (Sodick VZ300L, Mitsubishi FX30)
+#include "CrashGuard.h"
+#include "TelWindow.h"
+
+#include <QApplication>
+#include <QIcon>
+#include <QMessageBox>
+#include <QTimer>
+
+int main(int argc, char *argv[]) {
+    QApplication app(argc, argv);
+    // Ayarlar (tema, tel koşulları) FurCam Freze ile ortak
+    QApplication::setApplicationName(QStringLiteral("FurCAM"));
+    QApplication::setOrganizationName(QStringLiteral("FurCAM"));
+    QApplication::setApplicationDisplayName(QStringLiteral("FurCam Tel Erozyon"));
+    QApplication::setApplicationVersion(QStringLiteral(FURCAM_VERSION));
+    app.setStyle(QStringLiteral("Fusion"));
+    app.setWindowIcon(QIcon(QStringLiteral(":/furcam-icon.png")));
+
+    CrashGuard::install(QStringLiteral("tel-"));
+
+    TelWindow w;
+    w.show();
+
+    const QStringList args = app.arguments();
+    if (args.contains(QStringLiteral("--selftest"))) return w.selfTest();
+    const QString crash = CrashGuard::pendingReport();
+    if (!crash.isEmpty()) {
+        QMessageBox box(QMessageBox::Warning, QStringLiteral("FurCam Tel Erozyon önceki oturumda beklenmedik şekilde kapandı"),
+                        QStringLiteral("Çökme kaydı aşağıda. 'Ayrıntılar'ı açıp kopyalayarak geliştiriciye iletirseniz sorunu bulabilirim.\n\n"
+                                       "Kayıt dosyası: %LOCALAPPDATA%\\FurCAM\\FurCAM\\tel-crash.log.eski"),
+                        QMessageBox::Ok, &w);
+        box.setDetailedText(crash);
+        box.exec();
+    }
+
+    // Komut satırı: FurCamTel.exe cizim.dxf | --sample
+    if (args.size() >= 2 && args[1] == QLatin1String("--sample")) w.loadSample();
+    else if (args.size() >= 2 && !args[1].startsWith(QLatin1String("--"))) w.openDrawing(args[1]);
+
+    // Ekran görüntüsü: --shot dosya.png <şerit sekmesi: 0 DOSYA, 1 UNSURLAR> [ağaçta seçilecek grup]
+    const int shot = args.indexOf(QStringLiteral("--shot"));
+    if (shot >= 0 && shot + 2 < args.size()) {
+        const QString file = args[shot + 1];
+        w.showRibbonPage(args[shot + 2].toInt());
+        if (shot + 3 < args.size()) w.selectFeatureGroup(args[shot + 3].toInt());
+        QTimer::singleShot(1200, &w, [&w, file] {
+            w.grab().save(file);
+            QApplication::quit();
+        });
+    }
+    return app.exec();
+}

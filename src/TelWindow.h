@@ -1,0 +1,50 @@
+#pragma once
+// FurCam Tel Erozyon: DXF / DWG çiziminden Sodick VZ300L / Mitsubishi FX30 tel programı.
+// Düzen FurCam Freze / Torna gibi: üstte şerit, solda Unsur Ağacı, ortada kesim ayarları + önizleme + NC.
+#include <QMainWindow>
+#include "Geometry2D.h"
+
+class Ribbon;
+class QTreeWidget;
+class QTreeWidgetItem;
+class QDockWidget;
+class QLabel;
+class WireDialog;
+
+class TelWindow : public QMainWindow {
+    Q_OBJECT
+public:
+    explicit TelWindow(QWidget *parent = nullptr);
+    bool openDrawing(const QString &path);
+    void loadSample();  // deneme için kalıp plakası (matris delikleri, pim delikleri, dış kontur)
+    void showRibbonPage(int page);
+    void selectFeatureGroup(int group);  // ekran görüntüsü için: ağaçta grup seç
+    int selfTest();
+
+    // Unsur grupları (ağacın ana düğümleri)
+    enum Group { GroupInner = 0, GroupHoles, GroupOuter, GroupOpen, GroupCount };
+    // Çizim elemanlarını sınıflandırır (test edilebilir): her eleman için grup
+    static std::vector<int> classify(const Drawing2D &d);
+
+private:
+    void buildRibbon();
+    void applyTheme(int index);
+    void resetWire();
+    void rebuildTree();
+    void defaultChecks();
+    void treeChanged();
+    void treeSelection();
+    void setChecks(const std::vector<bool> &on);
+    void updateTitle();
+
+    Ribbon *m_ribbon = nullptr;
+    QTreeWidget *m_tree = nullptr;
+    QDockWidget *m_treeDock = nullptr;
+    QLabel *m_summary = nullptr;
+    WireDialog *m_wire = nullptr;
+    QWidget *m_center = nullptr;
+    Drawing2D m_drawing;
+    QString m_path;
+    std::vector<int> m_groups;
+    bool m_filling = false;
+};

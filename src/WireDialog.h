@@ -23,6 +23,18 @@ public:
     WireDialog(const Drawing2D &drawing, QWidget *parent = nullptr);
     QString ncText() const { return m_nc; }
 
+    // FurCam Tel Erozyon penceresine gömülü kullanım: kontur listesi ve Kapat düğmesi gizlenir,
+    // kesilecek konturları soldaki Unsur Ağacı belirler.
+    void setEmbedded();
+    void setCutItems(const std::vector<int> &items);  // işaretli konturlar (Drawing2D::items indeksleri)
+    std::vector<int> cutItems() const;
+    void setHighlight(const std::vector<int> &items);  // önizlemede vurgulanan konturlar
+    int cutKind() const;                               // 0 matris (iç), 1 zımba (dış)
+    void saveNcFile() { saveNc(); }
+
+signals:
+    void rebuilt(int cuts, double lengthMm, double minutes);
+
 private:
     void loadSettings();
     void saveSettings();
@@ -57,6 +69,8 @@ private:
     QLabel *m_dbInfo;
     std::vector<wire::Recipe> m_db;
     QListWidget *m_list;
+    QGroupBox *m_listGroup = nullptr;
+    QWidget *m_closeBtn = nullptr;
     WirePreview *m_preview;
     QPlainTextEdit *m_text;
     QLabel *m_info;
