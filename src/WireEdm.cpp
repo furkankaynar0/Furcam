@@ -1,5 +1,7 @@
 #include "WireEdm.h"
 #include "PathFit.h"
+#include "Mesh.h"
+#include <unordered_map>
 #include <QFile>
 #include <QTextStream>
 #include <QVector3D>
@@ -98,28 +100,175 @@ QString num(double v) {
     return s;
 }
 
+namespace {
+
+// Kapalı halka üzerinde yay uzunluğu parametresi (p.front() == p.back())
+struct Ring {
+    std::vector<QPointF> p;
+    std::vector<double> s;
+    double len = 0;
+    explicit Ring(std::vector<QPointF> pts) : p(std::move(pts)) {
+        s.assign(p.size(), 0.0);
+        for (size_t i = 1; i < p.size(); ++i) s[i] = s[i - 1] + dist(p[i - 1], p[i]);
+        len = s.empty() ? 0 : s.back();
+    }
+    QPointF at(double u) const {
+        u = std::clamp(u, 0.0, len);
+        for (size_t i = 1; i < p.size(); ++i)
+            if (u <= s[i] + 1e-12) {
+                const double l = s[i] - s[i - 1];
+                return l > 1e-12 ? p[i - 1] + (p[i] - p[i - 1]) * ((u - s[i - 1]) / l) : p[i];
+            }
+        return p.back();
+    }
+    // q'ya en yakın nokta, parametre [lo, hi] aralığında
+    double project(QPointF q, double lo, double hi) const {
+        double best = lo, bd = std::numeric_limits<double>::max();
+        for (size_t i = 1; i < p.size(); ++i) {
+            if (s[i] < lo - 1e-9 || s[i - 1] > hi + 1e-9) continue;
+            double t;
+            closestOnSeg(p[i - 1], p[i], q, &t);
+            double u = std::clamp(s[i - 1] + t * (s[i] - s[i - 1]), lo, hi);
+            const double dd = dist(at(u), q);
+            if (dd < bd - 1e-12) { bd = dd; best = u; }
+        }
+        return best;
+    }
+};
+
+// Alt (entry'den başlayan, aynı yönde) ve üst halkayı eşle: köşeler iki taraftan da korunur,
+// üst parametre hep ileri gider (tel bükülmez).
+void syncRings(const std::vector<QPointF> &lowerClosed, std::vector<QPointF> up, bool cw, std::vector<QPointF> &outL, std::vector<QPointF> &outU) {
+    while (up.size() > 2 && dist(up.front(), up.back()) < 1e-6) up.pop_back();
+    if ((area(up) < 0) != cw) std::reverse(up.begin(), up.end());
+    // üstte alt girişe en yakın noktadan başla
+    const QPointF e = lowerClosed.front();
+    size_t bi = 0;
+    double bt = 0, bd = std::numeric_limits<double>::max();
+    for (size_t i = 0; i < up.size(); ++i) {
+        double t;
+        const QPointF q = closestOnSeg(up[i], up[(i + 1) % up.size()], e, &t);
+        if (dist(q, e) < bd) { bd = dist(q, e); bi = i; bt = t; }
+    }
+    const QPointF u0 = up[bi] + (up[(bi + 1) % up.size()] - up[bi]) * bt;
+    std::vector<QPointF> uc{u0};
+    for (size_t k = 1; k <= up.size(); ++k) {
+        const QPointF &q = up[(bi + k) % up.size()];
+        if (dist(q, uc.back()) > 1e-6) uc.push_back(q);
+    }
+    if (dist(uc.back(), u0) > 1e-6) uc.push_back(u0);
+    else uc.back() = u0;
+    const Ring L(lowerClosed), U(uc);
+    if (L.len <= 0 || U.len <= 0) return;
+    std::vector<std::pair<double, double>> pairs;  // (sL, sU)
+    double prev = 0;
+    for (size_t i = 0; i < L.p.size(); ++i) {
+        double su = i == 0 ? 0 : (i + 1 == L.p.size() ? U.len : U.project(L.p[i], prev, std::min(U.len, prev + 0.5 * U.len)));
+        pairs.push_back({L.s[i], su});
+        prev = su;
+    }
+    prev = 0;
+    for (size_t j = 1; j + 1 < U.p.size(); ++j) {
+        const double sl = L.project(U.p[j], prev, std::min(L.len, prev + 0.5 * L.len));
+        pairs.push_back({sl, U.s[j]});
+        prev = sl;
+    }
+    std::stable_sort(pairs.begin(), pairs.end(), [](const auto &a, const auto &b) { return a.first < b.first || (a.first == b.first && a.second < b.second); });
+    double lastL = -1, lastU = -1;
+    for (const auto &[sl, su] : pairs) {
+        if (su < lastU - 1e-9) continue;
+        if (sl - lastL < 1e-5 && su - lastU < 1e-5) continue;
+        outL.push_back(L.at(sl));
+        outU.push_back(U.at(su));
+        lastL = sl;
+        lastU = su;
+    }
+    if (!outL.empty()) {  // son nokta tam giriş (kapanış)
+        outL.back() = L.p.back();
+        outU.back() = U.p.back();
+        if (lastL < L.len - 1e-5) { outL.push_back(L.p.back()); outU.push_back(U.p.back()); }
+    }
+}
+
+// Kontur başka bir kapalı konturun içinde mi (iç kontur / matris)
+bool nested(const Drawing2D &d, int id) {
+    const Polyline2D &pl = d.items[size_t(id)];
+    if (pl.pts.empty()) return false;
+    const double a = std::fabs(pl.signedArea());
+    for (int j = 0; j < int(d.items.size()); ++j) {
+        const Polyline2D &o = d.items[size_t(j)];
+        if (j == id || !(o.closed || o.isCircle) || o.pts.size() < 3) continue;
+        if (std::fabs(o.signedArea()) <= a) continue;
+        if (inside(o.pts, pl.pts.front())) return true;
+    }
+    return false;
+}
+
+std::vector<Seg> fitSegs(QPointF from, const std::vector<QPointF> &pts, double tol) {
+    std::vector<QVector3D> p3;
+    for (const QPointF &p : pts) p3.emplace_back(float(p.x()), float(p.y()), 0.f);
+    FitOptions fo;
+    fo.tolerance = tol;
+    fo.minArcRadius = 0.05;
+    std::vector<Seg> out;
+    for (const FitSegment &f : fitPath(QVector3D(float(from.x()), float(from.y()), 0.f), p3, fo)) {
+        Seg sg;
+        sg.arc = f.kind != FitSegment::Line;
+        sg.cw = f.kind == FitSegment::ArcCW;
+        // float hesap gürültüsünü at (I0.00001 gibi): 0.0001'e 0.00003'ten yakınsa yuvarla
+        auto snap = [](double v) { const double r = std::round(v * 1e4) / 1e4; return std::fabs(r - v) < 3e-5 ? r : v; };
+        sg.center = QPointF(snap(f.center.x()), snap(f.center.y()));
+        sg.end = QPointF(snap(f.end.x()), snap(f.end.y()));
+        out.push_back(sg);
+    }
+    if (!out.empty() && !pts.empty()) out.back().end = pts.back();
+    return out;
+}
+
+}  // namespace
+
 std::vector<Cut> plan(const Drawing2D &d, const Settings &s, const std::vector<int> &items, QStringList *notes,
                       const std::map<int, QPointF> &starts) {
+    const bool online = s.kind == CutKind::OnLine;
     std::vector<int> ids = items;
     if (ids.empty())
         for (int i = 0; i < int(d.items.size()); ++i)
-            if (d.items[i].closed || d.items[i].isCircle) ids.push_back(i);
+            if (d.items[i].closed || d.items[i].isCircle || online) ids.push_back(i);
 
     std::vector<Cut> cuts;
-    int skipped = 0;
+    int skipped = 0, noUpper = 0;
     for (int id : ids) {
         if (id < 0 || id >= int(d.items.size())) continue;
         const Polyline2D &pl = d.items[id];
-        if (!pl.closed && !pl.isCircle) { ++skipped; continue; }
+        const auto ov = starts.find(id);
         Cut c;
         c.item = id;
-        const bool die = s.kind == CutKind::Die;
+        c.comp = !online;
+        if (!pl.closed && !pl.isCircle) {
+            // Açık çizgi: yalnız çizgi üstü kesimde. Uçtan giriş uzunluğu kadar dışarıdan başlar, öbür uçta aynı kadar devam eder.
+            std::vector<QPointF> v;
+            for (const QPointF &p : pl.pts)
+                if (v.empty() || dist(v.back(), p) > 1e-6) v.push_back(p);
+            if (!online || v.size() < 2) { ++skipped; continue; }
+            if (ov != starts.end() && dist(ov->second, v.back()) < dist(ov->second, v.front())) std::reverse(v.begin(), v.end());
+            QPointF t0 = v[1] - v[0], t1 = v.back() - v[v.size() - 2];
+            t0 /= std::max(1e-9, std::hypot(t0.x(), t0.y()));
+            t1 /= std::max(1e-9, std::hypot(t1.x(), t1.y()));
+            c.open = true;
+            c.entry = v.front();
+            c.start = ov != starts.end() ? ov->second : v.front() - t0 * s.leadLen;
+            c.finish = v.back() + t1 * s.leadLen;
+            c.segs = fitSegs(c.entry, std::vector<QPointF>(v.begin() + 1, v.end()), s.tolerance);
+            cuts.push_back(std::move(c));
+            continue;
+        }
+        // Başlangıç tarafı: dişi (ya da çizgi üstünde iç kontur) içeriden, erkek dışarıdan
+        const bool die = online ? nested(d, id) || pl.isCircle : s.kind == CutKind::Die;
         // Telafi tarafı: saat yönünde giderken sağ taraf içeridir. Matriste tel içeride kalır.
         c.rightComp = (s.cw == die);
-        if (pl.isCircle && pl.diameter > 0) {
+        if (pl.isCircle && pl.diameter > 0 && (s.axes != Axes::Xyuv || pl.upper.empty())) {
             const double r = pl.diameter * 0.5;
             double a = s.entryAngle * kPi / 180.0;
-            const auto ov = starts.find(id);
             if (ov != starts.end() && dist(ov->second, pl.center) > 1e-6)
                 a = std::atan2(ov->second.y() - pl.center.y(), ov->second.x() - pl.center.x());
             c.entry = QPointF(pl.center.x() + r * std::cos(a), pl.center.y() + r * std::sin(a));
@@ -132,7 +281,7 @@ std::vector<Cut> plan(const Drawing2D &d, const Settings &s, const std::vector<i
             }
             c.segs = circleSegs(pl.center, r, c.entry, s.cw);
             // Pulsuz kesim: merkezden halka halka boşalt (telafisiz yol: telin merkezi)
-            if (die && s.noCore && pl.diameter <= s.noCoreMaxDia + 1e-9 && dist(c.start, pl.center) < 1e-6) {
+            if (s.kind == CutKind::Die && s.noCore && pl.diameter <= s.noCoreMaxDia + 1e-9 && dist(c.start, pl.center) < 1e-6) {
                 const double rEnd = r - s.offCut - s.offAdjust - s.noCoreAllowance;
                 const double step = std::max(0.02, s.noCoreStep);
                 QPointF u = (c.entry - pl.center) / r;
@@ -150,6 +299,8 @@ std::vector<Cut> plan(const Drawing2D &d, const Settings &s, const std::vector<i
                 if (!c.rough.empty()) c.rough.push_back(Seg{false, true, pl.center, {}});
                 else if (notes) notes->push_back(QStringLiteral("Kontur %1: delik pulsuz kesim için çok küçük.").arg(id + 1));
             }
+            c.finish = c.start;
+            if (s.axes == Axes::Xyuv) ++noUpper;
             cuts.push_back(std::move(c));
             continue;
         }
@@ -162,7 +313,6 @@ std::vector<Cut> plan(const Drawing2D &d, const Settings &s, const std::vector<i
         QPointF g(0, 0);
         for (const QPointF &p : v) g += p;
         g /= double(v.size());
-        const auto ov = starts.find(id);
         if (ov != starts.end()) g = ov->second;  // elle seçilen başlangıç: ona en yakın kontur noktasından gir
         size_t bi = 0;
         double bt = 0, bd = std::numeric_limits<double>::max();
@@ -191,37 +341,44 @@ std::vector<Cut> plan(const Drawing2D &d, const Settings &s, const std::vector<i
             c.start = best + side * std::min(s.leadLen, 0.4 * std::max(0.1, bd));
             if (notes) notes->push_back(QStringLiteral("Kontur %1: başlangıç deliği için yer dar, giriş kısaltıldı.").arg(id + 1));
         }
+        c.finish = c.start;
         // Kontur noktaları giriş noktasından başlayarak, giriş noktasında biter
-        std::vector<QVector3D> pts;
+        std::vector<QPointF> pts;
         for (size_t k = 1; k <= v.size(); ++k) {
             const QPointF &p = v[(bi + k) % v.size()];
-            if (dist(p, best) > 1e-6) pts.emplace_back(float(p.x()), float(p.y()), 0.f);
+            if (dist(p, best) > 1e-6) pts.push_back(p);
         }
-        pts.emplace_back(float(best.x()), float(best.y()), 0.f);
-        FitOptions fo;
-        fo.tolerance = s.tolerance;
-        fo.minArcRadius = 0.05;
-        const auto fit = fitPath(QVector3D(float(best.x()), float(best.y()), 0.f), pts, fo);
-        for (const FitSegment &f : fit) {
-            Seg sg;
-            sg.arc = f.kind != FitSegment::Line;
-            sg.cw = f.kind == FitSegment::ArcCW;
-            sg.end = QPointF(f.end.x(), f.end.y());
-            // float hesap gürültüsünü at (I0.00001 gibi): 0.0001'e 0.00003'ten yakınsa yuvarla
-            auto snap = [](double v) { const double r = std::round(v * 1e4) / 1e4; return std::fabs(r - v) < 3e-5 ? r : v; };
-            sg.center = QPointF(snap(f.center.x()), snap(f.center.y()));
-            sg.end = QPointF(snap(sg.end.x()), snap(sg.end.y()));
-            c.segs.push_back(sg);
+        pts.push_back(best);
+        if (s.axes == Axes::Xyuv && !pl.upper.empty()) {
+            // 4 eksen: alt ve üst profil eşlenik noktalarla, doğru parçaları
+            std::vector<QPointF> lc{best};
+            lc.insert(lc.end(), pts.begin(), pts.end());
+            syncRings(lc, pl.upper, s.cw, c.lower, c.upper);
+            if (c.xyuv()) {
+                for (size_t k = 1; k < c.lower.size(); ++k) c.segs.push_back(Seg{false, true, c.lower[k], {}});
+                cuts.push_back(std::move(c));
+                continue;
+            }
+            c.lower.clear();
+            c.upper.clear();
+        } else if (s.axes == Axes::Xyuv) {
+            ++noUpper;
         }
-        if (!c.segs.empty()) c.segs.back().end = best;
+        c.segs = fitSegs(best, pts, s.tolerance);
         cuts.push_back(std::move(c));
     }
-    if (skipped && notes) notes->push_back(QStringLiteral("%1 açık çizgi kesilmedi (tel yalnız kapalı konturları keser).").arg(skipped));
+    if (skipped && notes)
+        notes->push_back(online ? QStringLiteral("%1 eleman kesilemedi (çok kısa).").arg(skipped)
+                                : QStringLiteral("%1 açık çizgi kesilmedi (dişi / erkek kesim yalnız kapalı konturlarda; açık çizgi için \"Çizgi üstü\" seçin).").arg(skipped));
+    if (noUpper && notes)
+        notes->push_back(QStringLiteral("%1 konturun üst profili yok (dik duvar): 2 eksen kesilir.").arg(noUpper));
+    if (online && !s.skims.empty() && notes)
+        notes->push_back(QStringLiteral("Çizgi üstü kesimde telafi olmadığı için yalnız 1. paso yazılır."));
 
     // Yay girişi: start -> A doğrusu, A -> entry kontura teğet çeyrek yay
     if (s.leadArc)
         for (Cut &c : cuts) {
-            if (c.segs.empty()) continue;
+            if (c.segs.empty() || c.open || c.xyuv()) continue;
             const Seg &f = c.segs.front();
             QPointF t;
             if (f.arc) {
@@ -269,7 +426,7 @@ std::vector<Cut> plan(const Drawing2D &d, const Settings &s, const std::vector<i
             const double dd = dist(at, cuts[i].start);
             if (dd < bd) { bd = dd; bi = i; }
         }
-        at = cuts[bi].start;
+        at = cuts[bi].finish;
         out.push_back(std::move(cuts[bi]));
         cuts.erase(cuts.begin() + long(bi));
     }
@@ -331,15 +488,28 @@ QString hLine(int n, double v, const QString &label) {
     return s;
 }
 
+// Konik açı komutu: pozitif açı = kesilen şekil alttan geniş. Şeklin içi saat yönünde giderken sağda
+// kalır; alttan geniş için üst kılavuz şeklin içine yatar: saat yönünde G52 (sağ), tersinde G51 (sol).
+QString taperCode(const Settings &s, bool fx) {
+    const double a = s.taperAngle;
+    if (std::fabs(a) < 1e-6) return {};
+    const bool right = (a > 0) == s.cw;
+    return QStringLiteral("%1 A%2").arg(right ? QStringLiteral("G52") : QStringLiteral("G51"), fx ? numFx(std::fabs(a)) : num(std::fabs(a)));
+}
+
+QPointF uvOf(const Settings &s, QPointF lo, QPointF up) { return s.uvMode == 0 ? up - lo : up; }
+
 QString postSodick(const std::vector<Cut> &cuts, const Settings &s) {
     QStringList L;
     L << QStringLiteral("(1)") << QStringLiteral("(%1)").arg(s.programName) << QStringLiteral("()") << QStringLiteral("(SODICK-PEPS NC MM)")
       << QStringLiteral("(           ON OFF   IP HRP MAO     SV   V   SF C PIK CTRL  WK  WT  WS  WP   PC SK)")
       << QStringLiteral("C000   =   %1").arg(s.condApproach.simplified()) << QStringLiteral("C001   =   %1").arg(s.condCut.simplified());
-    for (size_t k = 0; k < s.skims.size(); ++k)
+    const bool anyComp = std::any_of(cuts.begin(), cuts.end(), [](const Cut &c) { return c.comp; });
+    const size_t nSkim = anyComp ? s.skims.size() : 0;
+    for (size_t k = 0; k < nSkim; ++k)
         L << QStringLiteral("C%1   =   %2").arg(int(k) + 2, 3, 10, QLatin1Char('0')).arg(s.skims[k].cond.simplified());
     L << QStringLiteral("()") << hLine(0, s.offApproach, s.opName + QStringLiteral("-APPROACH")) << hLine(1, s.offCut + s.offAdjust, s.opName + QStringLiteral("-CUT1"));
-    for (size_t k = 0; k < s.skims.size(); ++k)
+    for (size_t k = 0; k < nSkim; ++k)
         L << hLine(int(k) + 2, s.skims[k].off + s.offAdjust, QStringLiteral("%1-CUT%2").arg(s.opName).arg(k + 2));
     L << QStringLiteral("()") << QStringLiteral("()");
     int n = 10;
@@ -350,9 +520,12 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s) {
     N(QStringLiteral("G00 X0.0 Y0.0"));
     N(QStringLiteral("TP%1").arg(num(s.tp)));
     N(QStringLiteral("TN%1").arg(num(s.tn)));
+    const bool taper = s.axes == Axes::Taper && !taperCode(s, false).isEmpty();
     bool first = true;
     for (const Cut &c : cuts) {
-        N(QStringLiteral("(2 AXIS PROFILING OF %1-CUT1)").arg(s.opName));
+        const bool uv = c.xyuv();
+        const QString mode = uv ? QStringLiteral("4 AXIS") : taper ? QStringLiteral("TAPER") : QStringLiteral("2 AXIS");
+        N(QStringLiteral("(%1 PROFILING OF %2-CUT1)").arg(mode, s.opName));
         N(QStringLiteral("M03"));
         if (!first) N(QStringLiteral("T90"));
         first = false;
@@ -370,6 +543,10 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s) {
                 p = sg.end;
             }
         };
+        auto lineUV = [&](const QString &pre, QPointF lo, QPointF up) {
+            const QPointF w = uvOf(s, lo, up);
+            N(QStringLiteral("%1G01 X%2 Y%3 U%4 V%5").arg(pre, num(lo.x()), num(lo.y()), num(w.x()), num(w.y())));
+        };
         if (!c.rough.empty()) {  // pulsuz kesim: telafisiz boşaltma, kaba koşulla
             N(QStringLiteral("(NO CORE ROUGHING)"));
             N(QStringLiteral("C001"));
@@ -377,24 +554,39 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s) {
         }
         auto approach = [&] {
             N(QStringLiteral("C000"));
-            N(QStringLiteral("%1 H000").arg(c.rightComp ? QStringLiteral("G42") : QStringLiteral("G41")));
-            if (c.lead.empty()) N(QStringLiteral("G01 X%1 Y%2").arg(num(c.entry.x()), num(c.entry.y())));
+            if (uv) N(QStringLiteral("G74"));
+            if (c.comp) N(QStringLiteral("%1 H000").arg(c.rightComp ? QStringLiteral("G42") : QStringLiteral("G41")));
+            if (taper) N(taperCode(s, false));
+            if (uv) lineUV(QString(), c.lower.front(), c.upper.front());
+            else if (c.lead.empty()) N(QStringLiteral("G01 X%1 Y%2").arg(num(c.entry.x()), num(c.entry.y())));
             else emitSegs(c.lead, c.start);
         };
         approach();
         auto loop = [&](int k) {
             N(QStringLiteral("C%1").arg(k, 3, 10, QLatin1Char('0')));
-            N(QStringLiteral("H%1").arg(k, 3, 10, QLatin1Char('0')));
-            emitSegs(c.segs, c.entry);
-            N(QStringLiteral("H000"));
-            N(QStringLiteral("G40 G01 X%1 Y%2").arg(num(c.start.x()), num(c.start.y())));
+            if (c.comp) N(QStringLiteral("H%1").arg(k, 3, 10, QLatin1Char('0')));
+            if (uv)
+                for (size_t i = 1; i < c.lower.size(); ++i) lineUV(QString(), c.lower[i], c.upper[i]);
+            else
+                emitSegs(c.segs, c.entry);
+            if (c.comp) N(QStringLiteral("H000"));
+            QString pre = c.comp ? QStringLiteral("G40 ") : QString();
+            if (taper) pre += QStringLiteral("G50 ");
+            const QPointF end = c.open ? c.finish : c.start;
+            if (uv) {
+                lineUV(pre, end, end);
+                N(QStringLiteral("G75"));
+            } else {
+                N(QStringLiteral("%1G01 X%2 Y%3").arg(pre, num(end.x()), num(end.y())));
+            }
         };
         loop(1);
         N(QStringLiteral("T85"));
-        // Bitirme pasoları: tel takılı kalır, basınçlı su kapalı (koşul tablolarındaki gibi yalnız kaba pasoda açık)
-        for (size_t k = 0; k < s.skims.size(); ++k) {
+        // Bitirme pasoları: tel takılı kalır, basınçlı su kapalı (koşul tablolarındaki gibi yalnız kaba pasoda açık).
+        // Çizgi üstü / açık çizgide telafi yok: tek paso.
+        for (size_t k = 0; c.comp && !c.open && k < s.skims.size(); ++k) {
             if (k == 0 && s.stopForCore && c.rough.empty()) N(QStringLiteral("M00"));
-            N(QStringLiteral("(2 AXIS PROFILING OF %1-CUT%2)").arg(s.opName).arg(k + 2));
+            N(QStringLiteral("(%1 PROFILING OF %2-CUT%3)").arg(mode, s.opName).arg(k + 2));
             approach();
             loop(int(k) + 2);
         }
@@ -413,8 +605,12 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s) {
 // Değişmeyen X/Y yazılmaz. Satır sonu boşlukları örnektekiyle aynı.
 QString postMitsubishi(const std::vector<Cut> &cuts, const Settings &s) {
     QStringList L;
+    const bool anyComp = std::any_of(cuts.begin(), cuts.end(), [](const Cut &c) { return c.comp; });
+    const bool anyUv = std::any_of(cuts.begin(), cuts.end(), [](const Cut &c) { return c.xyuv(); });
+    const bool taper = s.axes == Axes::Taper && !taperCode(s, true).isEmpty();
     L << QStringLiteral("%") << QStringLiteral("L/") << QStringLiteral("H1=%1 ").arg(numFx(s.offCut + s.offAdjust));
-    for (size_t k = 0; k < s.skims.size(); ++k) L << QStringLiteral("H%1=%2 ").arg(k + 2).arg(numFx(s.skims[k].off + s.offAdjust));
+    if (anyComp)
+        for (size_t k = 0; k < s.skims.size(); ++k) L << QStringLiteral("H%1=%2 ").arg(k + 2).arg(numFx(s.skims[k].off + s.offAdjust));
     int n = 1;
     auto N = [&](const QString &t) { L << QStringLiteral("N%1 %2").arg(n, 4, 10, QLatin1Char('0')).arg(t); n += 2; };
     double cx = std::numeric_limits<double>::quiet_NaN(), cy = cx;
@@ -426,10 +622,18 @@ QString postMitsubishi(const std::vector<Cut> &cuts, const Settings &s) {
         cy = p.y();
         return t;
     };
+    // 4 eksen: X Y her satırda, U V (üst kılavuz) her satırda
+    auto xyuv = [&](QPointF lo, QPointF up) {
+        const QPointF w = uvOf(s, lo, up);
+        cx = lo.x();
+        cy = lo.y();
+        return QStringLiteral(" X%1 Y%2 U%3 V%4").arg(numFx(lo.x()), numFx(lo.y()), numFx(w.x()), numFx(w.y()));
+    };
     N(QStringLiteral("G90 "));
     N(QStringLiteral("Z1=%1 Z2=%2 Z5=%3 ").arg(numFx(s.z1), numFx(s.z2), numFx(s.z5)));
     bool first = true;
     for (const Cut &c : cuts) {
+        const bool uv = c.xyuv();
         if (!first) N(QStringLiteral("G00%1 ").arg(xy(c.start)));
         N(QStringLiteral("M20 "));
         N(QStringLiteral("M90 "));
@@ -437,15 +641,18 @@ QString postMitsubishi(const std::vector<Cut> &cuts, const Settings &s) {
             N(QStringLiteral("G92 X%1 Y%2 ").arg(numFx(c.start.x()), numFx(c.start.y())));
             cx = c.start.x();
             cy = c.start.y();
-            N(QStringLiteral("(2-axis mode)"));
+            N(anyUv ? QStringLiteral("(4-axis mode)") : taper ? QStringLiteral("(taper mode)") : QStringLiteral("(2-axis mode)"));
         }
         first = false;
         N(QStringLiteral("E%1 F%2 ").arg(s.eCode).arg(numFx(s.feed)));
         N(QStringLiteral("M78 M78"));
         N(QStringLiteral("M80 M82 M84"));
-        QPointF ex = c.entry;
+        // Çıkış: kapalı konturda girişten başlangıca doğru exitBack kadar geri; açık çizgide çizginin sonundan dışarı
+        QPointF ex = c.entry, exUp = uv ? c.upper.front() : c.entry;
         const double dl = dist(c.start, c.entry);
-        if (dl > 1e-6) ex = c.entry + (c.start - c.entry) * (std::min(s.exitBack, dl) / dl);
+        if (c.open) ex = c.finish;
+        else if (dl > 1e-6) ex = c.entry + (c.start - c.entry) * (std::min(s.exitBack, dl) / dl);
+        if (uv) exUp = ex + (c.upper.front() - c.lower.front());
         auto emitSegs = [&](const std::vector<Seg> &segs, QPointF p) {
             for (const Seg &sg : segs) {
                 if (sg.arc) {
@@ -464,26 +671,41 @@ QString postMitsubishi(const std::vector<Cut> &cuts, const Settings &s) {
             N(QStringLiteral("(no core roughing)"));
             emitSegs(c.rough, c.start);
         }
+        const QString comp = c.comp ? (c.rightComp ? QStringLiteral("G42 ") : QStringLiteral("G41 ")) : QString();
         auto loop = [&](int h) {
             cx = cy = std::numeric_limits<double>::quiet_NaN();  // telafi girişinde X ve Y ikisi de yazılır
+            const QString hs = c.comp ? QStringLiteral(" H%1").arg(h) : QString();
+            if (taper) N(taperCode(s, true) + QStringLiteral(" "));
+            if (uv) {
+                N(QStringLiteral("%1G01%2%3 ").arg(comp, xyuv(c.lower.front(), c.upper.front()), hs));
+                for (size_t i = 1; i < c.lower.size(); ++i) N(QStringLiteral("G01%1 ").arg(xyuv(c.lower[i], c.upper[i])));
+                return;
+            }
             const QPointF first = c.lead.empty() ? c.entry : c.lead.front().end;
-            N(QStringLiteral("%1 G01%2 H%3 ").arg(c.rightComp ? QStringLiteral("G42") : QStringLiteral("G41"), xy(first)).arg(h));
+            N(QStringLiteral("%1G01%2%3 ").arg(comp, xy(first), hs));
             if (c.lead.size() > 1) emitSegs(std::vector<Seg>(c.lead.begin() + 1, c.lead.end()), first);
             emitSegs(c.segs, c.entry);
         };
+        QString exPre = c.comp ? QStringLiteral("G40 ") : QString();
+        if (taper) exPre += QStringLiteral("G50 ");
+        auto exit = [&] {
+            if (uv) N(QStringLiteral("%1G01%2 ").arg(exPre, xyuv(ex, exUp)));
+            else N(QStringLiteral("%1G01%2 ").arg(exPre, xy(ex)));
+        };
         loop(1);
         N(QStringLiteral("M01 "));
-        N(QStringLiteral("G40 G01%1 ").arg(xy(ex)));
-        for (size_t k = 0; k < s.skims.size(); ++k) {
+        exit();
+        for (size_t k = 0; c.comp && !c.open && k < s.skims.size(); ++k) {
             if (k == 0 && s.stopForCore && c.rough.empty()) N(QStringLiteral("M00 "));
             N(QStringLiteral("E%1 F%2 ").arg(s.skims[k].e).arg(numFx(s.skims[k].feed)));
             N(QStringLiteral("M80 M82 M84"));
             loop(int(k) + 2);
-            N(QStringLiteral("G40 G01%1 ").arg(xy(ex)));
+            exit();
         }
         N(QStringLiteral("M21 "));
         N(QStringLiteral("M91 "));
-        N(QStringLiteral("G01%1 F200. ").arg(xy(c.start)));
+        if (uv) N(QStringLiteral("G01%1 F200. ").arg(xyuv(c.open ? c.finish : c.start, c.open ? c.finish : c.start)));
+        else if (!c.open) N(QStringLiteral("G01%1 F200. ").arg(xy(c.start)));
     }
     N(QStringLiteral("( Bearbeitungszeit: %1 min     )").arg(cutMinutes(cuts, s), 6, 'f', 2));
     N(QStringLiteral("M02"));
@@ -605,6 +827,170 @@ void applyRecipe(const Recipe &r, Settings &s) {
             s.skims.push_back(k);
         }
     }
+}
+
+// ---------------- STL'den tel profili ----------------
+
+std::vector<std::vector<QPointF>> sliceMesh(const Mesh &mesh, double z, bool onPlaneAbove) {
+    // Üçgen-düzlem kesişim parçaları. Düzlemdeki köşeler (1e-5 içinde) onPlaneAbove'a göre üstte ya da altta
+    // sayılır: parçanın tam alt yüzünde altta, tam üst yüzünde üstte sayınca kapak üçgenleri kesit vermez,
+    // duvar üçgenlerinin düzlemdeki kenarı kesit olur.
+    struct P { double x, y; };
+    std::vector<std::pair<P, P>> segs;
+    for (const Triangle &t : mesh.triangles) {
+        double d[3];
+        for (int i = 0; i < 3; ++i) {
+            d[i] = double(t.v[i].z()) - z;
+            if (std::fabs(d[i]) < 1e-5) d[i] = 0;
+        }
+        P pts[2];
+        int k = 0;
+        for (int i = 0; i < 3 && k < 2; ++i) {
+            const int j = (i + 1) % 3;
+            const bool ai = onPlaneAbove ? d[i] >= 0 : d[i] > 0, aj = onPlaneAbove ? d[j] >= 0 : d[j] > 0;
+            if (ai == aj) continue;
+            const double u = d[i] / (d[i] - d[j]);
+            pts[k++] = {t.v[i].x() + u * (t.v[j].x() - t.v[i].x()), t.v[i].y() + u * (t.v[j].y() - t.v[i].y())};
+        }
+        if (k == 2 && std::hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) > 1e-9) segs.push_back({pts[0], pts[1]});
+    }
+    // Uçları birleştir (1e-5 mm ızgarası)
+    auto key = [](const P &p) { return (long long)(std::llround(p.x * 1e5)) * 1000003LL ^ (long long)(std::llround(p.y * 1e5)); };
+    std::unordered_multimap<long long, size_t> ends;
+    for (size_t i = 0; i < segs.size(); ++i) {
+        ends.emplace(key(segs[i].first), i);
+        ends.emplace(key(segs[i].second), i);
+    }
+    std::vector<bool> used(segs.size(), false);
+    std::vector<std::vector<QPointF>> loops;
+    for (size_t s0 = 0; s0 < segs.size(); ++s0) {
+        if (used[s0]) continue;
+        used[s0] = true;
+        std::vector<QPointF> loop{QPointF(segs[s0].first.x, segs[s0].first.y)};
+        P cur = segs[s0].second;
+        const long long startKey = key(segs[s0].first);
+        for (size_t guard = 0; guard < segs.size() + 2; ++guard) {
+            loop.emplace_back(cur.x, cur.y);
+            const long long kc = key(cur);
+            if (kc == startKey) break;
+            size_t next = SIZE_MAX;
+            auto r = ends.equal_range(kc);
+            for (auto it = r.first; it != r.second; ++it)
+                if (!used[it->second]) { next = it->second; break; }
+            if (next == SIZE_MAX) break;
+            used[next] = true;
+            cur = key(segs[next].first) == kc ? segs[next].second : segs[next].first;
+        }
+        if (loop.size() < 4 || dist(loop.front(), loop.back()) > 1e-3) continue;
+        loop.pop_back();
+        // Doğrusal ara noktaları at
+        std::vector<QPointF> clean;
+        const size_t m = loop.size();
+        for (size_t i = 0; i < m; ++i) {
+            const QPointF &a = loop[(i + m - 1) % m], &b = loop[i], &c = loop[(i + 1) % m];
+            const QPointF ab = b - a, bc = c - b;
+            const double cr = ab.x() * bc.y() - ab.y() * bc.x();
+            const double la = std::hypot(ab.x(), ab.y()), lc = std::hypot(bc.x(), bc.y());
+            if (la < 1e-7) continue;
+            if (std::fabs(cr) <= 1e-7 * la * lc + 1e-12 && (ab.x() * bc.x() + ab.y() * bc.y()) > 0) continue;
+            clean.push_back(b);
+        }
+        if (clean.size() >= 3) loops.push_back(std::move(clean));
+    }
+    return loops;
+}
+
+namespace {
+QPointF centroid(const std::vector<QPointF> &v) {
+    double a = 0, cx = 0, cy = 0;
+    for (size_t i = 0; i < v.size(); ++i) {
+        const QPointF &p = v[i], &q = v[(i + 1) % v.size()];
+        const double c = p.x() * q.y() - q.x() * p.y();
+        a += c;
+        cx += (p.x() + q.x()) * c;
+        cy += (p.y() + q.y()) * c;
+    }
+    if (std::fabs(a) < 1e-12) return v.empty() ? QPointF() : v.front();
+    return QPointF(cx / (3 * a), cy / (3 * a));
+}
+// p'nin kapalı çokgene uzaklığı
+double distToRing(const std::vector<QPointF> &v, QPointF p) {
+    double d = std::numeric_limits<double>::max();
+    for (size_t i = 0; i < v.size(); ++i) d = std::min(d, dist(closestOnSeg(v[i], v[(i + 1) % v.size()], p), p));
+    return d;
+}
+}  // namespace
+
+bool drawingFromMesh(const Mesh &mesh, Drawing2D &out, double *height, QString *error) {
+    out = Drawing2D();
+    const Bounds b = mesh.bounds();
+    if (mesh.empty() || !b.valid) {
+        if (error) *error = QStringLiteral("Model boş.");
+        return false;
+    }
+    const double h = double(b.max.z() - b.min.z());
+    if (height) *height = h;
+    if (h < 0.01) {
+        if (error) *error = QStringLiteral("Modelin kalınlığı yok (Z aralığı %1 mm).").arg(h, 0, 'f', 3);
+        return false;
+    }
+    const auto lo = sliceMesh(mesh, double(b.min.z()), false);
+    const auto hi = sliceMesh(mesh, double(b.max.z()), true);
+    if (lo.empty()) {
+        if (error) *error = QStringLiteral("Modelin altında kapalı kesit bulunamadı (model kapalı mı?).");
+        return false;
+    }
+    std::vector<bool> usedHi(hi.size(), false);
+    for (const auto &loop : lo) {
+        Polyline2D pl;
+        pl.closed = true;
+        pl.pts = loop;
+        pl.pts.push_back(loop.front());
+        pl.layer = QStringLiteral("STL");
+        // Üst kesitten eşini bul: ağırlık merkezi en yakın, alanı benzer
+        const QPointF g = centroid(loop);
+        const double a = std::fabs(area(loop));
+        int best = -1;
+        double bd = std::numeric_limits<double>::max();
+        for (size_t j = 0; j < hi.size(); ++j) {
+            if (usedHi[j]) continue;
+            const double aj = std::fabs(area(hi[j]));
+            if (aj < a * 0.2 || aj > a * 5) continue;
+            const double dd = dist(centroid(hi[j]), g);
+            if (dd < bd) { bd = dd; best = int(j); }
+        }
+        if (best >= 0) {
+            double dev = 0;
+            for (const QPointF &p : loop) dev = std::max(dev, distToRing(hi[size_t(best)], p));
+            for (const QPointF &p : hi[size_t(best)]) dev = std::max(dev, distToRing(loop, p));
+            QPointF mn, mx;
+            pl.bounds(mn, mx);
+            if (bd < 0.5 * std::max(mx.x() - mn.x(), mx.y() - mn.y())) {
+                usedHi[size_t(best)] = true;
+                if (dev > 0.002) {
+                    pl.upper = hi[size_t(best)];
+                    pl.upper.push_back(pl.upper.front());
+                }
+            }
+        }
+        // Dik daire: bütün noktalar merkezden aynı uzaklıkta
+        if (pl.upper.empty() && loop.size() >= 12) {
+            double rmin = 1e18, rmax = 0;
+            for (const QPointF &p : loop) {
+                const double r = dist(p, g);
+                rmin = std::min(rmin, r);
+                rmax = std::max(rmax, r);
+            }
+            if (rmax - rmin < std::max(0.002, rmax * 0.002)) {
+                pl.isCircle = true;
+                pl.center = g;
+                pl.diameter = rmin + rmax;
+            }
+        }
+        out.items.push_back(std::move(pl));
+    }
+    out.name = mesh.name;
+    return true;
 }
 
 }  // namespace wire

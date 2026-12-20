@@ -1,5 +1,5 @@
 #pragma once
-// FurCam Tel Erozyon: DXF / DWG çiziminden Sodick VZ300L / Mitsubishi FX30 tel programı.
+// FurCam Tel Erozyon: DXF / DWG çiziminden ya da STL modelden Sodick VZ300L / Mitsubishi FX30 tel programı.
 // Düzen FurCam Freze / Torna gibi: üstte şerit, solda Unsur Ağacı, ortada kesim ayarları + önizleme + NC.
 #include <QMainWindow>
 #include "Geometry2D.h"
@@ -15,7 +15,8 @@ class TelWindow : public QMainWindow {
     Q_OBJECT
 public:
     explicit TelWindow(QWidget *parent = nullptr);
-    bool openDrawing(const QString &path);
+    bool openDrawing(const QString &path);  // DXF / DWG / STL
+    bool openStl(const QString &path);
     void loadSample();  // deneme için kalıp plakası (matris delikleri, pim delikleri, dış kontur)
     void showRibbonPage(int page);
     void selectFeatureGroup(int group);  // ekran görüntüsü için: ağaçta grup seç

@@ -29,11 +29,14 @@ public:
     void setCutItems(const std::vector<int> &items);  // işaretli konturlar (Drawing2D::items indeksleri)
     std::vector<int> cutItems() const;
     void setHighlight(const std::vector<int> &items);  // önizlemede vurgulanan konturlar
-    int cutKind() const;                               // 0 matris (iç), 1 zımba (dış)
+    int cutKind() const;                               // 0 dişi (iç), 1 erkek (dış), 2 çizgi üstü (ofsetsiz)
+    // STL'den açılan parça: yükseklik bilgisi; üst profili farklı kontur varsa 4 eksen XYUV seçilir
+    void setPartHeight(double h, bool hasUpper);
     void saveNcFile() { saveNc(); }
 
 signals:
     void rebuilt(int cuts, double lengthMm, double minutes);
+    void kindChanged(int kind);
 
 private:
     void loadSettings();
@@ -61,6 +64,10 @@ private:
     QCheckBox *m_core;
     QDoubleSpinBox *m_adj, *m_leadR, *m_noCoreDia, *m_noCoreStep;
     QComboBox *m_leadType, *m_order;
+    QComboBox *m_axes, *m_uv;
+    QDoubleSpinBox *m_taper;
+    QLabel *m_axInfo;
+    double m_height = 0;
     QCheckBox *m_noCore;
     std::map<int, QPointF> m_starts;  // elle seçilen başlangıç delikleri
     QGroupBox *m_sodick, *m_fx;
