@@ -328,8 +328,8 @@ void MainWindow::axis4SelectedOp() {
     }
     auto *f = new QFormLayout;
     auto *mode = new QComboBox;
-    mode->addItems({QStringLiteral("Yok (3 eksen)"), QStringLiteral("Endeksli (3+1, A açısında)"), QStringLiteral("Silindire sarma (A ile)")});
-    mode->setCurrentIndex(std::clamp(op.p.axis4Mode, 0, 2));
+    mode->addItems({QStringLiteral("Yok (3 eksen)"), QStringLiteral("Endeksli (3+1, A açısında)"), QStringLiteral("Silindire sarma (A ile)"), QStringLiteral("Döner bitirme (sürekli A)")});
+    mode->setCurrentIndex(std::clamp(op.p.axis4Mode, 0, 3));
     f->addRow(QStringLiteral("Mod"), mode);
     auto *ang = new QDoubleSpinBox;
     ang->setRange(-360, 360);
@@ -353,11 +353,36 @@ void MainWindow::axis4SelectedOp() {
     y0->setValue(op.p.wrapY0 - g54.y());
     y0->setToolTip(QStringLiteral("A0 konumuna gelen çizim Y'si (G54'e göre)."));
     f->addRow(QStringLiteral("A0'daki Y (G54)"), y0);
+    auto *style = new QComboBox;
+    style->addItems({QStringLiteral("Helis (kesintisiz)"), QStringLiteral("X boyunca zikzak")});
+    style->setCurrentIndex(std::clamp(op.p.rotStyle, 0, 1));
+    style->setToolTip(QStringLiteral("Helis: A dönerken X her turda yan paso kadar ilerler. Zikzak: her A adımında X boyunca bir paso."));
+    f->addRow(QStringLiteral("Döner yol"), style);
+    auto *stepA = new QDoubleSpinBox;
+    stepA->setRange(0.2, 30);
+    stepA->setDecimals(2);
+    stepA->setSuffix(QStringLiteral("°"));
+    stepA->setValue(op.p.rotStepA);
+    stepA->setToolTip(QStringLiteral("Yüzey bu açı aralığında örneklenir. Küçük değer daha hassas, hesap daha uzun."));
+    f->addRow(QStringLiteral("Açı örnekleme"), stepA);
+    auto *rx0 = new QDoubleSpinBox, *rx1 = new QDoubleSpinBox;
+    for (auto *w : {rx0, rx1}) {
+        w->setRange(-5000, 5000);
+        w->setDecimals(3);
+        w->setSuffix(QStringLiteral(" mm"));
+    }
+    const bool hasRange = std::abs(op.p.rotX1 - op.p.rotX0) > 1e-6;
+    rx0->setValue(hasRange ? op.p.rotX0 - g54.x() : 0);
+    rx1->setValue(hasRange ? op.p.rotX1 - g54.x() : 0);
+    rx0->setToolTip(QStringLiteral("İkisi eşitse modelin tüm X boyu işlenir."));
+    f->addRow(QStringLiteral("X başlangıç (G54)"), rx0);
+    f->addRow(QStringLiteral("X bitiş (G54)"), rx1);
     lay->addLayout(f);
     auto sync = [=](int m) {
         ang->setEnabled(m == 1);
         dia->setEnabled(m == 2);
         y0->setEnabled(m == 2);
+        for (QWidget *w : std::initializer_list<QWidget *>{style, stepA, rx0, rx1}) w->setEnabled(m == 3);
     };
     connect(mode, qOverload<int>(&QComboBox::currentIndexChanged), &dlg, sync);
     sync(mode->currentIndex());
@@ -368,6 +393,7 @@ void MainWindow::axis4SelectedOp() {
     if (qEnvironmentVariableIsSet("FURCAM_A4SHOT")) {
         mode->setCurrentIndex(qEnvironmentVariableIntValue("FURCAM_A4MODE") > 0 ? qEnvironmentVariableIntValue("FURCAM_A4MODE") : 1);
         if (mode->currentIndex() == 1) ang->setValue(90);
+        sync(mode->currentIndex());
         dlg.show();
         dlg.adjustSize();
         dlg.grab().save(qEnvironmentVariable("FURCAM_A4SHOT"));
@@ -379,6 +405,11 @@ void MainWindow::axis4SelectedOp() {
     op.p.indexA = ang->value();
     op.p.wrapDia = dia->value();
     op.p.wrapY0 = y0->value() + g54.y();
+    op.p.rotStyle = style->currentIndex();
+    op.p.rotStepA = stepA->value();
+    const bool rng = std::abs(rx1->value() - rx0->value()) > 1e-6;
+    op.p.rotX0 = rng ? rx0->value() + g54.x() : 0;
+    op.p.rotX1 = rng ? rx1->value() + g54.x() : 0;
     computeOp(op);
     refreshTree();
     refreshOverlay();
@@ -641,4 +672,33 @@ void MainWindow::wireEdm() {
         return;
     }
     dlg.exec();
+}
+
+// Ekran görüntüsü / tanıtım: yüklü modele sürekli döner bitirme (küre uçlu takım) ekler
+void MainWindow::rotaryDemo(int style) {
+    if (!m_rotary) return;
+    m_quiet = true;
+    m_rotary->setChecked(true);
+    Operation r;
+    r.type = OpType::ParallelFinish;
+    r.name = QStringLiteral("Döner bitirme");
+    r.p = defaultParams(r.type, context());
+    for (const Tool &t : m_tools.tools)
+        if (t.type == ToolType::BallEndMill) {
+            r.p.toolNumber = t.number;
+            break;
+        }
+    r.p.axis4Mode = 3;
+    r.p.rotStyle = std::clamp(style, 0, 1);
+    r.p.rotStepA = 3;
+    r.p.stepOverPct = 25;
+    r.p.resolution = 0.5;
+    m_ops.push_back(r);
+    m_selectedOp = static_cast<int>(m_ops.size()) - 1;
+    if (qEnvironmentVariableIsSet("FURCAM_A4SHOT")) axis4SelectedOp();
+    else computeOp(m_ops.back());
+    refreshTree();
+    refreshOverlay();
+    updateInfo();
+    m_quiet = false;
 }

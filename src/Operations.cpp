@@ -1217,10 +1217,30 @@ void clipToRegion(Toolpath &tp, const std::vector<std::vector<QPointF>> &region,
 
 }  // namespace
 
+double Toolpath::segLength(size_t k) const {
+    if (k == 0 || k >= moves.size()) return 0;
+    const Move &a = moves[k - 1], &b = moves[k];
+    if (std::abs(a.a - b.a) < 1e-6f) return (b.p - a.p).length();
+    // A ile birlikte dönen hareket: küçük parçalara bölüp parça koordinatında topla
+    const int n = std::clamp(int(std::ceil(std::abs(b.a - a.a) / 2.0)), 1, 180);
+    double L = 0;
+    QVector3D prev = partPoint(a, aY, aZ);
+    for (int i = 1; i <= n; ++i) {
+        Move m = a;
+        const float t = float(i) / n;
+        m.p = a.p + (b.p - a.p) * t;
+        m.a = a.a + (b.a - a.a) * t;
+        const QVector3D q = partPoint(m, aY, aZ);
+        L += (q - prev).length();
+        prev = q;
+    }
+    return L;
+}
+
 double Toolpath::feedLength() const {
     double L = 0;
     for (size_t i = 1; i < moves.size(); ++i)
-        if (moves[i].type != Move::Rapid) L += (moves[i].p - moves[i - 1].p).length();
+        if (moves[i].type != Move::Rapid) L += segLength(i);
     return L;
 }
 
@@ -1955,6 +1975,113 @@ static Bounds mapBounds(const Bounds &b, const QMatrix4x4 &m) {
     return r;
 }
 
+// Sürekli 4. eksen (A) döner bitirme: her A açısında parça döndürülür, takım A ekseninin üstünde (Y = eksen)
+// X boyunca yüzeye indirilir. Helis: X her turda yan paso kadar ilerler, A kesintisiz artar. Zikzak: her A adımında X boyunca bir paso.
+static bool computeRotaryFinish(Operation &op, const MachiningContext &ctx) {
+    op.path = Toolpath{};
+    op.warnings.clear();
+    const Tool *tool = findTool(ctx, op.p.toolNumber);
+    if (!tool) {
+        op.warnings << QStringLiteral("Takım bulunamadı: T%1").arg(op.p.toolNumber);
+        op.dirty = true;
+        return false;
+    }
+    if (!ctx.mesh || ctx.mesh->empty()) {
+        op.warnings << QStringLiteral("Döner bitirme için 3D model gerekli.");
+        op.dirty = true;
+        return false;
+    }
+    if (tool->type != ToolType::BallEndMill && tool->type != ToolType::BullNose)
+        op.warnings << QStringLiteral("Döner bitirmede küre uçlu ya da köşe radyuslu takım önerilir.");
+    const double res = std::clamp(op.p.resolution, 0.05, 1.0);
+    double x0 = ctx.model.min.x(), x1 = ctx.model.max.x();
+    if (std::abs(op.p.rotX1 - op.p.rotX0) > 1e-6) x0 = std::min(op.p.rotX0, op.p.rotX1), x1 = std::max(op.p.rotX0, op.p.rotX1);
+    if (x1 - x0 < 1e-3) {
+        op.warnings << QStringLiteral("X aralığı boş.");
+        op.dirty = true;
+        return false;
+    }
+    const double dA = std::clamp(op.p.rotStepA, 0.2, 30.0);
+    const int nA = std::max(4, int(std::ceil(360.0 / dA)));
+    const double stepX = std::max(res, tool->diameter * std::clamp(op.p.stepOverPct, 1.0, 100.0) / 100.0);
+    const int nX = std::max(2, int(std::ceil((x1 - x0) / res)) + 1);
+    // cl[k][i]: A_k açısında X_i'deki takım ucu yarıçapı (eksenden)
+    std::vector<std::vector<float>> cl(static_cast<size_t>(nA), std::vector<float>(static_cast<size_t>(nX)));
+    double rMax = 0;
+    for (int k = 0; k < nA; ++k) {
+        if (ctx.progress && !ctx.progress(0.9 * k / nA)) {
+            op.warnings << QStringLiteral("İptal edildi.");
+            op.dirty = true;
+            return false;
+        }
+        Mesh m = *ctx.mesh;
+        m.transform(rotaryMatrix(360.0 * k / nA, ctx.aY, ctx.aZ));
+        const HeightMap hm = HeightMap::fromMesh(m, res, tool->diameter / 2.0 + 2 * res + 1, ctx.aZ - 1);
+        for (int i = 0; i < nX; ++i) {
+            const double x = x0 + (x1 - x0) * i / (nX - 1);
+            const double z = clAtPoint(hm, *tool, op.p.allowance, x, ctx.aY);
+            cl[size_t(k)][size_t(i)] = float(std::max(0.0, z - ctx.aZ));
+            rMax = std::max(rMax, z - ctx.aZ);
+        }
+    }
+    auto radius = [&](double a, double x) {  // açı ve X'te ara değer
+        double u = std::fmod(a, 360.0);
+        if (u < 0) u += 360.0;
+        const double fk = u / 360.0 * nA, fi = (x - x0) / (x1 - x0) * (nX - 1);
+        const int k0 = int(std::floor(fk)) % nA, k1 = (k0 + 1) % nA;
+        const int i0 = std::clamp(int(std::floor(fi)), 0, nX - 2), i1 = i0 + 1;
+        const double tk = fk - std::floor(fk), ti = std::clamp(fi - i0, 0.0, 1.0);
+        const double a0 = cl[size_t(k0)][size_t(i0)] * (1 - ti) + cl[size_t(k0)][size_t(i1)] * ti;
+        const double a1 = cl[size_t(k1)][size_t(i0)] * (1 - ti) + cl[size_t(k1)][size_t(i1)] * ti;
+        return a0 * (1 - tk) + a1 * tk;
+    };
+    const double safeR = std::max(rMax, double(ctx.stock.max.z()) - ctx.aZ) + std::max(2.0, op.p.safeZ);
+    auto pt = [&](double x, double r, double a, Move::Type t) {
+        Move m;
+        m.type = t;
+        m.p = QVector3D(float(x), float(ctx.aY), float(ctx.aZ + r));
+        m.a = float(a);
+        return m;
+    };
+    std::vector<Move> &mv = op.path.moves;
+    const double xs = x0, a0 = 0;
+    mv.push_back(pt(xs, safeR, a0, Move::Rapid));
+    mv.push_back(pt(xs, radius(a0, xs) + 2.0, a0, Move::Rapid));
+    mv.push_back(pt(xs, radius(a0, xs), a0, Move::Plunge));
+    if (op.p.rotStyle == 0) {
+        // Helis: tur başına stepX
+        const double turns = (x1 - x0) / stepX;
+        const int n = std::max(2, int(std::ceil(turns * 360.0 / dA)));
+        for (int s = 1; s <= n; ++s) {
+            const double t = double(s) / n, a = turns * 360.0 * t, x = x0 + (x1 - x0) * t;
+            mv.push_back(pt(x, radius(a, x), a, Move::Feed));
+        }
+        // son kenarda tam bir tur
+        const double aEnd = turns * 360.0;
+        for (int s = 1; s <= nA; ++s) mv.push_back(pt(x1, radius(aEnd + 360.0 * s / nA, x1), aEnd + 360.0 * s / nA, Move::Feed));
+    } else {
+        // Zikzak: her A adımında X boyunca bir paso; A adımı yan paso kadar yay (en dış yarıçapta)
+        const double stepDeg = std::clamp(stepX / std::max(1.0, rMax) * 180.0 / kPi, 0.2, 90.0);
+        const int nPass = std::max(1, int(std::ceil(360.0 / stepDeg)));
+        const int nPts = std::max(2, int(std::ceil((x1 - x0) / res)));
+        for (int pIdx = 0; pIdx < nPass; ++pIdx) {
+            const double a = 360.0 * pIdx / nPass;
+            const bool fwd = pIdx % 2 == 0;
+            for (int s = 0; s <= nPts; ++s) {
+                const double x = fwd ? x0 + (x1 - x0) * s / nPts : x1 - (x1 - x0) * s / nPts;
+                mv.push_back(pt(x, radius(a, x), a, Move::Feed));
+            }
+        }
+    }
+    const Move last = mv.back();
+    mv.push_back(pt(last.p.x(), safeR, last.a, Move::Rapid));
+    op.path.aY = float(ctx.aY);
+    op.path.aZ = float(ctx.aZ);
+    op.path.notes.prepend(QStringLiteral("4. eksen surekli doner bitirme (%1)").arg(op.p.rotStyle == 0 ? QStringLiteral("helis") : QStringLiteral("zikzak")));
+    op.dirty = false;
+    return true;
+}
+
 bool computeOperation(Operation &op, const MachiningContext &ctx) {
     const int mode = ctx.aAxis ? op.p.axis4Mode : 0;
     if (op.p.axis4Mode != 0 && !ctx.aAxis) {
@@ -1994,7 +2121,10 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
         if (!op.p.features.empty()) op.warnings << QStringLiteral("Endeksli işlemde unsur sınırı kullanılmaz (tüm yüzey).");
         return ok;
     }
+    if (mode == 3) return computeRotaryFinish(op, ctx);
     const bool ok = computeOperation3(op, ctx);
+    op.path.aY = float(ctx.aY);
+    op.path.aZ = float(ctx.aZ);
     if (!ok || mode != 2) return ok;
     // Silindire sarma: düz hesaplanan yolda Y çevreye sarılır, Z yüzeyden derinlik olur
     if (!op.path.cycles.empty()) {

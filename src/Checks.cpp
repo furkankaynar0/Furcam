@@ -33,7 +33,7 @@ double estimateSeconds(const Toolpath &tp, const OpParams &p, const MachineLimit
     const auto &mv = tp.moves;
     for (size_t k = 1; k < mv.size(); ++k) {
         const QVector3D d = mv[k].p - mv[k - 1].p;
-        const double L = d.length();
+        const double L = tp.segLength(k);
         if (L < 1e-9) continue;
         if (mv[k].type == Move::Rapid) {
             const double vxy = m.rapidXY / 60.0, vz = m.rapidZ / 60.0;

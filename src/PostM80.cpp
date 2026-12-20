@@ -417,7 +417,16 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
                     if (varA && opt.aAxis) {  // A ile birlikte doğrudan yaz
                         flush();
                         const double a = m.a;
-                        w.move(1, p, feedFor(m, p, last), &a);
+                        double f = feedFor(m, p, last);
+                        // G94'te kontrol A derecesini mm gibi bileşke hıza katar; parça yüzeyindeki gerçek hız F olsun diye düzelt
+                        const double da = mi > 0 ? std::abs(a - op.path.moves[mi - 1].a) : 0.0;
+                        if (da > 1e-6) {
+                            const double d = (p - last).length();
+                            const double r = std::hypot(p.y() - (opt.aY - o.y()), p.z() - (opt.aZ - o.z()));
+                            const double surf = std::hypot(d, r * da * 3.14159265358979 / 180.0);
+                            if (surf > 1e-6) f = std::clamp(std::round(f * std::hypot(d, da) / surf * 10.0) / 10.0, 1.0, 99999.0);
+                        }
+                        w.move(1, p, f, &a);
                         last = p;
                         continue;
                     }

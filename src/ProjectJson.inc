@@ -1,4 +1,4 @@
-// ---- OpParams (307 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
+// ---- OpParams (311 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
 QJsonObject paramsToJson(const OpParams &v) {
     QJsonObject o;
     o["toolNumber"] = v.toolNumber;
@@ -298,6 +298,10 @@ QJsonObject paramsToJson(const OpParams &v) {
     o["indexA"] = v.indexA;
     o["wrapDia"] = v.wrapDia;
     o["wrapY0"] = v.wrapY0;
+    o["rotStyle"] = v.rotStyle;
+    o["rotStepA"] = v.rotStepA;
+    o["rotX0"] = v.rotX0;
+    o["rotX1"] = v.rotX1;
     o["xfMode"] = v.xfMode;
     o["xfDx"] = v.xfDx;
     o["xfDy"] = v.xfDy;
@@ -608,6 +612,10 @@ void paramsFromJson(const QJsonObject &o, OpParams &v) {
     if (o.contains("indexA")) v.indexA = o["indexA"].toDouble();
     if (o.contains("wrapDia")) v.wrapDia = o["wrapDia"].toDouble();
     if (o.contains("wrapY0")) v.wrapY0 = o["wrapY0"].toDouble();
+    if (o.contains("rotStyle")) v.rotStyle = o["rotStyle"].toInt();
+    if (o.contains("rotStepA")) v.rotStepA = o["rotStepA"].toDouble();
+    if (o.contains("rotX0")) v.rotX0 = o["rotX0"].toDouble();
+    if (o.contains("rotX1")) v.rotX1 = o["rotX1"].toDouble();
     if (o.contains("xfMode")) v.xfMode = o["xfMode"].toInt();
     if (o.contains("xfDx")) v.xfDx = o["xfDx"].toDouble();
     if (o.contains("xfDy")) v.xfDy = o["xfDy"].toDouble();
@@ -619,7 +627,7 @@ void paramsFromJson(const QJsonObject &o, OpParams &v) {
     if (o.contains("xfCopies")) v.xfCopies = o["xfCopies"].toInt();
     if (o.contains("xfKeepOrig")) v.xfKeepOrig = o["xfKeepOrig"].toBool();
 }
-constexpr int kparamsFieldCount = 307;
+constexpr int kparamsFieldCount = 311;
 
 // ---- FeatureSearchOptions (12 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
 QJsonObject featOptsToJson(const FeatureSearchOptions &v) {
