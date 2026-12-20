@@ -291,8 +291,9 @@ void Viewer::setStockVisible(bool v) {
     update();
 }
 
-void Viewer::setStockCylinder(bool cyl) {
+void Viewer::setStockCylinder(bool cyl, double innerDia) {
     m_stockCyl = cyl;
+    m_stockInnerD = float(innerDia);
     m_linesDirty = true;
     update();
 }
@@ -437,6 +438,13 @@ void Viewer::rebuildLines() {
             line(p0 + QVector3D(0, 0, a.z()), p1 + QVector3D(0, 0, a.z()), col);
             line(p0 + QVector3D(0, 0, b.z()), p1 + QVector3D(0, 0, b.z()), col);
             if (k % (n / 4) == 0) line(p0 + QVector3D(0, 0, a.z()), p0 + QVector3D(0, 0, b.z()), col);
+            const float ri = std::min(0.5f * m_stockInnerD, r - 0.5f);
+            if (ri > 0.1f) {  // boru: iç duvar
+                const QVector3D q0(cx + ri * std::cos(t0), cy + ri * std::sin(t0), 0), q1(cx + ri * std::cos(t1), cy + ri * std::sin(t1), 0);
+                line(q0 + QVector3D(0, 0, a.z()), q1 + QVector3D(0, 0, a.z()), col);
+                line(q0 + QVector3D(0, 0, b.z()), q1 + QVector3D(0, 0, b.z()), col);
+                if (k % (n / 4) == 0) line(q0 + QVector3D(0, 0, a.z()), q0 + QVector3D(0, 0, b.z()), col);
+            }
         }
     } else if (m_stockVisible && m_stock.valid) {
         const QVector3D a = m_stock.min, b = m_stock.max, col(0.95f, 0.75f, 0.2f);

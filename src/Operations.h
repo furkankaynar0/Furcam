@@ -86,6 +86,8 @@ enum class OpType {
 };
 
 QStringList opTypeNames();
+// Takım değişimini azaltan sıra: takımlar ilk göründükleri sırada, her takımın işlemleri kendi sırasıyla
+std::vector<size_t> orderByTool(const std::vector<int> &toolNumbers);
 // Talaş inceltme ilerleme çarpanı (ae/D < 0,5 iken > 1)
 double chipThinFactor(double aeOverD, double maxFactor = 2.0);
 
@@ -441,14 +443,16 @@ struct MachiningContext {
     bool stockCyl = false;
     QPointF stockC;
     double stockR = 0;
+    double stockInnerR = 0;  // Boru kütük: iç yarıçap (0 = dolu)
     // 4. eksen: döner eksen (X'e paralel) bu Y, Z'den geçer
     bool aAxis = false;
     double aY = 0, aZ = 0;
     // (x, y) ham parçanın XY izinde mi? grow: her yana büyütme (mm)
     bool inStockXY(double x, double y, double grow = 0) const {
         if (stockCyl) {
-            const double dx = x - stockC.x(), dy = y - stockC.y(), rr = stockR + grow;
-            return dx * dx + dy * dy <= rr * rr + 1e-9;
+            const double dx = x - stockC.x(), dy = y - stockC.y(), rr = stockR + grow, ri = stockInnerR - grow;
+            const double d2 = dx * dx + dy * dy;
+            return d2 <= rr * rr + 1e-9 && (stockInnerR <= 1e-9 || ri <= 0 || d2 >= ri * ri - 1e-9);
         }
         return x >= stock.min.x() - grow - 1e-9 && x <= stock.max.x() + grow + 1e-9 && y >= stock.min.y() - grow - 1e-9 && y <= stock.max.y() + grow + 1e-9;
     }

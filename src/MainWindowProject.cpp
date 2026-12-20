@@ -188,6 +188,11 @@ bool MainWindow::openProject(const QString &path) {
             m_stockShape->setCurrentIndex(std::clamp(m_stock.shape, 0, 1));
             m_stockDia->setValue(m_stock.diameter);
             m_stockDia->setEnabled(m_stock.shape == 1);
+            if (m_stockInner) {
+                const QSignalBlocker b3(m_stockInner);
+                m_stockInner->setValue(m_stock.innerDiameter);
+                m_stockInner->setEnabled(m_stock.shape == 1);
+            }
         }
         if (m_rotary) {
             const QSignalBlocker b1(m_rotary), b2(m_rotAuto), b3(m_rotY), b4(m_rotZ);
@@ -229,7 +234,7 @@ bool MainWindow::openProject(const QString &path) {
     showWorkspace();
     addRecent(path);
     m_viewer->setStock(m_stock.box(mb));
-    m_viewer->setStockCylinder(m_stock.shape == 1);
+    m_viewer->setStockCylinder(m_stock.shape == 1, m_stock.shape == 1 ? m_stock.innerDiameter : 0.0);
     m_viewer->setOrigin(mb.valid ? m_stock.originPoint(mb) : QVector3D());
     m_viewer->setView(Viewer::View::Iso);
     refreshTree();

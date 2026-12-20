@@ -160,12 +160,12 @@ void initStock(HeightMap &st, const Bounds &stock, double res) {
 }
 
 // Silindir kütük: dairenin dışındaki hücreler boş (taban yüksekliğinde, çizilmez)
-void maskCylinder(HeightMap &st, bool cyl, QPointF c, double r) {
+void maskCylinder(HeightMap &st, bool cyl, QPointF c, double r, double ri = 0) {
     if (!cyl) return;
     for (int j = 0; j < st.ny; ++j)
         for (int i = 0; i < st.nx; ++i) {
-            const double dx = st.xAt(i) - c.x(), dy = st.yAt(j) - c.y();
-            if (dx * dx + dy * dy > r * r) st.z[static_cast<size_t>(j) * st.nx + i] = float(st.floorZ);
+            const double dx = st.xAt(i) - c.x(), dy = st.yAt(j) - c.y(), d2 = dx * dx + dy * dy;
+            if (d2 > r * r || (ri > 1e-9 && d2 < ri * ri)) st.z[static_cast<size_t>(j) * st.nx + i] = float(st.floorZ);  // boru: iç boşluk
         }
 }
 
@@ -240,7 +240,7 @@ SimResult simulate(const std::vector<const Operation *> &ops, const MachiningCon
     if (!ctx.stock.valid) return r;
     HeightMap &st = r.stock;
     initStock(st, ctx.stock, res);
-    maskCylinder(st, ctx.stockCyl, ctx.stockC, ctx.stockR);
+    maskCylinder(st, ctx.stockCyl, ctx.stockC, ctx.stockR, ctx.stockInnerR);
     const float topZ = ctx.stock.max.z();
     const std::vector<float> initial = st.z;
 
@@ -300,6 +300,46 @@ SimResult simulate(const std::vector<const Operation *> &ops, const MachiningCon
         r.holderCollisions += opHolder;
     }
     if (r.cancelled || !report()) return r;
+
+    // Kopan parça: kütük tabanına kadar kesilen hücreler malzemeyi ayırır. Malzeme olan hücrelerin bağlı
+    // bileşenleri bulunur; en büyüğü dışındakiler kütükten kopmuş sayılır (bağlanmazsa düşer / fırlar)
+    {
+        const float fz = float(st.floorZ) + 0.01f;
+        std::vector<int> comp(st.z.size(), -1);
+        std::vector<size_t> sizes;
+        std::vector<size_t> stack;
+        for (size_t s0 = 0; s0 < st.z.size(); ++s0) {
+            if (comp[s0] >= 0 || st.z[s0] <= fz || initial[s0] <= fz) continue;
+            const int id = int(sizes.size());
+            size_t n = 0;
+            stack.push_back(s0);
+            comp[s0] = id;
+            while (!stack.empty()) {
+                const size_t c = stack.back();
+                stack.pop_back();
+                ++n;
+                const int ci = int(c % size_t(st.nx)), cj = int(c / size_t(st.nx));
+                const int di[4] = {1, -1, 0, 0}, dj[4] = {0, 0, 1, -1};
+                for (int k = 0; k < 4; ++k) {
+                    const int ni = ci + di[k], nj = cj + dj[k];
+                    if (ni < 0 || nj < 0 || ni >= st.nx || nj >= st.ny) continue;
+                    const size_t q = size_t(nj) * size_t(st.nx) + size_t(ni);
+                    if (comp[q] >= 0 || st.z[q] <= fz) continue;
+                    comp[q] = id;
+                    stack.push_back(q);
+                }
+            }
+            sizes.push_back(n);
+        }
+        if (sizes.size() > 1) {
+            const size_t big = size_t(std::max_element(sizes.begin(), sizes.end()) - sizes.begin());
+            for (size_t k = 0; k < sizes.size(); ++k)
+                if (k != big && sizes[k] >= 4) {
+                    ++r.loosePieces;
+                    r.looseArea += double(sizes[k]) * res * res;
+                }
+        }
+    }
 
     // Kaldırılan hacim
     double vol = 0;
@@ -382,7 +422,7 @@ struct SimPlayback::Impl {
     Bounds stock;
     bool cyl = false;
     QPointF cylC;
-    double cylR = 0;
+    double cylR = 0, cylRi = 0;
     double res = 0.5;
     HeightMap st;
     float topZ = 0;
@@ -394,7 +434,7 @@ struct SimPlayback::Impl {
 
     void reset() {
         initStock(st, stock, res);
-        maskCylinder(st, cyl, cylC, cylR);
+        maskCylinder(st, cyl, cylC, cylR, cylRi);
         k = 0;
         pos = 0;
         cutPt = segs.empty() ? QVector3D() : segs[0].a;
@@ -413,6 +453,7 @@ SimPlayback::SimPlayback(const std::vector<const Operation *> &ops, const Machin
     d->cyl = ctx.stockCyl;
     d->cylC = ctx.stockC;
     d->cylR = ctx.stockR;
+    d->cylRi = ctx.stockInnerR;
     d->res = res;
     d->topZ = ctx.stock.valid ? ctx.stock.max.z() : 0.0f;
     for (const Operation *op : ops) {

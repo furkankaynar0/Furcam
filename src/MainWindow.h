@@ -188,6 +188,7 @@ private:
     QDoubleSpinBox *m_rotY = nullptr, *m_rotZ = nullptr;
     QComboBox *m_stockShape = nullptr;      // Kütük şekli: Dörtgen / Silindir
     QDoubleSpinBox *m_stockDia = nullptr;   // Silindir çapı (0 = otomatik)
+    QDoubleSpinBox *m_stockInner = nullptr; // Boru iç çapı (0 = dolu)
     QComboBox *m_materialCombo = nullptr;
     QSpinBox *m_maxRpmSpin = nullptr;
     std::vector<QAbstractButton *> m_gridXY;  // 9 düğme, satır satır (üst satır = Y max)
@@ -239,6 +240,7 @@ public:
     void onAutoDrillHoles();   // Unsur İşle: Strateji Yöneticisi kurallarıyla (MainWindowStrategy.cpp)
     void strategyManager();
     void moveSelectedOp(int dir);
+    void sortOpsByTool();   // takım değişimini azalt (MainWindowEdit.cpp)
     // Kısayol listesi (Kısayollar paneli bundan doldurulur)
     struct KeyInfo { QString group, key, name, desc; };
     const std::vector<KeyInfo> &shortcutList() const { return m_keys; }

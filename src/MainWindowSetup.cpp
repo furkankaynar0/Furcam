@@ -375,12 +375,22 @@ QWidget *MainWindow::buildAyarWidget() {
     m_stockDia->setSpecialValueText(QStringLiteral("Otomatik"));
     m_stockDia->setEnabled(false);
     connect(m_stockDia, &QDoubleSpinBox::valueChanged, this, &MainWindow::onStockOffsetEdited);
+    m_stockInner = new QDoubleSpinBox;
+    m_stockInner->setRange(0, 2000);
+    m_stockInner->setDecimals(2);
+    m_stockInner->setSuffix(QStringLiteral(" mm"));
+    m_stockInner->setSpecialValueText(QStringLiteral("Dolu"));
+    m_stockInner->setToolTip(QStringLiteral("Boru kütük: silindirin iç çapı. 0 = dolu silindir. Simülasyon ve hava kesim kontrolü bunu kullanır."));
+    m_stockInner->setEnabled(false);
+    connect(m_stockInner, &QDoubleSpinBox::valueChanged, this, &MainWindow::onStockOffsetEdited);
     connect(m_stockShape, &QComboBox::currentIndexChanged, this, [this](int i) {
         m_stockDia->setEnabled(i == 1);
+        m_stockInner->setEnabled(i == 1);
         onStockOffsetEdited();
     });
     form->addRow(bold(QStringLiteral("Şekil")), m_stockShape);
     form->addRow(bold(QStringLiteral("Çap (silindir)")), m_stockDia);
+    form->addRow(bold(QStringLiteral("İç çap (boru)")), m_stockInner);
     form->addRow(bold(QStringLiteral("X/Y payı (her yana)")), m_offXY);
     form->addRow(bold(QStringLiteral("Üst pay")), m_offTop);
     form->addRow(bold(QStringLiteral("Alt pay")), m_offBottom);

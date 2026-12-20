@@ -1250,6 +1250,17 @@ QStringList opTypeNames() {
 
 QString Operation::typeName() const { return opTypeNames().value(static_cast<int>(type)); }
 
+std::vector<size_t> orderByTool(const std::vector<int> &toolNumbers) {
+    std::vector<int> tools;
+    for (int t : toolNumbers)
+        if (std::find(tools.begin(), tools.end(), t) == tools.end()) tools.push_back(t);
+    std::vector<size_t> out;
+    for (int t : tools)
+        for (size_t k = 0; k < toolNumbers.size(); ++k)
+            if (toolNumbers[k] == t) out.push_back(k);
+    return out;
+}
+
 double chipThinFactor(double aeOverD, double maxFactor) {
     const double r = std::clamp(aeOverD, 0.0, 1.0);
     if (r >= 0.5) return 1.0;
