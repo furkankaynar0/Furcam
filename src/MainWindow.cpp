@@ -48,6 +48,7 @@
 #include <QPixmap>
 #include <QPlainTextEdit>
 #include <QProgressDialog>
+#include <QPushButton>
 #include <QSpinBox>
 #include <QStandardPaths>
 #include <QStatusBar>
@@ -158,6 +159,7 @@ MachiningContext MainWindow::context() const {
     c.model = modelBounds();
     c.stock = m_stock.box(c.model);
     c.stockCyl = m_stock.cylinder(c.model, c.stockC, c.stockR);
+    if (c.stockCyl && m_stock.innerDiameter > 1e-6) c.stockInnerR = std::min(m_stock.innerDiameter / 2.0, c.stockR - 0.5);
     c.aAxis = m_stock.rotaryCenter(c.model, c.aY, c.aZ);
     c.tools = &m_tools;
     c.features = m_features.empty() ? nullptr : &m_features;
@@ -309,6 +311,7 @@ void MainWindow::onStockChanged() {
     m_stock.offsetBottom = m_offBottom->value();
     if (m_stockShape) m_stock.shape = m_stockShape->currentIndex();
     if (m_stockDia) m_stock.diameter = m_stockDia->value();
+    if (m_stockInner) m_stock.innerDiameter = m_stockInner->value();
     if (m_rotary) {
         m_stock.rotary = m_rotary->isChecked();
         m_stock.rotAuto = m_rotAuto->isChecked();
@@ -329,7 +332,7 @@ void MainWindow::onStockChanged() {
     const Bounds mb = modelBounds();
     if (mb.valid) showWorkspace();
     m_viewer->setStock(m_stock.box(mb));
-    m_viewer->setStockCylinder(m_stock.shape == 1);
+    m_viewer->setStockCylinder(m_stock.shape == 1, m_stock.shape == 1 ? m_stock.innerDiameter : 0.0);
     m_viewer->setOrigin(mb.valid ? m_stock.originPoint(mb) : QVector3D());
     for (auto &op : m_ops) op.dirty = true;  // Ham parça değişti: yollar yeniden hesaplanmalı
     refreshTree();
@@ -627,6 +630,7 @@ void MainWindow::onTreeContextMenu(const QPoint &pos) {
     QAction *up = menu.addAction(QStringLiteral("Yukarı taşı\tCtrl+Yukarı"), this, [this] { moveSelectedOp(-1); });
     up->setEnabled(idx > 0);
     QAction *down = menu.addAction(QStringLiteral("Aşağı taşı\tCtrl+Aşağı"), this, [this] { moveSelectedOp(+1); });
+    menu.addAction(QStringLiteral("Takıma göre sırala\tCtrl+Shift+T"), this, [this] { sortOpsByTool(); });
     down->setEnabled(idx + 1 < static_cast<int>(m_ops.size()));
     menu.addSeparator();
     menu.addAction(QStringLiteral("Sil\tDel"), this, [this] { deleteSelectedOp(); });
@@ -945,6 +949,7 @@ int MainWindow::selfTest() {
 void MainWindow::addFeatureDemo() {
     m_quiet = true;
     if (qEnvironmentVariableIsSet("FURCAM_STOCKCYL") && m_stockShape) m_stockShape->setCurrentIndex(1);  // silindir kütük ekran görüntüsü
+    if (qEnvironmentVariableIsSet("FURCAM_STOCKTUBE") && m_stockInner) m_stockInner->setValue(qEnvironmentVariable("FURCAM_STOCKTUBE").toDouble());  // boru
     const MachiningContext ctx = context();
     int pocket = -1;
     for (size_t k = 0; k < m_features.size(); ++k)
@@ -1238,6 +1243,10 @@ void MainWindow::runFullSimulation(bool uptoSelected) {
             msg += QStringLiteral("<span style='color:#2a9a40'>Modelde oyma yok.</span><br>");
         msg += QStringLiteral("Modelin üstünde kalan en fazla malzeme: %1 mm (mavi alanlar)<br>").arg(r.maxRemaining, 0, 'f', 2);
     }
+    if (r.loosePieces > 0)
+        msg += QStringLiteral("<span style='color:#d03030'><b>Kopan parça:</b> %1 parça (%2 mm²) kütükten tamamen ayrılıyor; tutma bırakın ya da bağlayın.</span><br>")
+                   .arg(r.loosePieces)
+                   .arg(r.looseArea, 0, 'f', 0);
     if (r.rapidCollisions + r.shankCollisions + r.holderCollisions == 0) {
         msg += QStringLiteral("<span style='color:#2a9a40'>Hızlı hareket, sap ve tutucu çarpışması bulunmadı.</span>");
     } else {
@@ -1256,8 +1265,21 @@ void MainWindow::runFullSimulation(bool uptoSelected) {
     box.setWindowTitle(QStringLiteral("Simülasyon"));
     box.setTextFormat(Qt::RichText);
     box.setText(msg);
-    box.setIcon(r.gougeCells > 0 || r.rapidCollisions + r.holderCollisions + r.shankCollisions > 0 ? QMessageBox::Warning : QMessageBox::Information);
+    box.setIcon(r.gougeCells > 0 || r.loosePieces > 0 || r.rapidCollisions + r.holderCollisions + r.shankCollisions > 0 ? QMessageBox::Warning : QMessageBox::Information);
+    QPushButton *stlBtn = box.addButton(QStringLiteral("STL Olarak Kaydet…"), QMessageBox::ActionRole);
+    stlBtn->setToolTip(QStringLiteral("Simülasyon sonucunu (işlenmiş kütük) STL dosyası olarak kaydet"));
+    box.addButton(QMessageBox::Ok);
+    if (m_quiet) return;
     box.exec();
+    if (box.clickedButton() == stlBtn) {
+        const QString fn = QFileDialog::getSaveFileName(this, QStringLiteral("Simülasyon sonucunu kaydet"), QStringLiteral("simulasyon.stl"),
+                                                        QStringLiteral("STL (*.stl)"));
+        QString err;
+        if (!fn.isEmpty() && !r.mesh.saveStlBinary(fn, &err))
+            QMessageBox::warning(this, QStringLiteral("Simülasyon"), QStringLiteral("STL yazılamadı: %1").arg(err));
+        else if (!fn.isEmpty())
+            statusBar()->showMessage(QStringLiteral("Simülasyon STL olarak kaydedildi: %1").arg(fn));
+    }
 }
 
 void MainWindow::onShowModel() {

@@ -21,6 +21,8 @@ struct SimResult {
     int rapidCollisions = 0;    // Hızlı harekette malzemeye çarpma
     int shankCollisions = 0;    // Sap malzemeye sürtüyor (kesme boyu yetersiz)
     int holderCollisions = 0;   // Tutucu malzemeye çarpıyor
+    int loosePieces = 0;        // Kesilip kütükten ayrılan (kopan) parça sayısı
+    double looseArea = 0;       // Kopan parçaların toplam taban alanı (mm²)
     bool cancelled = false;     // Kullanıcı iptal etti (sonuç eksik)
     QStringList messages;       // Kullanıcıya gösterilecek ayrıntılar (ilk birkaç olay)
 };

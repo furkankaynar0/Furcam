@@ -511,6 +511,35 @@ static void testPocketContourDrill() {
     drill.p.geometry = {1};
     CHECK(computeOperation(drill, ctx));
     CHECK(drill.path.cycles.size() == 1 && drill.path.cycles[0].holes.size() == 1);
+    // Kopan parça: iç konturla boydan boya kesilen ada kütükten ayrılır
+    {
+        Operation cut = contour;
+        cut.path = Toolpath{};
+        cut.p.side = ContourSide::Inside;
+        cut.p.useStockTop = true;
+        cut.p.limitBottom = true;
+        cut.p.bottomZ = ctx.stock.min.z() - 0.5;
+        cut.p.stepDown = 30;
+        CHECK(computeOperation(cut, ctx));
+        const SimResult sr = simulate({&cut}, ctx, 1.0);
+        CHECK(sr.loosePieces == 1 && sr.looseArea > 2800 && sr.looseArea < 3600);
+        const SimResult none = simulate({&pocket}, ctx, 1.0);
+        CHECK(none.loosePieces == 0);
+        // Boru kütük: iç boşluk malzeme sayılmaz
+        MachiningContext tube = ctx;
+        tube.stockCyl = true;
+        tube.stockC = QPointF(50, 30);
+        tube.stockR = 40;
+        tube.stockInnerR = 20;
+        CHECK(tube.inStockXY(50 + 30, 30) && !tube.inStockXY(50 + 10, 30) && !tube.inStockXY(50 + 45, 30));
+        const SimResult ts = simulate({}, tube, 1.0);
+        CHECK(near(ts.stock.sample(50, 30), ts.stock.floorZ, 1e-3) && ts.stock.sample(80, 30) > ts.stock.floorZ + 1);
+    }
+    // Takım değişimini azaltan sıra
+    {
+        const std::vector<size_t> o = orderByTool({3, 1, 3, 2, 1});
+        CHECK((o == std::vector<size_t>{0, 2, 1, 4, 3}));
+    }
     // Bölgesel ilerleme: giriş, boşluk ve delip çıkışta ayrı ilerleme; çevrim yerine açık hareket
     {
         Operation dz = drill;

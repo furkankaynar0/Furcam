@@ -32,7 +32,7 @@ public:
     void setOrigin(const QVector3D &origin);
     void setStockVisible(bool v);
     // Kütük silindir mi (ekseni Z, kütük kutusunun içine oturur)
-    void setStockCylinder(bool cyl);
+    void setStockCylinder(bool cyl, double innerDia = 0);
     // Modeli göster / gizle (Katmanlar)
     void setMeshVisible(bool v);
     // Kesit görünümü: axis 0 kapalı, 1 X, 2 Y, 3 Z; pos düzlemin konumu (model), flip: diğer yarı gizlenir
@@ -139,6 +139,7 @@ private:
     QVector3D m_origin;
     bool m_stockVisible = true;
     bool m_stockCyl = false;
+    float m_stockInnerD = 0;
     bool m_meshVisible = true;
     int m_clipAxis = 0;
     double m_clipPos = 0;

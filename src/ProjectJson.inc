@@ -654,7 +654,7 @@ void featOptsFromJson(const QJsonObject &o, FeatureSearchOptions &v) {
 }
 constexpr int kfeatOptsFieldCount = 12;
 
-// ---- Stock (19 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
+// ---- Stock (20 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
 QJsonObject stockToJson(const Stock &v) {
     QJsonObject o;
     o["offsetXY"] = v.offsetXY;
@@ -672,6 +672,7 @@ QJsonObject stockToJson(const Stock &v) {
     o["manualBox"] = boundsJson(v.manualBox);
     o["shape"] = v.shape;
     o["diameter"] = v.diameter;
+    o["innerDiameter"] = v.innerDiameter;
     o["rotary"] = v.rotary;
     o["rotAuto"] = v.rotAuto;
     o["rotY"] = v.rotY;
@@ -694,12 +695,13 @@ void stockFromJson(const QJsonObject &o, Stock &v) {
     if (o.contains("manualBox")) v.manualBox = boundsFrom(o["manualBox"].toObject());
     if (o.contains("shape")) v.shape = o["shape"].toInt();
     if (o.contains("diameter")) v.diameter = o["diameter"].toDouble();
+    if (o.contains("innerDiameter")) v.innerDiameter = o["innerDiameter"].toDouble();
     if (o.contains("rotary")) v.rotary = o["rotary"].toBool();
     if (o.contains("rotAuto")) v.rotAuto = o["rotAuto"].toBool();
     if (o.contains("rotY")) v.rotY = o["rotY"].toDouble();
     if (o.contains("rotZ")) v.rotZ = o["rotZ"].toDouble();
 }
-constexpr int kstockFieldCount = 19;
+constexpr int kstockFieldCount = 20;
 
 // ---- MachineLimits (8 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
 QJsonObject machineToJson(const MachineLimits &v) {

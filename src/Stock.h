@@ -48,6 +48,7 @@ struct Stock {
     // Kütük şekli: 0 dörtgen (blok), 1 silindir (ekseni Z, parçanın XY merkezinde)
     int shape = 0;
     double diameter = 0;  // Silindir çapı; 0 = otomatik (parçanın köşegeni + 2 x XY payı)
+    double innerDiameter = 0;  // Boru: silindirin iç çapı (0 = dolu silindir)
 
     // 4. eksen (A, X ekseni etrafında döner tabla): eksen çizgisi Y, Z (model); otomatik = kütük merkezi
     bool rotary = false;

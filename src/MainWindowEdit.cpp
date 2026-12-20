@@ -396,6 +396,39 @@ void MainWindow::moveSelectedOp(int dir) {
     updateInfo();
 }
 
+void MainWindow::sortOpsByTool() {
+    std::vector<int> tn;
+    for (const Operation &o : m_ops) tn.push_back(o.p.toolNumber);
+    const std::vector<size_t> ord = orderByTool(tn);
+    bool same = true;
+    for (size_t k = 0; k < ord.size(); ++k) same &= ord[k] == k;
+    int changesBefore = 0, changesAfter = 0;
+    for (size_t k = 1; k < tn.size(); ++k) {
+        changesBefore += tn[k] != tn[k - 1];
+        changesAfter += tn[ord[k]] != tn[ord[k - 1]];
+    }
+    if (same) {
+        statusBar()->showMessage(QStringLiteral("İşlemler zaten takıma göre sıralı (%1 takım değişimi).").arg(changesBefore));
+        return;
+    }
+    pushUndo(QStringLiteral("İşlemler takıma göre sıralandı"));
+    const Operation *selected = m_selectedOp >= 0 && m_selectedOp < int(m_ops.size()) ? &m_ops[size_t(m_selectedOp)] : nullptr;
+    std::vector<Operation> sorted;
+    int newSel = -1;
+    for (size_t k : ord) {
+        if (&m_ops[k] == selected) newSel = int(sorted.size());
+        sorted.push_back(m_ops[k]);
+    }
+    m_ops = std::move(sorted);
+    m_selectedOp = newSel;
+    refreshTree();
+    refreshOverlay();
+    updateInfo();
+    statusBar()->showMessage(QStringLiteral("İşlemler takıma göre sıralandı: takım değişimi %1 → %2. Sırayı kontrol edin (Ctrl+Z geri alır).")
+                                 .arg(changesBefore)
+                                 .arg(changesAfter));
+}
+
 // ============================================================================================
 // Kısayollar
 // ============================================================================================
@@ -453,6 +486,8 @@ void MainWindow::buildEditActions() {
        [this] { duplicateSelectedOp(); });
     mk(QStringLiteral("Yukarı Taşı"), QStringLiteral("Seçili işlemi bir üste taşı"), QStringLiteral("Ctrl+Up"), gEdit, [this] { moveSelectedOp(-1); });
     mk(QStringLiteral("Aşağı Taşı"), QStringLiteral("Seçili işlemi bir alta taşı"), QStringLiteral("Ctrl+Down"), gEdit, [this] { moveSelectedOp(+1); });
+    mk(QStringLiteral("Takıma Göre Sırala"), QStringLiteral("Aynı takımlı işlemleri art arda getir (takım değişimi azalır)"), QStringLiteral("Ctrl+Shift+T"), gEdit,
+       [this] { sortOpsByTool(); });
     mk(QStringLiteral("İşlemi Hesapla"), QStringLiteral("Seçili işlemin takım yolunu yeniden hesapla"), QStringLiteral("F5"), gEdit, [this] {
         if (m_selectedOp < 0 || m_selectedOp >= static_cast<int>(m_ops.size())) return;
         computeOp(m_ops[static_cast<size_t>(m_selectedOp)]);
