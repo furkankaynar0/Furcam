@@ -20,6 +20,8 @@
 #include "Operations.h"
 #include "PathTransform.h"
 #include "WireEdm.h"
+#include "CadImport.h"
+#include <QElapsedTimer>
 #include "StrategyRules.h"
 #include "PathFit.h"
 #include "PostM80.h"
@@ -5193,6 +5195,135 @@ static void testAxis4() {
 }
 
 
+
+// Alt / üst çokgenden kapalı prizma (yan yüzler + kapaklar)
+static Mesh prismMesh(const std::vector<QPointF> &bot, const std::vector<QPointF> &top, double h) {
+    Mesh m;
+    const size_t n = bot.size();
+    auto tri = [&](QVector3D a, QVector3D b, QVector3D c) { Triangle t; t.v[0] = a; t.v[1] = b; t.v[2] = c; m.triangles.push_back(t); };
+    auto B = [&](size_t i) { return QVector3D(float(bot[i % n].x()), float(bot[i % n].y()), 0.f); };
+    auto T = [&](size_t i) { return QVector3D(float(top[i % n].x()), float(top[i % n].y()), float(h)); };
+    for (size_t i = 0; i < n; ++i) {
+        tri(B(i), B(i + 1), T(i + 1));
+        tri(B(i), T(i + 1), T(i));
+    }
+    for (size_t i = 1; i + 1 < n; ++i) {
+        tri(B(0), B(i + 1), B(i));
+        tri(T(0), T(i), T(i + 1));
+    }
+    m.recomputeNormals();
+    return m;
+}
+
+// v0.59: çizgi üstü (ofsetsiz) kesim, açık çizgi, sabit konik açı, STL'den 4 eksen XYUV
+static void testWireV059() {
+    Drawing2D q;
+    Polyline2D sq;
+    sq.closed = true;
+    sq.pts = {QPointF(0, 0), QPointF(20, 0), QPointF(20, 10), QPointF(0, 10)};
+    q.items.push_back(sq);
+    Polyline2D ln;  // açık çizgi
+    ln.pts = {QPointF(30, 0), QPointF(40, 0)};
+    q.items.push_back(ln);
+    wire::Settings s;
+    s.leadLen = 2;
+    // Dişi: açık çizgi kesilmez
+    QStringList notes;
+    CHECK(wire::plan(q, s, {}, &notes).size() == 1);
+    // Çizgi üstü: telafi yok, açık çizgi de kesilir, uçlardan giriş uzunluğu kadar taşar
+    s.kind = wire::CutKind::OnLine;
+    s.skims.push_back(wire::Pass{QStringLiteral("x"), 1, 2, 0.1});
+    auto on = wire::plan(q, s, {}, &notes);
+    CHECK(on.size() == 2);
+    const QString sod = wire::post(on, s);
+    CHECK(!sod.contains(QStringLiteral("G41")) && !sod.contains(QStringLiteral("G42")) && !sod.contains(QStringLiteral(" H001;")));
+    CHECK(!sod.contains(QStringLiteral("C002")));  // ofsetsiz: tek paso
+    for (const auto &c : on) {
+        CHECK(!c.comp);
+        if (c.open) {
+            CHECK(std::hypot(c.start.x() - 28, c.start.y()) < 1e-6);
+            CHECK(std::hypot(c.finish.x() - 42, c.finish.y()) < 1e-6);
+        } else {
+            // kontur tam çizginin üstünde: bütün noktalar karenin kenarında
+            for (const QPointF &p : wire::tessellate(c)) {
+                const double dx = std::min(std::fabs(p.x()), std::fabs(p.x() - 20)), dy = std::min(std::fabs(p.y()), std::fabs(p.y() - 10));
+                CHECK(std::min(dx, dy) < 1e-6);
+            }
+        }
+    }
+    wire::Settings fx = wire::defaults(wire::Machine::MitsubishiFx);
+    fx.kind = wire::CutKind::OnLine;
+    fx.leadLen = 2;
+    const QString m = wire::post(wire::plan(q, fx), fx);
+    CHECK(!m.contains(QStringLiteral("G41")) && !m.contains(QStringLiteral("G42")) && !m.contains(QStringLiteral("G40")));
+    CHECK(m.contains(QStringLiteral("G01 X42. ")));
+    // Sabit konik: şekil alttan geniş, saat yönünde G52, tersinde G51; çıkışta G50
+    wire::Settings t;
+    t.leadLen = 2;
+    t.axes = wire::Axes::Taper;
+    t.taperAngle = 1.5;
+    QString g = wire::post(wire::plan(q, t, {0}), t);
+    CHECK(g.contains(QStringLiteral("G52 A1.5")) && g.contains(QStringLiteral("G40 G50 G01")));
+    t.cw = false;
+    CHECK(wire::post(wire::plan(q, t, {0}), t).contains(QStringLiteral("G51 A1.5")));
+    t.taperAngle = -1.5;
+    CHECK(wire::post(wire::plan(q, t, {0}), t).contains(QStringLiteral("G52 A1.5")));
+    fx.kind = wire::CutKind::Die;
+    fx.axes = wire::Axes::Taper;
+    fx.taperAngle = 0.5;
+    g = wire::post(wire::plan(q, fx, {0}), fx);
+    CHECK(g.contains(QStringLiteral("G51 A.5 ")) && g.contains(QStringLiteral("G40 G50 G01")) && g.contains(QStringLiteral("(taper mode)")));
+
+    // STL: kare kesik piramit zımba (alt 20x20, üst 18x18, 10 mm) + dik silindir
+    std::vector<QPointF> bot{{0, 0}, {20, 0}, {20, 20}, {0, 20}}, top{{1, 1}, {19, 1}, {19, 19}, {1, 19}};
+    Mesh mesh = prismMesh(bot, top, 10);
+    std::vector<QPointF> cb, ct;
+    for (int i = 0; i < 48; ++i) {
+        const double a = 2 * M_PI * i / 48;
+        cb.emplace_back(40 + 3 * std::cos(a), 10 + 3 * std::sin(a));
+    }
+    ct = cb;
+    Mesh cyl = prismMesh(cb, ct, 10);
+    mesh.triangles.insert(mesh.triangles.end(), cyl.triangles.begin(), cyl.triangles.end());
+    Drawing2D d;
+    double h = 0;
+    QString err;
+    CHECK(wire::drawingFromMesh(mesh, d, &h, &err));
+    CHECK(std::fabs(h - 10) < 1e-4);
+    CHECK(d.items.size() == 2);
+    int nUp = 0, nCircle = 0;
+    for (const auto &pl : d.items) {
+        nUp += pl.upper.empty() ? 0 : 1;
+        if (pl.isCircle) {
+            ++nCircle;
+            CHECK(std::fabs(pl.diameter - 6) < 0.02);
+        }
+    }
+    CHECK(nUp == 1 && nCircle == 1);
+    wire::Settings u;
+    u.kind = wire::CutKind::Punch;
+    u.axes = wire::Axes::Xyuv;
+    u.leadLen = 3;
+    auto uc = wire::plan(d, u, {}, &notes);
+    CHECK(uc.size() == 2);
+    int nx = 0;
+    for (const auto &c : uc) {
+        if (!c.xyuv()) continue;
+        ++nx;
+        CHECK(c.lower.size() >= 5);
+        // her alt noktanın üst eşi 1 mm içeride (köşelerde √2)
+        for (size_t i = 0; i < c.lower.size(); ++i) {
+            const double dd = std::hypot(c.lower[i].x() - c.upper[i].x(), c.lower[i].y() - c.upper[i].y());
+            CHECK(dd > 0.99 && dd < 1.4143);
+        }
+    }
+    CHECK(nx == 1);
+    g = wire::post(uc, u);
+    CHECK(g.contains(QStringLiteral("G74")) && g.contains(QStringLiteral("G75")) && g.contains(QStringLiteral(" U1.0 V1.0")));
+    if (qEnvironmentVariableIsSet("FURCAM_WIRE_DUMP")) std::fprintf(stderr, "%s\n", qPrintable(g));
+    CHECK(g.contains(QStringLiteral("(4 AXIS PROFILING")) && g.contains(QStringLiteral("(2 AXIS PROFILING")));
+}
+
 static void testWireEdm() {
     // Furkan'ın Sodick VZ300L örneğinin (34KLP2.nc) ilk iki deliği birebir
     Drawing2D d;
@@ -5484,6 +5615,7 @@ int main() {
 #endif
     QTemporaryDir tmp;
     if (!tmp.isValid()) return 2;
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_WIRE")) { testWireEdm(); testWireV059(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_ROUGH")) { testRoughV042(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LATHE")) { testLathe(); testLatheInternalExit(); testLatheFeatures(); testLatheCycles(); testLatheV038(); testLatheHolders(); testLatheCMill(); if (qEnvironmentVariableIsEmpty("FURCAM_TEST_LATHE_ONLY")) testCadImport(); return g_fail ? 1 : 0; }
     testAsciiStl(tmp.path());
@@ -5494,6 +5626,7 @@ int main() {
     testPathTransform();
     testAxis4();
     testWireEdm();
+    testWireV059();
     testStrategyRules();
     testTools(tmp.path());
     testHeightMapAndCl();

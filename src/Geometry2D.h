@@ -12,6 +12,8 @@ struct Polyline2D {
     bool isCircle = false;
     QPointF center;
     double diameter = 0;
+    // Tel erozyon 4 eksen: üst yüzeydeki profil (STL'den, alttakinden farklıysa). Boş: dik duvar
+    std::vector<QPointF> upper;
     QString layer;  // Katman / grup adı (ön delik çizgileri gibi programın eklediği çizimler için)
 
     double length() const;

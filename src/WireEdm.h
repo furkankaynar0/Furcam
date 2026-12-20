@@ -6,6 +6,8 @@
 #include <vector>
 #include "Geometry2D.h"
 
+class Mesh;
+
 // Tel erozyon (2 eksen kontur kesimi).
 // DXF'teki kapalı konturlar telle kesilir: başlangıç deliğinden (ya da dışarıdaki bir
 // noktadan) konturun üzerine giriş, konturu tam tur kesme, aynı yoldan geri çıkış.
@@ -13,7 +15,11 @@
 namespace wire {
 
 enum class Machine { Sodick = 0, MitsubishiFx = 1 };
-enum class CutKind { Die = 0, Punch = 1 };  // Die: iç kontur (matris / delik), Punch: dış kontur (zımba)
+// Die (dişi): iç kontur (matris / delik), Punch (erkek): dış kontur (zımba), ikisi telafili (G41/G42).
+// OnLine: tel merkezi tam çizginin üstünden gider, telafi yok (G40); açık çizgiler de kesilir.
+enum class CutKind { Die = 0, Punch = 1, OnLine = 2 };
+// Eksen modu: 2 eksen (dik), sabit açılı konik (G51/G52 A), 4 eksen üst/alt farklı profil (XYUV)
+enum class Axes { Two = 0, Taper = 1, Xyuv = 2 };
 
 // Bitirme (ikinci ve sonraki) pasoları. Kaba paso condCut/eCode/feed/offCut'tur.
 struct Pass {
@@ -61,6 +67,12 @@ struct Settings {
     double noCoreAllowance = 0.05; // kontura bırakılan pay (telafiye ek, mm)
     // Kesim sırası: 0 en yakın, 1 çizim sırası, 2 soldan sağa (Y'ye göre satırlar)
     int order = 0;
+    // ---- Açılı kesim (4 eksen) ----
+    Axes axes = Axes::Two;
+    double taperAngle = 1.0;  // sabit konik açı (derece). Pozitif: kesilen şekil alttan geniş (matriste boşluk açısı)
+    // XYUV: U V üst profil ile alt profilin farkı (0) ya da üst profilin kendi koordinatı (1)
+    int uvMode = 0;
+    double partHeight = 0;    // 4 eksen: alt ve üst profil arası (STL'den), bilgi ve TN için
 };
 
 // Tezgaha göre varsayılanlar (örnek programlardan): Sodick saat yönünde + G42, H001 0.145;
@@ -82,6 +94,12 @@ struct Cut {
     bool rightComp = true;  // G42 (true) / G41
     std::vector<Seg> lead;  // start'tan entry'ye giriş (boşsa düz doğru)
     std::vector<Seg> rough; // pulsuz kesimde start'tan başlayıp start'ta biten boşaltma (telafisiz)
+    bool comp = true;       // false: çizgi üstü kesim (G40, telafi yok)
+    bool open = false;      // açık çizgi: tel sonda başlangıca dönmez, finish'te biter
+    QPointF finish;         // telin işi bitirdiği nokta (kapalı konturda start)
+    // 4 eksen XYUV: eşlenik alt / üst noktalar (ilki entry ve üst karşılığı, sonuncusu yine entry)
+    std::vector<QPointF> lower, upper;
+    bool xyuv() const { return !upper.empty() && upper.size() == lower.size(); }
 };
 
 // Kesilecek konturları hazırla. items boşsa tüm kapalı konturlar kesilir.
@@ -109,6 +127,15 @@ QString num(double v);
 std::vector<QPointF> tessellate(const Cut &c, double chordTol = 0.01);
 // from noktasından başlayan parça dizisi
 std::vector<QPointF> tessellateSegs(QPointF from, const std::vector<Seg> &segs, double chordTol = 0.01);
+
+// ---- STL'den tel profili ----
+// Parçanın altına ve üstüne yakın iki düzlemde kesit alır: alt kesit kesilecek kontur olur; üst kesit
+// alttan farklıysa (açılı duvar) Polyline2D::upper'a yazılır (4 eksen XYUV). Dik daire delikler daire
+// olarak tanınır. height: parça yüksekliği (Z aralığı).
+bool drawingFromMesh(const Mesh &mesh, Drawing2D &out, double *height = nullptr, QString *error = nullptr);
+// Kapalı çokgenin Z düzlemiyle kesiti: kapalı halkalar (yalnız test ve STL içe aktarma için)
+// onPlaneAbove: düzlemdeki köşeler üstte sayılır (parçanın üst yüzü için true, alt yüzü için false)
+std::vector<std::vector<QPointF>> sliceMesh(const Mesh &mesh, double z, bool onPlaneAbove = true);
 
 // ---- Kesme koşulu veritabanı ----
 // tel-kosul-aktar.ps1 ile .mdb'den aktarılan CSV (her paso bir satır). Veri tezgah/CAM üreticisine
