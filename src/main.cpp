@@ -76,7 +76,6 @@ int main(int argc, char *argv[]) {
         const QString file = args[shot + 1];
         w.showRibbonPage(args[shot + 2].toInt());
         if (qEnvironmentVariableIsSet("FURCAM_SNAPDEMO")) w.snapDemo();
-        if (qEnvironmentVariableIsSet("FURCAM_WIRESHOT")) w.wireEdm();
         if (qEnvironmentVariableIsSet("FURCAM_STRATSHOT")) w.strategyManager();
         if (qEnvironmentVariableIsSet("FURCAM_AUTOPROG")) w.onAutoDrillHoles();
         if (qEnvironmentVariableIsSet("FURCAM_ROTDEMO")) w.rotaryDemo(qEnvironmentVariableIntValue("FURCAM_ROTDEMO"));
