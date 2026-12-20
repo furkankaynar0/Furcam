@@ -38,7 +38,9 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <algorithm>
 #include <QMessageBox>
+#include <QShortcut>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -623,6 +625,8 @@ QWidget *LatheWorkspace::buildOpsTab() {
     m_opsTree->setIconSize(QSize(24, 24));
     m_opsTree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_opsTree->setContextMenuPolicy(Qt::CustomContextMenu);
+    auto *del = new QShortcut(QKeySequence::Delete, m_opsTree, nullptr, nullptr, Qt::WidgetWithChildrenShortcut);
+    connect(del, &QShortcut::activated, this, [this] { deleteOp(); });
     v->addWidget(m_opsTree, 3);
     m_opsInfo = infoBox();
     v->addWidget(m_opsInfo, 1);
@@ -1050,9 +1054,14 @@ void LatheWorkspace::addOperation(OpKind k, bool showDialog) {
         const std::vector<OpKind> ks = featureOps(m_features[size_t(m_selFeature)]);
         if (std::find(ks.begin(), ks.end(), k) != ks.end()) { addOperationForFeature(m_selFeature, k, showDialog); return; }
     }
-    if (const Tool *t = m_activeTool > 0 ? m_job.tool(m_activeTool) : nullptr) k = sideVariant(k, t->isInternal());
+    // Genel (dış) torna işlemi + seçili iç takım (bara) -> iç eşi (EdgeCAM "Kaba Tornalama" gibi).
+    // Açıkça iç işlem (İç Kaba, İç Bitirme ...) seçildiyse dış takım yüzünden dışa çevrilmez
+    if (const Tool *t = m_activeTool > 0 ? m_job.tool(m_activeTool) : nullptr)
+        if (opIsOutside(k, nullptr) && !toolFits(k, t->kind) && toolFits(sideVariant(k, t->isInternal()), t->kind)) k = sideVariant(k, t->isInternal());
     Operation op = makeOperation(k, m_job);
     applyActiveTool(op);
+    if (!m_job.tool(op.p.station) || !toolFits(op.kind, m_job.tool(op.p.station)->kind))
+        emit message(QStringLiteral("%1 için uygun takım yok: Takım Deposu'ndan %2 ekleyin").arg(opKindName(op.kind), toolKindName(defaultToolKind(op.kind))));
     if (showDialog) {
         LatheOpDialog d(op, m_job, this);
         if (d.exec() != QDialog::Accepted) return;
@@ -1091,6 +1100,8 @@ int LatheWorkspace::insertIndexFor(int station) const {
 void LatheWorkspace::applyActiveTool(Operation &op) const {
     const Tool *t = m_activeTool > 0 ? m_job.tool(m_activeTool) : nullptr;
     if (!t || op.p.station == t->station) return;
+    // seçili takım bu işleme uymuyorsa (ör. iç kabada dış kater) işlemin kendi uygun takımı kalır
+    if (!toolFits(op.kind, t->kind)) return;
     OpParams &p = op.p;
     p.station = t->station;
     const bool thread = op.kind == OpKind::ThreadOD || op.kind == OpKind::ThreadID || op.kind == OpKind::ThreadProfile;
@@ -1173,9 +1184,42 @@ void LatheWorkspace::addFromLibrary() {
 }
 
 void LatheWorkspace::deleteOp() {
+    auto usedBy = [this](int st) {
+        int c = 0;
+        for (const Operation &o : m_job.ops) c += o.p.station == st;
+        return c;
+    };
+    // Takım düğümü seçiliyse: takım işlem listesinden çıkar (altındaki işlemlerle birlikte). Taret / takım deposu değişmez
+    auto *it = m_opsTree ? m_opsTree->currentItem() : nullptr;
+    const QVariant tv = it ? it->data(0, kRoleTool) : QVariant();
+    if (tv.isValid()) {
+        const int st = tv.toInt();
+        const int c = usedBy(st);
+        const Tool *t = m_job.tool(st);
+        const QString name = t ? t->tCode() + QStringLiteral(" ") + t->name : QStringLiteral("T%1").arg(st);
+        if (c > 0 && QMessageBox::question(this, QStringLiteral("Takımı sil"),
+                                           QStringLiteral("%1 ve altındaki %2 işlem silinsin mi?").arg(name).arg(c)) != QMessageBox::Yes)
+            return;
+        int first = -1;
+        for (int i = 0; i < int(m_job.ops.size()); ++i)
+            if (m_job.ops[size_t(i)].p.station == st && first < 0) first = i;
+        m_job.ops.erase(std::remove_if(m_job.ops.begin(), m_job.ops.end(), [st](const Operation &o) { return o.p.station == st; }), m_job.ops.end());
+        for (int j = std::max(0, first); j < int(m_job.ops.size()); ++j) m_job.ops[size_t(j)].dirty = true;
+        if (m_activeTool == st) m_activeTool = 0;
+        m_sel = -1;
+        opsChanged();
+        emit message(QStringLiteral("%1 işlem listesinden silindi").arg(name));
+        return;
+    }
     if (m_sel < 0 || m_sel >= int(m_job.ops.size())) return;
+    const int st = m_job.ops[size_t(m_sel)].p.station;
     m_job.ops.erase(m_job.ops.begin() + m_sel);
+    // sonraki işlemler bunun sonucuna bağlı olabilir (ön delik, kalan malzeme)
+    for (int j = m_sel; j < int(m_job.ops.size()); ++j) m_job.ops[size_t(j)].dirty = true;
     if (m_sel >= int(m_job.ops.size())) m_sel = int(m_job.ops.size()) - 1;
+    // takımın son işlemi silindiyse takım da listeden kalkar
+    if (usedBy(st) == 0 && m_activeTool == st) m_activeTool = 0;
+    if (m_sel >= 0) m_activeTool = m_job.ops[size_t(m_sel)].p.station;
     opsChanged();
 }
 
@@ -1574,6 +1618,30 @@ void LatheWorkspace::demo(double frac) {
             }
             return;
         }
+    }
+    // FURCAM_LATHE_FLANS=1: flanş, alında 5 mm derin yuva; iç kaba alından (+X) ile yuva tabanı
+    if (qEnvironmentVariableIntValue("FURCAM_LATHE_FLANS") == 1) {
+        Mesh mesh = revolve(Poly{{0, 60}, {-15, 60}}, Poly{{0, 35}, {-5, 35}, {-5, 25}, {-15, 25}}, 96);
+        mesh.name = QStringLiteral("flans.step");
+        m_job.setup = ProfileSetup();
+        m_job.setup.axis = 2;
+        useModel(mesh);
+        m_job.stock.diameter = 122; m_job.stock.length = 30; m_job.stock.faceAllow = 1; m_job.stock.grip = 8; m_job.stock.boreDia = 46;
+        syncStockToUi();
+        m_job.ops.clear();
+        for (OpKind k : {OpKind::Face, OpKind::RoughID, OpKind::FinishID}) {
+            Operation op = makeOperation(k, m_job);
+            if (k == OpKind::RoughID) op.p.cutDir = 2;
+            m_job.ops.push_back(op);
+        }
+        computeAll();
+        generateNc();
+        showTab(PanelOps);
+        if (frac >= 0) {
+            startSimulation();
+            m_simSlider->setValue(int(frac * m_simSlider->maximum()));
+        }
+        return;
     }
     if (!m_job.profile.valid()) loadTestPart();
     m_job.ops.clear();

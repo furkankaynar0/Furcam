@@ -1762,6 +1762,29 @@ void computeTurn(Operation &op, const Job &job, const Tool &t, int index) {
         return zTo;
     };
 
+    // Alından kesim Z seviyeleri (uç z): her omuz (taban) seviyesi tam pasodur, aralar eşit bölünür.
+    // Düz bölünmede taban pasolar arasında kalır ve yuva / fatura tabanında malzeme kalırdı
+    auto faceLevels = [&](double top, double zLo, bool inner) {
+        std::vector<double> stops;
+        for (size_t i = 1; i < env.size(); ++i) {
+            const QPointF a = env[i - 1], b = env[i];
+            if (std::abs(a.x() - b.x()) > 1e-3 || std::abs(a.y() - b.y()) < 0.05) continue;
+            const bool inside = inner ? std::max(a.y(), b.y()) > r0 - rn + 1e-6 : std::min(a.y(), b.y()) < r0 + rn - 1e-6;
+            const double zt = std::max(a.x(), b.x()) - rn;  // taban payının üstünde kal
+            if (inside && zt < top - 1e-3 && zt > zLo + 1e-3) stops.push_back(zt);
+        }
+        stops.push_back(zLo);
+        std::sort(stops.begin(), stops.end(), std::greater<double>());
+        std::vector<double> lv;
+        double a = top;
+        for (double b : stops) {
+            if (a - b < 1e-3) continue;
+            const int n = std::max(1, int(std::ceil((a - b) / doc - 1e-9)));
+            for (int k = 1; k <= n; ++k) lv.push_back(a - (a - b) * k / n);
+            a = b;
+        }
+        return lv;
+    };
     const double zs = zFront;
     if (!facing) {
         double prevEdge = r0;
@@ -1815,13 +1838,10 @@ void computeTurn(Operation &op, const Job &job, const Tool &t, int index) {
         if (zLo > 1e29) {
             op.warnings << QStringLiteral("Kaldırılacak malzeme yok");
         } else {
-            const double depthZ = top - zLo;
-            const int n = std::max(1, int(std::ceil(depthZ / doc - 1e-9)));
             const double Rs = std::max(0.0, r0 - std::min(p.clearance, 0.5 * r0));  // delik içinde güvenli çap
             const double zAir = top + p.clearance;
             rapid(op.moves, zAir, Rs);
-            for (int k = 1; k <= n; ++k) {
-                const double zt = top - depthZ * k / n;  // uç z
+            for (double zt : faceLevels(top, zLo, true)) {  // uç z
                 const double zc = zt + rn;
                 const double rStop = interpAt(env, zc, false);  // takım merkezi (profil)
                 if (rStop < 0 || rStop + rn <= r0 + 1e-3) continue;
@@ -1842,11 +1862,8 @@ void computeTurn(Operation &op, const Job &job, const Tool &t, int index) {
         double zLo = 1e30;
         for (const QPointF &q : env)
             if (q.y() < r0 + rn - 1e-6) zLo = std::min(zLo, q.x() - rn);
-        const double depthZ = top - zLo;
-        const int n = std::max(1, int(std::ceil(depthZ / doc - 1e-9)));
         const double Rs = r0 + p.clearance;
-        for (int k = 1; k <= n; ++k) {
-            const double zt = top - depthZ * k / n;  // uç z
+        for (double zt : faceLevels(top, zLo, false)) {  // uç z
             const double zc = zt + rn;
             const double rStop = interpAt(env, zc, true);
             if (rStop < 0 || rStop - rn >= r0 - 1e-3) continue;
