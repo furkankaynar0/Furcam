@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.57.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.58.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -103,7 +103,7 @@ else()
   message(WARNING "OpenCASCADE bulunamadı: STEP/IGES açma kapalı")
 endif()
 
-# Arayüz kodu: iki program (FurCam Freze, FurCam Torna) bunu paylaşır
+# Arayüz kodu: programlar (FurCam, Freze, Torna, Tel Erozyon) bunu paylaşır
 add_library(furcamui STATIC
   src/OpDialogBase.h
   src/OpDialogFactory.cpp
@@ -175,6 +175,11 @@ add_library(furcamui STATIC
   src/LatheFeatureDialog.cpp
   src/TornaWindow.cpp
   src/TornaWindow.h
+  src/TelWindow.cpp
+  src/TelWindow.h
+  src/Launcher.cpp
+  src/Launcher.h
+  src/RecentFiles.h
   src/MainWindow.h
   src/Viewer.h
   src/ToolLibraryDialog.h
@@ -183,15 +188,20 @@ add_library(furcamui STATIC
 target_link_libraries(furcamui PUBLIC furcamcore Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets)
 target_compile_definitions(furcamui PUBLIC FURCAM_VERSION="${PROJECT_VERSION}")
 
-# Programlar: tek kurulum ikisini birden kurar (installer/FurCAM.iss)
+# Programlar: tek kurulum hepsini kurar (installer/FurCAM.iss)
 add_executable(FurCamFreze WIN32 src/main.cpp resources/furcam.qrc)
 add_executable(FurCamTorna WIN32 src/TornaMain.cpp resources/furcam.qrc)
+add_executable(FurCamTel WIN32 src/TelMain.cpp resources/furcam.qrc)
+# Tek kısayol: başlangıç ekranı, seçilen programı (Freze / Torna / Tel Erozyon) açar
+add_executable(FurCam WIN32 src/FurCamMain.cpp resources/furcam.qrc)
 # Windows: exe dosyasının ikonu (Gezgin, masaüstü kısayolu, görev çubuğu)
 if(WIN32)
   target_sources(FurCamFreze PRIVATE resources/furcam.rc)
   target_sources(FurCamTorna PRIVATE resources/furcam-torna.rc)
+  target_sources(FurCamTel PRIVATE resources/furcam.rc)
+  target_sources(FurCam PRIVATE resources/furcam.rc)
 endif()
-foreach(app FurCamFreze FurCamTorna)
+foreach(app FurCam FurCamFreze FurCamTorna FurCamTel)
   target_link_libraries(${app} PRIVATE furcamui)
   if(MSVC)
     # Çökme raporunda fonksiyon adı için sembol bilgisi (PDB): programı yavaşlatmaz
@@ -215,7 +225,7 @@ if(OpenCASCADE_FOUND)
 endif()
 add_test(NAME furcam_tests COMMAND furcam_tests)
 
-install(TARGETS FurCamFreze FurCamTorna RUNTIME DESTINATION .)
+install(TARGETS FurCam FurCamFreze FurCamTorna FurCamTel RUNTIME DESTINATION .)
 
 # Hız ölçümü (tools/bench): freze işlemlerinin hesap süreleri
 add_executable(furcam_bench tools/bench/bench.cpp)

@@ -1,5 +1,6 @@
-; FurCam kurulum sihirbazı (Inno Setup 6): tek kurulum iki programı birden kurar
-;   FurCam Freze (FurCamFreze.exe, proje .fcam) ve FurCam Torna (FurCamTorna.exe, proje .tcam)
+; FurCam kurulum sihirbazı (Inno Setup 6): tek kurulum, tek kısayol (FurCam.exe = başlangıç ekranı).
+;   Başlangıç ekranından Freze (FurCamFreze.exe, .fcam), Torna (FurCamTorna.exe, .tcam) veya
+;   Tel Erozyon (FurCamTel.exe, DXF/DWG) açılır.
 ; GitHub Actions şu şekilde derler: iscc /DAppVersion=0.41.0 /DSourceDir=dist\FurCAM /DOutputDir=dist installer\FurCAM.iss
 
 #ifndef AppVersion
@@ -17,7 +18,7 @@
 AppId={{6B0E8C2A-3F4D-4C1B-9E7A-F0C4A1D2B3E5}
 AppName=FurCam
 AppVersion={#AppVersion}
-AppVerName=FurCam Freze + Torna {#AppVersion}
+AppVerName=FurCam {#AppVersion}
 AppPublisher=FurCAM
 DefaultDirName={autopf}\FurCAM
 DefaultGroupName=FurCam
@@ -29,8 +30,8 @@ SolidCompression=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
-UninstallDisplayIcon={app}\FurCamFreze.exe
-UninstallDisplayName=FurCam (Freze + Torna)
+UninstallDisplayIcon={app}\FurCam.exe
+UninstallDisplayName=FurCam (Freze, Torna, Tel Erozyon)
 SetupIconFile=..\resources\furcam.ico
 PrivilegesRequiredOverridesAllowed=dialog
 ChangesAssociations=yes
@@ -39,7 +40,7 @@ ChangesAssociations=yes
 Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "Masaüstüne FurCam Freze ve FurCam Torna kısayolları"; GroupDescription: "{cm:AdditionalIcons}"
+Name: "desktopicon"; Description: "Masaüstüne FurCam kısayolu"; GroupDescription: "{cm:AdditionalIcons}"
 Name: "projassoc"; Description: ".fcam dosyalarını FurCam Freze, .tcam dosyalarını FurCam Torna ile aç"; GroupDescription: "Dosya ilişkilendirme:"
 Name: "stlassoc"; Description: "STL dosyalarını FurCam Freze ile aç"; GroupDescription: "Dosya ilişkilendirme:"; Flags: unchecked
 Name: "stepassoc"; Description: "STEP ve IGES dosyalarını FurCam Freze / FurCam Torna ile açılabilir yap (Birlikte aç listesine ekler)"; GroupDescription: "Dosya ilişkilendirme:"; Flags: unchecked
@@ -51,16 +52,19 @@ Type: files; Name: "{app}\FurCAM.pdb"
 Type: files; Name: "{group}\FurCAM.lnk"
 Type: files; Name: "{group}\FurCAM'i kaldır.lnk"
 Type: files; Name: "{autodesktop}\FurCAM.lnk"
+; v0.58'den önceki iki ayrı kısayol: artık tek FurCam kısayolu var
+Type: files; Name: "{group}\FurCam Freze.lnk"
+Type: files; Name: "{group}\FurCam Torna.lnk"
+Type: files; Name: "{autodesktop}\FurCam Freze.lnk"
+Type: files; Name: "{autodesktop}\FurCam Torna.lnk"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\FurCam Freze"; Filename: "{app}\FurCamFreze.exe"
-Name: "{group}\FurCam Torna"; Filename: "{app}\FurCamTorna.exe"
+Name: "{group}\FurCam"; Filename: "{app}\FurCam.exe"
 Name: "{group}\FurCam'i kaldır"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\FurCam Freze"; Filename: "{app}\FurCamFreze.exe"; Tasks: desktopicon
-Name: "{autodesktop}\FurCam Torna"; Filename: "{app}\FurCamTorna.exe"; Tasks: desktopicon
+Name: "{autodesktop}\FurCam"; Filename: "{app}\FurCam.exe"; Tasks: desktopicon
 
 [Registry]
 ; Proje dosyaları
@@ -91,5 +95,4 @@ Root: HKA; Subkey: "Software\Classes\FurCam.Torna.cad"; ValueType: string; Value
 Root: HKA; Subkey: "Software\Classes\FurCam.Torna.cad\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\FurCamTorna.exe"" ""%1"""; Tasks: stepassoc
 
 [Run]
-Filename: "{app}\FurCamFreze.exe"; Description: "FurCam Freze'yi başlat"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\FurCamTorna.exe"; Description: "FurCam Torna'yı başlat"; Flags: nowait postinstall skipifsilent unchecked
+Filename: "{app}\FurCam.exe"; Description: "FurCam'i başlat"; Flags: nowait postinstall skipifsilent

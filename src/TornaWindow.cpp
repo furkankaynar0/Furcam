@@ -1,5 +1,6 @@
 // FurCam Torna: ana pencere, şerit ve .tcam proje dosyası
 #include "TornaWindow.h"
+#include "RecentFiles.h"
 
 #include "CadImport.h"
 #include "CrashGuard.h"
@@ -527,6 +528,7 @@ bool TornaWindow::openModel(const QString &path) {
         }
     }
     m_lathe->useModel(m);
+    recent::add(QStringLiteral("torna/recent"), path);
     m_ribbon->setCurrentPage(PageSetup);
     statusBar()->showMessage(QStringLiteral("%1 açıldı (%2 üçgen)").arg(m.name).arg(m.triangles.size()), 6000);
     return true;
@@ -534,6 +536,7 @@ bool TornaWindow::openModel(const QString &path) {
 
 bool TornaWindow::openDrawing(const QString &path) {
     const bool ok = m_lathe->openDrawing(path);
+    if (ok) recent::add(QStringLiteral("torna/recent"), path);
     if (ok) m_ribbon->setCurrentPage(PageSetup);
     return ok;
 }
@@ -637,6 +640,7 @@ bool TornaWindow::openProject(const QString &path) {
     m_cadData = pf.cadData;
     m_cadSuffix = pf.cadSuffix;
     m_projectPath = path;
+    recent::add(QStringLiteral("torna/recent"), path);
     m_modified = false;
     updateWindowTitle();
     m_ribbon->setCurrentPage(pageForPanel(m_lathe->currentPanel()));
