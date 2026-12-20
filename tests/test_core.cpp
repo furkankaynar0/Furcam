@@ -4244,6 +4244,50 @@ static void testLatheInternalExit() {
             CHECK(sr.gougeArea < 0.05);
         }
     }
+    // İç kaba alından (+X): her Z seviyesinde ön delikten profile kadar X yönünde keser; G71 yazılmaz
+    {
+        Job jf = job;
+        Operation o = makeOperation(OpKind::RoughID, jf);
+        o.p.cutDir = 2;
+        o.p.useCycle = true;
+        CHECK(compute(o, jf, 0));
+        int xcuts = 0;
+        double rmax = 0, zmin = 0;
+        for (size_t k = 1; k < o.moves.size(); ++k) {
+            const lathe::Move &a = o.moves[k - 1], &b = o.moves[k];
+            if (b.type != lathe::Move::Feed) continue;
+            if (b.z < -1) rmax = std::max(rmax, b.r);  // alın köşesinde uç yayı dışa taşabilir
+            zmin = std::min(zmin, b.z);
+            if (std::abs(a.z - b.z) < 1e-9 && b.r > a.r + 0.5) ++xcuts;
+        }
+        std::fprintf(stderr, "  ic kaba alindan: %zu hareket, +X paso %d, Rmax %.3f, Zmin %.3f %s\n", o.moves.size(), xcuts, rmax, zmin, qPrintable(o.warnings.join("; ")));
+        CHECK(xcuts >= 5);
+        CHECK(rmax <= 12 - 0.2 + 1e-6);
+        CHECK(zmin >= -40 - 1e-6);
+        CHECK(o.cycleContour.empty());
+        jf.ops = {o};
+        const lathe::SimResult sr = simulate(jf);
+        CHECK(sr.gougeArea < 0.05);
+        const QString nc = postFanuc(jf, PostSettings{});
+        CHECK(!nc.contains(QStringLiteral("G71")));
+        CHECK(!nc.contains(QStringLiteral("G72")));
+    }
+    // Flanş yuvası (alında Ø70 × 5 mm, delik Ø50): iç kaba alından yuva tabanına (pay 0.1) kadar iner
+    {
+        Job jf;
+        jf.setup.axis = 2;
+        CHECK(extractProfile(revolve(Poly{{0, 60}, {-15, 60}}, Poly{{0, 35}, {-5, 35}, {-5, 25}, {-15, 25}}, 64), jf.setup, jf.profile));
+        jf.stock.diameter = 122; jf.stock.length = 30; jf.stock.faceAllow = 1; jf.stock.grip = 8; jf.stock.boreDia = 46;
+        jf.tools = standardTools();
+        Operation o = makeOperation(OpKind::RoughID, jf);
+        o.p.cutDir = 2;
+        CHECK(compute(o, jf, 0));
+        double floorZ = 0;
+        for (const lathe::Move &mv : o.moves)
+            if (mv.type == lathe::Move::Feed && mv.r > 30) floorZ = std::min(floorZ, mv.z);
+        std::fprintf(stderr, "  flans yuvasi alindan: taban Z%.3f\n", floorZ);
+        CHECK(floorZ < -4.85 && floorZ > -4.95);
+    }
     // Terskesimleri yoksay: iç bitirme kanala (ters kesim) girmez; kapatılınca girer
     {
         auto maxIn = [&](bool ignore) {
