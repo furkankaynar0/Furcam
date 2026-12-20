@@ -455,6 +455,17 @@ struct PostSettings {
     int liveDir = 13;            // Tahrikli takım yönü: 13 (M13) / 14 (M14)
     double polarRapidFeed = 3000;// G12.1 / G07.1 içinde G00 yazılamaz: boşta hareketler G01 bu ilerlemeyle (mm/dk)
     int workOffset = 54;         // İş koordinatı G54..G59 (program başında yazılır)
+    // Çubuk sürücü (bar feed): program sonunda dayama takımıyla çubuk sürülür, program başa döner (M99)
+    bool barFeed = false;
+    int barStopStation = 0;      // Dayama takımı istasyonu (0 = yok)
+    double barStopZ = 0;         // Dayamanın Z'si (bir sonraki parçanın kütük ön yüzü; alın payı kadar önde)
+    double barDwell = 1.0;       // Ayna aç / kapa sonrası bekleme (sn)
+    QString barOpenM, barCloseM; // Ayna aç / kapa (ör. M10 / M11; tezgahta denetleyin)
+    QString barPushM;            // Çubuk sürücüye "sür" kodu (boş: yazılmaz)
+    QString partCountM;          // Parça sayacı (boş: yazılmaz)
+    bool barLoop = true;         // Sonda M99 ile başa dön (yoksa M30)
+    // Parça tutucu (part catcher): kesme işleminde öne / geri
+    QString catcherInM, catcherOutM;
     QJsonObject toJson() const;
     void fromJson(const QJsonObject &o);
 };

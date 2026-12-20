@@ -759,6 +759,11 @@ void TornaWindow::latheDemo(double simFraction, int tab) {
             return;
         }
         d = fd;
+    } else if (dlg[0] == QLatin1String("post")) {
+        qputenv("FURCAM_LATHE_POSTSHOT", file.toLocal8Bit());
+        m_lathe->postSettingsDialog();
+        QApplication::quit();
+        return;
     } else if (dlg[0] == QLatin1String("menu")) {
         m_cycleMenu->popup(mapToGlobal(QPoint(400, 120)));
         QTimer::singleShot(1200, this, [this, file] {
