@@ -236,7 +236,6 @@ public:
     void duplicateSelectedOp();
     void transformSelectedOp();
     void axis4SelectedOp();
-    void wireEdm();
     void onAutoDrillHoles();   // Unsur İşle: Strateji Yöneticisi kurallarıyla (MainWindowStrategy.cpp)
     void strategyManager();
     void rotaryDemo(int style);  // ekran görüntüsü: döner bitirme işlemi ekler
