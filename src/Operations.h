@@ -49,7 +49,10 @@ struct Toolpath {
     QStringList notes;                // G-koda işlem başında yorum olarak yazılan notlar
     std::vector<QVector3D> preDrill;  // Ön delik noktaları (dalış yerleri: X, Y, dip Z)
     std::vector<std::pair<size_t, QString>> codes;  // moves[i]'den önce yazılacak NC satırları (M3/M5, S, soğutma)
+    float aY = 0, aZ = 0;             // 4. eksen (A) merkezi: A ile dönen hareketlerde yüzey uzunluğu için
     bool empty() const { return moves.empty() && cycles.empty(); }
+    // k. hareketin uzunluğu; A değişiyorsa parça üzerindeki (yüzeydeki) uzunluk
+    double segLength(size_t k) const;
     double feedLength() const;
     double rapidLength() const;
 };
@@ -410,6 +413,10 @@ struct OpParams {
     double indexA = 0;            // Endeksli: A açısı (derece)
     double wrapDia = 0;           // Sarma çapı (0 = kütük / parça çapı)
     double wrapY0 = 0;            // Sarma: A0 olan çizim Y'si (model)
+    // Mod 3 sürekli döner bitirme: A dönerken X boyunca; takım yüzeyi A ekseninin üstünden izler
+    int rotStyle = 0;             // 0 helis (spiral, kesintisiz), 1 X boyunca zikzak (her A adımında bir paso)
+    double rotStepA = 2;          // Açı örnekleme aralığı (derece)
+    double rotX0 = 0, rotX1 = 0;  // X aralığı (ikisi 0 = model)
     // ---- Takım yolunu dönüştür (Taşı / Döndür / Aynala, tekrar ile) ----
     int xfMode = 0;               // 0 yok, 1 taşı, 2 döndür, 3 aynala
     double xfDx = 0, xfDy = 0, xfDz = 0;  // Taşı: her kopyada bu kadar

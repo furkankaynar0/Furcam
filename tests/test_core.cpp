@@ -5144,6 +5144,52 @@ static void testAxis4() {
     for (const QString &l : gw.split(QLatin1Char('\n')))
         if (l.startsWith(QLatin1Char('A')) || l.contains(QStringLiteral(" A"))) ++aLines;
     CHECK(aLines > 20);
+    // v0.57: sürekli döner bitirme. 30x30 kare kesitli çubuk A ekseninde: yarıçap 15 (yüz) ile 21,2 (köşe) arası
+    {
+        const Mesh bar = boxMesh({0, -15, -15}, {40, 15, 15});
+        MachiningContext rc = makeCtx(&bar, nullptr, &lib, bar.bounds(), 0);
+        rc.aAxis = true;
+        rc.aY = 0;
+        rc.aZ = 0;
+        int ballNo = 0;
+        for (const Tool &t : lib.tools) if (t.type == ToolType::BallEndMill) { ballNo = t.number; break; }
+        CHECK(ballNo > 0);
+        for (int style = 0; style < 2; ++style) {
+            Operation r;
+            r.type = OpType::ParallelFinish;
+            r.p = defaultParams(OpType::ParallelFinish, rc);
+            r.p.toolNumber = ballNo;
+            r.p.allowance = 0;
+            r.p.axis4Mode = 3;
+            r.p.rotStyle = style;
+            r.p.rotStepA = 3;
+            r.p.resolution = 0.5;
+            r.p.stepOverPct = 20;
+            const bool ok = computeOperation(r, rc);
+            if (!ok) std::fprintf(stderr, "  döner: %s\n", r.warnings.join(" | ").toUtf8().constData());
+            CHECK(ok);
+            double rMin = 1e9, rMax = -1e9, aPrev = -1e9, aTop = 0;
+            bool monoA = true;
+            int feeds = 0;
+            for (const Move &mv : r.path.moves) {
+                CHECK(near(mv.p.y(), 0));
+                if (mv.type != Move::Feed) continue;
+                ++feeds;
+                rMin = std::min<double>(rMin, mv.p.z());
+                rMax = std::max<double>(rMax, mv.p.z());
+                if (style == 0) {
+                    monoA = monoA && mv.a >= aPrev - 1e-3;
+                    aPrev = mv.a;
+                }
+                aTop = std::max<double>(aTop, mv.a);
+            }
+            CHECK(feeds > 100);
+            CHECK(rMin > 14.6 && rMin < 15.6);
+            CHECK(rMax > 20.3 && rMax < 21.4);
+            if (style == 0) CHECK(monoA && aTop > 360.0 * 3);
+            else CHECK(aTop < 360.0);
+        }
+    }
 }
 
 

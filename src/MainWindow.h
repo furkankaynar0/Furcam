@@ -239,6 +239,7 @@ public:
     void wireEdm();
     void onAutoDrillHoles();   // Unsur İşle: Strateji Yöneticisi kurallarıyla (MainWindowStrategy.cpp)
     void strategyManager();
+    void rotaryDemo(int style);  // ekran görüntüsü: döner bitirme işlemi ekler
     void moveSelectedOp(int dir);
     void sortOpsByTool();   // takım değişimini azalt (MainWindowEdit.cpp)
     // Kısayol listesi (Kısayollar paneli bundan doldurulur)

@@ -28,7 +28,7 @@ Bounds boundsFrom(const QJsonObject &o) {
 #include "ProjectJson.inc"
 
 constexpr char kMagic[] = "FURCAMPJ";
-constexpr qint32 kVersion = 2;  // 2: harekette 4. eksen A açısı
+constexpr qint32 kVersion = 3;  // 2: harekette 4. eksen A açısı, 3: A ekseni konumu (yol uzunluğu için)
 
 void writeToolpath(QDataStream &s, const Toolpath &t) {
     s << quint32(t.moves.size());
@@ -54,6 +54,7 @@ void writeToolpath(QDataStream &s, const Toolpath &t) {
     s << quint32(anyA ? t.moves.size() : 0);
     if (anyA)
         for (const Move &m : t.moves) s << m.a;
+    s << t.aY << t.aZ;  // biçim 3
 }
 
 void readToolpath(QDataStream &s, Toolpath &t, qint32 ver) {
@@ -107,6 +108,7 @@ void readToolpath(QDataStream &s, Toolpath &t, qint32 ver) {
             if (i < t.moves.size()) t.moves[i].a = a;
         }
     }
+    if (ver >= 3) s >> t.aY >> t.aZ;
 }
 }  // namespace
 
