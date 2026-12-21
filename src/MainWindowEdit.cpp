@@ -2,6 +2,12 @@
 #include "MainWindow.h"
 #include "Ribbon.h"
 #include "RibbonIcons.h"
+#include "Pictograms.h"
+#include "OpDialogBase.h"
+#include <QCoreApplication>
+#include <QFile>
+#include <memory>
+#include <QRegularExpression>
 #include <QMessageBox>
 
 #include <QAction>
@@ -307,7 +313,9 @@ void MainWindow::transformSelectedOp() {
     statusBar()->showMessage(QStringLiteral("\"%1\" takım yolu dönüştürüldü.").arg(op.name), 4000);
 }
 
-// 4. eksen (A): endeksli 3+1 ya da silindire sarma. Ayar işlemde saklanır, her hesapta uygulanır.
+Pic opPicFor(OpType t);  // MainWindowRibbon.cpp
+
+// 4. eksen (A): seçili işlemi endeksli (3+1) ya da silindire sarma yap. Sade pencere: yalnız seçili moda ait alan görünür.
 void MainWindow::axis4SelectedOp() {
     const int idx = m_selectedOp;
     if (idx < 0 || idx >= static_cast<int>(m_ops.size())) {
@@ -315,28 +323,42 @@ void MainWindow::axis4SelectedOp() {
         return;
     }
     Operation &op = m_ops[static_cast<size_t>(idx)];
+    if (isRotaryType(op.type)) {
+        onEditOperation(idx);
+        return;
+    }
     const Bounds mb = modelBounds();
     const QVector3D g54 = mb.valid ? m_stock.originPoint(mb) : QVector3D();
     QDialog dlg(this);
     dlg.setWindowTitle(QStringLiteral("4. Eksen (A) · %1").arg(op.name));
+    dlg.setWindowIcon(strategyIcon(Pic::RotIndex, 32));
     auto *lay = new QVBoxLayout(&dlg);
-    if (!m_stock.rotary) {
-        auto *note = new QLabel(QStringLiteral("Ayar panelinde (Kütük) <b>4. eksen döner tabla</b> açık değil; açılmadan işlem 3 eksen hesaplanır."));
-        note->setWordWrap(true);
-        lay->addWidget(note);
-    }
     auto *f = new QFormLayout;
     auto *mode = new QComboBox;
-    mode->addItems({QStringLiteral("Yok (3 eksen)"), QStringLiteral("Endeksli (3+1, A açısında)"), QStringLiteral("Silindire sarma (A ile)"), QStringLiteral("Döner bitirme (sürekli A)")});
-    mode->setCurrentIndex(std::clamp(op.p.axis4Mode, 0, 3));
+    mode->addItem(strategyIcon(Pic::Contour, 24), QStringLiteral("Yok (3 eksen)"));
+    mode->addItem(strategyIcon(Pic::RotIndex, 24), QStringLiteral("Endeksli 3+1 (A açısında)"));
+    mode->addItem(strategyIcon(Pic::RotWrap, 24), QStringLiteral("Silindire sar"));
+    if (op.p.axis4Mode == 3) mode->addItem(strategyIcon(Pic::RotFinish, 24), QStringLiteral("Döner bitirme (eski)"));
+    mode->setCurrentIndex(std::clamp(op.p.axis4Mode, 0, mode->count() - 1));
     f->addRow(QStringLiteral("Mod"), mode);
+    auto *angRow = new QHBoxLayout;
     auto *ang = new QDoubleSpinBox;
     ang->setRange(-360, 360);
     ang->setDecimals(3);
     ang->setSuffix(QStringLiteral("°"));
     ang->setValue(op.p.indexA);
-    ang->setToolTip(QStringLiteral("Parça A ekseni etrafında bu açıya döndürülür, işlem o yüzde üstten 3 eksen yapılır."));
-    f->addRow(QStringLiteral("A açısı"), ang);
+    ang->setToolTip(QStringLiteral("Parça A ekseni etrafında bu açıya döner, işlem o yüzde üstten 3 eksen yapılır."));
+    angRow->addWidget(ang, 1);
+    for (int v : {0, 90, 180, 270}) {
+        auto *b = new QPushButton(QStringLiteral("%1°").arg(v));
+        b->setMaximumWidth(48);
+        connect(b, &QPushButton::clicked, ang, [ang, v] { ang->setValue(v); });
+        angRow->addWidget(b);
+    }
+    auto *angW = new QWidget;
+    angW->setLayout(angRow);
+    angRow->setContentsMargins(0, 0, 0, 0);
+    f->addRow(QStringLiteral("A açısı"), angW);
     auto *dia = new QDoubleSpinBox;
     dia->setRange(0, 2000);
     dia->setDecimals(3);
@@ -344,7 +366,7 @@ void MainWindow::axis4SelectedOp() {
     dia->setSpecialValueText(QStringLiteral("Otomatik (kütük)"));
     dia->setValue(op.p.wrapDia);
     dia->setToolTip(QStringLiteral("Sarılacak silindirin çapı. Çizimin Y'si bu çevreye sarılır, derinlik yüzeyden ölçülür."));
-    f->addRow(QStringLiteral("Sarma çapı"), dia);
+    f->addRow(QStringLiteral("Silindir çapı"), dia);
     auto *y0 = new QDoubleSpinBox;
     y0->setRange(-5000, 5000);
     y0->setDecimals(3);
@@ -352,36 +374,20 @@ void MainWindow::axis4SelectedOp() {
     y0->setValue(op.p.wrapY0 - g54.y());
     y0->setToolTip(QStringLiteral("A0 konumuna gelen çizim Y'si (G54'e göre)."));
     f->addRow(QStringLiteral("A0'daki Y (G54)"), y0);
-    auto *style = new QComboBox;
-    style->addItems({QStringLiteral("Helis (kesintisiz)"), QStringLiteral("X boyunca zikzak")});
-    style->setCurrentIndex(std::clamp(op.p.rotStyle, 0, 1));
-    style->setToolTip(QStringLiteral("Helis: A dönerken X her turda yan paso kadar ilerler. Zikzak: her A adımında X boyunca bir paso."));
-    f->addRow(QStringLiteral("Döner yol"), style);
-    auto *stepA = new QDoubleSpinBox;
-    stepA->setRange(0.2, 30);
-    stepA->setDecimals(2);
-    stepA->setSuffix(QStringLiteral("°"));
-    stepA->setValue(op.p.rotStepA);
-    stepA->setToolTip(QStringLiteral("Yüzey bu açı aralığında örneklenir. Küçük değer daha hassas, hesap daha uzun."));
-    f->addRow(QStringLiteral("Açı örnekleme"), stepA);
-    auto *rx0 = new QDoubleSpinBox, *rx1 = new QDoubleSpinBox;
-    for (auto *w : {rx0, rx1}) {
-        w->setRange(-5000, 5000);
-        w->setDecimals(3);
-        w->setSuffix(QStringLiteral(" mm"));
-    }
-    const bool hasRange = std::abs(op.p.rotX1 - op.p.rotX0) > 1e-6;
-    rx0->setValue(hasRange ? op.p.rotX0 - g54.x() : 0);
-    rx1->setValue(hasRange ? op.p.rotX1 - g54.x() : 0);
-    rx0->setToolTip(QStringLiteral("İkisi eşitse modelin tüm X boyu işlenir."));
-    f->addRow(QStringLiteral("X başlangıç (G54)"), rx0);
-    f->addRow(QStringLiteral("X bitiş (G54)"), rx1);
     lay->addLayout(f);
+    auto *note = new QLabel;
+    note->setWordWrap(true);
+    lay->addWidget(note);
+    QDialog *pd = &dlg;
     auto sync = [=](int m) {
-        ang->setEnabled(m == 1);
-        dia->setEnabled(m == 2);
-        y0->setEnabled(m == 2);
-        for (QWidget *w : std::initializer_list<QWidget *>{style, stepA, rx0, rx1}) w->setEnabled(m == 3);
+        f->setRowVisible(angW, m == 1);
+        f->setRowVisible(dia, m == 2);
+        f->setRowVisible(y0, m == 2);
+        note->setText(m == 1   ? QStringLiteral("Birden çok yüz için 4 EKSEN > Çok Yüzlü kullanın: işlemi seçilen açılara kopyalar.")
+                      : m == 2 ? QStringLiteral("Düz çizimdeki kontur / cep / kanal / gravür, Y'si A dönüşüne çevrilerek silindir yüzeyine sarılır.")
+                      : m == 3 ? QStringLiteral("Eski döner bitirme ayarı. Yeni işlemler için 4 EKSEN > Döner Bitirme kullanın.")
+                               : QString());
+        pd->adjustSize();
     };
     connect(mode, qOverload<int>(&QComboBox::currentIndexChanged), &dlg, sync);
     sync(mode->currentIndex());
@@ -390,7 +396,7 @@ void MainWindow::axis4SelectedOp() {
     connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
     lay->addWidget(bb);
     if (qEnvironmentVariableIsSet("FURCAM_A4SHOT")) {
-        mode->setCurrentIndex(qEnvironmentVariableIntValue("FURCAM_A4MODE") > 0 ? qEnvironmentVariableIntValue("FURCAM_A4MODE") : 1);
+        mode->setCurrentIndex(std::clamp(qEnvironmentVariableIntValue("FURCAM_A4MODE") > 0 ? qEnvironmentVariableIntValue("FURCAM_A4MODE") : 1, 0, mode->count() - 1));
         if (mode->currentIndex() == 1) ang->setValue(90);
         sync(mode->currentIndex());
         dlg.show();
@@ -399,16 +405,121 @@ void MainWindow::axis4SelectedOp() {
         dlg.accept();
     } else if (dlg.exec() != QDialog::Accepted)
         return;
+    if (mode->currentIndex() != 0) ensureRotary();
     pushUndo(QStringLiteral("\"%1\" 4. eksen").arg(op.name));
     op.p.axis4Mode = mode->currentIndex();
     op.p.indexA = ang->value();
     op.p.wrapDia = dia->value();
     op.p.wrapY0 = y0->value() + g54.y();
-    op.p.rotStyle = style->currentIndex();
-    op.p.rotStepA = stepA->value();
-    const bool rng = std::abs(rx1->value() - rx0->value()) > 1e-6;
-    op.p.rotX0 = rng ? rx0->value() + g54.x() : 0;
-    op.p.rotX1 = rng ? rx1->value() + g54.x() : 0;
+    computeOp(op);
+    refreshTree();
+    refreshOverlay();
+    updateInfo();
+}
+
+// Döner tabla kapalıysa açar (4 eksen komutları için)
+void MainWindow::ensureRotary() {
+    if (m_rotary && !m_rotary->isChecked()) {
+        m_rotary->setChecked(true);
+        statusBar()->showMessage(QStringLiteral("4. eksen döner tabla açıldı (Ayar paneli > Kütük)."), 5000);
+    }
+}
+
+// Çok yüzlü endeksli (3+1): seçili işlem (ya da seçilen strateji) verilen A açılarına kopyalanır, her biri o yüzde hesaplanır
+void MainWindow::axis4MultiFace() {
+    const MachiningContext ctx0 = context();
+    if (!ctx0.model.valid) {
+        QMessageBox::information(this, QStringLiteral("Çok yüzlü"), QStringLiteral("Önce bir model açın."));
+        return;
+    }
+    const bool haveSel = m_selectedOp >= 0 && m_selectedOp < static_cast<int>(m_ops.size()) && !isRotaryType(m_ops[size_t(m_selectedOp)].type);
+    QDialog dlg(this);
+    dlg.setWindowTitle(QStringLiteral("4 Eksen Çok Yüzlü (3+1)"));
+    dlg.setWindowIcon(strategyIcon(Pic::RotIndex, 32));
+    auto *lay = new QVBoxLayout(&dlg);
+    auto *txt = new QLabel(QStringLiteral("Parça A ekseninde her açıya döner, işlem o yüzde üstten 3 eksen yapılır. Her açı ayrı işlem olur, sonra tek tek düzenlenebilir."));
+    txt->setWordWrap(true);
+    lay->addWidget(txt);
+    auto *f = new QFormLayout;
+    auto *src = new QComboBox;
+    if (haveSel) src->addItem(strategyIcon(opPicFor(m_ops[size_t(m_selectedOp)].type), 24), QStringLiteral("Seçili işlem: %1").arg(m_ops[size_t(m_selectedOp)].name), -1);
+    const QStringList names = opTypeNames();
+    for (OpType t : {OpType::Facing, OpType::Pocket2D, OpType::Contour2D, OpType::Drilling, OpType::AdaptiveRough, OpType::ZLevelRough,
+                     OpType::ZConstFinish, OpType::ParallelFinish, OpType::Scallop, OpType::Engrave})
+        src->addItem(strategyIcon(opPicFor(t), 24), names.value(int(t)), int(t));
+    f->addRow(QStringLiteral("İşlem"), src);
+    auto *preset = new QComboBox;
+    preset->addItems({QStringLiteral("4 yüz: 0 / 90 / 180 / 270"), QStringLiteral("2 yüz: 0 / 180"), QStringLiteral("3 yüz: 0 / 120 / 240"),
+                      QStringLiteral("6 yüz: 60° aralık"), QStringLiteral("8 yüz: 45° aralık"), QStringLiteral("Elle")});
+    f->addRow(QStringLiteral("Yüzler"), preset);
+    auto *list = new QLineEdit(QStringLiteral("0 90 180 270"));
+    list->setToolTip(QStringLiteral("A açıları (derece), boşluk ya da noktalı virgülle"));
+    f->addRow(QStringLiteral("A açıları"), list);
+    connect(preset, qOverload<int>(&QComboBox::currentIndexChanged), &dlg, [list](int i) {
+        static const char *v[] = {"0 90 180 270", "0 180", "0 120 240", "0 60 120 180 240 300", "0 45 90 135 180 225 270 315", nullptr};
+        if (v[i]) list->setText(QString::fromLatin1(v[i]));
+    });
+    lay->addLayout(f);
+    auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    lay->addWidget(bb);
+    const QString shot = qEnvironmentVariable("FURCAM_MFSHOT");
+    if (!shot.isEmpty()) {
+        dlg.show();
+        dlg.adjustSize();
+        dlg.grab().save(shot);
+        dlg.accept();
+    } else if (dlg.exec() != QDialog::Accepted)
+        return;
+    std::vector<double> angles;
+    for (const QString &t : list->text().split(QRegularExpression(QStringLiteral("[\\s;,]+")), Qt::SkipEmptyParts)) {
+        bool ok = false;
+        const double a = t.toDouble(&ok);
+        if (ok) angles.push_back(a);
+    }
+    if (angles.empty()) return;
+    ensureRotary();
+    Operation base;
+    if (src->currentData().toInt() < 0) {
+        base = m_ops[size_t(m_selectedOp)];
+    } else {
+        // Seçilen stratejiyi önce normal penceresiyle ayarla (A0'da), sonra açılara kopyala
+        const size_t n0 = m_ops.size();
+        onAddOperation(static_cast<OpType>(src->currentData().toInt()));
+        if (m_ops.size() == n0) return;
+        base = m_ops[size_t(m_selectedOp)];
+        m_ops.erase(m_ops.begin() + m_selectedOp);
+    }
+    pushUndo(QStringLiteral("Çok yüzlü: %1").arg(base.name));
+    const QString baseName = base.name.isEmpty() ? base.typeName() : base.name;
+    size_t at = haveSel && src->currentData().toInt() < 0 ? size_t(m_selectedOp) : m_ops.size();
+    if (haveSel && src->currentData().toInt() < 0) m_ops.erase(m_ops.begin() + m_selectedOp);
+    for (double a : angles) {
+        Operation o = base;
+        o.p.axis4Mode = 1;
+        o.p.indexA = a;
+        o.name = QStringLiteral("%1 A%2").arg(baseName).arg(a, 0, 'g', 6);
+        computeOp(o);
+        m_ops.insert(m_ops.begin() + std::ptrdiff_t(at), std::move(o));
+        ++at;
+    }
+    m_selectedOp = int(at) - 1;
+    refreshTree();
+    refreshOverlay();
+    updateInfo();
+    statusBar()->showMessage(QStringLiteral("%1 yüz için işlem oluşturuldu.").arg(angles.size()), 5000);
+}
+
+// Silindire sarma: 2D strateji normal penceresiyle eklenir, sonra çizim silindire sarılır
+void MainWindow::axis4Wrap(OpType type) {
+    ensureRotary();
+    const size_t n0 = m_ops.size();
+    onAddOperation(type);
+    if (m_ops.size() == n0 || m_selectedOp < 0) return;
+    Operation &op = m_ops[size_t(m_selectedOp)];
+    op.p.axis4Mode = 2;
+    op.name = (op.name.isEmpty() ? op.typeName() : op.name) + QStringLiteral(" (sarma)");
     computeOp(op);
     refreshTree();
     refreshOverlay();
@@ -657,29 +768,61 @@ void MainWindow::fillShortcutPanel(const QString &filter) {
     }
 }
 
-// Ekran görüntüsü / tanıtım: yüklü modele sürekli döner bitirme (küre uçlu takım) ekler
+// Ekran görüntüsü / tanıtım: yüklü modele 4 eksen döner kaba + döner bitirme ekler (style: 0 helis, 1 zikzak).
+// FURCAM_ROTDLGSHOT=klasör ise iki işlemin penceresi de kaydedilir.
 void MainWindow::rotaryDemo(int style) {
     if (!m_rotary) return;
     m_quiet = true;
     m_rotary->setChecked(true);
-    Operation r;
-    r.type = OpType::ParallelFinish;
-    r.name = QStringLiteral("Döner bitirme");
-    r.p = defaultParams(r.type, context());
-    for (const Tool &t : m_tools.tools)
-        if (t.type == ToolType::BallEndMill) {
-            r.p.toolNumber = t.number;
-            break;
+    const MachiningContext ctx = context();
+    const QString dir = qEnvironmentVariable("FURCAM_ROTDLGSHOT");
+    auto pickTool = [&](ToolType tt, double maxD) {
+        int best = -1;
+        double bd = 0;
+        for (const Tool &t : m_tools.tools)
+            if (t.type == tt && t.diameter <= maxD && t.diameter > bd) {
+                bd = t.diameter;
+                best = t.number;
+            }
+        return best > 0 ? best : (m_tools.tools.empty() ? 1 : m_tools.tools.front().number);
+    };
+    for (OpType ty : {OpType::RotaryRough, OpType::RotaryFinish}) {
+        Operation r;
+        r.type = ty;
+        r.p = defaultParams(ty, ctx);
+        r.p.toolNumber = ty == OpType::RotaryRough ? pickTool(ToolType::FlatEndMill, 12) : pickTool(ToolType::BallEndMill, 8);
+        r.p.rotStyle = std::clamp(style, 0, 1);
+        const Tool *t = nullptr;
+        for (const Tool &tt : m_tools.tools)
+            if (tt.number == r.p.toolNumber) t = &tt;
+        if (t) {
+            const CuttingData cd = suggestCutting(*t, m_material, m_maxRpm);
+            r.p.rpm = cd.rpm;
+            r.p.feed = cd.feed;
+            r.p.plungeFeed = cd.plungeFeed;
         }
-    r.p.axis4Mode = 3;
-    r.p.rotStyle = std::clamp(style, 0, 1);
-    r.p.rotStepA = 3;
-    r.p.stepOverPct = 25;
-    r.p.resolution = 0.5;
-    m_ops.push_back(r);
+        r.name = ty == OpType::RotaryRough ? QStringLiteral("Döner kaba") : QStringLiteral("Döner bitirme");
+        if (!dir.isEmpty()) {
+            std::unique_ptr<OpDialogBase> d(createOpDialog(r, ctx, m_material, m_maxRpm, this));
+            d->show();
+            d->adjustSize();
+            QCoreApplication::processEvents();
+            d->grab().save(QStringLiteral("%1/%2.png").arg(dir, ty == OpType::RotaryRough ? QStringLiteral("doner-kaba-pencere") : QStringLiteral("doner-bitirme-pencere")));
+        }
+        computeOp(r);
+        m_ops.push_back(r);
+    }
     m_selectedOp = static_cast<int>(m_ops.size()) - 1;
     if (qEnvironmentVariableIsSet("FURCAM_A4SHOT")) axis4SelectedOp();
-    else computeOp(m_ops.back());
+    if (qEnvironmentVariableIsSet("FURCAM_MFSHOT")) axis4MultiFace();
+    if (qEnvironmentVariableIsSet("FURCAM_NCOUT")) {
+        QString code;
+        QStringList warn;
+        if (generateGcode(code, warn, QStringLiteral("DONER"))) {
+            QFile fo(qEnvironmentVariable("FURCAM_NCOUT"));
+            if (fo.open(QIODevice::WriteOnly)) fo.write(code.toUtf8());
+        }
+    }
     refreshTree();
     refreshOverlay();
     updateInfo();

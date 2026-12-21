@@ -1,3 +1,8 @@
+#include <atomic>
+#include <QThread>
+#include <QProgressDialog>
+#include <QEventLoop>
+#include "RotarySim.h"
 // Simülasyon oynatma: takım + tutucu yol boyunca hareket eder, ham parça kademeli işlenir.
 #include "MainWindow.h"
 #include "MillMachine.h"
@@ -262,8 +267,86 @@ bool MainWindow::prepareSimOps(bool uptoSelected, std::vector<const Operation *>
     return true;
 }
 
+// 4. eksen işlemi varsa simülasyon radyal (A ekseni çevresinde) modelle yapılır: tüm işlemler aynı kütükte
+bool MainWindow::maybeRotarySim(bool uptoSelected, double fraction) {
+    if (!m_stock.rotary || m_ops.empty()) return false;
+    for (auto &op : m_ops)
+        if (op.dirty) {
+            computeOp(op);
+            if (m_lastCancelled) return true;
+        }
+    std::vector<const Operation *> list;
+    const int lastOp = uptoSelected && m_selectedOp >= 0 ? m_selectedOp : static_cast<int>(m_ops.size()) - 1;
+    for (int i = 0; i <= lastOp; ++i) list.push_back(&m_ops[static_cast<size_t>(i)]);
+    if (!hasRotaryMoves(list)) return false;
+    simClose();
+    const MachiningContext ctx = context();
+    m_simRunning = true;
+    std::atomic<int> progress{0};
+    std::atomic<bool> cancel{false};
+    SimResult r;
+    QElapsedTimer t;
+    t.start();
+    QThread *worker = QThread::create([&] {
+        r = simulateRotary(list, ctx, fraction, [&](double f) {
+            progress.store(static_cast<int>(f * 1000));
+            return !cancel.load();
+        });
+    });
+    QProgressDialog &dlg = progressDialog();
+    dlg.setLabelText(QStringLiteral("4 eksen simülasyonu hesaplanıyor..."));
+    dlg.setRange(0, 1000);
+    dlg.setMinimumDuration(0);
+    dlg.setValue(0);
+    m_cancelFlag = &cancel;
+    QTimer timer;
+    connect(&timer, &QTimer::timeout, &dlg, [&] { dlg.setValue(std::min(999, progress.load())); });
+    QEventLoop loop;
+    connect(worker, &QThread::finished, &loop, &QEventLoop::quit);
+    worker->start();
+    timer.start(100);
+    if (!m_quiet) dlg.show();
+    if (!worker->isFinished()) loop.exec();
+    worker->wait();
+    delete worker;
+    timer.stop();
+    m_cancelFlag = nullptr;
+    dlg.hide();
+    m_simRunning = false;
+    if (r.cancelled) {
+        statusBar()->showMessage(QStringLiteral("Simülasyon iptal edildi."), 5000);
+        return true;
+    }
+    m_viewer->setMesh(r.mesh);
+    m_viewer->setStockVisible(false);
+    m_viewer->setOverlay({});  // takım yolu çizgileri sonucu örtmesin (Modeli göster ile geri gelir)
+    m_showingSim = true;
+    statusBar()->showMessage(QStringLiteral("4 eksen simülasyonu tamamlandı (%1 sn). Simülasyon > Modeli göster ile geri dönün.").arg(t.elapsed() / 1000.0, 0, 'f', 1));
+    QString msg = QStringLiteral("<b>4 eksen simülasyonu</b> (%1 işlem, A ekseni çevresinde)<br><br>").arg(list.size());
+    msg += QStringLiteral("Kaldırılan malzeme: %1 cm³<br>").arg(r.removedVolume, 0, 'f', 1);
+    if (r.hasModel) {
+        if (r.gougeCells > 0)
+            msg += QStringLiteral("<span style='color:#d03030'><b>Oyma:</b> en fazla %1 mm (kırmızı alanlar)</span><br>").arg(r.maxGouge, 0, 'f', 2);
+        else
+            msg += QStringLiteral("<span style='color:#2a9a40'>Modelde oyma yok.</span><br>");
+        msg += QStringLiteral("Modelin üstünde kalan en fazla malzeme: %1 mm (mavi alanlar)<br>").arg(r.maxRemaining, 0, 'f', 2);
+    }
+    if (r.rapidCollisions == 0) msg += QStringLiteral("<span style='color:#2a9a40'>Hızlı hareketlerde malzemeye çarpma yok.</span>");
+    else msg += QStringLiteral("<span style='color:#d03030'><b>Uyarı:</b> ") + r.messages.join(QStringLiteral("<br>")) + QStringLiteral("</span>");
+    msg += QStringLiteral("<br><br><i>Not: Radyal ızgara (0,5° x %1 mm). Makinede yine de havada deneyin.</i>").arg(0.5, 0, 'f', 1);
+    if (m_quiet) return true;
+    QMessageBox box(this);
+    box.setWindowTitle(QStringLiteral("4 Eksen Simülasyonu"));
+    box.setTextFormat(Qt::RichText);
+    box.setText(msg);
+    box.setIcon(r.gougeCells > 0 || r.rapidCollisions > 0 ? QMessageBox::Warning : QMessageBox::Information);
+    box.exec();
+    return true;
+}
+
 void MainWindow::onSimulate(bool uptoSelected) {
     if (m_simRunning) return;
+    if (maybeRotarySim(uptoSelected)) return;
     std::vector<const Operation *> list;
     double res = 0.5;
     if (!prepareSimOps(uptoSelected, list, res)) return;
@@ -460,6 +543,13 @@ void MainWindow::simClose() {
 }
 
 void MainWindow::simulateDemo(double fraction) {
+    {
+        const bool q = m_quiet;
+        m_quiet = true;  // ekran görüntüsü: sonuç penceresi açılmaz
+        const bool done = maybeRotarySim(false, std::clamp(fraction, 0.0, 1.0));
+        m_quiet = q;
+        if (done) return;
+    }
     onSimulate(false);
     if (!m_player) return;
     simSetPlaying(false);

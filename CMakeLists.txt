@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.62.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.63.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -40,6 +40,7 @@ add_library(furcamcore STATIC
   src/PostM80.cpp
   src/PathFit.cpp
   src/Simulation.cpp
+  src/RotarySim.cpp
   src/ToolMesh.cpp
   src/MeshBuild.cpp
   src/MeshBuild.h
@@ -135,6 +136,8 @@ add_library(furcamui STATIC
   src/EcSub.h
   src/ZLevelDialog.cpp
   src/ZLevelDialog.h
+  src/RotaryDialog.cpp
+  src/RotaryDialog.h
   src/RoughDialog.h
   src/CrashGuard.cpp
   src/CrashGuard.h

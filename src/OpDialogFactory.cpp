@@ -11,6 +11,7 @@
 #include "OperationDialog.h"
 #include "RoughDialog.h"
 #include "ZLevelDialog.h"
+#include "RotaryDialog.h"
 
 OpDialogBase *createOpDialog(const Operation &op, const MachiningContext &ctx, MaterialGroup material, int maxRpm, QWidget *parent) {
     switch (op.type) {
@@ -28,6 +29,8 @@ OpDialogBase *createOpDialog(const Operation &op, const MachiningContext &ctx, M
     case OpType::TextEngrave: return new EngraveDialog(op, ctx, material, maxRpm, parent);
     case OpType::ParallelFinish: return new ParallelDialog(op, ctx, material, maxRpm, parent);
     case OpType::Scallop: return new ScallopDialog(op, ctx, material, maxRpm, parent);
+    case OpType::RotaryRough:
+    case OpType::RotaryFinish: return new RotaryDialog(op, ctx, material, maxRpm, parent);
     default: return new OperationDialog(op, ctx, material, maxRpm, parent);
     }
 }

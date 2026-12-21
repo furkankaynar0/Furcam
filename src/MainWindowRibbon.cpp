@@ -26,6 +26,7 @@
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QLabel>
+#include <QHBoxLayout>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
@@ -50,7 +51,7 @@ constexpr int kRoleOp = Qt::UserRole + 1;    // İşlem indeksi (MainWindow.cpp 
 constexpr int kRoleFeat = Qt::UserRole + 2;  // Unsur indeksi
 constexpr int kRoleTool = Qt::UserRole + 3;  // Takım değiştir düğümü: T numarası
 
-enum Page { PageFile, PageSetup, PageFeatures, PageMachining, PageNc };
+enum Page { PageFile, PageSetup, PageFeatures, PageMachining, Page4Axis, PageNc };
 
 Pic opPic(OpType t) {
     switch (t) {
@@ -80,6 +81,8 @@ Pic opPic(OpType t) {
     case OpType::ProjectFlow: return Pic::ProjFlow;
     case OpType::ProjectCircular: return Pic::ProjCircular;
     case OpType::SurfaceForm: return Pic::IsoLines;
+    case OpType::RotaryRough: return Pic::RotRough;
+    case OpType::RotaryFinish: return Pic::RotFinish;
     }
     return Pic::Contour;
 }
@@ -162,6 +165,8 @@ QDockWidget *makeDock(QMainWindow *w, const QString &title, const QString &name,
 }
 }  // namespace
 
+Pic opPicFor(OpType t) { return opPic(t); }
+
 // ============================================================================================
 // Şerit
 // ============================================================================================
@@ -173,6 +178,10 @@ void MainWindow::buildMenus() {
         m_postArcs = st.value(QStringLiteral("post/arcs"), m_postArcs).toBool();
         m_shopName = st.value(QStringLiteral("post/shopName"), m_shopName).toString();
         m_postHighSpeed = st.value(QStringLiteral("post/highSpeed"), m_postHighSpeed).toBool();
+        m_postAClamp = st.value(QStringLiteral("post/aClamp"), m_postAClamp).toBool();
+        m_postAClampOn = st.value(QStringLiteral("post/aClampOn"), m_postAClampOn).toString();
+        m_postAClampOff = st.value(QStringLiteral("post/aClampOff"), m_postAClampOff).toString();
+        m_postInverseTime = st.value(QStringLiteral("post/inverseTime"), m_postInverseTime).toBool();
     }
 
     m_ribbon = new Ribbon(this);
@@ -615,6 +624,44 @@ void MainWindow::buildMenus() {
                      QStringLiteral("4. Eksen\n(A)"));
     }
 
+    // ================= 4 EKSEN =================
+    {
+        RibbonPage *pg = m_ribbon->addPage(QStringLiteral("4 EKSEN"));
+        auto rotAct = [this](Pic pic, const QString &text, const QString &tip, auto slot) {
+            QAction *a = new QAction(strategyIcon(pic, 32), text, this);
+            a->setToolTip(tip);
+            a->setStatusTip(tip);
+            connect(a, &QAction::triggered, this, slot);
+            return a;
+        };
+        RibbonGroup *g = pg->addGroup(QStringLiteral("Döner Tabla (A, X etrafında)"));
+        g->addLarge(rotAct(Pic::RotRough, QStringLiteral("Döner Kaba"), QStringLiteral("Kütükten forma, A ekseni döndürülerek yarıçap katmanlarıyla kaba"),
+                           [this] { onAddOperation(OpType::RotaryRough); }),
+                    QStringLiteral("Döner\nKaba"));
+        g->addLarge(rotAct(Pic::RotFinish, QStringLiteral("Döner Bitirme"), QStringLiteral("Sürekli A ile helis (ya da zikzak) bitirme"),
+                           [this] { onAddOperation(OpType::RotaryFinish); }),
+                    QStringLiteral("Döner\nBitirme"));
+        g->addLarge(rotAct(Pic::RotIndex, QStringLiteral("Çok Yüzlü (3+1)"), QStringLiteral("Bir işlemi seçilen A açılarında (ör. 0/90/180/270) tekrarla"),
+                           [this] { axis4MultiFace(); }),
+                    QStringLiteral("Çok Yüzlü\n3+1"));
+        auto *wrapMenu = new QMenu(this);
+        for (auto [ty, name] : std::initializer_list<std::pair<OpType, const char *>>{
+                 {OpType::Contour2D, "Kontur"}, {OpType::Pocket2D, "Cep"}, {OpType::Slot, "Kanal"}, {OpType::Engrave, "Gravür"}, {OpType::TextEngrave, "Yazı"}})
+            wrapMenu->addAction(strategyIcon(opPic(ty), 24), QString::fromUtf8(name) + QStringLiteral(" (silindire sar)…"), this, [this, ty] { axis4Wrap(ty); });
+        QAction *aWrap = rotAct(Pic::RotWrap, QStringLiteral("Silindire Sar"), QStringLiteral("Düz çizimdeki kanal / kontur / gravürü silindir yüzeyine sar (A ile)"),
+                                [this] { axis4Wrap(OpType::Slot); });
+        g->addLarge(aWrap, QStringLiteral("Silindire\nSar"), wrapMenu);
+        RibbonGroup *k = pg->addGroup(QStringLiteral("Ayar"));
+        k->addLarge(act(Cmd::Rotate, QStringLiteral("Seçili İşlem"), QStringLiteral("Seçili işlemi A açısına al ya da silindire sar"), [this] { axis4SelectedOp(); }),
+                    QStringLiteral("Seçili\nİşlem"));
+        k->addLarge(act(Cmd::SetupPanel, QStringLiteral("Döner Tabla Aç"), QStringLiteral("Ayar paneli > Kütük: 4. eksen döner tabla ve eksen merkezi"), [this] {
+                        ensureRotary();
+                        m_ribbon->setCurrentPage(PageSetup);
+                    }),
+                    QStringLiteral("Döner\nTabla"));
+        k->addLarge(aSim, QStringLiteral("Simüle\nEt"), simMenu);
+    }
+
     // ================= NC KOD =================
     {
         RibbonPage *pg = m_ribbon->addPage(QStringLiteral("NC KOD"));
@@ -859,7 +906,7 @@ void MainWindow::refreshTree() {
         m_tree->clear();
         std::vector<const Operation *> list;
         for (const auto &o : m_ops) list.push_back(&o);
-        const QString head = QStringLiteral("Operasyon 1: Mitsubishi M80 3 eksen: %1").arg(clockDuration(m_ops.empty() ? 0.0 : estimateProgramSeconds(list, m_machine)));
+        const QString head = QStringLiteral("Operasyon 1: Mitsubishi M80 %1 eksen: %2").arg(m_stock.rotary ? 4 : 3).arg(clockDuration(m_ops.empty() ? 0.0 : estimateProgramSeconds(list, m_machine)));
         auto *root = new QTreeWidgetItem(m_tree, {head});
         root->setIcon(0, cmdIcon(Cmd::SaveGcode));
         root->setToolTip(0, QStringLiteral("Post: Mitsubishi M80 · Tezgah: %1 · Toplam tahmini süre").arg(m_machine.name));
@@ -1134,6 +1181,24 @@ void MainWindow::onPostSettings() {
     hsChk->setToolTip(QStringLiteral("Mitsubishi M80 yüksek hızlı yüksek hassasiyet kontrolü. Takım değişiminden sonra açılır, değişimden önce G5 P0 ile kapanır.\n"
                                      "Makinenizde bu opsiyon yoksa alarm verir; emin değilseniz kapalı bırakın."));
     form->addRow(QString(), hsChk);
+    auto *a4 = new QLabel(QStringLiteral("<b>4. eksen (A)</b>"));
+    form->addRow(a4);
+    auto *clampChk = new QCheckBox(QStringLiteral("A freni: endeksli işlemde sık, dönmeden önce bırak"));
+    clampChk->setChecked(m_postAClamp);
+    clampChk->setToolTip(QStringLiteral("Döner tablanın fren (kelepçe) M kodları. Makinenizin kılavuzundaki kodları girin; yoksa kapalı bırakın."));
+    form->addRow(QString(), clampChk);
+    auto *clampOn = new QLineEdit(m_postAClampOn), *clampOff = new QLineEdit(m_postAClampOff);
+    auto *clampRow = new QHBoxLayout;
+    clampRow->addWidget(new QLabel(QStringLiteral("Sık")));
+    clampRow->addWidget(clampOn);
+    clampRow->addWidget(new QLabel(QStringLiteral("Bırak")));
+    clampRow->addWidget(clampOff);
+    form->addRow(QStringLiteral("Fren kodları"), clampRow);
+    auto *invChk = new QCheckBox(QStringLiteral("Sürekli A hareketinde G93 ters zaman ilerlemesi"));
+    invChk->setChecked(m_postInverseTime);
+    invChk->setToolTip(QStringLiteral("M80'de G93: her blok F = 1/süre (dk). A ve XYZ birlikte tam hesaplanan sürede biter, yüzey hızı sabit kalır.\n"
+                                      "Kapalıysa G94 ile her blokta düzeltilmiş F yazılır (her kontrolde çalışır)."));
+    form->addRow(QString(), invChk);
     auto *shopEdit = new QLineEdit(m_shopName);
     shopEdit->setPlaceholderText(QStringLiteral("Program başlığına yazılır (boş bırakılabilir)"));
     form->addRow(QStringLiteral("Firma adı"), shopEdit);
@@ -1145,11 +1210,19 @@ void MainWindow::onPostSettings() {
     m_postTolerance = tolSpin->value();
     m_postArcs = arcChk->isChecked();
     m_postHighSpeed = hsChk->isChecked();
+    m_postAClamp = clampChk->isChecked();
+    m_postAClampOn = clampOn->text().trimmed().toUpper();
+    m_postAClampOff = clampOff->text().trimmed().toUpper();
+    m_postInverseTime = invChk->isChecked();
     m_shopName = shopEdit->text();
     QSettings st;
     st.setValue(QStringLiteral("post/tolerance"), m_postTolerance);
     st.setValue(QStringLiteral("post/arcs"), m_postArcs);
     st.setValue(QStringLiteral("post/highSpeed"), m_postHighSpeed);
+    st.setValue(QStringLiteral("post/aClamp"), m_postAClamp);
+    st.setValue(QStringLiteral("post/aClampOn"), m_postAClampOn);
+    st.setValue(QStringLiteral("post/aClampOff"), m_postAClampOff);
+    st.setValue(QStringLiteral("post/inverseTime"), m_postInverseTime);
     st.setValue(QStringLiteral("post/shopName"), m_shopName);
     if (!m_ncView->toPlainText().isEmpty()) onGcodePreview();
 }

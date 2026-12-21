@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <QHash>
+#include <array>
 #include <atomic>
 #include <deque>
 #include <thread>
@@ -1265,7 +1266,8 @@ QStringList opTypeNames() {
             QStringLiteral("Yazı gravürü"),        QStringLiteral("Eğri yansıtma"),
             QStringLiteral("Sınır yansıtma"),      QStringLiteral("İki eğri akışında yansıtma"),
             QStringLiteral("Dairesel yansıtma"),   QStringLiteral("Yüzey formunda işleme"),
-            QStringLiteral("Kanal işleme")};
+            QStringLiteral("Kanal işleme"),
+            QStringLiteral("4 eksen döner kaba"),   QStringLiteral("4 eksen döner bitirme")};
 }
 
 QString Operation::typeName() const { return opTypeNames().value(static_cast<int>(type)); }
@@ -1453,6 +1455,22 @@ OpParams defaultParams(OpType type, const MachiningContext &ctx) {
         p.zStep = 0.3;
         p.stepOverPct = 5;
         p.slopeLimitDeg = 45;
+        break;
+    case OpType::RotaryRough:
+        p.stepDown = 2;
+        p.stepOverPct = 50;
+        p.allowance = 0.3;
+        p.resolution = 0.5;
+        p.rotStepA = 2;
+        p.safeZ = 5;
+        break;
+    case OpType::RotaryFinish:
+        p.stepOverPct = 8;
+        p.allowance = 0;
+        p.resolution = 0.2;
+        p.rotStepA = 1;
+        p.rotStyle = 0;
+        p.safeZ = 5;
         break;
     }
     // Ortak ayar varsayılanları (işlem penceresi): eski davranışla aynı sonuç verecek şekilde
@@ -1975,114 +1993,517 @@ static Bounds mapBounds(const Bounds &b, const QMatrix4x4 &m) {
     return r;
 }
 
-// Sürekli 4. eksen (A) döner bitirme: her A açısında parça döndürülür, takım A ekseninin üstünde (Y = eksen)
-// X boyunca yüzeye indirilir. Helis: X her turda yan paso kadar ilerler, A kesintisiz artar. Zikzak: her A adımında X boyunca bir paso.
-static bool computeRotaryFinish(Operation &op, const MachiningContext &ctx) {
-    op.path = Toolpath{};
-    op.warnings.clear();
-    const Tool *tool = findTool(ctx, op.p.toolNumber);
-    if (!tool) {
-        op.warnings << QStringLiteral("Takım bulunamadı: T%1").arg(op.p.toolNumber);
-        op.dirty = true;
-        return false;
-    }
-    if (!ctx.mesh || ctx.mesh->empty()) {
-        op.warnings << QStringLiteral("Döner bitirme için 3D model gerekli.");
-        op.dirty = true;
-        return false;
-    }
-    if (tool->type != ToolType::BallEndMill && tool->type != ToolType::BullNose)
-        op.warnings << QStringLiteral("Döner bitirmede küre uçlu ya da köşe radyuslu takım önerilir.");
-    const double res = std::clamp(op.p.resolution, 0.05, 1.0);
-    double x0 = ctx.model.min.x(), x1 = ctx.model.max.x();
-    if (std::abs(op.p.rotX1 - op.p.rotX0) > 1e-6) x0 = std::min(op.p.rotX0, op.p.rotX1), x1 = std::max(op.p.rotX0, op.p.rotX1);
-    if (x1 - x0 < 1e-3) {
-        op.warnings << QStringLiteral("X aralığı boş.");
-        op.dirty = true;
-        return false;
-    }
-    const double dA = std::clamp(op.p.rotStepA, 0.2, 30.0);
-    const int nA = std::max(4, int(std::ceil(360.0 / dA)));
-    const double stepX = std::max(res, tool->diameter * std::clamp(op.p.stepOverPct, 1.0, 100.0) / 100.0);
-    const int nX = std::max(2, int(std::ceil((x1 - x0) / res)) + 1);
-    // cl[k][i]: A_k açısında X_i'deki takım ucu yarıçapı (eksenden)
-    std::vector<std::vector<float>> cl(static_cast<size_t>(nA), std::vector<float>(static_cast<size_t>(nX)));
-    double rMax = 0;
-    for (int k = 0; k < nA; ++k) {
-        if (ctx.progress && !ctx.progress(0.9 * k / nA)) {
-            op.warnings << QStringLiteral("İptal edildi.");
-            op.dirty = true;
-            return false;
-        }
-        Mesh m = *ctx.mesh;
-        m.transform(rotaryMatrix(360.0 * k / nA, ctx.aY, ctx.aZ));
-        const HeightMap hm = HeightMap::fromMesh(m, res, tool->diameter / 2.0 + 2 * res + 1, ctx.aZ - 1);
-        for (int i = 0; i < nX; ++i) {
-            const double x = x0 + (x1 - x0) * i / (nX - 1);
-            const double z = clAtPoint(hm, *tool, op.p.allowance, x, ctx.aY);
-            cl[size_t(k)][size_t(i)] = float(std::max(0.0, z - ctx.aZ));
-            rMax = std::max(rMax, z - ctx.aZ);
-        }
-    }
-    auto radius = [&](double a, double x) {  // açı ve X'te ara değer
+// ---- 4. eksen döner yüzey ızgarası ----
+// r(k, i): A_k = 360 k / nA açısında, X_i'de takım ucunun A ekseninden uzaklığı (takım üstte, Y = eksen).
+// Hız: her açıda tüm model yerine yalnız takımın altındaki ince şerit (|y - eksen| <= takım yarıçapı) döndürülüp
+// rasterleştirilir; açılar iş parçacıklarına bölünür. Modelin olmadığı hücreler (radyal delik) o X'teki en
+// yüksek değerle doldurulur (takım eksene dalmaz).
+namespace {
+struct RotGrid {
+    int nA = 0, nX = 0;
+    double x0 = 0, x1 = 0;
+    std::vector<float> r;
+    float at(int k, int i) const { return r[size_t(k) * size_t(nX) + size_t(i)]; }
+    float &at(int k, int i) { return r[size_t(k) * size_t(nX) + size_t(i)]; }
+    double xAt(int i) const { return x0 + (x1 - x0) * i / (nX - 1); }
+    double aAt(int k) const { return 360.0 * k / nA; }
+    double rMax() const { return r.empty() ? 0.0 : double(*std::max_element(r.begin(), r.end())); }
+    // açı (derece, sınırsız) ve X'te bilineer ara değer
+    double sample(double a, double x) const {
         double u = std::fmod(a, 360.0);
         if (u < 0) u += 360.0;
         const double fk = u / 360.0 * nA, fi = (x - x0) / (x1 - x0) * (nX - 1);
         const int k0 = int(std::floor(fk)) % nA, k1 = (k0 + 1) % nA;
         const int i0 = std::clamp(int(std::floor(fi)), 0, nX - 2), i1 = i0 + 1;
         const double tk = fk - std::floor(fk), ti = std::clamp(fi - i0, 0.0, 1.0);
-        const double a0 = cl[size_t(k0)][size_t(i0)] * (1 - ti) + cl[size_t(k0)][size_t(i1)] * ti;
-        const double a1 = cl[size_t(k1)][size_t(i0)] * (1 - ti) + cl[size_t(k1)][size_t(i1)] * ti;
-        return a0 * (1 - tk) + a1 * tk;
+        const double v0 = at(k0, i0) * (1 - ti) + at(k0, i1) * ti;
+        const double v1 = at(k1, i0) * (1 - ti) + at(k1, i1) * ti;
+        return v0 * (1 - tk) + v1 * tk;
+    }
+};
+
+// Küre uç için kesin değme (drop cutter): (x, y) dikey çizgisinde, R yarıçaplı kürenin üçgenlere (yüz, kenar, köşe)
+// değdiği en yüksek merkez. Dönen uç yüksekliği (merkez - Rt). Değmezse -1e30.
+double ballDropTri(const Triangle &t, double x, double y, double R, double Rt) {
+    double best = -1e30;
+    const double R2 = R * R;
+    // köşeler
+    for (int k = 0; k < 3; ++k) {
+        const double dx = t.v[k].x() - x, dy = t.v[k].y() - y, d2 = dx * dx + dy * dy;
+        if (d2 <= R2) best = std::max(best, t.v[k].z() + std::sqrt(R2 - d2));
+    }
+    // yüz
+    const QVector3D e1 = t.v[1] - t.v[0], e2 = t.v[2] - t.v[0];
+    QVector3D n = QVector3D::crossProduct(e1, e2);
+    const float nl = n.length();
+    if (nl > 1e-12f) {
+        n /= nl;
+        if (n.z() < 0) n = -n;
+        if (n.z() > 1e-6f) {
+            const double cz = (R + QVector3D::dotProduct(n, t.v[0]) - n.x() * x - n.y() * y) / n.z();
+            const QVector3D q = QVector3D(float(x), float(y), float(cz)) - n * float(R) - t.v[0];
+            const double d00 = QVector3D::dotProduct(e1, e1), d01 = QVector3D::dotProduct(e1, e2), d11 = QVector3D::dotProduct(e2, e2);
+            const double d20 = QVector3D::dotProduct(q, e1), d21 = QVector3D::dotProduct(q, e2), den = d00 * d11 - d01 * d01;
+            if (std::abs(den) > 1e-12) {
+                const double v = (d11 * d20 - d01 * d21) / den, w = (d00 * d21 - d01 * d20) / den;
+                if (v >= -1e-9 && w >= -1e-9 && v + w <= 1 + 1e-9) best = std::max(best, cz);
+            }
+        }
+    }
+    // kenarlar: merkez, kenar doğrusuna R uzaklıkta (silindir) ve dik iz düşümü kenarın içinde
+    for (int k = 0; k < 3; ++k) {
+        const QVector3D &P0 = t.v[k], &P1 = t.v[(k + 1) % 3];
+        const double dx = P1.x() - P0.x(), dy = P1.y() - P0.y(), dz = P1.z() - P0.z();
+        const double dd = dx * dx + dy * dy + dz * dz, h2 = dx * dx + dy * dy;
+        if (h2 < 1e-12) continue;  // dik kenar: köşeler yeter
+        const double Ax = x - P0.x(), Ay = y - P0.y(), Az = -P0.z();
+        const double Ad = Ax * dx + Ay * dy + Az * dz, AA = Ax * Ax + Ay * Ay + Az * Az;
+        const double qa = dd - dz * dz, qb = 2 * (Az * dd - Ad * dz), qc = AA * dd - Ad * Ad - R2 * dd;
+        const double disc = qb * qb - 4 * qa * qc;
+        if (disc < 0) continue;
+        const double tz = (-qb + std::sqrt(disc)) / (2 * qa);
+        const double u = (Ad + tz * dz) / dd;
+        if (u >= 0 && u <= 1) best = std::max(best, tz);
+    }
+    (void)Rt;
+    return best;
+}
+
+bool buildRotGrid(RotGrid &g, const Mesh &mesh, const Tool &tool, double allowance, double aY, double aZ, double x0, double x1, double res,
+                  double stepA, const std::function<bool(double)> &progress) {
+    g.x0 = x0;
+    g.x1 = x1;
+    g.nA = std::max(8, int(std::ceil(360.0 / std::clamp(stepA, 0.2, 30.0))));
+    g.nX = std::max(2, int(std::ceil((x1 - x0) / res)) + 1);
+    g.r.assign(size_t(g.nA) * size_t(g.nX), 0.f);
+    const double tr = tool.diameter / 2.0 + std::max(0.0, allowance);
+    const double halfW = tr + 3 * res + 0.5;
+    // STL'de küre uç kesin üçgen değmesiyle (ızgara yuvarlaması yok); gerçek yüzeyli (STEP) modelde clAtPoint zaten kesin
+    const bool exactBall = tool.type == ToolType::BallEndMill && !mesh.hasSurface() && allowance >= 0;
+    const double xa = x0 - halfW, xb = x1 + halfW;
+    // X aralığına giren üçgenler (dönmeyle X değişmez); eksene göre kutupsal en büyük yarıçapı da tutulur
+    std::vector<int> cand;
+    cand.reserve(mesh.triangles.size());
+    for (size_t ti = 0; ti < mesh.triangles.size(); ++ti) {
+        const Triangle &t = mesh.triangles[ti];
+        const float mnx = std::min({t.v[0].x(), t.v[1].x(), t.v[2].x()}), mxx = std::max({t.v[0].x(), t.v[1].x(), t.v[2].x()});
+        if (mxx < xa || mnx > xb) continue;
+        cand.push_back(int(ti));
+    }
+    const int nA = g.nA, nX = g.nX;
+    std::atomic<int> next{0}, done{0};
+    std::atomic<bool> cancel{false};
+    auto work = [&](bool main) {
+        for (;;) {
+            if (cancel) return;
+            const int k = next++;
+            if (k >= nA) return;
+            const double ang = 360.0 * k / nA * kPi / 180.0, c = std::cos(ang), s = std::sin(ang);
+            auto rot = [&](const QVector3D &v) {
+                const double y = v.y() - aY, z = v.z() - aZ;
+                return QVector3D(v.x(), float(aY + c * y - s * z), float(aZ + s * y + c * z));
+            };
+            Mesh strip;
+            strip.surface = mesh.surface;
+            strip.surfaceXf = rotaryMatrix(360.0 * k / nA, aY, aZ) * mesh.surfaceXf;
+            strip.triangles.reserve(cand.size() / 8 + 16);
+            for (int ti : cand) {
+                const Triangle &t = mesh.triangles[size_t(ti)];
+                Triangle q = t;
+                for (int j = 0; j < 3; ++j) q.v[j] = rot(t.v[j]);
+                const float mny = std::min({q.v[0].y(), q.v[1].y(), q.v[2].y()}), mxy = std::max({q.v[0].y(), q.v[1].y(), q.v[2].y()});
+                if (mxy < aY - halfW || mny > aY + halfW) continue;
+                if (std::max({q.v[0].z(), q.v[1].z(), q.v[2].z()}) < aZ) continue;  // eksenin altı: üstten görünmez
+                q.normal = QVector3D::crossProduct(q.v[1] - q.v[0], q.v[2] - q.v[0]).normalized();
+                strip.triangles.push_back(q);
+            }
+            if (!strip.triangles.empty() && exactBall) {
+                // Küre uç: üçgenlere kesin değme; üçgenler X'e göre kovalara
+                const double Rb = tool.diameter / 2.0 + std::max(0.0, allowance);
+                const double bw = std::max(2 * Rb, 1.0);
+                const int nb = std::max(1, int(std::ceil((xb - xa) / bw)));
+                std::vector<std::vector<int>> bins(static_cast<size_t>(nb));
+                for (size_t q = 0; q < strip.triangles.size(); ++q) {
+                    const Triangle &tq = strip.triangles[q];
+                    const double mn = std::min({tq.v[0].x(), tq.v[1].x(), tq.v[2].x()}), mx = std::max({tq.v[0].x(), tq.v[1].x(), tq.v[2].x()});
+                    const int b0 = std::clamp(int(std::floor((mn - xa) / bw)), 0, nb - 1), b1 = std::clamp(int(std::floor((mx - xa) / bw)), 0, nb - 1);
+                    for (int b = b0; b <= b1; ++b) bins[size_t(b)].push_back(int(q));
+                }
+                // kova içinde en yüksek üçgen önce: değme bulununca alttakiler hemen elenir
+                std::vector<float> topZ(strip.triangles.size());
+                for (size_t q = 0; q < strip.triangles.size(); ++q)
+                    topZ[q] = std::max({strip.triangles[q].v[0].z(), strip.triangles[q].v[1].z(), strip.triangles[q].v[2].z()});
+                for (auto &bn : bins) std::sort(bn.begin(), bn.end(), [&](int a, int b) { return topZ[size_t(a)] > topZ[size_t(b)]; });
+                for (int i = 0; i < nX; ++i) {
+                    const double x = g.xAt(i);
+                    double cz = -1e30;
+                    const int b0 = std::clamp(int(std::floor((x - Rb - xa) / bw)), 0, nb - 1), b1 = std::clamp(int(std::floor((x + Rb - xa) / bw)), 0, nb - 1);
+                    for (int b = b0; b <= b1; ++b)
+                        for (int q : bins[size_t(b)]) {
+                            if (topZ[size_t(q)] + Rb <= cz) break;  // sıralı: kalanlar daha alçak
+                            const Triangle &tq = strip.triangles[size_t(q)];
+                            // kutu sınırı: üçgenin XY kutusuna en yakın uzaklıktan en yüksek olası merkez
+                            const double bx = std::max({0.0, double(std::min({tq.v[0].x(), tq.v[1].x(), tq.v[2].x()})) - x, x - double(std::max({tq.v[0].x(), tq.v[1].x(), tq.v[2].x()}))});
+                            const double by = std::max({0.0, double(std::min({tq.v[0].y(), tq.v[1].y(), tq.v[2].y()})) - aY, aY - double(std::max({tq.v[0].y(), tq.v[1].y(), tq.v[2].y()}))});
+                            const double dm2 = bx * bx + by * by;
+                            if (dm2 > Rb * Rb || topZ[size_t(q)] + std::sqrt(Rb * Rb - dm2) <= cz) continue;
+                            cz = std::max(cz, ballDropTri(tq, x, aY, Rb, 0));
+                        }
+                    const double z = cz - tool.diameter / 2.0;  // uç: merkez - takım yarıçapı (pay merkez yüksekliğinde)
+                    g.at(k, i) = cz < -1e29 || z < aZ - 0.5 ? -1.f : float(std::max(0.0, z - aZ));
+                }
+            } else if (!strip.triangles.empty()) {
+                // Izgara hizası: Y = eksen tam bir hücre merkezine düşsün (sırt / köşe tepeleri eksik okunmaz)
+                float mnY = 1e30f;
+                for (const Triangle &q : strip.triangles) mnY = std::min({mnY, q.v[0].y(), q.v[1].y(), q.v[2].y()});
+                const double kY = std::ceil((aY - mnY) / res + 1e-9);
+                Triangle pin;
+                pin.v[0] = pin.v[1] = pin.v[2] = QVector3D(float(x0), float(aY - kY * res), float(aZ - 2));
+                strip.triangles.push_back(pin);
+                const double margin = std::ceil((tr + 2 * res + 1) / res) * res;
+                const HeightMap hm = HeightMap::fromMesh(strip, res, margin, aZ - 1);
+                for (int i = 0; i < nX; ++i) {
+                    const double z = clAtPoint(hm, tool, allowance, g.xAt(i), aY);
+                    g.at(k, i) = z < aZ - 0.5 ? -1.f : float(std::max(0.0, z - aZ));
+                }
+            } else
+                for (int i = 0; i < nX; ++i) g.at(k, i) = -1.f;
+            ++done;
+            if (main && progress && !progress(0.85 * done / nA)) cancel = true;
+        }
     };
-    const double safeR = std::max(rMax, double(ctx.stock.max.z()) - ctx.aZ) + std::max(2.0, op.p.safeZ);
-    auto pt = [&](double x, double r, double a, Move::Type t) {
-        Move m;
-        m.type = t;
-        m.p = QVector3D(float(x), float(ctx.aY), float(ctx.aZ + r));
-        m.a = float(a);
-        return m;
+    const int threads = std::max(1, std::min<int>(int(std::thread::hardware_concurrency()), nA));
+    std::vector<std::thread> pool;
+    for (int t = 1; t < threads; ++t) pool.emplace_back(work, false);
+    work(true);
+    for (auto &t : pool) t.join();
+    if (cancel) return false;
+    // Model olmayan hücreler: o X'teki en yüksek değer (yoksa genel en yüksek)
+    float gmax = 0;
+    for (float v : g.r) gmax = std::max(gmax, v);
+    for (int i = 0; i < nX; ++i) {
+        float m = -1;
+        for (int k = 0; k < nA; ++k) m = std::max(m, g.at(k, i));
+        if (m < 0) m = gmax;
+        for (int k = 0; k < nA; ++k)
+            if (g.at(k, i) < 0) g.at(k, i) = m;
+    }
+    return true;
+}
+
+// Döner yolda gereksiz ara noktaları at: (X, yarıçap, yay boyu) uzayında aynı doğrudaysa
+void simplifyRotary(std::vector<Move> &mv, double aY, double aZ, double tol) {
+    if (mv.size() < 3 || tol <= 0) return;
+    auto key = [&](const Move &m) {
+        const double r = std::hypot(m.p.y() - aY, m.p.z() - aZ);
+        return std::array<double, 3>{double(m.p.x()), r, double(m.a)};
     };
+    std::vector<Move> out;
+    out.reserve(mv.size());
+    out.push_back(mv[0]);
+    size_t anchor = 0;
+    for (size_t i = 1; i + 1 < mv.size(); ++i) {
+        const Move &nx = mv[i + 1];
+        if (mv[i].type != Move::Feed || nx.type != Move::Feed || mv[anchor].type == Move::Rapid) {
+            out.push_back(mv[i]);
+            anchor = i;
+            continue;
+        }
+        // anchor..i+1 doğrusu, aradaki tüm noktaları tol içinde tutuyor mu
+        const auto A = key(mv[anchor]), B = key(nx);
+        const double R = std::max(1.0, std::max(A[1], B[1]));
+        bool okLine = true;
+        for (size_t j = anchor + 1; j <= i && okLine; ++j) {
+            const auto P = key(mv[j]);
+            const double dx = B[0] - A[0], da = B[2] - A[2];
+            double t = 0.5;
+            const double L2 = dx * dx + (da * R * kPi / 180) * (da * R * kPi / 180);
+            if (L2 > 1e-12) t = std::clamp(((P[0] - A[0]) * dx + (P[2] - A[2]) * da * (R * kPi / 180) * (R * kPi / 180)) / L2, 0.0, 1.0);
+            const double ex = A[0] + dx * t - P[0], er = A[1] + (B[1] - A[1]) * t - P[1], ea = (A[2] + da * t - P[2]) * kPi / 180 * R;
+            okLine = std::sqrt(ex * ex + er * er + ea * ea) <= tol;
+        }
+        // açı adımı çok büyümesin (kontrol düz çizgi sanır, yay değil): en fazla 5°
+        if (okLine && std::abs(B[2] - A[2]) <= 5.0) continue;
+        out.push_back(mv[i]);
+        anchor = i;
+    }
+    out.push_back(mv.back());
+    mv = std::move(out);
+}
+
+bool rotaryCommon(Operation &op, const MachiningContext &ctx, const Tool *&tool, double &x0, double &x1) {
+    op.path = Toolpath{};
+    op.warnings.clear();
+    tool = findTool(ctx, op.p.toolNumber);
+    if (!ctx.aAxis) {
+        op.warnings << QStringLiteral("Ayar panelinde 4. eksen döner tabla kapalı.");
+        op.dirty = true;
+        return false;
+    }
+    if (!tool) {
+        op.warnings << QStringLiteral("Takım bulunamadı: T%1").arg(op.p.toolNumber);
+        op.dirty = true;
+        return false;
+    }
+    if (!ctx.mesh || ctx.mesh->empty()) {
+        op.warnings << QStringLiteral("Döner işleme için 3D model gerekli.");
+        op.dirty = true;
+        return false;
+    }
+    x0 = ctx.model.min.x();
+    x1 = ctx.model.max.x();
+    if (std::abs(op.p.rotX1 - op.p.rotX0) > 1e-6) x0 = std::min(op.p.rotX0, op.p.rotX1), x1 = std::max(op.p.rotX0, op.p.rotX1);
+    if (x1 - x0 < 1e-3) {
+        op.warnings << QStringLiteral("X aralığı boş.");
+        op.dirty = true;
+        return false;
+    }
+    return true;
+}
+
+Move rotMove(const MachiningContext &ctx, double x, double r, double a, Move::Type t) {
+    Move m;
+    m.type = t;
+    m.p = QVector3D(float(x), float(ctx.aY), float(ctx.aZ + r));
+    m.a = float(a);
+    return m;
+}
+
+// Kütüğün A açısında, takımın altındaki (Y = eksen) üst yüzeyinin eksenden uzaklığı
+double stockRadiusAt(const MachiningContext &ctx, double stockDia, double aDeg) {
+    if (stockDia > 1e-6) return stockDia / 2.0;
+    const Bounds &b = ctx.stock;
+    // Kütük kutusunun YZ kesiti A kadar döner; Y = eksen düşey çizgisiyle kesişimin en üstü
+    const double ang = aDeg * kPi / 180.0, c = std::cos(ang), s = std::sin(ang);
+    const double ys[4] = {b.min.y(), b.max.y(), b.max.y(), b.min.y()}, zs[4] = {b.min.z(), b.min.z(), b.max.z(), b.max.z()};
+    double py[4], pz[4];
+    for (int k = 0; k < 4; ++k) {
+        const double y = ys[k] - ctx.aY, z = zs[k] - ctx.aZ;
+        py[k] = c * y - s * z;
+        pz[k] = s * y + c * z;
+    }
+    double best = 0;
+    for (int k = 0; k < 4; ++k) {
+        const int j = (k + 1) % 4;
+        if ((py[k] <= 0 && py[j] >= 0) || (py[k] >= 0 && py[j] <= 0)) {
+            const double d = py[j] - py[k];
+            const double z = std::abs(d) < 1e-12 ? std::max(pz[k], pz[j]) : pz[k] + (pz[j] - pz[k]) * (-py[k] / d);
+            best = std::max(best, z);
+        }
+    }
+    return best;
+}
+}  // namespace
+
+// Sürekli 4. eksen (A) döner bitirme: takım A ekseninin üstünde (Y = eksen), parça dönerken yüzeyi izler.
+// Helis: X her turda yan paso kadar ilerler, A kesintisiz artar. Zikzak: her A adımında X boyunca bir paso.
+static bool computeRotaryFinish(Operation &op, const MachiningContext &ctx) {
+    const Tool *tool = nullptr;
+    double x0 = 0, x1 = 0;
+    if (!rotaryCommon(op, ctx, tool, x0, x1)) return false;
+    if (tool->type != ToolType::BallEndMill && tool->type != ToolType::BullNose)
+        op.warnings << QStringLiteral("Döner bitirmede küre uçlu ya da köşe radyuslu takım önerilir.");
+    const double res = std::clamp(op.p.resolution, 0.05, 1.0);
+    RotGrid g;
+    if (!buildRotGrid(g, *ctx.mesh, *tool, op.p.allowance, ctx.aY, ctx.aZ, x0, x1, res, op.p.rotStepA, ctx.progress)) {
+        op.warnings << QStringLiteral("İptal edildi.");
+        op.dirty = true;
+        return false;
+    }
+    const double rMax = g.rMax();
+    const double dA = 360.0 / g.nA;
+    const double stepX = std::max(res, tool->diameter * std::clamp(op.p.stepOverPct, 1.0, 100.0) / 100.0);
+    double stockR = 0;
+    for (int k = 0; k < 36; ++k) stockR = std::max(stockR, stockRadiusAt(ctx, op.p.rotStockDia, k * 10.0));
+    const double safeR = std::max(rMax, stockR) + std::max(2.0, op.p.safeZ);
     std::vector<Move> &mv = op.path.moves;
-    const double xs = x0, a0 = 0;
-    mv.push_back(pt(xs, safeR, a0, Move::Rapid));
-    mv.push_back(pt(xs, radius(a0, xs) + 2.0, a0, Move::Rapid));
-    mv.push_back(pt(xs, radius(a0, xs), a0, Move::Plunge));
+    mv.push_back(rotMove(ctx, x0, safeR, 0, Move::Rapid));
+    // Önceki kaba bilinmez: hızlı iniş kütük üstünde durur, gerisi dalma ilerlemesiyle
+    const double r0 = g.sample(0, x0);
+    mv.push_back(rotMove(ctx, x0, std::min(safeR, std::max(r0 + 2.0, stockRadiusAt(ctx, op.p.rotStockDia, 0) + 1.0)), 0, Move::Rapid));
+    mv.push_back(rotMove(ctx, x0, r0, 0, Move::Plunge));
     if (op.p.rotStyle == 0) {
-        // Helis: tur başına stepX
         const double turns = (x1 - x0) / stepX;
         const int n = std::max(2, int(std::ceil(turns * 360.0 / dA)));
         for (int s = 1; s <= n; ++s) {
             const double t = double(s) / n, a = turns * 360.0 * t, x = x0 + (x1 - x0) * t;
-            mv.push_back(pt(x, radius(a, x), a, Move::Feed));
+            mv.push_back(rotMove(ctx, x, g.sample(a, x), a, Move::Feed));
         }
-        // son kenarda tam bir tur
-        const double aEnd = turns * 360.0;
-        for (int s = 1; s <= nA; ++s) mv.push_back(pt(x1, radius(aEnd + 360.0 * s / nA, x1), aEnd + 360.0 * s / nA, Move::Feed));
+        const double aEnd = turns * 360.0;  // son kenarda tam bir tur
+        for (int s = 1; s <= g.nA; ++s) mv.push_back(rotMove(ctx, x1, g.sample(aEnd + 360.0 * s / g.nA, x1), aEnd + 360.0 * s / g.nA, Move::Feed));
     } else {
-        // Zikzak: her A adımında X boyunca bir paso; A adımı yan paso kadar yay (en dış yarıçapta)
+        // Zikzak: her A adımında X boyunca bir paso; A adımı en dış yarıçapta yan paso kadar yay. Pasolar arası A,
+        // yüzeyde kalarak döner (kalkmadan).
         const double stepDeg = std::clamp(stepX / std::max(1.0, rMax) * 180.0 / kPi, 0.2, 90.0);
         const int nPass = std::max(1, int(std::ceil(360.0 / stepDeg)));
-        const int nPts = std::max(2, int(std::ceil((x1 - x0) / res)));
         for (int pIdx = 0; pIdx < nPass; ++pIdx) {
             const double a = 360.0 * pIdx / nPass;
             const bool fwd = pIdx % 2 == 0;
-            for (int s = 0; s <= nPts; ++s) {
-                const double x = fwd ? x0 + (x1 - x0) * s / nPts : x1 - (x1 - x0) * s / nPts;
-                mv.push_back(pt(x, radius(a, x), a, Move::Feed));
+            for (int s = 0; s < g.nX; ++s) {
+                const double x = g.xAt(fwd ? s : g.nX - 1 - s);
+                mv.push_back(rotMove(ctx, x, g.sample(a, x), a, Move::Feed));
             }
         }
     }
     const Move last = mv.back();
-    mv.push_back(pt(last.p.x(), safeR, last.a, Move::Rapid));
+    mv.push_back(rotMove(ctx, last.p.x(), safeR, last.a, Move::Rapid));
+    simplifyRotary(mv, ctx.aY, ctx.aZ, std::max(0.002, std::min(0.01, res * 0.05)));
     op.path.aY = float(ctx.aY);
     op.path.aZ = float(ctx.aZ);
     op.path.notes.prepend(QStringLiteral("4. eksen surekli doner bitirme (%1)").arg(op.p.rotStyle == 0 ? QStringLiteral("helis") : QStringLiteral("zikzak")));
+    op.dirty = false;
+    if (ctx.progress) ctx.progress(1.0);
+    return true;
+}
+
+// 4. eksen döner kaba: kütükten forma yarıçap katmanları. Her katmanda A adımlarında X boyunca zikzak paso;
+// yalnız malzeme kalan X aralığı kesilir, pasolar arası A dönüşü kalan malzemenin üstünden yapılır.
+static bool computeRotaryRough(Operation &op, const MachiningContext &ctx) {
+    const Tool *tool = nullptr;
+    double x0 = 0, x1 = 0;
+    if (!rotaryCommon(op, ctx, tool, x0, x1)) return false;
+    const double res = std::clamp(op.p.resolution, 0.1, 2.0);
+    RotGrid g;
+    if (!buildRotGrid(g, *ctx.mesh, *tool, op.p.allowance, ctx.aY, ctx.aZ, x0, x1, res, op.p.rotStepA, ctx.progress)) {
+        op.warnings << QStringLiteral("İptal edildi.");
+        op.dirty = true;
+        return false;
+    }
+    const int nA = g.nA, nX = g.nX;
+    // Kalan malzeme (eksenden yarıçap), başta kütük
+    std::vector<float> rem(g.r.size());
+    double stockR = 0;
+    for (int k = 0; k < nA; ++k) {
+        const double sr = stockRadiusAt(ctx, op.p.rotStockDia, g.aAt(k));
+        stockR = std::max(stockR, sr);
+        for (int i = 0; i < nX; ++i) rem[size_t(k) * nX + i] = float(sr);
+    }
+    const double rMin = *std::min_element(g.r.begin(), g.r.end());
+    if (stockR <= rMin + 1e-3) {
+        op.warnings << QStringLiteral("Kütük modelden büyük değil: kaldırılacak malzeme yok.");
+        op.dirty = false;
+        return true;
+    }
+    const double stepDown = std::max(0.1, op.p.stepDown);
+    const double stepX = std::max(0.2, tool->diameter * std::clamp(op.p.stepOverPct, 5.0, 95.0) / 100.0);
+    const double clear = std::max(1.0, op.p.approachDist);
+    const double safeR = stockR + std::max(2.0, op.p.safeZ);
+    const int nLayers = std::max(1, int(std::ceil((stockR - rMin) / stepDown - 1e-6)));
+    std::vector<Move> &mv = op.path.moves;
+    mv.push_back(rotMove(ctx, x0, safeR, 0, Move::Rapid));
+    double curA = 0, curX = x0;
+    bool atSafe = true;
+    auto remAt = [&](int k, int i) -> float & { return rem[size_t(((k % nA) + nA) % nA) * nX + i]; };
+    // Takım A açısında, X aralığı [xa, xb] boyunca dik inerken ilk değeceği malzeme yüksekliği (eksenden):
+    // δ açı uzaklığındaki ışında kalan malzeme rem, takım genişliğindeyse (rem·sin δ <= R) yüksekliği rem·cos δ
+    const double toolR = tool->diameter / 2.0;
+    auto clearAt = [&](double aDeg, double xa, double xb) {
+        double u = std::fmod(aDeg, 360.0);
+        if (u < 0) u += 360.0;
+        const int kc = int(std::lround(u / 360.0 * nA)) % nA;
+        const int ia = std::max(0, int(std::floor((xa - toolR - x0) / ((x1 - x0) / (nX - 1))))),
+                  ib = std::min(nX - 1, int(std::ceil((xb + toolR - x0) / ((x1 - x0) / (nX - 1)))));
+        double h = 0;
+        for (int d = -nA / 4; d <= nA / 4; ++d) {
+            const double dl = std::abs(d) * 2 * kPi / nA, sd = std::sin(dl), cd = std::cos(dl);
+            for (int i = ia; i <= ib; ++i) {
+                const double r = remAt(kc + d, i);
+                if (r * sd <= toolR + 0.5) h = std::max(h, r * cd);
+            }
+        }
+        return h;
+    };
+    for (int L = 1; L <= nLayers; ++L) {
+        const double rL = std::max(rMin, stockR - L * stepDown);
+        // Bu katmanda A adımı: yan paso katman yarıçapındaki yay kadar
+        const double stepDeg = std::clamp(stepX / std::max(1.0, rL + stepDown) * 180.0 / kPi, 360.0 / nA, 60.0);
+        const int nPass = std::max(4, int(std::ceil(360.0 / stepDeg)));
+        bool fwd = true;
+        for (int pIdx = 0; pIdx < nPass; ++pIdx) {
+            // Katmanlar arasında başlangıç açısı kayar: aynı yerden sürekli dalınmaz
+            const double aRaw = curA + 360.0 * pIdx / nPass;
+            const int k = int(std::lround(std::fmod(std::fmod(aRaw, 360.0) + 360.0, 360.0) / 360.0 * nA)) % nA;
+            // açı ızgaraya oturtulur: form değeri o açıda kesin hesaplanmış
+            const double a = aRaw - std::fmod(std::fmod(aRaw, 360.0) + 360.0, 360.0) + 360.0 * k / nA;
+            // Bu açıda hedef = max(katman, form); kesilecek X aralığı: kalan > hedef. Takım genişliğince komşu açılar da
+            const int kw = std::max(0, int(std::ceil(std::asin(std::min(1.0, tool->diameter / 2.0 / std::max(1.0, rL))) * 180.0 / kPi / (360.0 / nA))));
+            int iFirst = -1, iLast = -1;
+            std::vector<double> tgt(static_cast<size_t>(nX), 0.0);
+            for (int i = 0; i < nX; ++i) {
+                // ızgara değeri takımın Y genişliğini zaten içerir (o açıda takım altındaki tüm yüzey)
+                const double t = std::max(rL, double(g.at(k, i)));
+                tgt[size_t(i)] = t;
+                if (remAt(k, i) > t + 0.01) {
+                    if (iFirst < 0) iFirst = i;
+                    iLast = i;
+                }
+            }
+            if (iFirst < 0) continue;
+            // Takım yarıçapı kadar uzat (kenarda temiz giriş / çıkış)
+            const int ext = int(std::ceil(tool->diameter / 2.0 / ((x1 - x0) / (nX - 1))));
+            iFirst = std::max(0, iFirst - ext);
+            iLast = std::min(nX - 1, iLast + ext);
+            const int iS = fwd ? iFirst : iLast, iE = fwd ? iLast : iFirst, di = fwd ? 1 : -1;
+            // Bağlantı: önceki konumdan bu açıya, aradaki açılarda takımın altındaki en yüksek malzemenin üstünden
+            double linkR = 0;
+            {
+                const double aFrom = atSafe ? a : std::min(a, double(mv.back().a)), aTo = atSafe ? a : std::max(a, double(mv.back().a));
+                const double xa = std::min(curX, g.xAt(iS)), xb = std::max(curX, g.xAt(iS));
+                for (double aa = aFrom; aa <= aTo + 1e-9; aa += 360.0 / nA) linkR = std::max(linkR, clearAt(aa, xa, xb));
+                linkR = std::max(linkR, clearAt(aTo, xa, xb));
+            }
+            linkR = std::min(safeR, linkR + clear);
+            const double xS = g.xAt(iS);
+            if (atSafe) {
+                mv.push_back(rotMove(ctx, xS, safeR, a, Move::Rapid));
+            } else {
+                const Move prev = mv.back();
+                if (prev.p.z() - ctx.aZ < linkR - 1e-4) mv.push_back(rotMove(ctx, curX, linkR, prev.a, Move::Rapid));
+                mv.push_back(rotMove(ctx, xS, std::max(linkR, double(mv.back().p.z()) - ctx.aZ), a, Move::Rapid));
+            }
+            mv.push_back(rotMove(ctx, xS, std::min(std::max(linkR, std::max(tgt[size_t(iS)], clearAt(a, xS, xS)) + clear), safeR), a, Move::Rapid));
+            mv.push_back(rotMove(ctx, xS, tgt[size_t(iS)], a, Move::Plunge));
+            for (int i = iS;; i += di) {
+                mv.push_back(rotMove(ctx, g.xAt(i), tgt[size_t(i)], a, Move::Feed));
+                if (i == iE) break;
+            }
+            // Kalan malzemeyi güncelle: takımın kapladığı açılar
+            for (int d = -kw; d <= kw; ++d) {
+                // düz taban t yüksekliğinde: d açı uzaklığındaki ışın tabana t / cos(açı)'da değer (t·tan(açı) <= R ise)
+                const double dl = std::abs(d) * 360.0 / nA * kPi / 180.0, cd = std::cos(dl), td = std::tan(dl);
+                for (int i = std::min(iS, iE); i <= std::max(iS, iE); ++i) {
+                    if (tgt[size_t(i)] * td > tool->diameter / 2.0 - 1e-6) continue;
+                    float &r = remAt(k + d, i);
+                    r = std::min(r, float(tgt[size_t(i)] / std::max(0.2, cd)));
+                }
+            }
+            curX = g.xAt(iE);
+            // kalkma: kesim sonunda takımın altındaki malzemenin üstüne
+            const double up = clearAt(a, curX, curX);
+            mv.push_back(rotMove(ctx, curX, std::min(safeR, std::max(up, tgt[size_t(iE)]) + clear), a, Move::Rapid));
+            atSafe = false;
+            fwd = !fwd;
+        }
+        curA += 360.0 / nPass * 0.5;
+        if (ctx.progress && !ctx.progress(0.85 + 0.15 * L / nLayers)) {
+            op.warnings << QStringLiteral("İptal edildi.");
+            op.dirty = true;
+            return false;
+        }
+    }
+    const Move last = mv.back();
+    mv.push_back(rotMove(ctx, last.p.x(), safeR, last.a, Move::Rapid));
+    simplifyRotary(mv, ctx.aY, ctx.aZ, std::max(0.005, std::min(0.02, res * 0.05)));
+    op.path.aY = float(ctx.aY);
+    op.path.aZ = float(ctx.aZ);
+    op.path.notes.prepend(QStringLiteral("4. eksen doner kaba: %1 katman, paso %2").arg(nLayers).arg(stepDown, 0, 'f', 2));
     op.dirty = false;
     return true;
 }
 
 bool computeOperation(Operation &op, const MachiningContext &ctx) {
+    if (op.type == OpType::RotaryFinish) return computeRotaryFinish(op, ctx);
+    if (op.type == OpType::RotaryRough) return computeRotaryRough(op, ctx);
     const int mode = ctx.aAxis ? op.p.axis4Mode : 0;
     if (op.p.axis4Mode != 0 && !ctx.aAxis) {
         const bool ok = computeOperation3(op, ctx);

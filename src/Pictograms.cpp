@@ -377,6 +377,36 @@ QIcon strategyIcon(Pic kind, int size) {
         rect(8, 14, 16, 6);
         rect(11, 8, 10, 6, true);
         break;
+    case Pic::RotRough:
+    case Pic::RotFinish:
+    case Pic::RotIndex:
+    case Pic::RotWrap: {
+        // Yatay silindir (A ekseni X boyunca) + sağda dönüş oku
+        auto ell = [&](double x, double y, double rx, double ry, bool acc = false) {
+            p.setPen(acc ? path : glyph);
+            p.drawEllipse(P(x, y), rx * u, ry * u);
+        };
+        ell(7, 16, 3, 8);
+        line(7, 8, 25, 8);
+        line(7, 24, 25, 24);
+        p.setPen(glyph);
+        p.drawArc(QRectF(P(22, 8), P(28, 24)), -90 * 16, 180 * 16);
+        if (kind == Pic::RotRough) {
+            pline({{9, 11}, {24, 11}});
+            pline({{9, 14}, {24, 14}});
+            pline({{9, 17}, {24, 17}});
+        } else if (kind == Pic::RotFinish) {
+            for (int k = 0; k < 4; ++k) pline({{9.0 + 4 * k, 24}, {13.0 + 4 * k, 8}});
+        } else if (kind == Pic::RotIndex) {
+            rect(12, 10, 8, 6, true);
+            line(16, 2, 16, 9, true);
+        } else {
+            pline({{9, 18}, {12, 13}, {15, 18}, {18, 13}, {21, 18}, {24, 13}});
+        }
+        p.setPen(QPen(kOrange, 1.4 * u));
+        p.drawArc(QRectF(P(1, 3), P(13, 29)), 100 * 16, 160 * 16);
+        break;
+    }
     }
     return QIcon(pm);
 }

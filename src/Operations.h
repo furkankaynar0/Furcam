@@ -85,8 +85,11 @@ enum class OpType {
     ProjectFlow,    // İki eğri akışında yansıtma
     ProjectCircular,// Dairesel yansıtma
     SurfaceForm,    // Yüzey formunda işleme (dik: Z-sabit, yatık: paralel)
-    Slot            // Kanal işleme (takım merkezi çizgi üzerinde, 2D sabit derinlik / 3D yüzeyi izler)
+    Slot,           // Kanal işleme (takım merkezi çizgi üzerinde, 2D sabit derinlik / 3D yüzeyi izler)
+    RotaryRough,    // 4. eksen döner kaba: A ekseni etrafında yarıçap katmanlarıyla (kütükten forma)
+    RotaryFinish    // 4. eksen döner bitirme: sürekli A (helis ya da X boyunca zikzak)
 };
+inline bool isRotaryType(OpType t) { return t == OpType::RotaryRough || t == OpType::RotaryFinish; }
 
 QStringList opTypeNames();
 // Takım değişimini azaltan sıra: takımlar ilk göründükleri sırada, her takımın işlemleri kendi sırasıyla
@@ -417,6 +420,7 @@ struct OpParams {
     int rotStyle = 0;             // 0 helis (spiral, kesintisiz), 1 X boyunca zikzak (her A adımında bir paso)
     double rotStepA = 2;          // Açı örnekleme aralığı (derece)
     double rotX0 = 0, rotX1 = 0;  // X aralığı (ikisi 0 = model)
+    double rotStockDia = 0;       // Döner işlemde yuvarlak kütük çapı (0 = Ayar panelindeki blok kütük)
     // ---- Takım yolunu dönüştür (Taşı / Döndür / Aynala, tekrar ile) ----
     int xfMode = 0;               // 0 yok, 1 taşı, 2 döndür, 3 aynala
     double xfDx = 0, xfDy = 0, xfDz = 0;  // Taşı: her kopyada bu kadar
