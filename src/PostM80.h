@@ -22,6 +22,10 @@ struct PostOptions {
     bool toolPrestage = true;        // M06'dan sonra sıradaki takımı T ile hazırla
     bool aAxis = false;              // 4. eksen döner tabla (A, X etrafında)
     double aY = 0, aZ = 0;           // A ekseni çizgisi (model Y, Z); G54 Y/Z burada olmalı
+    // 4. eksen fren (kelepçe): endeksli işlemde A konumlanınca sıkılır, sürekli A'dan / dönmeden önce bırakılır
+    bool aClamp = false;
+    QString aClampCode = QStringLiteral("M10"), aUnclampCode = QStringLiteral("M11");
+    bool inverseTime = false;        // Sürekli A hareketlerinde G93 ters zaman ilerlemesi (F = 1/dk); kapalıysa G94 düzeltilmiş F
     bool highSpeed = false;          // Yüksek hızlı işleme modu (G5 P10000 ... G5 P0), makinede opsiyon olmalı                // Yaya oturan noktaları G2/G3 olarak yaz
 };
 

@@ -43,6 +43,22 @@ public:
     QVector3D pos;
 
     double aPos = 0;  // 4. eksen A (derece)
+    bool aClamped = false;  // A freni sıkılı
+    bool invTime = false;   // G93 ters zaman ilerlemesi açık
+    void unclampA() {
+        if (opt.aClamp && aClamped) line(opt.aUnclampCode);
+        aClamped = false;
+    }
+    void clampA() {
+        if (opt.aClamp && !aClamped) line(opt.aClampCode);
+        aClamped = opt.aClamp;
+    }
+    void setInverse(bool on) {
+        if (on == invTime) return;
+        line(on ? QStringLiteral("G93") : QStringLiteral("G94"));
+        invTime = on;
+        lastF = -1;
+    }
     void move(int g, const QVector3D &p, double f, const double *a = nullptr) {
         QStringList words;
         if (g != gMotion) words << QStringLiteral("G%1").arg(g);
@@ -62,8 +78,9 @@ public:
             any = true;
         }
         if (!any) return;
-        if (g != 0 && std::abs(f - lastF) > 1e-6) {
-            words << QStringLiteral("F%1").arg(static_cast<int>(std::lround(f)));
+        if (g != 0 && (invTime || std::abs(f - lastF) > 1e-6)) {
+            // G93'te F her blokta yazılır (1/dk, ondalıklı)
+            words << (invTime ? QStringLiteral("F%1").arg(num(f)) : QStringLiteral("F%1").arg(static_cast<int>(std::lround(f))));
             lastF = f;
         }
         gMotion = g;
@@ -127,6 +144,14 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
     w.line(QStringLiteral("G21 G49 G80 G90 G40"));
     if (opt.aAxis) {
         w.line(QStringLiteral("(4. EKSEN A - G54 Y0 Z0 DONER EKSEN MERKEZINDE)"));
+        bool anyVar = false;
+        for (const Operation *op : ops)
+            for (const Move &m : op->path.moves)
+                if (!op->path.moves.empty() && std::abs(m.a - op->path.moves.front().a) > 1e-6f) {
+                    anyVar = true;
+                    break;
+                }
+        if (anyVar) w.line(QStringLiteral("(SUREKLI A: #8213 DONME EKSENI TIPI 0 VEYA 1 OLMALI, A 360 USTU YAZILIR)"));
         if (warnings && (std::abs(opt.aY - o.y()) > 0.01 || std::abs(opt.aZ - o.z()) > 0.01))
             *warnings << QStringLiteral("4. eksen: G54 Y/Z döner eksen merkezinde değil (G54'e göre Y%1 Z%2). Endeksli işlemler için G54'ü eksen merkezine alın.")
                              .arg(opt.aY - o.y(), 0, 'f', 3).arg(opt.aZ - o.z(), 0, 'f', 3);
@@ -229,9 +254,14 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
             *warnings << QStringLiteral("%1: 4. eksen (A) hareketi var ama post ayarında 4. eksen kapalı.").arg(op.name);
         if (opt.aAxis && std::abs(opA - w.aPos) > 1e-6) {
             if (!toolChange) w.line(QStringLiteral("G91 G28 Z0"));
+            w.unclampA();
             w.line(QStringLiteral("G90 G0 A%1").arg(w.num(opA)));
             w.aPos = opA;
             w.hasPos = false;
+        }
+        if (opt.aAxis) {
+            if (varA) w.unclampA();  // sürekli A: fren açık
+            else w.clampA();         // endeksli: konumda sık
         }
         w.line(QStringLiteral("S%1 %2").arg(rpm).arg(tool->spindleCCW && tool->type != ToolType::Tap ? QStringLiteral("M4") : QStringLiteral("M3")));
         w.line(QStringLiteral("G17"));
@@ -418,13 +448,19 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
                         flush();
                         const double a = m.a;
                         double f = feedFor(m, p, last);
-                        // G94'te kontrol A derecesini mm gibi bileşke hıza katar; parça yüzeyindeki gerçek hız F olsun diye düzelt
                         const double da = mi > 0 ? std::abs(a - op.path.moves[mi - 1].a) : 0.0;
-                        if (da > 1e-6) {
-                            const double d = (p - last).length();
-                            const double r = std::hypot(p.y() - (opt.aY - o.y()), p.z() - (opt.aZ - o.z()));
-                            const double surf = std::hypot(d, r * da * 3.14159265358979 / 180.0);
-                            if (surf > 1e-6) f = std::clamp(std::round(f * std::hypot(d, da) / surf * 10.0) / 10.0, 1.0, 99999.0);
+                        const double d = (p - last).length();
+                        // Takım ucunun parça yüzeyindeki yolu: doğrusal + A yayı (ortalama yarıçapta)
+                        const double r0 = std::hypot(last.y() - (opt.aY - o.y()), last.z() - (opt.aZ - o.z()));
+                        const double r1 = std::hypot(p.y() - (opt.aY - o.y()), p.z() - (opt.aZ - o.z()));
+                        const double surf = std::hypot(d, 0.5 * (r0 + r1) * da * 3.14159265358979 / 180.0);
+                        if (opt.inverseTime) {
+                            // G93: F = 1 / süre (dk). Kontrol her bloğu tam bu sürede bitirir, A ve XYZ birlikte
+                            w.setInverse(true);
+                            if (surf > 1e-6) f = std::clamp(f / surf, 0.001, 99999.0);
+                        } else if (da > 1e-6 && surf > 1e-6) {
+                            // G94'te kontrol A derecesini mm gibi bileşke hıza katar; parça yüzeyindeki gerçek hız F olsun diye düzelt
+                            f = std::clamp(std::round(f * std::hypot(d, da) / surf * 10.0) / 10.0, 1.0, 99999.0);
                         }
                         w.move(1, p, f, &a);
                         last = p;
@@ -550,6 +586,7 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
                 cursor = bk.e;
             }
             emitRange(cursor, mvv.size());
+            w.setInverse(false);
             if (compOn) w.line(QStringLiteral("G40"));
             for (; codeAt < codes.size(); ++codeAt) w.line(codes[codeAt].second);
         }
@@ -560,7 +597,11 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
     w.line(QStringLiteral("M9"));
     w.line(QStringLiteral("M5"));
     w.line(QStringLiteral("G28 G91 Z0"));
-    if (opt.aAxis && std::abs(w.aPos) > 1e-9) w.line(QStringLiteral("G90 G0 A0"));
+    if (opt.aAxis && std::abs(w.aPos) > 1e-9) {
+        w.unclampA();
+        // Sürekli dönüşten sonra A çok turlu olabilir: en kısa yoldan 0'a (dönme ekseni tipi #8213 kısa yol açıksa)
+        w.line(QStringLiteral("G90 G0 A0"));
+    }
     w.line(QStringLiteral("G28 G91 Y0"));
     w.line(QStringLiteral("M30"));
     if (!subText.isEmpty()) {

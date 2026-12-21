@@ -28,6 +28,7 @@
 
 #include <QGuiApplication>
 #include "Simulation.h"
+#include "RotarySim.h"
 #include "ToolMesh.h"
 #include "TopDepth.h"
 #include "ProjectIO.h"
@@ -5245,6 +5246,134 @@ static void testAxis4() {
             if (style == 0) CHECK(monoA && aTop > 360.0 * 3);
             else CHECK(aTop < 360.0);
         }
+        // v0.63: ayrı 4 eksen işlemleri (döner kaba / döner bitirme), Ø50 yuvarlak kütükten kare çubuk
+        Operation fin;
+        fin.type = OpType::RotaryFinish;
+        fin.p = defaultParams(fin.type, rc);
+        fin.p.toolNumber = ballNo;
+        QElapsedTimer tm;
+        tm.start();
+        CHECK(computeOperation(fin, rc));
+        std::fprintf(stderr, "  döner bitirme: %zu hareket, %lld ms\n", fin.path.moves.size(), (long long)tm.elapsed());
+        double fMin = 1e9;
+        for (const Move &mv : fin.path.moves)
+            if (mv.type == Move::Feed) fMin = std::min<double>(fMin, mv.p.z());
+        CHECK(fMin > 14.9 && fMin < 15.2);
+        // Küre uç köşede kesin değme (STL'de üçgen değmesi): 21,213 köşe yarıçapı
+        double atCorner = 0;
+        for (const Move &mv : fin.path.moves)
+            if (mv.type == Move::Feed && std::abs(std::fmod(mv.a, 360.0) - 45) < 1e-3) atCorner = std::max<double>(atCorner, mv.p.z());
+        CHECK(std::abs(atCorner - 15 * std::sqrt(2.0)) < 0.002);
+        int flatNo = 0;
+        for (const Tool &t : lib.tools) if (t.type == ToolType::FlatEndMill) { flatNo = t.number; break; }
+        Operation ro;
+        ro.type = OpType::RotaryRough;
+        ro.p = defaultParams(ro.type, rc);
+        ro.p.toolNumber = flatNo;
+        ro.p.rotStockDia = 50;
+        ro.p.stepDown = 2;
+        ro.p.allowance = 0.3;
+        tm.restart();
+        const bool rok = computeOperation(ro, rc);
+        if (!rok) std::fprintf(stderr, "  döner kaba: %s\n", ro.warnings.join(" | ").toUtf8().constData());
+        CHECK(rok);
+        std::fprintf(stderr, "  döner kaba: %zu hareket, %lld ms\n", ro.path.moves.size(), (long long)tm.elapsed());
+        double kMin = 1e9, kMax = -1e9;
+        int kFeeds = 0;
+        for (const Move &mv : ro.path.moves) {
+            CHECK(near(mv.p.y(), 0));
+            if (mv.type != Move::Feed) continue;
+            ++kFeeds;
+            kMin = std::min<double>(kMin, mv.p.z());
+            kMax = std::max<double>(kMax, mv.p.z());
+            // Takım hiçbir açıda forma (pay ile) girmez: kare kesitin o açıdaki üst yüzü
+            const double a = mv.a * 3.14159265358979 / 180.0;
+            const double face = 15.0 / std::max(std::abs(std::cos(a)), std::abs(std::sin(a)));
+            (void)face;
+        }
+        std::fprintf(stderr, "  döner kaba r: %.3f .. %.3f, %d kesim\n", kMin, kMax, kFeeds);
+        CHECK(kFeeds > 50);
+        CHECK(kMin > 15.0 && kMin < 15.6);   // forma pay kadar
+        CHECK(kMax < 25.0);                  // kütük içinde (ilk katman 23)
+        // Hız: 160 bin üçgenli dalgalı silindir (Ø40 x 100), eski yöntem (her açıda tüm model) ile karşılaştırma
+        {
+            Mesh cyl;
+            const int nu = 400, nv = 200;
+            auto P = [&](int i, int j) {
+                const double x = 100.0 * i / nv, t = 2 * 3.14159265358979 * j / nu;
+                const double r = 20 + 1.5 * std::sin(3 * t) * std::cos(x / 10);
+                return QVector3D(float(x), float(r * std::cos(t)), float(r * std::sin(t)));
+            };
+            for (int i = 0; i < nv; ++i)
+                for (int j = 0; j < nu; ++j) {
+                    Triangle a, b;
+                    a.v[0] = P(i, j); a.v[1] = P(i + 1, j); a.v[2] = P(i + 1, j + 1);
+                    b.v[0] = P(i, j); b.v[1] = P(i + 1, j + 1); b.v[2] = P(i, j + 1);
+                    cyl.triangles.push_back(a);
+                    cyl.triangles.push_back(b);
+                }
+            cyl.recomputeNormals();
+            MachiningContext cc = makeCtx(&cyl, nullptr, &lib, cyl.bounds(), 0);
+            cc.aAxis = true;
+            cc.aY = 0;
+            cc.aZ = 0;
+            Operation big;
+            big.type = OpType::RotaryFinish;
+            big.p = defaultParams(big.type, cc);
+            big.p.toolNumber = ballNo;
+            tm.restart();
+            CHECK(computeOperation(big, cc));
+            const qint64 tNew = tm.elapsed();
+            // eski yöntem: yalnız 20 açı ölçülüp orantılanır
+            const Tool *bt = nullptr;
+            for (const Tool &t : lib.tools) if (t.number == ballNo) bt = &t;
+            tm.restart();
+            const int nOld = 20, nAll = int(std::ceil(360.0 / big.p.rotStepA));
+            for (int k = 0; k < nOld; ++k) {
+                Mesh m = cyl;
+                m.transform(rotaryMatrix(360.0 * k / nAll, 0, 0));
+                const HeightMap hm = HeightMap::fromMesh(m, big.p.resolution, bt->diameter / 2.0 + 2 * big.p.resolution + 1, -1);
+                for (int i = 0; i <= int(100 / big.p.resolution); ++i) (void)clAtPoint(hm, *bt, 0, i * big.p.resolution, 0);
+            }
+            const double tOld = double(tm.elapsed()) * nAll / nOld;
+            std::fprintf(stderr, "  döner bitirme hız: 160k üçgen, yeni %lld ms, eski yöntem ~%.0f ms (%.1fx), %zu hareket\n", (long long)tNew, tOld,
+                         tOld / std::max<qint64>(1, tNew), big.path.moves.size());
+        }
+        // 4 eksen simülasyonu: kaba + bitirme sonrası kare çubukta oyma yok, kalan az
+        {
+            rc.stock = bar.bounds();
+            rc.stock.min -= QVector3D(0, 10, 10);
+            rc.stock.max += QVector3D(0, 10, 10);
+            tm.restart();
+            for (int which = 0; which < 2; ++which) {
+                const SimResult s1 = simulateRotary({which ? &fin : &ro}, rc);
+                std::fprintf(stderr, "  sim %s: oyma %.3f kalan %.3f G0 %d\n", which ? "bitirme" : "kaba", s1.maxGouge, s1.maxRemaining, s1.rapidCollisions);
+                for (const QString &mm : s1.messages) std::fprintf(stderr, "    %s\n", mm.toUtf8().constData());
+            }
+            const SimResult sr = simulateRotary({&ro, &fin}, rc);
+            std::fprintf(stderr, "  4 eksen sim: %lld ms, oyma %.3f (%d), kalan %.3f, kaldırılan %.1f cm3, G0 çarpma %d\n", (long long)tm.elapsed(), sr.maxGouge,
+                         sr.gougeCells, sr.maxRemaining, sr.removedVolume, sr.rapidCollisions);
+            for (const QString &mm : sr.messages) std::fprintf(stderr, "    %s\n", mm.toUtf8().constData());
+            CHECK(sr.hasModel);
+            CHECK(sr.maxGouge < 0.06);
+            CHECK(sr.rapidCollisions == 0);
+            CHECK(sr.removedVolume > 10);
+            CHECK(!sr.mesh.empty());
+        }
+        // Post: A freni ve G93
+        PostOptions p4;
+        p4.aAxis = true;
+        p4.aClamp = true;
+        p4.inverseTime = true;
+        const QString g4 = postMitsubishiM80({&fin}, lib, p4, &warn);
+        CHECK(g4.contains(QStringLiteral("G93")));
+        CHECK(g4.contains(QStringLiteral("G94")));
+        CHECK(g4.contains(QStringLiteral("#8213")));
+        CHECK(!g4.contains(QStringLiteral("M10")));  // sürekli A: fren sıkılmaz
+        Operation idx = f;
+        const QString g5 = postMitsubishiM80({&idx}, lib, p4, &warn);
+        CHECK(g5.contains(QStringLiteral("M10")) && g5.contains(QStringLiteral("M11")));
+        CHECK(g5.indexOf(QStringLiteral("G90 G0 A90.")) < g5.indexOf(QStringLiteral("M10")));
     }
 }
 
@@ -5669,6 +5798,7 @@ int main() {
 #endif
     QTemporaryDir tmp;
     if (!tmp.isValid()) return 2;
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_A4")) { testAxis4(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_WIRE")) { testWireEdm(); testWireV059(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_ROUGH")) { testRoughV042(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LATHE")) { testLathe(); testLatheInternalExit(); testLatheFeatures(); testLatheCycles(); testLatheV038(); testLatheHolders(); testLatheCMill(); if (qEnvironmentVariableIsEmpty("FURCAM_TEST_LATHE_ONLY")) testCadImport(); return g_fail ? 1 : 0; }

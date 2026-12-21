@@ -142,6 +142,9 @@ private:
     bool m_postArcs = true;         // G2/G3 yay çıkışı
     QString m_shopName;             // G-code başlığında firma adı
     bool m_postHighSpeed = false;   // G5 P10000 yüksek hız modu
+    bool m_postAClamp = false;      // 4. eksen freni (M10 / M11)
+    QString m_postAClampOn = QStringLiteral("M10"), m_postAClampOff = QStringLiteral("M11");
+    bool m_postInverseTime = false; // sürekli A'da G93
     bool m_showingSim = false;
     QString m_projectPath;  // açık / kaydedilmiş proje dosyası
     void updateWindowTitle();
@@ -236,6 +239,10 @@ public:
     void duplicateSelectedOp();
     void transformSelectedOp();
     void axis4SelectedOp();
+    void axis4MultiFace();
+    void axis4Wrap(OpType type);
+    void ensureRotary();
+    bool maybeRotarySim(bool uptoSelected, double fraction = 1.0);
     void onAutoDrillHoles();   // Unsur İşle: Strateji Yöneticisi kurallarıyla (MainWindowStrategy.cpp)
     void strategyManager();
     void rotaryDemo(int style);  // ekran görüntüsü: döner bitirme işlemi ekler

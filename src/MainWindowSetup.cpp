@@ -401,9 +401,9 @@ QWidget *MainWindow::buildAyarWidget() {
     form->addRow(QString(), m_showStock);
     // 4. eksen (A): X'e paralel döner eksen
     m_rotary = new QCheckBox(QStringLiteral("4. eksen döner tabla (A, X etrafında)"));
-    m_rotary->setToolTip(QStringLiteral("İşlemde sağ tık > 4. Eksen ile endeksli (3+1) işleme ya da silindire sarma kullanılır; posta A ekseni yazılır.\n"
-                                        "G54 Y0 Z0 döner eksenin merkezinde olmalıdır."));
-    m_rotAuto = new QCheckBox(QStringLiteral("Eksen merkezi = kütük merkezi"));
+    m_rotary->setToolTip(QStringLiteral("4 EKSEN şeridi: döner kaba, döner bitirme, çok yüzlü (3+1), silindire sarma. Posta A ekseni yazılır.\n"
+                                        "G54 Y0 Z0 otomatik olarak döner eksenin merkezine alınır (X seçilen sıfırdan)."));
+    m_rotAuto = new QCheckBox(QStringLiteral("Eksen merkezi = parça merkezi (Y, Z)"));
     m_rotAuto->setChecked(true);
     m_rotY = new QDoubleSpinBox;
     m_rotZ = new QDoubleSpinBox;

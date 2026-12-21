@@ -40,7 +40,8 @@ bool Stock::cylinder(const Bounds &model, QPointF &c, double &r) const {
 bool Stock::rotaryCenter(const Bounds &model, double &y, double &z) const {
     if (!rotary) return false;
     if (rotAuto) {
-        const Bounds b = box(model);
+        // Döner işlemde çubuk eksene ortalı bağlanır: eksen parçanın Y/Z merkezinde (kütük payı alt/üst farklı olabilir)
+        const Bounds b = model.valid ? model : box(model);
         if (!b.valid) return false;
         y = b.center().y();
         z = b.center().z();
@@ -54,6 +55,18 @@ bool Stock::rotaryCenter(const Bounds &model, double &y, double &z) const {
 QVector3D Stock::originPoint(const Bounds &model) const {
     const Bounds b = box(model);
     if (!b.valid) return {};
+    // 4. eksen: G54 Y0 Z0 her zaman döner eksenin merkezi (endeksli / döner işlemler buna göre); X seçilen sıfırdan
+    if (rotary && !useCustom) {
+        Stock plain = *this;
+        plain.rotary = false;
+        QVector3D o = plain.originPoint(model);
+        double y = 0, z = 0;
+        if (rotaryCenter(model, y, z)) {
+            o.setY(float(y));
+            o.setZ(float(z));
+        }
+        return o;
+    }
     const QVector3D c = b.center();
     if (useCustom) return customPoint;
     if (useGrid) {

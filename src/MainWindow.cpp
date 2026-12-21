@@ -466,6 +466,11 @@ void MainWindow::onAddOperation(OpType type) {
         QMessageBox::information(this, QStringLiteral("İşlem ekle"), QStringLiteral("Önce bir STL modeli, DXF çizimi veya test parçası açın."));
         return;
     }
+    if (isRotaryType(type) && m_rotary && !m_rotary->isChecked()) {
+        ensureRotary();
+        onAddOperation(type);
+        return;
+    }
     Operation op;
     op.type = type;
     op.p = defaultParams(type, ctx);
@@ -511,7 +516,9 @@ void MainWindow::onAddOperation(OpType type) {
             }
         break;
     case OpType::ParallelFinish:
+    case OpType::RotaryFinish:
     case OpType::ZConstFinish: op.p.toolNumber = pick({ToolType::BallEndMill}); break;
+    case OpType::RotaryRough: op.p.toolNumber = pick({ToolType::FlatEndMill, ToolType::BullNose}); break;
     case OpType::Chamfer2D: op.p.toolNumber = pick({ToolType::Chamfer, ToolType::Countersink, ToolType::Engraver}); break;
     case OpType::RestRough: {
         // Önceki kaba işlemin takımını referans al, ondan küçük bir takım öner
@@ -1130,6 +1137,10 @@ bool MainWindow::generateGcode(QString &code, QStringList &warnings, const QStri
     po.arcs = m_postArcs;
     po.shopName = m_shopName;
     po.highSpeed = m_postHighSpeed;
+    po.aClamp = m_postAClamp;
+    po.aClampCode = m_postAClampOn;
+    po.aUnclampCode = m_postAClampOff;
+    po.inverseTime = m_postInverseTime;
     po.aAxis = m_stock.rotaryCenter(modelBounds(), po.aY, po.aZ);
     po.cycleMinutes = estimateProgramSeconds(list, m_machine) / 60.0;
     warnings.clear();
@@ -1167,6 +1178,7 @@ void MainWindow::onSaveGcode() {
 
 void MainWindow::runFullSimulation(bool uptoSelected) {
     if (m_simRunning) return;
+    if (maybeRotarySim(uptoSelected)) return;
     std::vector<const Operation *> list;
     double res = 0.5;
     if (!prepareSimOps(uptoSelected, list, res)) return;
@@ -1288,6 +1300,7 @@ void MainWindow::onShowModel() {
     m_viewer->setMesh(m_mesh);
     m_viewer->setStockVisible(m_showStock->isChecked());
     m_showingSim = false;
+    refreshOverlay();
 }
 
 void MainWindow::onToolLibrary() {
@@ -1397,8 +1410,13 @@ void MainWindow::populateStrategyMenu(QMenu *menu, QToolBar *tb) {
     add(gp, OpType::ProjectBoundary, Pic::ProjBoundary);
     add(gp, OpType::ProjectFlow, Pic::ProjFlow);
     add(gp, OpType::ProjectCircular, Pic::ProjCircular);
-    QMenu *gx = menu->addMenu(QStringLiteral("Çok eksen (bu sürümde yok)"));
-    grey(gx, QStringLiteral("3-5 eksen döndür"), Pic::FiveAxis);
+    QMenu *g4 = menu->addMenu(strategyIcon(Pic::RotFinish), QStringLiteral("4 eksen (A)"));
+    add(g4, OpType::RotaryRough, Pic::RotRough);
+    add(g4, OpType::RotaryFinish, Pic::RotFinish);
+    g4->addAction(strategyIcon(Pic::RotIndex), QStringLiteral("Çok yüzlü endeksli (3+1)…"), this, [this] { axis4MultiFace(); });
+    g4->addAction(strategyIcon(Pic::RotWrap), QStringLiteral("Silindire sar (kanal)…"), this, [this] { axis4Wrap(OpType::Slot); });
+    g4->addAction(strategyIcon(Pic::RotIndex), QStringLiteral("Seçili işlemi 4. eksene al…"), this, [this] { axis4SelectedOp(); });
+    QMenu *gx = menu->addMenu(QStringLiteral("5 eksen (bu sürümde yok)"));
     grey(gx, QStringLiteral("Beş eksen"), Pic::FiveAxis);
     grey(gx, QStringLiteral("İleri beş eksen"), Pic::FiveAxis);
     grey(gx, QStringLiteral("Eklemeli imalat"), Pic::Additive);
