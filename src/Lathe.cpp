@@ -1785,6 +1785,14 @@ void computeTurn(Operation &op, const Job &job, const Tool &t, int index) {
         }
         return lv;
     };
+    // Alından kesimde seviyenin durduğu takım merkezi yarıçapı. Parça alnının önündeki (alın payı) seviyelerde
+    // zarf yok: payın tamamı profilin ön ucuna kadar alınır. Alınmazsa alın payı halkası kalır ve
+    // sonraki hareketler (profil pasosu girişi) bu malzemeye hızlı çarpar
+    auto facingStop = [&](double zc, bool takeMax) {
+        const double r = interpAt(env, zc, takeMax);
+        if (r >= 0 || env.empty() || zc <= env.front().x()) return r;
+        return env.front().y();
+    };
     const double zs = zFront;
     if (!facing) {
         double prevEdge = r0;
@@ -1843,7 +1851,7 @@ void computeTurn(Operation &op, const Job &job, const Tool &t, int index) {
             rapid(op.moves, zAir, Rs);
             for (double zt : faceLevels(top, zLo, true)) {  // uç z
                 const double zc = zt + rn;
-                const double rStop = interpAt(env, zc, false);  // takım merkezi (profil)
+                const double rStop = facingStop(zc, false);  // takım merkezi (profil)
                 if (rStop < 0 || rStop + rn <= r0 + 1e-3) continue;
                 const double rEnd = rStop + dr;  // hayali uç
                 const double zUp = std::min(zAir, zt + backZ);
@@ -1865,7 +1873,7 @@ void computeTurn(Operation &op, const Job &job, const Tool &t, int index) {
         const double Rs = r0 + p.clearance;
         for (double zt : faceLevels(top, zLo, false)) {  // uç z
             const double zc = zt + rn;
-            const double rStop = interpAt(env, zc, true);
+            const double rStop = facingStop(zc, true);
             if (rStop < 0 || rStop - rn >= r0 - 1e-3) continue;
             rapid(op.moves, zt + p.retract, Rs);
             rapid(op.moves, zt, Rs);

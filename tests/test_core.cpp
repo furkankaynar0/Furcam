@@ -4287,6 +4287,16 @@ static void testLatheInternalExit() {
             if (mv.type == lathe::Move::Feed && mv.r > 30) floorZ = std::min(floorZ, mv.z);
         std::fprintf(stderr, "  flans yuvasi alindan: taban Z%.3f\n", floorZ);
         CHECK(floorZ < -4.85 && floorZ > -4.95);
+        // alın payı pasodan büyük: pay halkası da alınır, profil pasosu girişi malzemeye hızlı çarpmaz
+        jf.stock.faceAllow = 4;
+        Operation o4 = makeOperation(OpKind::RoughID, jf);
+        o4.p.cutDir = 2;
+        CHECK(compute(o4, jf, 0));
+        jf.ops = {o4};
+        const lathe::SimResult sr4 = simulate(jf);
+        for (const QString &w : sr4.warnings) std::fprintf(stderr, "    sim: %s\n", qPrintable(w));
+        CHECK(sr4.warnings.isEmpty());
+        CHECK(sr4.gougeArea < 0.05);
     }
     // Terskesimleri yoksay: iç bitirme kanala (ters kesim) girmez; kapatılınca girer
     {

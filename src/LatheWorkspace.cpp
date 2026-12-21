@@ -1626,10 +1626,10 @@ void LatheWorkspace::demo(double frac) {
         m_job.setup = ProfileSetup();
         m_job.setup.axis = 2;
         useModel(mesh);
-        m_job.stock.diameter = 122; m_job.stock.length = 30; m_job.stock.faceAllow = 1; m_job.stock.grip = 8; m_job.stock.boreDia = 46;
+        m_job.stock.diameter = 122; m_job.stock.length = 30; m_job.stock.faceAllow = 4; m_job.stock.grip = 8; m_job.stock.boreDia = 46;
         syncStockToUi();
         m_job.ops.clear();
-        for (OpKind k : {OpKind::Face, OpKind::RoughID, OpKind::FinishID}) {
+        for (OpKind k : {OpKind::RoughID, OpKind::FinishID}) {
             Operation op = makeOperation(k, m_job);
             if (k == OpKind::RoughID) op.p.cutDir = 2;
             m_job.ops.push_back(op);
