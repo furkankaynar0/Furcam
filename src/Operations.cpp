@@ -2016,9 +2016,15 @@ struct RotGrid {
         const int k0 = int(std::floor(fk)) % nA, k1 = (k0 + 1) % nA;
         const int i0 = std::clamp(int(std::floor(fi)), 0, nX - 2), i1 = i0 + 1;
         const double tk = fk - std::floor(fk), ti = std::clamp(fi - i0, 0.0, 1.0);
-        const double v0 = at(k0, i0) * (1 - ti) + at(k0, i1) * ti;
-        const double v1 = at(k1, i0) * (1 - ti) + at(k1, i1) * ti;
-        return v0 * (1 - tk) + v1 * tk;
+        // Basamakta (cep duvarı) doğrusal ara değer duvar kenarını keser: fark büyükse yüksek olan alınır
+        // (45°'den dik eğim basamak sayılır)
+        const double dX = (x1 - x0) / (nX - 1), dAr = 2 * 3.14159265358979 / nA;
+        auto mix = [](double p, double q, double t, double jump) {
+            return std::abs(p - q) > std::max(0.05, jump) ? std::max(p, q) : p * (1 - t) + q * t;
+        };
+        const double v0 = ti <= 1e-9 ? at(k0, i0) : mix(at(k0, i0), at(k0, i1), ti, dX);
+        const double v1 = ti <= 1e-9 ? at(k1, i0) : mix(at(k1, i0), at(k1, i1), ti, dX);
+        return tk <= 1e-9 ? v0 : mix(v0, v1, tk, std::max(v0, v1) * dAr);
     }
 };
 
@@ -2295,6 +2301,20 @@ double stockRadiusAt(const MachiningContext &ctx, double stockDia, double aDeg) 
 }
 }  // namespace
 
+// Döner işlemde A aralığı: başlangıç ve açıklık (derece). Aralık yoksa 0 / 360
+static void rotaryRange(const OpParams &p, double &a0, double &span, bool &limited) {
+    a0 = 0;
+    span = 360;
+    limited = false;
+    if (std::abs(p.rotA1 - p.rotA0) < 1e-6) return;
+    double sp = std::fmod(p.rotA1 - p.rotA0, 360.0);
+    if (sp <= 0) sp += 360.0;
+    if (sp >= 359.999) return;
+    a0 = p.rotA0;
+    span = sp;
+    limited = true;
+}
+
 // Sürekli 4. eksen (A) döner bitirme: takım A ekseninin üstünde (Y = eksen), parça dönerken yüzeyi izler.
 // Helis: X her turda yan paso kadar ilerler, A kesintisiz artar. Zikzak: her A adımında X boyunca bir paso.
 static bool computeRotaryFinish(Operation &op, const MachiningContext &ctx) {
@@ -2316,13 +2336,36 @@ static bool computeRotaryFinish(Operation &op, const MachiningContext &ctx) {
     double stockR = 0;
     for (int k = 0; k < 36; ++k) stockR = std::max(stockR, stockRadiusAt(ctx, op.p.rotStockDia, k * 10.0));
     const double safeR = std::max(rMax, stockR) + std::max(2.0, op.p.safeZ);
+    double aBeg = 0, aSpan = 360;
+    bool limited = false;
+    rotaryRange(op.p, aBeg, aSpan, limited);
+    if (limited) {  // aralık ızgara açılarına oturur
+        const double aEnd = dA * std::lround((aBeg + aSpan) / dA);
+        aBeg = dA * std::lround(aBeg / dA);
+        aSpan = std::max(dA, aEnd - aBeg);
+    }
     std::vector<Move> &mv = op.path.moves;
-    mv.push_back(rotMove(ctx, x0, safeR, 0, Move::Rapid));
+    mv.push_back(rotMove(ctx, x0, safeR, aBeg, Move::Rapid));
     // Önceki kaba bilinmez: hızlı iniş kütük üstünde durur, gerisi dalma ilerlemesiyle
-    const double r0 = g.sample(0, x0);
-    mv.push_back(rotMove(ctx, x0, std::min(safeR, std::max(r0 + 2.0, stockRadiusAt(ctx, op.p.rotStockDia, 0) + 1.0)), 0, Move::Rapid));
-    mv.push_back(rotMove(ctx, x0, r0, 0, Move::Plunge));
-    if (op.p.rotStyle == 0) {
+    const double r0 = g.sample(aBeg, x0);
+    mv.push_back(rotMove(ctx, x0, std::min(safeR, std::max(r0 + 2.0, stockRadiusAt(ctx, op.p.rotStockDia, aBeg) + 1.0)), aBeg, Move::Rapid));
+    mv.push_back(rotMove(ctx, x0, r0, aBeg, Move::Plunge));
+    // Zikzak pasoları ızgara açılarına oturur (ara açıda ara değer yok, kesin değme)
+    const double stepDegRaw = std::clamp(stepX / std::max(1.0, rMax) * 180.0 / kPi, 0.2, 90.0);
+    const int colStep = std::max(1, int(std::floor(stepDegRaw / dA + 1e-9)));
+    if (limited) {
+        // A aralığı: X boyunca zikzak pasolar, aralığın iki ucu dahil
+        const int kBeg = int(std::lround(aBeg / dA)), kEnd = int(std::lround((aBeg + aSpan) / dA));
+        const int nPass = std::max(1, int(std::ceil(double(kEnd - kBeg) / colStep)));
+        for (int pIdx = 0; pIdx <= nPass; ++pIdx) {
+            const double a = dA * (pIdx == nPass ? kEnd : kBeg + pIdx * colStep);
+            const bool fwd = pIdx % 2 == 0;
+            for (int s = 0; s < g.nX; ++s) {
+                const double x = g.xAt(fwd ? s : g.nX - 1 - s);
+                mv.push_back(rotMove(ctx, x, g.sample(a, x), a, Move::Feed));
+            }
+        }
+    } else if (op.p.rotStyle == 0) {
         const double turns = (x1 - x0) / stepX;
         const int n = std::max(2, int(std::ceil(turns * 360.0 / dA)));
         for (int s = 1; s <= n; ++s) {
@@ -2334,10 +2377,9 @@ static bool computeRotaryFinish(Operation &op, const MachiningContext &ctx) {
     } else {
         // Zikzak: her A adımında X boyunca bir paso; A adımı en dış yarıçapta yan paso kadar yay. Pasolar arası A,
         // yüzeyde kalarak döner (kalkmadan).
-        const double stepDeg = std::clamp(stepX / std::max(1.0, rMax) * 180.0 / kPi, 0.2, 90.0);
-        const int nPass = std::max(1, int(std::ceil(360.0 / stepDeg)));
+        const int nPass = std::max(1, (g.nA + colStep - 1) / colStep);
         for (int pIdx = 0; pIdx < nPass; ++pIdx) {
-            const double a = 360.0 * pIdx / nPass;
+            const double a = dA * pIdx * colStep;
             const bool fwd = pIdx % 2 == 0;
             for (int s = 0; s < g.nX; ++s) {
                 const double x = g.xAt(fwd ? s : g.nX - 1 - s);
@@ -2345,12 +2387,16 @@ static bool computeRotaryFinish(Operation &op, const MachiningContext &ctx) {
             }
         }
     }
+    // Kalkış: X sınırında işlenmemiş kütük olabilir, kütükten çıkana kadar ilerlemeyle
     const Move last = mv.back();
+    const double rLast = std::hypot(last.p.y() - ctx.aY, last.p.z() - ctx.aZ);
+    if (stockR + 1.0 > rLast && stockR + 1.0 < safeR) mv.push_back(rotMove(ctx, last.p.x(), stockR + 1.0, last.a, Move::Feed));
     mv.push_back(rotMove(ctx, last.p.x(), safeR, last.a, Move::Rapid));
     simplifyRotary(mv, ctx.aY, ctx.aZ, std::max(0.002, std::min(0.01, res * 0.05)));
     op.path.aY = float(ctx.aY);
     op.path.aZ = float(ctx.aZ);
-    op.path.notes.prepend(QStringLiteral("4. eksen surekli doner bitirme (%1)").arg(op.p.rotStyle == 0 ? QStringLiteral("helis") : QStringLiteral("zikzak")));
+    op.path.notes.prepend(limited ? QStringLiteral("4. eksen doner bitirme A%1-A%2 (zikzak)").arg(aBeg, 0, 'f', 1).arg(aBeg + aSpan, 0, 'f', 1)
+                                  : QStringLiteral("4. eksen surekli doner bitirme (%1)").arg(op.p.rotStyle == 0 ? QStringLiteral("helis") : QStringLiteral("zikzak")));
     op.dirty = false;
     if (ctx.progress) ctx.progress(1.0);
     return true;
@@ -2389,6 +2435,9 @@ static bool computeRotaryRough(Operation &op, const MachiningContext &ctx) {
     const double clear = std::max(1.0, op.p.approachDist);
     const double safeR = stockR + std::max(2.0, op.p.safeZ);
     const int nLayers = std::max(1, int(std::ceil((stockR - rMin) / stepDown - 1e-6)));
+    double aBeg = 0, aSpan = 360;
+    bool limited = false;
+    rotaryRange(op.p, aBeg, aSpan, limited);
     std::vector<Move> &mv = op.path.moves;
     mv.push_back(rotMove(ctx, x0, safeR, 0, Move::Rapid));
     double curA = 0, curX = x0;
@@ -2404,8 +2453,14 @@ static bool computeRotaryRough(Operation &op, const MachiningContext &ctx) {
         const int ia = std::max(0, int(std::floor((xa - toolR - x0) / ((x1 - x0) / (nX - 1))))),
                   ib = std::min(nX - 1, int(std::ceil((xb + toolR - x0) / ((x1 - x0) / (nX - 1)))));
         double h = 0;
+        // Takım X aralığının dışına taşıyorsa orada işlenmemiş kütük var
+        const bool outside = xa - toolR < x0 - 1e-6 || xb + toolR > x1 + 1e-6;
         for (int d = -nA / 4; d <= nA / 4; ++d) {
             const double dl = std::abs(d) * 2 * kPi / nA, sd = std::sin(dl), cd = std::cos(dl);
+            if (outside) {
+                const double r = stockRadiusAt(ctx, op.p.rotStockDia, u + d * 360.0 / nA);
+                if (r * sd <= toolR + 0.5) h = std::max(h, r * cd);
+            }
             for (int i = ia; i <= ib; ++i) {
                 const double r = remAt(kc + d, i);
                 if (r * sd <= toolR + 0.5) h = std::max(h, r * cd);
@@ -2417,11 +2472,11 @@ static bool computeRotaryRough(Operation &op, const MachiningContext &ctx) {
         const double rL = std::max(rMin, stockR - L * stepDown);
         // Bu katmanda A adımı: yan paso katman yarıçapındaki yay kadar
         const double stepDeg = std::clamp(stepX / std::max(1.0, rL + stepDown) * 180.0 / kPi, 360.0 / nA, 60.0);
-        const int nPass = std::max(4, int(std::ceil(360.0 / stepDeg)));
+        const int nPass = limited ? std::max(1, int(std::ceil(aSpan / stepDeg))) : std::max(4, int(std::ceil(360.0 / stepDeg)));
         bool fwd = true;
-        for (int pIdx = 0; pIdx < nPass; ++pIdx) {
-            // Katmanlar arasında başlangıç açısı kayar: aynı yerden sürekli dalınmaz
-            const double aRaw = curA + 360.0 * pIdx / nPass;
+        for (int pIdx = 0; pIdx < nPass + (limited ? 1 : 0); ++pIdx) {
+            // Katmanlar arasında başlangıç açısı kayar: aynı yerden sürekli dalınmaz. A aralığında uçlar dahil.
+            const double aRaw = limited ? aBeg + aSpan * pIdx / nPass : curA + 360.0 * pIdx / nPass;
             const int k = int(std::lround(std::fmod(std::fmod(aRaw, 360.0) + 360.0, 360.0) / 360.0 * nA)) % nA;
             // açı ızgaraya oturtulur: form değeri o açıda kesin hesaplanmış
             const double a = aRaw - std::fmod(std::fmod(aRaw, 360.0) + 360.0, 360.0) + 360.0 * k / nA;
@@ -2501,6 +2556,13 @@ static bool computeRotaryRough(Operation &op, const MachiningContext &ctx) {
     return true;
 }
 
+std::vector<Feature> indexedFaceFeatures(const Mesh &mesh, double aDeg, double aY, double aZ) {
+    Mesh m = mesh;
+    m.transform(rotaryMatrix(aDeg, aY, aZ));
+    std::vector<Feature> all = recognizeFeatures(m);
+    return filterFeatures(all, FeatureSearchOptions{});
+}
+
 bool computeOperation(Operation &op, const MachiningContext &ctx) {
     if (op.type == OpType::RotaryFinish) return computeRotaryFinish(op, ctx);
     if (op.type == OpType::RotaryRough) return computeRotaryRough(op, ctx);
@@ -2526,9 +2588,17 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
         }
         c.stock = mapBounds(ctx.stock, R);
         c.stockCyl = false;
-        c.features = nullptr;  // unsurlar A0'da bulundu
+        c.features = nullptr;  // A0'daki unsurlar bu yüzde geçersiz
         Operation work = op;
         work.p.features.clear();
+        std::vector<Feature> faceFeats;
+        if (op.p.featAtA && !op.p.features.empty() && !rotated.empty()) {
+            // Unsurlar bu A yüzünde yeniden bulunur (aynı model + açı = aynı sıra)
+            faceFeats = indexedFaceFeatures(*ctx.mesh, A, ctx.aY, ctx.aZ);
+            c.features = &faceFeats;
+            for (int fi : op.p.features)
+                if (fi >= 0 && fi < int(faceFeats.size())) work.p.features.push_back(fi);
+        }
         // Mutlak Z ayarları (üst / alt Z) A0'daki kütüğe göredir: döndürülmüş kütüğe kaydırılır
         const double dz = double(c.stock.max.z()) - double(ctx.stock.max.z());
         work.p.topZ += dz;
@@ -2539,7 +2609,7 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
         op.dirty = work.dirty;
         for (Move &m : op.path.moves) m.a = float(A);
         if (!op.path.cycles.empty() || !op.path.moves.empty()) op.path.notes.prepend(QStringLiteral("4. eksen endeksli A%1").arg(A, 0, 'f', 3));
-        if (!op.p.features.empty()) op.warnings << QStringLiteral("Endeksli işlemde unsur sınırı kullanılmaz (tüm yüzey).");
+        if (!op.p.features.empty() && !op.p.featAtA) op.warnings << QStringLiteral("Endeksli işlemde A0 unsurları kullanılmaz (tüm yüzey). Çok Yüzlü > unsur bul ile o yüzün unsurlarını seçin.");
         return ok;
     }
     if (mode == 3) return computeRotaryFinish(op, ctx);

@@ -123,6 +123,24 @@ RotaryDialog::RotaryDialog(const Operation &op, const MachiningContext &ctx, Mat
     });
     rowX->addWidget(full);
     fa->addRow(QStringLiteral("X aralığı (model)"), rowX);
+    m_a0 = dspin(-360, 360, op.p.rotA0, 1, QStringLiteral("°"));
+    m_a1 = dspin(-360, 720, op.p.rotA1, 1, QStringLiteral("°"));
+    auto *rowA = new QHBoxLayout;
+    rowA->addWidget(m_a0);
+    rowA->addWidget(new QLabel(QStringLiteral("→")));
+    rowA->addWidget(m_a1);
+    auto *fullA = new QPushButton(QStringLiteral("Tam tur"));
+    connect(fullA, &QPushButton::clicked, this, [this] {
+        m_a0->setValue(0);
+        m_a1->setValue(0);
+    });
+    rowA->addWidget(fullA);
+    auto *aw = new QWidget;
+    aw->setLayout(rowA);
+    rowA->setContentsMargins(0, 0, 0, 0);
+    aw->setToolTip(QStringLiteral("Yalnız bu A açıları arasındaki bölge işlenir (ör. 30 → 150). İkisi eşitse tam tur.\n"
+                                  "Bitirmede aralık verilirse yol X boyunca zikzak olur."));
+    fa->addRow(QStringLiteral("A aralığı"), aw);
     lay->addWidget(gArea);
 
     m_info = new QLabel;
@@ -175,6 +193,8 @@ Operation RotaryDialog::result() const {
     const bool full = std::abs(m_x0->value() - m_ctx.model.min.x()) < 1e-3 && std::abs(m_x1->value() - m_ctx.model.max.x()) < 1e-3;
     o.p.rotX0 = full ? 0 : m_x0->value();
     o.p.rotX1 = full ? 0 : m_x1->value();
+    o.p.rotA0 = m_a0->value();
+    o.p.rotA1 = m_a1->value();
     o.p.axis4Mode = 0;
     o.dirty = true;
     return o;

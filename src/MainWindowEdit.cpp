@@ -455,6 +455,13 @@ void MainWindow::axis4MultiFace() {
     auto *list = new QLineEdit(QStringLiteral("0 90 180 270"));
     list->setToolTip(QStringLiteral("A açıları (derece), boşluk ya da noktalı virgülle"));
     f->addRow(QStringLiteral("A açıları"), list);
+    auto *lim = new QComboBox;
+    lim->addItems({QStringLiteral("Tüm yüz"), QStringLiteral("Yüzdeki delikler"), QStringLiteral("Yüzdeki cepler"), QStringLiteral("Yüzdeki düz yüzeyler"),
+                   QStringLiteral("Yüzdeki tüm unsurlar")});
+    lim->setToolTip(QStringLiteral("Her açıda parça döndürülüp üstten görünen unsurlar bulunur; işlem yalnız seçilen türdeki unsurlarla sınırlanır.\n"
+                                   "O yüzde bu tür unsur yoksa o açı atlanır."));
+    if (const QString e = qEnvironmentVariable("FURCAM_MFLIM"); !e.isEmpty()) lim->setCurrentIndex(e.toInt());
+    f->addRow(QStringLiteral("Sınır (unsur bul)"), lim);
     connect(preset, qOverload<int>(&QComboBox::currentIndexChanged), &dlg, [list](int i) {
         static const char *v[] = {"0 90 180 270", "0 180", "0 120 240", "0 60 120 180 240 300", "0 45 90 135 180 225 270 315", nullptr};
         if (v[i]) list->setText(QString::fromLatin1(v[i]));
@@ -495,20 +502,51 @@ void MainWindow::axis4MultiFace() {
     const QString baseName = base.name.isEmpty() ? base.typeName() : base.name;
     size_t at = haveSel && src->currentData().toInt() < 0 ? size_t(m_selectedOp) : m_ops.size();
     if (haveSel && src->currentData().toInt() < 0) m_ops.erase(m_ops.begin() + m_selectedOp);
+    const int limMode = lim->currentIndex();
+    const MachiningContext ctxA = context();
+    QStringList faceInfo;
+    const size_t atStart = at;
     for (double a : angles) {
         Operation o = base;
         o.p.axis4Mode = 1;
         o.p.indexA = a;
+        o.p.featAtA = false;
         o.name = QStringLiteral("%1 A%2").arg(baseName).arg(a, 0, 'g', 6);
+        if (limMode > 0 && !m_mesh.empty()) {
+            const std::vector<Feature> ff = indexedFaceFeatures(m_mesh, a, ctxA.aY, ctxA.aZ);
+            std::vector<int> pick;
+            for (size_t k = 0; k < ff.size(); ++k) {
+                const Feature::Type t = ff[k].type;
+                const bool ok = limMode == 4 || (limMode == 1 && t == Feature::Hole) ||
+                                (limMode == 2 && (t == Feature::Pocket || t == Feature::Cavity || t == Feature::OpenPocket)) || (limMode == 3 && t == Feature::Flat);
+                if (ok) pick.push_back(int(k));
+            }
+            faceInfo << QStringLiteral("A%1: %2").arg(a, 0, 'g', 6).arg(pick.size());
+            if (pick.empty()) continue;  // bu yüzde o tür unsur yok
+            o.p.features = pick;
+            o.p.featAtA = true;
+            o.name += QStringLiteral(" (%1 unsur)").arg(pick.size());
+        } else {
+            o.p.features.clear();
+        }
         computeOp(o);
         m_ops.insert(m_ops.begin() + std::ptrdiff_t(at), std::move(o));
         ++at;
+    }
+    if (at == atStart) {
+        // Hiçbir yüzde istenen unsur yok: asıl işlem geri konur
+        if (haveSel && src->currentData().toInt() < 0) m_ops.insert(m_ops.begin() + std::ptrdiff_t(at), base);
+        QMessageBox::information(this, QStringLiteral("Çok yüzlü"), QStringLiteral("Seçilen yüzlerde bu tür unsur bulunamadı (%1).").arg(faceInfo.join(QStringLiteral(", "))));
+        refreshTree();
+        return;
     }
     m_selectedOp = int(at) - 1;
     refreshTree();
     refreshOverlay();
     updateInfo();
-    statusBar()->showMessage(QStringLiteral("%1 yüz için işlem oluşturuldu.").arg(angles.size()), 5000);
+    statusBar()->showMessage(faceInfo.isEmpty() ? QStringLiteral("%1 yüz için işlem oluşturuldu.").arg(angles.size())
+                                                : QStringLiteral("Yüzlerde bulunan unsur: %1").arg(faceInfo.join(QStringLiteral(", "))),
+                             8000);
 }
 
 // Silindire sarma: 2D strateji normal penceresiyle eklenir, sonra çizim silindire sarılır
@@ -802,6 +840,17 @@ void MainWindow::rotaryDemo(int style) {
             r.p.plungeFeed = cd.plungeFeed;
         }
         r.name = ty == OpType::RotaryRough ? QStringLiteral("Döner kaba") : QStringLiteral("Döner bitirme");
+        // Tanıtım ayarları: FURCAM_ROTSTOCK=çap, FURCAM_ROTX="x0,x1" (model), FURCAM_ROTA="a0,a1"
+        r.p.rotStockDia = qEnvironmentVariable("FURCAM_ROTSTOCK").toDouble();
+        if (const QStringList xs = qEnvironmentVariable("FURCAM_ROTX").split(QLatin1Char(',')); xs.size() == 2) {
+            r.p.rotX0 = xs[0].toDouble();
+            r.p.rotX1 = xs[1].toDouble();
+        }
+        if (const QStringList as = qEnvironmentVariable("FURCAM_ROTA").split(QLatin1Char(',')); as.size() == 2) {
+            r.p.rotA0 = as[0].toDouble();
+            r.p.rotA1 = as[1].toDouble();
+        }
+        if (ty == OpType::RotaryFinish && r.p.rotX1 > r.p.rotX0) r.p.rotStyle = 1;  // tanıtımda bölge bitirme zikzak
         if (!dir.isEmpty()) {
             std::unique_ptr<OpDialogBase> d(createOpDialog(r, ctx, m_material, m_maxRpm, this));
             d->show();
@@ -815,6 +864,7 @@ void MainWindow::rotaryDemo(int style) {
     m_selectedOp = static_cast<int>(m_ops.size()) - 1;
     if (qEnvironmentVariableIsSet("FURCAM_A4SHOT")) axis4SelectedOp();
     if (qEnvironmentVariableIsSet("FURCAM_MFSHOT")) axis4MultiFace();
+    if (qEnvironmentVariableIsSet("FURCAM_SAVEPRJ")) saveProjectTo(qEnvironmentVariable("FURCAM_SAVEPRJ"));
     if (qEnvironmentVariableIsSet("FURCAM_NCOUT")) {
         QString code;
         QStringList warn;

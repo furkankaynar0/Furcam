@@ -101,6 +101,8 @@ double chipThinFactor(double aeOverD, double maxFactor = 2.0);
 QMatrix4x4 rotaryMatrix(double aDeg, double y, double z);
 // Hareketin parçadaki yeri (A açısı geri alınmış)
 QVector3D partPoint(const Move &m, double aY, double aZ);
+// Endeksli 3+1: parça A açısına döndürülünce üstten görünen unsurlar (varsayılan arama seçenekleriyle)
+std::vector<Feature> indexedFaceFeatures(const Mesh &mesh, double aDeg, double aY, double aZ);
 
 enum class ContourSide { Outside, Inside, On };
 
@@ -421,6 +423,8 @@ struct OpParams {
     double rotStepA = 2;          // Açı örnekleme aralığı (derece)
     double rotX0 = 0, rotX1 = 0;  // X aralığı (ikisi 0 = model)
     double rotStockDia = 0;       // Döner işlemde yuvarlak kütük çapı (0 = Ayar panelindeki blok kütük)
+    double rotA0 = 0, rotA1 = 0;  // Döner işlemde A aralığı (derece, ikisi eşit = tam tur)
+    bool featAtA = false;         // Endeksli: features, parça indexA'ya döndürülünce o yüzde bulunan unsurların sırası
     // ---- Takım yolunu dönüştür (Taşı / Döndür / Aynala, tekrar ile) ----
     int xfMode = 0;               // 0 yok, 1 taşı, 2 döndür, 3 aynala
     double xfDx = 0, xfDy = 0, xfDz = 0;  // Taşı: her kopyada bu kadar
