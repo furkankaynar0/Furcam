@@ -246,6 +246,7 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
         // 4. eksen: işlemin A açısı (ilk hareket). Dönmeden önce takım Z'de referansa çıkar
         double opA = 0;
         bool varA = false;
+        if (op.path.moves.empty() && op.p.axis4Mode == 1) opA = op.p.indexA;  // endeksli delik çevrimi: hareket yok
         if (!op.path.moves.empty()) {
             opA = op.path.moves.front().a;
             for (const Move &m : op.path.moves) varA = varA || std::abs(m.a - op.path.moves.front().a) > 1e-6f;

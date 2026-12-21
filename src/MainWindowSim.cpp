@@ -321,7 +321,10 @@ bool MainWindow::maybeRotarySim(bool uptoSelected, double fraction) {
     m_viewer->setStockVisible(false);
     m_viewer->setOverlay({});  // takım yolu çizgileri sonucu örtmesin (Modeli göster ile geri gelir)
     m_showingSim = true;
-    statusBar()->showMessage(QStringLiteral("4 eksen simülasyonu tamamlandı (%1 sn). Simülasyon > Modeli göster ile geri dönün.").arg(t.elapsed() / 1000.0, 0, 'f', 1));
+    statusBar()->showMessage(QStringLiteral("4 eksen simülasyonu tamamlandı (%1 sn): %2, G0 çarpma %3. Simülasyon > Modeli göster ile geri dönün.")
+                                 .arg(t.elapsed() / 1000.0, 0, 'f', 1)
+                                 .arg(!r.hasModel ? QStringLiteral("model yok") : r.gougeCells > 0 ? QStringLiteral("oyma en fazla %1 mm").arg(r.maxGouge, 0, 'f', 2) : QStringLiteral("oyma yok"))
+                                 .arg(r.rapidCollisions > 0 ? QStringLiteral("VAR") : QStringLiteral("yok")));
     QString msg = QStringLiteral("<b>4 eksen simülasyonu</b> (%1 işlem, A ekseni çevresinde)<br><br>").arg(list.size());
     msg += QStringLiteral("Kaldırılan malzeme: %1 cm³<br>").arg(r.removedVolume, 0, 'f', 1);
     if (r.hasModel) {
@@ -334,7 +337,10 @@ bool MainWindow::maybeRotarySim(bool uptoSelected, double fraction) {
     if (r.rapidCollisions == 0) msg += QStringLiteral("<span style='color:#2a9a40'>Hızlı hareketlerde malzemeye çarpma yok.</span>");
     else msg += QStringLiteral("<span style='color:#d03030'><b>Uyarı:</b> ") + r.messages.join(QStringLiteral("<br>")) + QStringLiteral("</span>");
     msg += QStringLiteral("<br><br><i>Not: Radyal ızgara (0,5° x %1 mm). Makinede yine de havada deneyin.</i>").arg(0.5, 0, 'f', 1);
-    if (m_quiet) return true;
+    if (m_quiet) {
+        for (const QString &m : r.messages) { logInfo(QStringLiteral("4 eksen sim: ") + m); if (qEnvironmentVariableIsSet("FURCAM_SIMLOG")) fprintf(stderr, "%s\n", qPrintable(m)); }
+        return true;
+    }
     QMessageBox box(this);
     box.setWindowTitle(QStringLiteral("4 Eksen Simülasyonu"));
     box.setTextFormat(Qt::RichText);

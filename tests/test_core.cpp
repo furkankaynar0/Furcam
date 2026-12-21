@@ -5228,7 +5228,9 @@ static void testAxis4() {
             double rMin = 1e9, rMax = -1e9, aPrev = -1e9, aTop = 0;
             bool monoA = true;
             int feeds = 0;
-            for (const Move &mv : r.path.moves) {
+            // v0.64: son ilerleme kütükten çıkış (kalkış), kesim değil
+            for (size_t mi = 0; mi + 2 < r.path.moves.size(); ++mi) {
+                const Move &mv = r.path.moves[mi];
                 CHECK(near(mv.p.y(), 0));
                 if (mv.type != Move::Feed) continue;
                 ++feeds;
@@ -5374,6 +5376,37 @@ static void testAxis4() {
         const QString g5 = postMitsubishiM80({&idx}, lib, p4, &warn);
         CHECK(g5.contains(QStringLiteral("M10")) && g5.contains(QStringLiteral("M11")));
         CHECK(g5.indexOf(QStringLiteral("G90 G0 A90.")) < g5.indexOf(QStringLiteral("M10")));
+        // v0.64: A aralığı (30°-150°) ve X aralığı ile sınırlı döner kaba / bitirme: kesim yalnız pencerede
+        for (int which = 0; which < 2; ++which) {
+            Operation lim = which ? fin : ro;
+            lim.p.rotA0 = 30;
+            lim.p.rotA1 = 150;
+            lim.p.rotX0 = 10;
+            lim.p.rotX1 = 40;
+            CHECK(computeOperation(lim, rc));
+            int nf = 0;
+            double aLo = 1e9, aHi = -1e9;
+            for (const Move &mv : lim.path.moves) {
+                if (mv.type != Move::Feed) continue;
+                ++nf;
+                double a = std::fmod(mv.a, 360.0);
+                if (a < 0) a += 360.0;
+                aLo = std::min(aLo, a);
+                aHi = std::max(aHi, a);
+                CHECK(mv.p.x() > 10 - 1e-3 && mv.p.x() < 40 + 1e-3);
+            }
+            std::fprintf(stderr, "  sınırlı %s: %d kesim, A %.1f..%.1f\n", which ? "bitirme" : "kaba", nf, aLo, aHi);
+            CHECK(nf > 10);
+            CHECK(aLo > 29.4 && aHi < 150.6);
+            CHECK(aHi > 140);
+        }
+        // v0.64: endeksli yüzde unsur bulma çalışır (döndürülmüş modelde)
+        {
+            const std::vector<Feature> ff0 = indexedFaceFeatures(*rc.mesh, 0, rc.aY, rc.aZ);
+            const std::vector<Feature> ff90 = indexedFaceFeatures(*rc.mesh, 90, rc.aY, rc.aZ);
+            std::fprintf(stderr, "  yüz unsurları: A0 %zu, A90 %zu\n", ff0.size(), ff90.size());
+            CHECK(ff0.size() == ff90.size());  // kare çubuk: her yüz aynı
+        }
     }
 }
 

@@ -1355,6 +1355,7 @@ void MainWindow::onFindFeatures() {
     m_features = filterFeatures(m_featuresAll, m_featOpts);
     m_featSel.assign(m_features.size(), 0);
     for (auto &op : m_ops) {
+        if (op.p.featAtA) continue;  // endeksli yüz unsurları kendi açısında bulunur, A0 listesinden bağımsız
         if (!op.p.features.empty()) op.dirty = true;
         op.p.features.clear();  // unsur numaraları değişti
     }
