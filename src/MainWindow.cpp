@@ -2,6 +2,7 @@
 #include "MainWindow.h"
 #include "Theme.h"
 #include "ViewCard.h"
+#include <QToolButton>
 #include <QPushButton>
 #include "CadImport.h"
 #include <map>
@@ -823,6 +824,21 @@ int MainWindow::selfTest() {
                     dlg.showPage(pg, pg == 0 ? tb : -1);
                     QCoreApplication::processEvents();
                 }
+            if (auto *fold = dlg.findChild<QToolButton *>(QStringLiteral("opFold")); fold && (o.type == OpType::ZLevelRough || o.type == OpType::Contour2D || o.type == OpType::RotaryRough)) {
+                // başlıktaki küçültme düğmesi: yalnız başlık kalır, tekrar basınca eski boyut
+                dlg.show();
+                dlg.showPage(0, 0);
+                QCoreApplication::processEvents();
+                if (!shotDir.isEmpty()) dlg.grab().save(QStringLiteral("%1/pencere-%2.png").arg(shotDir).arg(static_cast<int>(o.type)));
+                const int full = dlg.height();
+                fold->click();
+                QCoreApplication::processEvents();
+                if (dlg.height() > 110) ++failures, qWarning("%s: pencere küçülmedi (%d)", qPrintable(o.typeName()), dlg.height());
+                fold->click();
+                QCoreApplication::processEvents();
+                if (dlg.height() != full) ++failures, qWarning("%s: pencere eski boyuta dönmedi (%d / %d)", qPrintable(o.typeName()), dlg.height(), full);
+                dlg.hide();
+            }
             const Operation r = dlg.result();
             if (r.name.isEmpty()) ++failures;
         }

@@ -63,7 +63,6 @@ DrillDialog::DrillDialog(const Operation &op, const MachiningContext &ctx, Mater
     m_tapPct->setToolTip(QStringLiteral("Kılavuz F = devir × adım × yüzde. Yüzer pensle %95–98 kullanılabilir."));
     field(g, 0, QStringLiteral("İlerleme Yüzdesi"), m_tapPct);
     next(g);
-    section(g, QStringLiteral("Post Seçenekleri"));
     feedSection(g);
     m_picGen = addTab(QStringLiteral("Genel"), g, 8);
     connect(m_strategy, &QButtonGroup::idClicked, this, &DrillDialog::refresh);

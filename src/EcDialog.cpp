@@ -2,6 +2,7 @@
 #include "Art.h"
 #include "Theme.h"
 #include "OpPictures.h"
+#include "OpShell.h"
 #include "ToolLibraryDialog.h"
 #include "ToolPictures.h"
 #include "Snap.h"
@@ -81,6 +82,7 @@ void EcDialog::section(Form &f, const QString &title) {
     h->addWidget(line0);
     h->addWidget(t);
     h->addWidget(line, 1);
+    w->setProperty("fcSection", title);
     f.g->addWidget(w, f.row++, 0, 1, 4);
 }
 
@@ -166,6 +168,18 @@ void EcDialog::feedSection(Form &f) {
     next(f);
 }
 
+void EcDialog::addPage(QWidget *form, const QString &name) {
+    auto *w = new QWidget;
+    auto *v = new QVBoxLayout(w);
+    v->addWidget(form);
+    v->addStretch();
+    auto *sc = new QScrollArea;
+    sc->setWidget(w);
+    sc->setWidgetResizable(true);
+    sc->setFrameShape(QFrame::NoFrame);
+    m_tabs->addTab(sc, name);
+}
+
 QLabel *EcDialog::addTab(const QString &name, Form &f, int picRows) {
     auto *pic = new QLabel;
     pic->setFixedSize(230, 165);
@@ -183,21 +197,18 @@ QLabel *EcDialog::addTab(const QString &name, Form &f, int picRows) {
     h->addWidget(help, 0, Qt::AlignTop);
     h->addWidget(pic, 0, Qt::AlignTop);
     f.g->addWidget(box, 0, 2, picRows, 2, Qt::AlignRight | Qt::AlignTop);
+    // Uzun sayfa bölünür: kütük ve kesme değerleri kendi bölümünde
+    if (QWidget *stock = takeFormSection(f.g, QStringLiteral("Kütük"))) m_extra.push_back({QStringLiteral("Kütük"), stock});
+    if (QWidget *feed = takeFormSection(f.g, QStringLiteral("İlerleme"))) m_extra.push_back({QStringLiteral("Kesme değerleri"), feed});
     f.g->setRowStretch(f.row, 1);
-    auto *w = new QWidget;
-    auto *v = new QVBoxLayout(w);
-    v->addWidget(f.w);
-    v->addStretch();
-    auto *sc = new QScrollArea;
-    sc->setWidget(w);
-    sc->setWidgetResizable(true);
-    sc->setFrameShape(QFrame::NoFrame);
-    m_tabs->addTab(sc, name);
+    addPage(f.w, name);
     return pic;
 }
 
 void EcDialog::finish(bool profileList, const QString &profileTitle) {
     const OpParams &p = m_op.p;
+    m_helpTabs = m_tabs->count();
+    for (const auto &[name, page] : m_extra) addPage(page, name);
     // ---- Sınır sayfası: çizim listesi, tanınan unsurlar, giriş / çıkış noktası ve 3B seçici ----
     auto *bndPage = new QWidget;
     {
@@ -266,7 +277,7 @@ void EcDialog::finish(bool profileList, const QString &profileTitle) {
             gl->addLayout(hb);
             auto *tip = new QLabel(QStringLiteral("Hiçbiri işaretli değilse işlem kendi model tipine göre çalışır. Sağdaki görünümde parçaya tıklayarak da seçebilirsiniz."));
             tip->setWordWrap(true);
-            tip->setStyleSheet(QStringLiteral("color:palette(mid);"));
+            tip->setStyleSheet(QStringLiteral("color:palette(dark);"));
             gl->addWidget(tip);
             connect(m_featList, &QListWidget::itemChanged, this, [this] { refreshPicker(); });
             l->addWidget(grp, 1);
@@ -350,41 +361,9 @@ void EcDialog::finish(bool profileList, const QString &profileTitle) {
     m_stack->addWidget(bndPage);
     m_stack->addWidget(infoPage);
 
-    // ---- Şerit ----
-    auto *strip = new QWidget;
-    strip->setObjectName(QStringLiteral("fcStrip"));
-    strip->setStyleSheet(dialogStripStyle());
-    auto *sl = new QHBoxLayout(strip);
-    sl->setContentsMargins(0, 0, 0, 0);
-    sl->setSpacing(0);
-    m_pages = new QButtonGroup(this);
-    const struct {
-        oppic::Strip s;
-        const char *tip;
-    } defs[] = {{oppic::Strip::Operation, "İşlem parametreleri"},
-                {oppic::Strip::Boundary, "Sınır / profil"},
-                {oppic::Strip::Info, "Bilgi ve uyarılar"}};
-    for (int k = 0; k < 3; ++k) {
-        auto *b = new QToolButton;
-        b->setCheckable(true);
-        b->setIcon(oppic::stripIcon(defs[k].s, 24));
-        b->setIconSize(QSize(24, 24));
-        b->setFixedSize(52, 46);
-        b->setToolTip(QString::fromUtf8(defs[k].tip));
-        m_pages->addButton(b, k);
-        sl->addWidget(b);
-    }
-    sl->addStretch();
-    auto *toolL = new QLabel(opToolTitle(m_ctx, m_op.p.toolNumber));
-    toolL->setStyleSheet(QStringLiteral("color:palette(dark);font-weight:bold;padding-right:8px;"));
-    toolL->setToolTip(QStringLiteral("İşlemin takımı. Değiştirmek için soldaki listede işleme sağ tıklayın."));
-    sl->addWidget(toolL);
-    sl->addSpacing(12);
-    m_pages->button(0)->setChecked(true);
-    connect(m_pages, &QButtonGroup::idClicked, this, [this](int id) {
+    connect(m_stack, &QStackedWidget::currentChanged, this, [this](int id) {
         if (id != kBoundaryPage) m_activeTarget = -1;  // başka sayfaya geçildi: nokta seçimi iptal
-        m_stack->setCurrentIndex(id);
-        if (id == kBoundaryPage) buildPicker();
+        else buildPicker();
     });
 
     // ---- Alt çubuk ----
@@ -418,14 +397,11 @@ void EcDialog::finish(bool profileList, const QString &profileTitle) {
     auto *lay = new QVBoxLayout(this);
     lay->setContentsMargins(0, 0, 0, 0);
     lay->setSpacing(0);
-    lay->addWidget(strip);
-    auto *mid = new QWidget;
-    auto *ml = new QVBoxLayout(mid);
-    ml->setContentsMargins(8, 6, 8, 6);
-    ml->addWidget(m_stack);
-    lay->addWidget(mid, 1);
-    lay->addWidget(bottom);
-    resize(720, 700);
+    m_tabs->setCurrentIndex(0);
+    auto *shell = new OpShell(opTypePicture(int(m_op.type)), m_op.typeName(), opToolTitle(m_ctx, m_op.p.toolNumber), m_tabs, m_stack, bottom, this);
+    shell->build({QStringLiteral("Sınır"), QStringLiteral("Bilgi")}, !m_op.warnings.isEmpty());
+    lay->addWidget(shell);
+    resize(860, 640);
     if (m_op.name.isEmpty()) suggest();
 }
 
@@ -445,7 +421,7 @@ void EcDialog::suggest() {
 void EcDialog::showHelp() {
     QString text;
     const int page = m_stack ? m_stack->currentIndex() : 0;
-    if (page == 0) text = helpText(m_tabs->currentIndex());
+    if (page == 0) text = helpText(m_tabs->currentIndex() < m_helpTabs ? m_tabs->currentIndex() : 0);  // bölünen sayfaların açıklaması Genel'de
     else if (page == kBoundaryPage) text = QStringLiteral("<b>Sınır</b><br>Kütük tipi Profil iken işlenecek alan buradaki seçili kapalı çizimlerdir.");
     else text = QStringLiteral("<b>Bilgi</b><br>Son hesabın özeti ve uyarıları.");
     QMessageBox::information(this, QStringLiteral("Yardım"), text);
@@ -456,8 +432,6 @@ int EcDialog::tabCount() const { return m_tabs->count(); }
 void EcDialog::showPage(int page, int tab) {
     if (page >= 0 && page < m_stack->count()) {
         m_stack->setCurrentIndex(page);
-        m_pages->button(page)->setChecked(true);
-        if (page == kBoundaryPage) buildPicker();
     }
     if (tab >= 0 && tab < m_tabs->count()) m_tabs->setCurrentIndex(tab);
 }

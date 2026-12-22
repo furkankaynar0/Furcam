@@ -1,5 +1,6 @@
 // Torna işlem ve takım pencereleri, strateji simgeleri
 #include "LatheDialogs.h"
+#include "OpShell.h"
 #include "Theme.h"
 #include "Art.h"
 
@@ -795,53 +796,7 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
     auto *v = new QVBoxLayout(this);
     v->setContentsMargins(0, 0, 0, 0);
     v->setSpacing(0);
-    auto *titleL = new QLabel(opKindName(op.kind));
-    titleL->setStyleSheet(QStringLiteral("font-size: 20px; font-weight: bold; padding: 8px 12px 6px 12px;"));
-    // Takım bilgi olarak yazar; burada seçilmez, soldaki işlem listesinden gelir
-    auto *toolL = new QLabel;
-    if (const Tool *t = job.tool(op.p.station)) toolL->setText(QStringLiteral("%1  %2").arg(t->tCode(), t->name));
-    else toolL->setText(QStringLiteral("T%1 (programda yok)").arg(op.p.station));
-    toolL->setStyleSheet(QStringLiteral("color: palette(dark); padding: 8px 12px 6px 12px;"));
-    toolL->setToolTip(QStringLiteral("İşlemin takımı. Değiştirmek için soldaki listede işleme sağ tıklayın."));
-    auto *th = new QHBoxLayout;
-    th->addWidget(titleL);
-    th->addStretch(1);
-    th->addWidget(toolL);
-    v->addLayout(th);
-    // bölüm düğmeleri: sekme kısayolları
-    auto *band = new QFrame;
-    band->setObjectName(QStringLiteral("fcStrip"));
-    band->setStyleSheet(dialogStripStyle());
-    auto *bh = new QHBoxLayout(band);
-    bh->setContentsMargins(6, 0, 6, 0);
-    bh->setSpacing(0);
     auto *tabs = new QTabWidget;
-    tabs->setDocumentMode(true);
-    QStringList bandNames = {QStringLiteral("Genel"), QStringLiteral("Yaklaşma"), QStringLiteral("Kontrol")};
-    if (op.kind == OpKind::Part) bandNames << QStringLiteral("Çubuk Çekme");
-    QList<QToolButton *> bandBtns;
-    for (int i = 0; i < bandNames.size(); ++i) {
-        auto *b = new QToolButton;
-        b->setCheckable(true);
-        b->setChecked(i == 0);
-        b->setIcon(i == 0 ? latheOpIcon(op.kind, 32) : art::line(i == 3 ? QStringLiteral("refresh-cw") : i == 1 ? QStringLiteral("spline") : QStringLiteral("list-checks")));
-        b->setIconSize(i == 0 ? QSize(34, 34) : QSize(24, 24));
-        b->setToolTip(bandNames[i]);
-        b->setFixedSize(52, 46);
-        bh->addWidget(b);
-        bandBtns << b;
-        connect(b, &QToolButton::clicked, this, [tabs, i] { tabs->setCurrentIndex(i); });
-    }
-    bh->addStretch(1);
-    v->addWidget(band);
-    connect(tabs, &QTabWidget::currentChanged, this, [bandBtns](int i) {
-        for (int k = 0; k < bandBtns.size(); ++k) bandBtns[k]->setChecked(k == i);
-    });
-    auto *tabWrap = new QWidget;
-    auto *tw = new QVBoxLayout(tabWrap);
-    tw->setContentsMargins(10, 6, 10, 6);
-    tw->addWidget(tabs);
-    v->addWidget(tabWrap, 1);
 
     auto *B = new Binder;
     OpParams &p = m_work.p;
@@ -1268,7 +1223,7 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
     apScroll->setWidget(ap);
     apScroll->setWidgetResizable(true);
     apScroll->setFrameShape(QFrame::NoFrame);
-    tabs->addTab(apScroll, QStringLiteral("Yaklaşma/Bağlantı"));
+    tabs->addTab(apScroll, QStringLiteral("Yaklaşma"));
 
     // ================= Kontrol =================
     auto *ct = new QWidget;
@@ -1382,7 +1337,11 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
     cancel->setObjectName(QStringLiteral("cancel"));
     fh->addWidget(ok);
     fh->addWidget(cancel);
-    v->addWidget(foot);
+    const Tool *tl = job.tool(op.p.station);
+    auto *shell = new OpShell(latheOpIcon(op.kind, 64), opKindName(op.kind),
+                              tl ? QStringLiteral("%1  %2").arg(tl->tCode(), tl->name) : QStringLiteral("T%1 (programda yok)").arg(op.p.station), tabs, nullptr, foot, this);
+    shell->build({});
+    v->addWidget(shell);
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
     connect(ok, &QPushButton::clicked, this, [this, B, name, desc] {
         B->run();

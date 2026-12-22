@@ -161,6 +161,8 @@ add_library(furcamui STATIC
   src/OpListDelegate.cpp
   src/OpListDelegate.h
   src/ViewCard.cpp
+  src/OpShell.cpp
+  src/OpShell.h
   src/ViewCard.h
   src/Ribbon.cpp
   src/Ribbon.h

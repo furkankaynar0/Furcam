@@ -46,7 +46,7 @@ private:
     bool m_roughFamily = false;  // Z-seviye / artık / adaptif: strateji ve kütük tipiyle birbirine geçilebilir
     bool m_is2D = false, m_is3D = false;
 
-    QButtonGroup *m_pages = nullptr;
+    class OpShell *m_shell = nullptr;
     QStackedWidget *m_stack = nullptr;
     QTabWidget *m_tabs = nullptr;
     QLabel *m_picGeneral = nullptr, *m_picDepth = nullptr, *m_picControl = nullptr, *m_picApproach = nullptr;

@@ -1,4 +1,5 @@
 #include "OperationDialog.h"
+#include "OpShell.h"
 #include "Art.h"
 #include "Theme.h"
 #include "TopDepth.h"
@@ -91,6 +92,7 @@ struct Grid {
         line->setFrameShadow(QFrame::Sunken);
         h->addWidget(t);
         h->addWidget(line, 1);
+        w->setProperty("fcSection", title);
         g->addWidget(w, row++, 0, 1, 4);
     }
     void wide(QWidget *w) { g->addWidget(w, row++, 0, 1, 4); }
@@ -534,10 +536,14 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     gc.g->addWidget(picBox(m_picControl, helpBtn()), 0, 2, 5, 2, Qt::AlignRight | Qt::AlignTop);
     ga.g->addWidget(picBox(m_picApproach, helpBtn()), 0, 2, 3, 2, Qt::AlignRight | Qt::AlignTop);
     m_tabs = new QTabWidget;
+    QWidget *stockForm = takeFormSection(gg.g, QStringLiteral("Kütük"));
+    QWidget *feedForm = takeFormSection(gg.g, QStringLiteral("İlerleme"));
     m_tabs->addTab(scrolled(genForm), QStringLiteral("Genel"));
     m_tabs->addTab(scrolled(depForm), QStringLiteral("Derinlik"));
     m_tabs->addTab(scrolled(conForm), QStringLiteral("Kontrol"));
     m_tabs->addTab(scrolled(appForm), QStringLiteral("Yaklaşma"));
+    if (stockForm) m_tabs->addTab(scrolled(stockForm), QStringLiteral("Kütük"));
+    if (feedForm) m_tabs->addTab(scrolled(feedForm), QStringLiteral("Kesme değerleri"));
 
     // =================== SINIR SAYFASI ===================
     auto *bndPage = new QWidget;
@@ -682,41 +688,9 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     m_stack->addWidget(bndPage);
     m_stack->addWidget(startPage);
     m_stack->addWidget(infoPage);
-    auto *strip = new QWidget;
-    strip->setObjectName(QStringLiteral("fcStrip"));
-    strip->setStyleSheet(dialogStripStyle());
-    auto *sl = new QHBoxLayout(strip);
-    sl->setContentsMargins(0, 0, 0, 0);
-    sl->setSpacing(0);
-    m_pages = new QButtonGroup(this);
-    const struct {
-        oppic::Strip s;
-        const char *tip;
-    } stripDefs[] = {{oppic::Strip::Operation, "İşlem parametreleri"},
-                     {oppic::Strip::Boundary, "Sınır / unsurlar"},
-                     {oppic::Strip::Start, "Başlangıç noktası"},
-                     {oppic::Strip::Info, "Bilgi ve uyarılar"}};
-    for (int k = 0; k < 4; ++k) {
-        auto *b = new QToolButton;
-        b->setCheckable(true);
-        b->setIcon(oppic::stripIcon(stripDefs[k].s, 24));
-        b->setIconSize(QSize(24, 24));
-        b->setFixedSize(52, 46);
-        b->setToolTip(QString::fromUtf8(stripDefs[k].tip));
-        m_pages->addButton(b, k);
-        sl->addWidget(b);
-    }
-    sl->addStretch();
-    auto *toolL = new QLabel(opToolTitle(m_ctx, m_op.p.toolNumber));
-    toolL->setStyleSheet(QStringLiteral("color:palette(dark);font-weight:bold;padding-right:8px;"));
-    toolL->setToolTip(QStringLiteral("İşlemin takımı. Değiştirmek için soldaki listede işleme sağ tıklayın."));
-    sl->addWidget(toolL);
-    sl->addSpacing(12);
-    m_pages->button(0)->setChecked(true);
-    connect(m_pages, &QButtonGroup::idClicked, this, [this](int id) {
+    connect(m_stack, &QStackedWidget::currentChanged, this, [this](int id) {
         if (id != kBoundaryPage) m_pickTarget = 0;
-        m_stack->setCurrentIndex(id);
-        if (id == kBoundaryPage) buildPicker();
+        else buildPicker();
     });
     connect(m_picker, &Viewer::pointPicked, this, [this](QVector3D pt, bool) {
         if (m_pickTarget == 1 || m_pickTarget == 2) {
@@ -770,14 +744,11 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     auto *lay = new QVBoxLayout(this);
     lay->setContentsMargins(0, 0, 0, 0);
     lay->setSpacing(0);
-    lay->addWidget(strip);
-    auto *mid = new QWidget;
-    auto *ml = new QVBoxLayout(mid);
-    ml->setContentsMargins(8, 6, 8, 6);
-    ml->addWidget(m_stack);
-    lay->addWidget(mid, 1);
-    lay->addWidget(bottom);
-    resize(640, 760);
+    m_tabs->setCurrentIndex(0);
+    m_shell = new OpShell(opTypePicture(int(op.type)), op.typeName(), opToolTitle(m_ctx, m_op.p.toolNumber), m_tabs, m_stack, bottom, this);
+    m_shell->build({QStringLiteral("Sınır"), QStringLiteral("Başlangıç noktası"), QStringLiteral("Bilgi")}, !op.warnings.isEmpty());
+    lay->addWidget(m_shell);
+    resize(860, 640);
 
     // Tüm ayarlar her stratejide açık; yalnız bir onay kutusuna bağlı alanlar (updateState) soluklaşır.
 
@@ -856,8 +827,6 @@ int OperationDialog::tabCount() const { return m_tabs->count(); }
 void OperationDialog::showPage(int page, int tab) {
     if (page >= 0 && page < m_stack->count()) {
         m_stack->setCurrentIndex(page);
-        m_pages->button(page)->setChecked(true);
-        if (page == kBoundaryPage) buildPicker();
     }
     if (tab >= 0 && tab < m_tabs->count()) m_tabs->setCurrentIndex(tab);
 }
@@ -877,6 +846,7 @@ void OperationDialog::updateState() {
     if (auto *mdl = qobject_cast<QStandardItemModel *>(m_stockType->model()))
         if (QStandardItem *it = mdl->item(1)) it->setEnabled(!ad);
     setWindowTitle(opTypeNames().value(static_cast<int>(t)));
+    if (m_shell) m_shell->setTitle(windowTitle());
 
     // Resimler
     const int picStrat = ad ? 2 : zl ? strat : (t == OpType::ParallelFinish ? 1 : t == OpType::Scallop || t == OpType::Pocket2D ? 0 : 3);
@@ -924,7 +894,7 @@ void OperationDialog::showHelp() {
         "<b>güvenlik mesafesi</b> malzeme üstü boşluktur. <b>İlerleme hızıyla dal</b>: boş yere inişte G01.</li></ul>"};
     const int page = m_stack->currentIndex();
     QString text;
-    if (page == 0) text = QString::fromUtf8(help[std::clamp(m_tabs->currentIndex(), 0, 3)]);
+    if (page == 0) text = QString::fromUtf8(help[m_tabs->currentIndex() > 3 ? 0 : std::max(0, m_tabs->currentIndex())]);
     else if (page == kBoundaryPage) text = QStringLiteral("<b>Sınır</b><br>İşlem yalnız seçili unsurlarda / çizimlerde çalışır. Takımın sınıra göre konumu Kontrol sekmesindedir.");
     else if (page == 2) text = QStringLiteral("<b>Başlangıç noktası</b><br>Otomatik değilse kaba işleme bu noktaya en yakın yerden başlar.");
     else text = QStringLiteral("<b>Bilgi</b><br>Son hesabın özeti ve uyarıları.");
