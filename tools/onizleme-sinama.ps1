@@ -49,6 +49,12 @@ foreach ($name in 'kalıp.fcam', 'mil.tcam', 'plaka.dxf', 'parça.STEP') {
     if ($hr -eq 0) {
         $img = [System.Drawing.Image]::FromHbitmap($h)
         $img.Save((Join-Path $OutDir "$([IO.Path]::GetExtension($name).TrimStart('.')).png"), [System.Drawing.Imaging.ImageFormat]::Png)
+        # Resim günlükten de incelenebilsin (küçük kopya, base64 PNG)
+        $small = [System.Drawing.Bitmap]::new($img, 128, 128)
+        $ms = [IO.MemoryStream]::new()
+        $small.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+        Write-Host "PNG $name $([Convert]::ToBase64String($ms.ToArray()))"
+        $small.Dispose()
         $img.Dispose()
     }
     Write-Host ("{0}: 0x{1:X8}" -f $name, $hr)
