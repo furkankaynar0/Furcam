@@ -4,6 +4,7 @@
 #include "LatheProject.h"
 #include "ProjectIO.h"
 
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QPainter>
@@ -236,4 +237,32 @@ QImage thumb::forFile(const QString &path, int size, QString *error) {
     if (suf == QLatin1String("stl")) return s.mesh.loadStl(path, error) ? render(s, size) : QImage();
     if (cadimport::isCadFile(path)) return cadimport::load(path, s.mesh, 0.1, error) ? render(s, size) : QImage();
     return {};
+}
+
+int thumb::runCommand(const QString &in, const QString &out, int size) {
+    try {
+        size = std::clamp(size, 16, 1024);
+        const QImage img = forFile(in, size);
+        if (img.isNull()) return 1;
+        if (out.endsWith(QLatin1String(".png"), Qt::CaseInsensitive)) return img.save(out, "PNG") ? 0 : 1;
+        // Masaüstünde duvar kağıdı koyu olabilir: açık renkli kart üzerine
+        QImage card(size, size, QImage::Format_ARGB32_Premultiplied);
+        card.fill(Qt::transparent);
+        QPainter p(&card);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(244, 246, 249));
+        p.drawRoundedRect(QRectF(0, 0, size, size), size * 0.04, size * 0.04);
+        p.drawImage(0, 0, img);
+        p.end();
+        QFile f(out);
+        if (!f.open(QIODevice::WriteOnly)) return 1;
+        const quint32 wh[2] = {quint32(size), quint32(size)};
+        const qint64 bytes = qint64(size) * size * 4;
+        const bool ok = f.write("FCTH", 4) == 4 && f.write(reinterpret_cast<const char *>(wh), 8) == 8 &&
+                        f.write(reinterpret_cast<const char *>(card.constBits()), bytes) == bytes;
+        return ok ? 0 : 1;
+    } catch (const std::exception &) {
+        return 1;  // bozuk dosya
+    }
 }

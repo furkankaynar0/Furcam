@@ -1,10 +1,9 @@
 #include "Launcher.h"
 #include "RecentFiles.h"
-#include "RibbonIcons.h"
-#include "Thumbnail.h"
 
 #include <QApplication>
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QFileDialog>
@@ -15,16 +14,20 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QProcess>
-#include <QPointer>
 #include <QPushButton>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QStyle>
-#include <QThreadPool>
 #include <QVBoxLayout>
+#include <algorithm>
+#include <cmath>
 
 namespace {
 const char *kRecentKeys[] = {"recent/files", "torna/recent", "tel/recent"};
 const char *kModeNames[] = {"Freze", "Torna", "Tel Erozyon"};
+// Başlangıç ekranı simgeleri (resources/baslat-*.svg kaynaklarından)
+const char *kModeIcons[] = {":/baslat-freze.png", ":/baslat-torna.png", ":/baslat-tel.png"};
+QIcon modeIcon(int mode) { return QIcon(QLatin1String(kModeIcons[std::clamp(mode, 0, 2)])); }
 constexpr int kRoleMode = Qt::UserRole + 1;
 constexpr int kThumbSize = 88;  // listedeki parça önizlemesi (piksel)
 }  // namespace
@@ -54,10 +57,10 @@ Launcher::Launcher(QWidget *parent) : QWidget(parent) {
         "QLabel#startTitle { font-size: 34px; font-weight: 300; }"
         "QLabel#startSub { font-size: 14px; color: palette(mid); }"
         "QLabel#startHead { font-size: 18px; color: palette(link); margin-top: 10px; }"
-        "QPushButton.modeTile { text-align: left; padding: 16px 18px; font-size: 17px; border: 1px solid palette(mid);"
+        "QPushButton.modeTile { text-align: left; padding: 12px 16px; font-size: 17px; border: 1px solid palette(mid);"
         " background: palette(button); min-width: 330px; }"
         "QPushButton.modeTile:hover, QPushButton.smallTile:hover { background: palette(highlight); color: palette(highlighted-text); }"
-        "QPushButton.smallTile { text-align: left; padding: 10px 14px; font-size: 14px; border: 1px solid palette(mid);"
+        "QPushButton.smallTile { text-align: left; padding: 8px 16px; font-size: 14px; border: 1px solid palette(mid);"
         " background: palette(button); min-width: 330px; }"
         "QListWidget { border: 1px solid palette(mid); font-size: 14px; }"
         "QListWidget::item { padding: 6px; }"));
@@ -66,7 +69,7 @@ Launcher::Launcher(QWidget *parent) : QWidget(parent) {
     outer->setContentsMargins(44, 28, 44, 28);
     auto *top = new QHBoxLayout;
     auto *logo = new QLabel;
-    logo->setPixmap(QPixmap(QStringLiteral(":/furcam-logo.png")).scaled(72, 72, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    logo->setPixmap(QIcon(QStringLiteral(":/furcam-logo.png")).pixmap(QSize(72, 72), devicePixelRatioF()));
     top->addWidget(logo);
     auto *tv = new QVBoxLayout;
     auto *title = new QLabel(QStringLiteral("FurCam"));
@@ -87,8 +90,8 @@ Launcher::Launcher(QWidget *parent) : QWidget(parent) {
         l->setObjectName(QStringLiteral("startHead"));
         return l;
     };
-    auto tile = [this](Cmd ic, const QString &t, const QString &sub, const char *cls, int iconSize, auto &&fn) {
-        auto *b = new QPushButton(cmdIcon(ic), t + QStringLiteral("\n") + sub);
+    auto tile = [this](const QIcon &ic, const QString &t, const QString &sub, const char *cls, int iconSize, auto &&fn) {
+        auto *b = new QPushButton(ic, t + QStringLiteral("\n") + sub);
         b->setProperty("class", QLatin1String(cls));
         b->setIconSize(QSize(iconSize, iconSize));
         b->setCursor(Qt::PointingHandCursor);
@@ -100,14 +103,14 @@ Launcher::Launcher(QWidget *parent) : QWidget(parent) {
     auto *c1 = new QVBoxLayout;
     c1->setSpacing(10);
     c1->addWidget(head(QStringLiteral("Yeni")));
-    c1->addWidget(tile(Cmd::Machine, QStringLiteral("Freze"), QStringLiteral("Wellon VMC 1160 · Mitsubishi M80 · 4. eksen"), "modeTile", 44,
+    c1->addWidget(tile(modeIcon(Freze), QStringLiteral("Freze"), QStringLiteral("Wellon VMC 1160 · Mitsubishi M80 · 4. eksen"), "modeTile", 64,
                        [this] { launch(Freze, {QStringLiteral("--yeni")}); }));
-    c1->addWidget(tile(Cmd::Part, QStringLiteral("Torna"), QStringLiteral("SMEC SL2500BM · Fanuc 0i-TF Plus · C ekseni"), "modeTile", 44,
+    c1->addWidget(tile(modeIcon(Torna), QStringLiteral("Torna"), QStringLiteral("SMEC SL2500BM · Fanuc 0i-TF Plus · C ekseni"), "modeTile", 64,
                        [this] { launch(Torna); }));
-    c1->addWidget(tile(Cmd::FeatWire, QStringLiteral("Tel Erozyon"), QStringLiteral("Sodick VZ300L · Mitsubishi FX30"), "modeTile", 44,
+    c1->addWidget(tile(modeIcon(Tel), QStringLiteral("Tel Erozyon"), QStringLiteral("Sodick VZ300L · Mitsubishi FX30"), "modeTile", 64,
                        [this] { launch(Tel); }));
     c1->addWidget(head(QStringLiteral("Aç")));
-    c1->addWidget(tile(Cmd::Open, QStringLiteral("Proje Aç"), QStringLiteral("Freze (.fcam) veya Torna (.tcam) projesi"), "smallTile", 30,
+    c1->addWidget(tile(QIcon(QStringLiteral(":/baslat-ac.png")), QStringLiteral("Proje Aç"), QStringLiteral("Freze (.fcam) veya Torna (.tcam) projesi"), "smallTile", 48,
                        [this] { openProjectDialog(); }));
     c1->addStretch(1);
     cols->addLayout(c1);
@@ -149,10 +152,9 @@ void Launcher::refresh() {
     m_files->clear();
     m_dirs->clear();
     QStringList dirs;
-    const Cmd icons[3] = {Cmd::Machine, Cmd::Part, Cmd::FeatWire};
     for (const R &r : all) {
         const QFileInfo fi(r.path);
-        auto *it = new QListWidgetItem(cmdIcon(icons[r.mode]),
+        auto *it = new QListWidgetItem(modeIcon(r.mode),
                                        QStringLiteral("%1   [%2]\n%3  ·  %4")
                                            .arg(fi.fileName(), QLatin1String(kModeNames[r.mode]), QDir::toNativeSeparators(fi.absolutePath()),
                                                 fi.lastModified().toString(QStringLiteral("dd.MM.yyyy HH:mm"))));
@@ -160,7 +162,7 @@ void Launcher::refresh() {
         it->setData(kRoleMode, r.mode);
         it->setToolTip(QStringLiteral("%1 ile aç: %2").arg(QLatin1String(kModeNames[r.mode]), QDir::toNativeSeparators(r.path)));
         m_files->addItem(it);
-        loadThumbnail(r.path);
+        queueThumbnail(r.path);
         if (!dirs.contains(fi.absolutePath())) dirs << fi.absolutePath();
         if (m_files->count() >= 20) break;
     }
@@ -176,21 +178,55 @@ void Launcher::refresh() {
     }
 }
 
-// Parça önizlemesi arka planda hazırlanır; hazır olana kadar programın simgesi görünür
-void Launcher::loadThumbnail(const QString &path) {
-    const int px = int(kThumbSize * devicePixelRatioF());
-    const qreal dpr = devicePixelRatioF();
-    QPointer<Launcher> self(this);
-    QThreadPool::globalInstance()->start([self, path, px, dpr] {
-        QImage img = thumb::forFile(path, px);
-        if (img.isNull()) return;
-        img.setDevicePixelRatio(dpr);
-        QMetaObject::invokeMethod(qApp, [self, path, img] {
-            if (!self) return;
-            for (int i = 0; i < self->m_files->count(); ++i)
-                if (self->m_files->item(i)->data(Qt::UserRole).toString() == path) self->m_files->item(i)->setIcon(QIcon(QPixmap::fromImage(img)));
-        });
+// Parça önizlemesi: dosya değişmedikçe diskteki kopyası kullanılır. Yoksa ayrı süreçte (FurCam --onizleme) sırayla
+// çizilir; o sırada programın simgesi görünür. Büyük ya da bozuk dosya başlangıç ekranını bekletmez, çökertmez.
+void Launcher::queueThumbnail(const QString &path) {
+    const QFileInfo fi(path);
+    const int px = int(std::lround(kThumbSize * devicePixelRatioF()));
+    const QByteArray key = QStringLiteral("%1|%2|%3|%4|%5").arg(fi.absoluteFilePath()).arg(fi.lastModified().toMSecsSinceEpoch()).arg(fi.size()).arg(px)
+                               .arg(QApplication::applicationVersion()).toUtf8();
+    const QDir dir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + QStringLiteral("/onizleme"));
+    const QString png = dir.filePath(QString::fromLatin1(QCryptographicHash::hash(key, QCryptographicHash::Sha1).toHex()) + QStringLiteral(".png"));
+    if (setThumbnail(path, png)) return;
+    dir.mkpath(QStringLiteral("."));
+    m_thumbQueue.push_back({path, png});
+    nextThumbnail();
+}
+
+void Launcher::nextThumbnail() {
+    if (m_thumbProc || m_thumbQueue.isEmpty()) return;
+    const auto [path, png] = m_thumbQueue.takeFirst();
+    m_thumbProc = new QProcess(this);
+    auto done = [this, path = path, png = png] {
+        if (!m_thumbProc) return;
+        const bool ok = m_thumbProc->exitStatus() == QProcess::NormalExit && m_thumbProc->exitCode() == 0;
+        m_thumbProc->deleteLater();
+        m_thumbProc = nullptr;
+        if (ok) setThumbnail(path, png);
+        nextThumbnail();
+    };
+    connect(m_thumbProc, &QProcess::finished, this, done);
+    connect(m_thumbProc, &QProcess::errorOccurred, this, [done](QProcess::ProcessError e) {
+        if (e == QProcess::FailedToStart) done();
     });
+    m_thumbProc->start(QCoreApplication::applicationFilePath(),
+                       {QStringLiteral("--onizleme"), path, png, QString::number(int(std::lround(kThumbSize * devicePixelRatioF())))});
+}
+
+bool Launcher::setThumbnail(const QString &path, const QString &png) {
+    QPixmap pm(png);
+    if (pm.isNull()) return false;
+    pm.setDevicePixelRatio(devicePixelRatioF());
+    for (int i = 0; i < m_files->count(); ++i)
+        if (m_files->item(i)->data(Qt::UserRole).toString() == path) m_files->item(i)->setIcon(QIcon(pm));
+    return true;
+}
+
+Launcher::~Launcher() {
+    if (!m_thumbProc) return;
+    m_thumbProc->disconnect(this);
+    m_thumbProc->kill();
+    m_thumbProc->waitForFinished(2000);
 }
 
 bool Launcher::launch(int mode, const QStringList &args) {
@@ -213,9 +249,9 @@ void Launcher::openFile(const QString &path) {
     const QString suf = QFileInfo(path).suffix().toLower();
     const bool drawing = suf == QLatin1String("dxf") || suf == QLatin1String("dwg");
     QMenu menu(this);
-    QAction *f = menu.addAction(cmdIcon(Cmd::Machine), QStringLiteral("Freze ile aç"));
-    QAction *t = menu.addAction(cmdIcon(Cmd::Part), QStringLiteral("Torna ile aç"));
-    QAction *w = drawing ? menu.addAction(cmdIcon(Cmd::FeatWire), QStringLiteral("Tel Erozyon ile aç")) : nullptr;
+    QAction *f = menu.addAction(modeIcon(Freze), QStringLiteral("Freze ile aç"));
+    QAction *t = menu.addAction(modeIcon(Torna), QStringLiteral("Torna ile aç"));
+    QAction *w = drawing ? menu.addAction(modeIcon(Tel), QStringLiteral("Tel Erozyon ile aç")) : nullptr;
     QAction *chosen = menu.exec(QCursor::pos());
     if (chosen == f) launch(Freze, {path});
     else if (chosen == t) launch(Torna, {path});

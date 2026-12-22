@@ -93,6 +93,18 @@ Root: HKA; Subkey: "Software\Classes\.igs\OpenWithProgids"; ValueType: string; V
 Root: HKA; Subkey: "Software\Classes\.iges\OpenWithProgids"; ValueType: string; ValueName: "FurCam.Torna.cad"; ValueData: ""; Flags: uninsdeletevalue; Tasks: stepassoc
 Root: HKA; Subkey: "Software\Classes\FurCam.Torna.cad"; ValueType: string; ValueName: ""; ValueData: "STEP / IGES modeli (FurCam Torna)"; Flags: uninsdeletekey; Tasks: stepassoc
 Root: HKA; Subkey: "Software\Classes\FurCam.Torna.cad\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\FurCamTorna.exe"" ""%1"""; Tasks: stepassoc
+; Parça önizleme resmi (masaüstü ve Gezgin): CLSID src/shell/ThumbnailProvider.cpp ile aynı olmalı
+Root: HKA; Subkey: "Software\Classes\CLSID\{{7C1D5B0E-52A4-4E0B-9C63-3F0E2B7A61D4}"; ValueType: string; ValueName: ""; ValueData: "FurCam parça önizlemesi"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\CLSID\{{7C1D5B0E-52A4-4E0B-9C63-3F0E2B7A61D4}\InprocServer32"; ValueType: string; ValueName: ""; ValueData: "{app}\FurCamOnizleme.dll"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\CLSID\{{7C1D5B0E-52A4-4E0B-9C63-3F0E2B7A61D4}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Apartment"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\.fcam\ShellEx\{{E357FCCD-A995-4576-B01F-234630154E96}"; ValueType: string; ValueName: ""; ValueData: "{{7C1D5B0E-52A4-4E0B-9C63-3F0E2B7A61D4}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\.tcam\ShellEx\{{E357FCCD-A995-4576-B01F-234630154E96}"; ValueType: string; ValueName: ""; ValueData: "{{7C1D5B0E-52A4-4E0B-9C63-3F0E2B7A61D4}"; Flags: uninsdeletekey
+; STEP / IGES / DXF: yalnız başka program (ör. SolidWorks) önizleme sağlamıyorsa kullanılır
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.step\ShellEx\{{E357FCCD-A995-4576-B01F-234630154E96}"; ValueType: string; ValueName: ""; ValueData: "{{7C1D5B0E-52A4-4E0B-9C63-3F0E2B7A61D4}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.stp\ShellEx\{{E357FCCD-A995-4576-B01F-234630154E96}"; ValueType: string; ValueName: ""; ValueData: "{{7C1D5B0E-52A4-4E0B-9C63-3F0E2B7A61D4}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.igs\ShellEx\{{E357FCCD-A995-4576-B01F-234630154E96}"; ValueType: string; ValueName: ""; ValueData: "{{7C1D5B0E-52A4-4E0B-9C63-3F0E2B7A61D4}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.iges\ShellEx\{{E357FCCD-A995-4576-B01F-234630154E96}"; ValueType: string; ValueName: ""; ValueData: "{{7C1D5B0E-52A4-4E0B-9C63-3F0E2B7A61D4}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.dxf\ShellEx\{{E357FCCD-A995-4576-B01F-234630154E96}"; ValueType: string; ValueName: ""; ValueData: "{{7C1D5B0E-52A4-4E0B-9C63-3F0E2B7A61D4}"; Flags: uninsdeletekey
 
 [Run]
 Filename: "{app}\FurCam.exe"; Description: "FurCam'i başlat"; Flags: nowait postinstall skipifsilent

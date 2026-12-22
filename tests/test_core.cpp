@@ -32,11 +32,13 @@
 #include "ToolMesh.h"
 #include "TopDepth.h"
 #include "ProjectIO.h"
+#include "Thumbnail.h"
 #include "Stock.h"
 #include "TestParts.h"
 #include "Tool.h"
 
 #include <QDir>
+#include <QFileInfo>
 #include <QImage>
 #include <QJsonObject>
 #include <QFile>
@@ -3840,6 +3842,17 @@ static void testProjectFile() {
     const QString path = QDir::temp().filePath(QStringLiteral("furcam_test.fcam"));
     QString err;
     CHECK(saveProject(path, d, &err));
+    {
+        // Önizleme resmi: parça çizilir, köşeler saydam kalır; DLL'in okuduğu ham dosya boyutu tutar
+        const QImage th = thumb::forFile(path, 96, &err);
+        CHECK(th.width() == 96 && th.height() == 96);
+        CHECK(!th.isNull() && qAlpha(th.pixel(48, 48)) == 255 && qAlpha(th.pixel(0, 0)) == 0);
+        const QString raw = QDir::temp().filePath(QStringLiteral("furcam_test.fcth"));
+        CHECK(thumb::runCommand(path, raw, 96) == 0);
+        CHECK(QFileInfo(raw).size() == 12 + 96 * 96 * 4);
+        QFile::remove(raw);
+        CHECK(thumb::runCommand(QStringLiteral("/yok/yok.fcam"), raw, 96) != 0);
+    }
     ProjectData r;
     CHECK(loadProject(path, r, &err));
     if (!err.isEmpty()) std::fprintf(stderr, "proje: %s\n", qPrintable(err));

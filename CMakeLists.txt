@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.65.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.66.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -218,6 +218,13 @@ endforeach()
 if(MSVC)
   target_compile_options(furcamui PRIVATE /Zi)
   target_compile_options(furcamcore PRIVATE /Zi)
+endif()
+
+# Windows masaüstü / Gezgin parça önizlemesi: bağımsız küçük DLL (statik CRT), resmi FurCam.exe çizer
+if(WIN32)
+  add_library(FurCamOnizleme SHARED src/shell/ThumbnailProvider.cpp src/shell/FurCamOnizleme.def)
+  set_target_properties(FurCamOnizleme PROPERTIES AUTOMOC OFF AUTORCC OFF PREFIX "" MSVC_RUNTIME_LIBRARY "MultiThreaded")
+  target_link_libraries(FurCamOnizleme PRIVATE ole32 shell32 shlwapi gdi32)
 endif()
 
 # Testler

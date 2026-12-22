@@ -96,6 +96,7 @@ jobs:
           Copy-Item build/FurCamTorna.exe dist/FurCAM/
           Copy-Item build/FurCamTel.exe dist/FurCAM/
           Copy-Item build/FurCam.exe dist/FurCAM/
+          Copy-Item build/FurCamOnizleme.dll dist/FurCAM/
           # OpenCASCADE ve bağımlı DLL'ler (vcpkg derleme klasörüne kopyalar)
           Get-ChildItem build -Filter *.dll | Copy-Item -Destination dist/FurCAM/
           windeployqt --release --no-translations --compiler-runtime dist/FurCAM/FurCamFreze.exe
@@ -156,6 +157,21 @@ jobs:
           & $iscc /Qp "/DAppVersion=$num" "/DSourceDir=$PWD\dist\FurCAM" "/DOutputDir=$PWD\dist" installer\FurCAM.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "SETUP=dist/FurCAM-Setup-v$num.exe" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Masaüstü önizleme sınaması (kurulum + Windows küçük resimleri)
+        shell: pwsh
+        run: |
+          $env:QT_OPENGL = 'software'
+          & tools/onizleme-sinama.ps1 -Setup $env:SETUP -OutDir dist/onizleme
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Önizleme resimlerini sakla
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: onizleme
+          path: dist/onizleme/*.png
 
       - name: Derleme çıktısını sakla
         # Artifact kotası dolsa bile yayın (Releases) engellenmesin
