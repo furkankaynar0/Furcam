@@ -82,6 +82,7 @@ private:
     QTreeWidget *m_trees[4] = {nullptr, nullptr, nullptr, nullptr};  // Torna, Delik, Tahrikli, Sık Kullanılanlar (sekmede en başta)
     class QPushButton *m_fav = nullptr;
     void toggleFavorite();
+    void updateKindButtons();
     std::vector<QToolButton *> m_filters;
     class QPushButton *m_inch = nullptr;
     int m_selected = -1;
