@@ -41,8 +41,8 @@ private:
 class LatheToolDialog : public QDialog {
     Q_OBJECT
 public:
-    // turret: taretteki takımlar (resimde dolu istasyonlar). libraryMode: depo takımı (Takım No / Ofset yok)
-    LatheToolDialog(lathe::Tool &tool, QWidget *parent = nullptr, const std::vector<lathe::Tool> *turret = nullptr, bool libraryMode = false,
+    // libraryMode: depo takımı (Takım No / Ofset yok)
+    LatheToolDialog(lathe::Tool &tool, QWidget *parent = nullptr, bool libraryMode = false,
                     const std::map<int, QString> *program = nullptr);  // program: programa takım alma, Takım No boş açılır (T -> ad)
 
 private:

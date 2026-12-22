@@ -204,7 +204,7 @@ void TornaWindow::buildFilePage() {
     RibbonPage *pg = m_ribbon->addPage(QStringLiteral("DOSYA"));
     {
         RibbonGroup *g = pg->addGroup(QStringLiteral("Proje"));
-        g->addLarge(act(Cmd::Session, QStringLiteral("Yeni"), QStringLiteral("Yeni torna projesi (taret ve tezgah ayarları kalır)"), QStringLiteral("Ctrl+N"),
+        g->addLarge(act(Cmd::Session, QStringLiteral("Yeni"), QStringLiteral("Yeni torna projesi (tezgah ayarları kalır, takım listesi boş başlar)"), QStringLiteral("Ctrl+N"),
                         [this] { if (maybeSave()) newProject(); }),
                     QStringLiteral("Yeni\nProje"));
         g->addLarge(act(Cmd::Open, QStringLiteral("Proje Aç"),
@@ -280,9 +280,9 @@ void TornaWindow::buildLathePage() {
     QAction *aPost = act(cmdIcon(Cmd::Machine), QStringLiteral("Tezgah"), QStringLiteral("SMEC SL2500BM / Fanuc 0i-TF Plus post ayarları"),
                          [this] { m_lathe->postSettingsDialog(); });
     QAction *aStore = act(cmdIcon(Cmd::ToolLib), QStringLiteral("Takım Deposu"),
-                          QStringLiteral("Torna takım deposu: ISO standart tutucu ve uçlar. Seçtiğiniz takım Takım No / Ofset ile tarete eklenir"),
+                          QStringLiteral("Torna takım deposu: ISO standart tutucu ve uçlar. Seçtiğiniz takım Takım No / Ofset ile programa eklenir"),
                           [this] { m_lathe->addFromLibrary(); });
-    QAction *aTurret = act(cmdIcon(Cmd::FeatTurn), QStringLiteral("Taret"), QStringLiteral("Taretteki torna takımları"), [this] { m_lathe->editTools(); });
+    QAction *aTurret = act(cmdIcon(Cmd::FeatTurn), QStringLiteral("Programdaki Takımlar"), QStringLiteral("Bu programa eklenen takımlar"), [this] { m_lathe->editTools(); });
     QAction *a3d = act(cmdIcon(Cmd::ViewIso), QStringLiteral("3D Görünüm"), QStringLiteral("2D kesit ile 3D gölgeli görünüm arasında geç"),
                        [this] { m_lathe->set3D(!m_lathe->is3D()); });
     QAction *aFind = act(cmdIcon(Cmd::FindFeatures), QStringLiteral("Unsur Bul"),
@@ -317,7 +317,7 @@ void TornaWindow::buildLathePage() {
         {
             RibbonGroup *g = pg->addGroup(QStringLiteral("Takım"));
             g->addLarge(aStore, QStringLiteral("Takım\nDeposu"));
-            g->addLarge(aTurret, QStringLiteral("Taret /\nTakımlar"));
+            g->addLarge(aTurret, QStringLiteral("Programdaki\nTakımlar"));
         }
         {
             RibbonGroup *g = pg->addGroup(QStringLiteral("Tezgah"));
@@ -417,7 +417,7 @@ void TornaWindow::buildLathePage() {
         RibbonPage *pg = m_ribbon->addPage(QStringLiteral("NC KOD"));
         {
             RibbonGroup *g = pg->addGroup(QStringLiteral("Eylemler"));
-            g->addLarge(act(cmdIcon(Cmd::FeatTurn), QStringLiteral("Takımları Düzenle"), QStringLiteral("Taretteki takımlar"), [this] { m_lathe->editTools(); }),
+            g->addLarge(act(cmdIcon(Cmd::FeatTurn), QStringLiteral("Takımları Düzenle"), QStringLiteral("Bu programa eklenen takımlar"), [this] { m_lathe->editTools(); }),
                         QStringLiteral("Takımları\nDüzenle"));
             g->addLarge(act(cmdIcon(Cmd::Simulate), QStringLiteral("Simüle Et"), aSim->toolTip(), [this] { m_lathe->startSimulation(); }),
                         QStringLiteral("Simüle\nEt"));
@@ -786,7 +786,7 @@ void TornaWindow::latheDemo(double simFraction, int tab) {
         d = new LatheOpDialog(op, m_lathe->job(), this);
     } else if (i < int(m_lathe->job().tools.size())) {
         tl = m_lathe->job().tools[size_t(i)];
-        d = new LatheToolDialog(tl, this, &m_lathe->job().tools);
+        d = new LatheToolDialog(tl, this);
     }
     if (!d) return;
     d->show();

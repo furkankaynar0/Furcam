@@ -100,10 +100,8 @@ QStringList Tool::validate() const {
     return e;
 }
 
-QStringList Tool::warnings(int atcSize, int maxRpm) const {
+QStringList Tool::warnings(int /*atcSize*/, int maxRpm) const {
     QStringList w;
-    if (atcPocket() > atcSize)
-        w << QStringLiteral("Magazin cebi %1: makinenin takım deposunda %2 cep var. Takımı elle takmanız gerekir.").arg(atcPocket()).arg(atcSize);
     if (defaultRpm > maxRpm) w << QStringLiteral("Varsayılan devir %1, iş mili sınırı %2 dev/dk: %2 kullanılacak.").arg(defaultRpm).arg(maxRpm);
     if (angleHead) w << QStringLiteral("Açılı kafa bilgisi saklanır ama Mitsubishi M80 postu açılı kafa kodu üretmez.");
     if (spindleCCW && type != ToolType::Tap) w << QStringLiteral("İş mili ters yönde (M4) seçili.");

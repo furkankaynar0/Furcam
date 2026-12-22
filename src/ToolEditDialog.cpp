@@ -118,6 +118,7 @@ ToolEditDialog::ToolEditDialog(const Tool &tool, const ToolLibrary *lib, QWidget
     buildOther(pages[1]);
     buildLoading(pages[2]);
     buildAtc(pages[3]);
+    m_tabs->setTabVisible(3, false);  // magazin dizilimi tutulmaz: takımları tezgahta kullanıcı yerleştirir
     buildSpindle(pages[4]);
     buildAngleHead(pages[5]);
 
@@ -237,7 +238,7 @@ void ToolEditDialog::buildGeneral(QWidget *w) {
     m_desc = new QLineEdit;
     m_number = new QSpinBox;
     m_number->setRange(1, 999);
-    m_number->setToolTip(QStringLiteral("T numarası. Makinenin takım deposunda %1 cep var.").arg(m_atcSize));
+    m_number->setToolTip(QStringLiteral("Takımın bu programdaki T numarası."));
     m_offset = new QSpinBox;
     m_offset->setRange(0, 999);
     m_offset->setSpecialValueText(QStringLiteral("= Takım No"));
@@ -795,10 +796,7 @@ void ToolEditDialog::updatePictures() {
                                    .arg(t.holder.name.toHtmlEscaped()));
     }
     if (tab == 0) {
-        if (m_focusAtc && !m_depotMode && t.number > 0)
-            m_picGeneral->setPixmap(atcPicture(std::min(pocket, m_atcSize), m_atcSize, kPicW, kPicH));
-        else
-            m_picGeneral->setPixmap(toolProfilePicture(t, m_focusDim, kPicW, kPicH));
+        m_picGeneral->setPixmap(toolProfilePicture(t, m_focusDim, kPicW, kPicH));
     } else if (tab == 1) {
         m_picOther->setPixmap(toolProfilePicture(t, m_focusDim, kPicW, kPicH));
     } else if (tab == 2) {
@@ -878,7 +876,6 @@ void ToolEditDialog::help() {
         QStringLiteral("<b>Genel</b>: takımın adı, numarası (T), boy ofseti (H), tipi ve kesici ölçüleri. Bir alana tıklayınca sağdaki resimde o ölçü kırmızı gösterilir.<br>"
                        "<b>Diğer</b>: ağız sayısı, sap çapı, kesme boyları, diş adımı.<br>"
                        "<b>Yükleme</b>: tutucu (BT40 ER32) ve taşma; çarpışma kontrolü bunları kullanır.<br>"
-                       "<b>TakımDeposu</b>: magazin cebi (24 cep).<br>"
                        "<b>Spindle</b>: dönüş yönü, takıma özel devir/ilerleme ve soğutma. Boş bırakılırsa malzemeye göre önerilir.<br>"
                        "<b>Açılı Kafa</b>: yalnız bilgi amaçlı."));
 }
@@ -915,7 +912,6 @@ void ToolEditDialog::tryAccept() {
 void ToolEditDialog::setDepotMode() {
     m_depotMode = true;
     for (QWidget *x : {static_cast<QWidget *>(m_numberLabel), static_cast<QWidget *>(m_number), static_cast<QWidget *>(m_offsetLabel), static_cast<QWidget *>(m_offset)}) x->hide();
-    m_tabs->setTabVisible(3, false);
     updatePictures();
 }
 

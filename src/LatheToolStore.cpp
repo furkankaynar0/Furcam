@@ -342,7 +342,7 @@ LatheToolStoreDialog::LatheToolStoreDialog(QWidget *parent, bool selectMode) : Q
         t.applyIsoInsert(QStringLiteral("CNMG 120408"));
         t.name = QStringLiteral("Yeni takım");
         t.station = 0;
-        LatheToolDialog d(t, this, nullptr, true);
+        LatheToolDialog d(t, this, true);
         if (d.exec() != QDialog::Accepted) return;
         m_lib.push_back(t);
         saveLatheLibrary(m_lib);
@@ -352,7 +352,7 @@ LatheToolStoreDialog::LatheToolStoreDialog(QWidget *parent, bool selectMode) : Q
         const int i = currentIndex();
         if (i < 0) return;
         Tool t = m_lib[i];
-        LatheToolDialog d(t, this, nullptr, true);
+        LatheToolDialog d(t, this, true);
         if (d.exec() != QDialog::Accepted) return;
         m_lib[i] = t;
         saveLatheLibrary(m_lib);
@@ -374,7 +374,7 @@ LatheToolStoreDialog::LatheToolStoreDialog(QWidget *parent, bool selectMode) : Q
         if (i < 0) return;
         Tool t = m_lib[i];
         t.name += QStringLiteral(" (kopya)");
-        LatheToolDialog d(t, this, nullptr, true);
+        LatheToolDialog d(t, this, true);
         if (d.exec() != QDialog::Accepted) return;
         m_lib.push_back(t);
         saveLatheLibrary(m_lib);
@@ -409,12 +409,7 @@ void LatheToolStoreDialog::chooseCurrent() {
     if (m_assign) {  // ikinci adım: takım penceresi; T burada yazılır, ayarlar yalnız bu programda geçerli
         Tool t = m_lib[size_t(m_selected)];
         t.library = t.name;
-        std::vector<Tool> turret;
-        for (const auto &kv : m_used) {
-            turret.emplace_back();
-            turret.back().station = kv.first;
-        }
-        LatheToolDialog d(t, this, &turret, false, &m_used);
+        LatheToolDialog d(t, this, false, &m_used);
         if (d.exec() != QDialog::Accepted) {
             m_selected = -1;
             return;

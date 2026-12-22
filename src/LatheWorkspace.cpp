@@ -326,18 +326,9 @@ void LatheView::paintEvent(QPaintEvent *) {
 // ============================================================================
 
 LatheWorkspace::LatheWorkspace(QWidget *parent) : QWidget(parent) {
-    m_job.tools = standardTools();
     {
-        // kayıtlı taret ve post ayarları
+        // Takım listesi boş başlar: her programda takımı ve T numarasını kullanıcı verir. Yalnız post ayarları kayıtlı
         QSettings s;
-        const QByteArray t = s.value(QStringLiteral("lathe/tools")).toByteArray();
-        if (!t.isEmpty()) {
-            const QJsonArray a = QJsonDocument::fromJson(t).array();
-            if (!a.isEmpty()) {
-                m_job.tools.clear();
-                for (const QJsonValue &v : a) { Tool tl; tl.fromJson(v.toObject()); m_job.tools.push_back(tl); }
-            }
-        }
         m_post.fromJson(QJsonDocument::fromJson(s.value(QStringLiteral("lathe/post")).toByteArray()).object());
     }
     auto *h = new QHBoxLayout(this);
@@ -677,7 +668,7 @@ QWidget *LatheWorkspace::buildToolsTab() {
         for (const Tool &o : m_job.tools) st = std::max(st, o.station + 1);
         t.station = st;
         t.name = QStringLiteral("Yeni takım");
-        LatheToolDialog d(t, this, &m_job.tools);
+        LatheToolDialog d(t, this);
         if (d.exec() != QDialog::Accepted) return;
         m_job.tools.push_back(t);
         refreshTools();
@@ -688,7 +679,7 @@ QWidget *LatheWorkspace::buildToolsTab() {
         if (!it) return;
         const int i = it->data(0, kRoleOp).toInt();
         if (i < 0 || i >= int(m_job.tools.size())) return;
-        LatheToolDialog d(m_job.tools[i], this, &m_job.tools);
+        LatheToolDialog d(m_job.tools[i], this);
         if (d.exec() == QDialog::Accepted) {
             for (Operation &o : m_job.ops) o.dirty = true;
             refreshTools();
@@ -702,11 +693,6 @@ QWidget *LatheWorkspace::buildToolsTab() {
         if (i >= 0 && i < int(m_job.tools.size())) m_job.tools.erase(m_job.tools.begin() + i);
         refreshTools();
     });
-    tb->addAction(QStringLiteral("Standart taret"), this, [this] {
-        if (QMessageBox::question(this, QStringLiteral("Standart taret"), QStringLiteral("Takım listesi 12 istasyonluk örnek taretle değiştirilsin mi?")) != QMessageBox::Yes) return;
-        m_job.tools = standardTools();
-        refreshTools();
-    });
     v->addWidget(tb);
     m_toolsTree = new QTreeWidget;
     m_toolsTree->setHeaderLabels({QStringLiteral("T"), QStringLiteral("Takım"), QStringLiteral("Uç")});
@@ -716,7 +702,7 @@ QWidget *LatheWorkspace::buildToolsTab() {
     connect(m_toolsTree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *it) {
         const int i = it->data(0, kRoleOp).toInt();
         if (i < 0 || i >= int(m_job.tools.size())) return;
-        LatheToolDialog d(m_job.tools[i], this, &m_job.tools);
+        LatheToolDialog d(m_job.tools[i], this);
         if (d.exec() == QDialog::Accepted) {
             for (Operation &o : m_job.ops) o.dirty = true;
             refreshTools();
@@ -909,9 +895,6 @@ void LatheWorkspace::refreshTools() {
     }
     m_toolsTree->resizeColumnToContents(0);
     m_toolsTree->resizeColumnToContents(1);
-    QJsonArray a;
-    for (const Tool &t : m_job.tools) a.append(t.toJson());
-    QSettings().setValue(QStringLiteral("lathe/tools"), QJsonDocument(a).toJson(QJsonDocument::Compact));
 }
 
 namespace {
@@ -921,7 +904,7 @@ QString clockDuration(double minutes) {
     return QStringLiteral("%1:%2:%3.%4").arg(h, 2, 10, QLatin1Char('0')).arg(mi, 2, 10, QLatin1Char('0')).arg(se, 2, 10, QLatin1Char('0')).arg(c, 2, 10, QLatin1Char('0'));
 }
 QString toolInstruction(const Tool *t, int station) {
-    if (!t) return QStringLiteral("T%1 (tarette yok)").arg(station, 2, 10, QLatin1Char('0'));
+    if (!t) return QStringLiteral("T%1 (programda yok)").arg(station, 2, 10, QLatin1Char('0'));
     const QString cat = t->isLive() ? QStringLiteral("Tahrikli Takımlar") : (t->kind == ToolKind::Drill || t->kind == ToolKind::CenterDrill) ? QStringLiteral("Delik Takımları")
                                                                                                                                               : QStringLiteral("Torna Takımları");
     QString d = t->name.toUpper();
@@ -1046,6 +1029,10 @@ void LatheWorkspace::opsChanged() {
 }
 
 void LatheWorkspace::addOperation(OpKind k, bool showDialog) {
+    if (showDialog && m_job.tools.empty()) {  // programda takım yok: önce depodan takım ve T numarası
+        addFromLibrary();
+        if (m_job.tools.empty()) return;
+    }
     // Unsurlar sekmesinde uygun bir unsur seçiliyse işlem ona göre açılır
     if (m_panel == PanelFeatures && m_selFeature >= 0 && m_selFeature < int(m_features.size())) {
         const std::vector<OpKind> ks = featureOps(m_features[size_t(m_selFeature)]);
@@ -1146,7 +1133,7 @@ void LatheWorkspace::addFromLibrary() {
     m_activeTool = t.station;
     refreshOps();
     showTab(PanelOps);
-    emit message(QStringLiteral("%1 %2 tarete eklendi ve seçildi: yeni işlemler bu takımın altına gelir").arg(t.tCode(), t.name));
+    emit message(QStringLiteral("%1 %2 programa eklendi ve seçildi: yeni işlemler bu takımın altına gelir").arg(t.tCode(), t.name));
 }
 
 void LatheWorkspace::deleteOp() {
@@ -1512,9 +1499,7 @@ void LatheWorkspace::restoreProject(const QJsonObject &o, const Mesh *mesh, cons
 
 void LatheWorkspace::newProject() {
     closeSim();
-    std::vector<Tool> tools = std::move(m_job.tools);  // taret kalır
     m_job = Job();
-    m_job.tools = std::move(tools);
     m_mesh = Mesh();
     m_meshXf = Mesh();
     m_partWorld = Mesh();
@@ -1544,6 +1529,8 @@ void LatheWorkspace::newProject() {
 }
 
 void LatheWorkspace::demo(double frac) {
+    m_job.tools = standardTools();  // tanıtım işi hazır takımlarla
+    refreshTools();
     // FURCAM_LATHE_CMILL=<step>: C ekseni freze örneği (STEP'ten unsur bul, alın/yan freze)
     const QString cmillStep = qEnvironmentVariable("FURCAM_LATHE_CMILL");
     if (!cmillStep.isEmpty()) {

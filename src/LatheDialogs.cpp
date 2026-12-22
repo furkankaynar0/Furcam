@@ -1401,76 +1401,8 @@ public:
 };
 }  // namespace
 
-namespace {
-// 12 istasyonlu taret: dolu istasyonlar koyu, seçili istasyon sarı ve "#" ile
-class TurretPicture : public QWidget {
-public:
-    TurretPicture(const std::vector<Tool> *turret, const int *station, QWidget *parent = nullptr)
-        : QWidget(parent), m_turret(turret), m_station(station) { setFixedSize(230, 210); }
-protected:
-    void paintEvent(QPaintEvent *) override {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        const QPointF c(100, 112);
-        const int n = 12;
-        const double R = 82;
-        // gövde (12 köşe)
-        QPolygonF body;
-        for (int i = 0; i < n; ++i) {
-            const double a = 2 * 3.14159265358979 * (i + 0.5) / n;
-            body << c + QPointF(R * std::cos(a), R * std::sin(a));
-        }
-        QRadialGradient g(c - QPointF(20, 25), 120);
-        g.setColorAt(0, QColor(150, 155, 165));
-        g.setColorAt(1, QColor(80, 84, 92));
-        p.setPen(QPen(QColor(50, 52, 58), 1.5));
-        p.setBrush(g);
-        p.drawPolygon(body);
-        p.setBrush(QColor(120, 124, 132));
-        p.drawEllipse(c, 26, 26);
-        p.setBrush(QColor(60, 62, 68));
-        p.drawEllipse(c, 12, 12);
-        const int cur = m_station ? *m_station : 0;
-        QPointF curPt;
-        for (int i = 0; i < n; ++i) {
-            const int st = i + 1;
-            const double a = -3.14159265358979 / 2 + 2 * 3.14159265358979 * i / n;  // 1 üstte, saat yönünde
-            const QPointF dir(std::cos(a), std::sin(a));
-            const QPointF slot = c + dir * (R - 16);
-            bool used = false;
-            if (m_turret)
-                for (const Tool &t : *m_turret) used = used || t.station == st;
-            p.save();
-            p.translate(slot);
-            p.rotate(a * 180 / 3.14159265358979 + 90);
-            p.setPen(QPen(QColor(40, 42, 48), 1));
-            p.setBrush(st == cur ? QColor(245, 196, 40) : used ? QColor(55, 58, 66) : QColor(170, 174, 182));
-            p.drawRoundedRect(QRectF(-6, -14, 12, 28), 3, 3);
-            p.restore();
-            p.setPen(QColor(235, 238, 242));
-            p.drawText(QRectF(c + dir * (R - 40) - QPointF(10, 8), QSizeF(20, 16)), Qt::AlignCenter, QString::number(st));
-            if (st == cur) curPt = c + dir * (R + 4);
-        }
-        if (cur >= 1 && cur <= n) {
-            p.setPen(QPen(QColor(30, 80, 220), 4));
-            const QPointF from = curPt + (curPt - c) / std::hypot(curPt.x() - c.x(), curPt.y() - c.y()) * 28;
-            p.drawLine(from, curPt);
-            QFont f = p.font();
-            f.setPointSize(18);
-            f.setBold(true);
-            p.setFont(f);
-            p.setPen(QColor(30, 80, 220));
-            const QPointF u = (from - c) / std::hypot(from.x() - c.x(), from.y() - c.y());
-            p.drawText(QRectF(from + u * 14 - QPointF(14, 14), QSizeF(28, 28)), Qt::AlignCenter, QStringLiteral("#"));
-        }
-    }
-private:
-    const std::vector<Tool> *m_turret;
-    const int *m_station;
-};
-}  // namespace
 
-LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, const std::vector<Tool> *turret, bool libraryMode, const std::map<int, QString> *program)
+LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, bool libraryMode, const std::map<int, QString> *program)
     : QDialog(parent), m_tool(tool), m_work(tool) {
     setWindowTitle(libraryMode ? QStringLiteral("Torna Takımı (Takım Deposu)") : QStringLiteral("Torna Takımı"));
     setStyleSheet(QStringLiteral("QDialog { background:#f4f6f9; }"));
@@ -1557,11 +1489,6 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, const std::vector<
     f1->addRow(QStringLiteral("Açıklama"), name);
     auto *cl = new QComboBox; cl->addItems({QStringLiteral("Yok"), QStringLiteral("+X"), QStringLiteral("-X")}); cl->setCurrentIndex(std::clamp(m_work.centerline, 0, 2));
     f2->addRow(QStringLiteral("Merkezçizgisi Yönü"), cl);
-    auto *stationShown = new int(m_work.station);
-    connect(this, &QObject::destroyed, [stationShown] { delete stationShown; });
-    auto *turretPic = new TurretPicture(turret, stationShown);
-    top->addWidget(turretPic, 0, Qt::AlignTop);
-    turretPic->setVisible(!libraryMode);
 
     gv->addWidget(sectionLine(QStringLiteral("Tanım Gir")));
     auto *mid = new QHBoxLayout;
@@ -1705,7 +1632,6 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, const std::vector<
     load->setLayout(lf);
     auto *loadInfo = new QLabel;
     loadInfo->setWordWrap(true);
-    lf->addRow(QStringLiteral("Taret"), new QLabel(QStringLiteral("SMEC SL2500BM, 12 istasyon (T0101 ... T1212)")));
     lf->addRow(QStringLiteral("NC kodu"), loadInfo);
     tabs->addTab(load, QStringLiteral("Yükleme"));
 
@@ -1783,9 +1709,8 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, const std::vector<
         oAng->setEnabled(m_work.orient == 3);
         epsL->setText(turn ? QStringLiteral("%1°").arg(m_work.insertAngle(), 0, 'f', 0) : QStringLiteral("-"));
         descL->setText(turn ? QStringLiteral("%1°").arg(m_work.maxDescentDeg(), 0, 'f', 0) : QStringLiteral("-"));
-        loadInfo->setText(QStringLiteral("%1  (istasyon %2, ofset %3)%4").arg(m_work.tCode()).arg(m_work.station).arg(m_work.offsetNo())
+        loadInfo->setText(QStringLiteral("%1  (Takım No %2, ofset %3)%4").arg(m_work.tCode()).arg(m_work.station).arg(m_work.offsetNo())
                               .arg(m_work.orient == 1 && m_work.kind == ToolKind::ODGroove ? QStringLiteral("\nEksenel kanal takımı: Yan Kaba / Finish Kanal için") : QString()));
-        *stationShown = m_work.station;
         if (programMode) {
             const int n = m_work.station;
             const auto it = usedT.find(n);
@@ -1795,7 +1720,6 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, const std::vector<
                             : it != usedT.end() ? QStringLiteral("<span style='color:#b04a00'><b>T%1 kullanılıyor:</b> %2</span>").arg(n).arg(it->second.toHtmlEscaped())
                                                 : QStringLiteral("<span style='color:#1d7a3a'>T%1 bu programda boş.</span>").arg(n));
         }
-        turretPic->update();
         pic->update();
     };
     for (auto *s : {st, of}) connect(s, qOverload<int>(&QSpinBox::valueChanged), this, [sync] { sync(); });
