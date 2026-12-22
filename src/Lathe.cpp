@@ -858,11 +858,13 @@ QJsonObject Tool::toJson() const {
     o["codeNo"] = codeNo; o["library"] = library;
     o["endMill"] = endMill; o["fluteLen"] = fluteLen; o["roundShank"] = roundShank; o["shankB"] = shankB; o["shankH"] = shankH; o["holderL"] = holderL;
     o["holderF"] = holderF; o["headL"] = headL;
+    if (favorite) o["favorite"] = true;
     return o;
 }
 void Tool::fromJson(const QJsonObject &o) {
     station = o.value("station").toInt(station); offset = o.value("offset").toInt(offset);
     name = o.value("name").toString(name);
+    favorite = o.value("favorite").toBool(false);
     kind = ToolKind(std::clamp(o.value("kind").toInt(int(kind)), 0, int(ToolKind::Count) - 1));
     insert = o.value("insert").toString(insert);
     const QString sh = o.value("shape").toString(QString(shape));

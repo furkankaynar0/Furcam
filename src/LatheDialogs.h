@@ -63,7 +63,7 @@ public:
     bool hasSelection() const { return m_selected >= 0; }
     lathe::Tool selectedTool() const;
     // Programa takım seçme: Seç'ten sonra takım penceresi açılır, T orada yazılır (used: programdaki takımlar, T -> ad)
-    void setProgramTools(const std::map<int, QString> &used) { m_assign = true; m_used = used; }
+    void setProgramTools(const std::map<int, QString> &used);
 
 private:
     void chooseCurrent();
@@ -79,7 +79,9 @@ private:
     lathe::Tool m_prevTool;
     std::vector<lathe::Tool> m_lib;
     QTabWidget *m_tabs = nullptr;
-    QTreeWidget *m_trees[3] = {nullptr, nullptr, nullptr};
+    QTreeWidget *m_trees[4] = {nullptr, nullptr, nullptr, nullptr};  // Torna, Delik, Tahrikli, Sık Kullanılanlar (sekmede en başta)
+    class QPushButton *m_fav = nullptr;
+    void toggleFavorite();
     std::vector<QToolButton *> m_filters;
     class QPushButton *m_inch = nullptr;
     int m_selected = -1;

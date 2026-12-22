@@ -794,7 +794,7 @@ int MainWindow::selfTest() {
         lib.setMachine(m_material, m_maxRpm, kAtcPockets);
         lib.show();
         const QString toolShot = qEnvironmentVariable("FURCAM_DLGSHOT");
-        for (int c = 0; c < 4; ++c) {
+        for (int c = 0; c < 5; ++c) {
             lib.findChild<QTabBar *>()->setCurrentIndex(c);
             QCoreApplication::processEvents();
             if (!toolShot.isEmpty()) lib.grab().save(QStringLiteral("%1/takimdeposu-%2.png").arg(toolShot).arg(c + 1));

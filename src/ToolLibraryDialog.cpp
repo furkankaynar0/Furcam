@@ -80,9 +80,10 @@ ToolLibraryDialog::ToolLibraryDialog(const ToolLibrary &lib, QWidget *parent, Mo
     m_tabs = new QTabBar;
     m_tabs->setExpanding(false);
     m_tabs->setIconSize(QSize(18, 18));
+    m_tabs->addTab(favoriteIcon(18), QStringLiteral("  Sık Kullanılanlar  "));
     for (ToolCategory c : {ToolCategory::Milling, ToolCategory::Hole, ToolCategory::Probe, ToolCategory::Additive})
         m_tabs->addTab(toolCategoryIcon(c, 18), QStringLiteral("  %1  ").arg(toolCategoryName(c)));
-    m_tabs->setCurrentIndex(static_cast<int>(cat));
+    showCategory(cat);
 
     m_table = new QTableWidget;
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -135,7 +136,9 @@ ToolLibraryDialog::ToolLibraryDialog(const ToolLibrary &lib, QWidget *parent, Mo
     m_edit = new QPushButton(QStringLiteral("Düzenle…"));
     m_delete = new QPushButton(QStringLiteral("Sil"));
     m_copy = new QPushButton(QStringLiteral("Kopyala…"));
-    for (QPushButton *b : {m_view, m_create, m_edit, m_delete, m_copy}) tl->addWidget(b);
+    m_fav = new QPushButton(favoriteIcon(16), QStringLiteral("Sık Kullanılanlara Ekle"));
+    m_fav->setToolTip(QStringLiteral("Seçili takımı Sık Kullanılanlar sekmesine ekle ya da oradan çıkar (takım depoda kalır)."));
+    for (QPushButton *b : {m_view, m_create, m_edit, m_delete, m_copy, m_fav}) tl->addWidget(b);
     auto *filt = new QGroupBox(QStringLiteral("Filtre"));
     auto *fl = new QVBoxLayout(filt);
     m_filterSet = new QPushButton(QStringLiteral("Takımlar…"));
@@ -196,6 +199,9 @@ ToolLibraryDialog::ToolLibraryDialog(const ToolLibrary &lib, QWidget *parent, Mo
     lay->addLayout(bottom);
 
     connect(m_tabs, &QTabBar::currentChanged, this, [this] {
+        // Önceki sekmede seçili takım bu sekmede yoksa seçim kalkar (yoksa selectNumber eski sekmeye geri atlar)
+        const Tool *sel = m_lib.find(m_selected);
+        if (!sel || (favTab() ? !sel->favorite : sel->category() != category())) m_selected = 0;
         rebuildFilterButtons();
         refresh();
     });
@@ -209,6 +215,15 @@ ToolLibraryDialog::ToolLibraryDialog(const ToolLibrary &lib, QWidget *parent, Mo
     connect(m_edit, &QPushButton::clicked, this, &ToolLibraryDialog::editTool);
     connect(m_delete, &QPushButton::clicked, this, &ToolLibraryDialog::removeTool);
     connect(m_copy, &QPushButton::clicked, this, &ToolLibraryDialog::copyTool);
+    connect(m_fav, &QPushButton::clicked, this, &ToolLibraryDialog::toggleFavorite);
+    m_table->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_table, &QTableWidget::customContextMenuRequested, this, [this](const QPoint &p) {
+        if (m_readOnly || currentIndex() < 0) return;
+        QMenu m(this);
+        m.addAction(m_fav->icon(), m_lib.tools[static_cast<size_t>(currentIndex())].favorite ? QStringLiteral("Sık Kullanılanlardan Çıkar") : QStringLiteral("Sık Kullanılanlara Ekle"), this,
+                    &ToolLibraryDialog::toggleFavorite);
+        m.exec(m_table->viewport()->mapToGlobal(p));
+    });
     connect(m_filterSet, &QPushButton::clicked, this, &ToolLibraryDialog::filterDialog);
     connect(m_filterUse, &QPushButton::toggled, this, &ToolLibraryDialog::refresh);
     connect(m_inchBtn, &QPushButton::toggled, this, [this](bool on) {
@@ -251,7 +266,36 @@ void ToolLibraryDialog::setStoragePath(const QString &p) {
     setWindowTitle(QStringLiteral("FurCAM - Takım Deposu (%1)").arg(QDir::toNativeSeparators(p)));
 }
 
-ToolCategory ToolLibraryDialog::category() const { return static_cast<ToolCategory>(std::max(0, m_tabs->currentIndex())); }
+ToolCategory ToolLibraryDialog::category() const { return static_cast<ToolCategory>(std::max(0, m_tabs->currentIndex() - 1)); }
+
+bool ToolLibraryDialog::favTab() const { return m_tabs->currentIndex() == 0; }
+
+void ToolLibraryDialog::showCategory(ToolCategory c) { m_tabs->setCurrentIndex(static_cast<int>(c) + 1); }
+
+void ToolLibraryDialog::showFavorites() { m_tabs->setCurrentIndex(0); }
+
+void ToolLibraryDialog::setProgramTools(const std::map<int, QString> &used) {
+    m_assign = true;
+    m_used = used;
+    for (const Tool &t : m_lib.tools)  // sık kullanılan varsa depo oradan açılır
+        if (t.favorite) {
+            showFavorites();
+            break;
+        }
+}
+
+void ToolLibraryDialog::toggleFavorite() {
+    const int idx = currentIndex();
+    if (idx < 0) return;
+    Tool &t = m_lib.tools[static_cast<size_t>(idx)];
+    t.favorite = !t.favorite;
+    markModified();
+    if (favTab()) {
+        m_selected = 0;  // listeden çıktı: seçim kalksın, sekme değişmesin
+        rebuildFilterButtons();
+    }
+    refresh();
+}
 
 std::vector<ToolLibraryDialog::Col> ToolLibraryDialog::columnsFor(ToolCategory c) const {
     switch (c) {
@@ -264,12 +308,24 @@ std::vector<ToolLibraryDialog::Col> ToolLibraryDialog::columnsFor(ToolCategory c
     return {};
 }
 
+std::vector<ToolLibraryDialog::Col> ToolLibraryDialog::shownColumns() const {
+    if (favTab()) return {CName, CMaxCut, CDia, CAngle, CFlute, CCornerR, CPitch, CFlutes, CMount, CDesc};
+    return columnsFor(category());
+}
+
 void ToolLibraryDialog::rebuildFilterButtons() {
     for (QAbstractButton *b : m_typeButtons->buttons()) {
         m_typeButtons->removeButton(b);
         delete b;
     }
-    for (ToolType t : toolTypesIn(category())) {
+    std::vector<ToolType> types = toolTypesIn(category());
+    if (favTab()) {  // yalnız sık kullanılanlarda bulunan tipler
+        types.clear();
+        for (const Tool &t : m_lib.tools)
+            if (t.favorite && std::find(types.begin(), types.end(), t.type) == types.end()) types.push_back(t.type);
+        std::sort(types.begin(), types.end());
+    }
+    for (ToolType t : types) {
         auto *b = new QToolButton;
         b->setIcon(toolTypeIcon(t, 30));
         b->setIconSize(QSize(30, 30));
@@ -284,7 +340,7 @@ void ToolLibraryDialog::rebuildFilterButtons() {
 }
 
 bool ToolLibraryDialog::passesFilter(const Tool &t) const {
-    if (t.category() != category()) return false;
+    if (favTab() ? !t.favorite : t.category() != category()) return false;
     bool any = false, hit = false;
     for (QAbstractButton *b : m_typeButtons->buttons())
         if (b->isChecked()) {
@@ -303,7 +359,7 @@ bool ToolLibraryDialog::passesFilter(const Tool &t) const {
 
 void ToolLibraryDialog::refresh() {
     const int keep = m_table->currentRow() >= 0 ? m_selected : m_selected;
-    const auto cols = columnsFor(category());
+    const auto cols = shownColumns();
     const QLocale loc(QLocale::Turkish, QLocale::Turkey);
     const double k = m_inch ? 1.0 / 25.4 : 1.0;
     auto num = [&](double v, bool length, bool show) -> QTableWidgetItem * {
@@ -327,7 +383,7 @@ void ToolLibraryDialog::refresh() {
             QTableWidgetItem *it = nullptr;
             switch (cols[static_cast<size_t>(ci)]) {
             case CName:
-                it = new QTableWidgetItem(toolTypeIcon(t.type, 16), t.name);
+                it = new QTableWidgetItem(toolTypeIcon(t.type, 16), t.favorite && !favTab() ? t.name + QStringLiteral("  ★") : t.name);
                 it->setData(kRoleIndex, rows[static_cast<size_t>(r)]);
                 it->setToolTip(QStringLiteral("%1 — %2").arg(toolTypeName(t.type), t.description));
                 break;
@@ -390,9 +446,9 @@ void ToolLibraryDialog::selectNumber(int number) {
     }
     // Başka sekmedeyse o sekmeye geç
     if (const Tool *t = m_lib.find(number))
-        if (t->category() != category()) {
+        if (favTab() || t->category() != category()) {
             m_selected = number;
-            m_tabs->setCurrentIndex(static_cast<int>(t->category()));
+            showCategory(t->category());
         }
 }
 
@@ -410,6 +466,8 @@ void ToolLibraryDialog::updateButtons() {
     m_edit->setEnabled(!m_readOnly && idx >= 0);
     m_delete->setEnabled(!m_readOnly && idx >= 0);
     m_copy->setEnabled(!m_readOnly && idx >= 0);
+    m_fav->setEnabled(!m_readOnly && idx >= 0);
+    m_fav->setText(idx >= 0 && m_lib.tools[static_cast<size_t>(idx)].favorite ? QStringLiteral("Sık Kullanılanlardan Çıkar") : QStringLiteral("Sık Kullanılanlara Ekle"));
     m_select->setEnabled(m_mode == Mode::Select && idx >= 0);
     if (m_prev) {
         if (idx >= 0) {
@@ -418,7 +476,7 @@ void ToolLibraryDialog::updateButtons() {
             m_prevInfo->setText(QStringLiteral("<b>%1</b><br>Ø%2 mm · taşma %3 mm<br>%4").arg(t.name.toHtmlEscaped()).arg(t.diameter, 0, 'g', 4).arg(t.stickout, 0, 'g', 4).arg(t.holder.name.toHtmlEscaped()));
         } else {
             m_prev->clear();
-            m_prevInfo->setText(QStringLiteral("Takım seçin"));
+            m_prevInfo->setText(favTab() && m_table->rowCount() == 0 ? QStringLiteral("Bu liste boş. Freze / Delik sekmesinde takımı seçip \"Sık Kullanılanlara Ekle\" deyin.") : QStringLiteral("Takım seçin"));
         }
     }
 }
@@ -479,6 +537,7 @@ void ToolLibraryDialog::createTool() {
         t.stickout = 50;
         t.coolant = Coolant::None;
     }
+    t.favorite = favTab();
     t.mountName = t.holder.name;
     t.name = QStringLiteral("Yeni %1").arg(toolTypeName(t.type).toLower());
     if (!runEditor(t, true)) return;
@@ -496,7 +555,7 @@ void ToolLibraryDialog::editTool() {
     m_lib.tools[static_cast<size_t>(idx)] = t;
     markModified();
     m_selected = t.number;
-    if (t.category() != category()) m_tabs->setCurrentIndex(static_cast<int>(t.category()));
+    if (!favTab() && t.category() != category()) showCategory(t.category());
     refresh();
 }
 
@@ -507,6 +566,7 @@ void ToolLibraryDialog::copyTool() {
     t.number = m_lib.nextFreeNumber();
     t.offset = 0;
     t.pocket = 0;
+    t.favorite = favTab();
     t.name += QStringLiteral(" (kopya)");
     if (!runEditor(t, true)) return;
     m_lib.tools.push_back(t);
@@ -529,7 +589,7 @@ void ToolLibraryDialog::removeTool() {
 
 void ToolLibraryDialog::chooseColumns() {
     QMenu menu(this);
-    for (Col c : columnsFor(category())) {
+    for (Col c : shownColumns()) {
         if (c == CName) continue;
         QAction *a = menu.addAction(QString::fromUtf8(kColNames[c]));
         a->setCheckable(true);
@@ -633,7 +693,7 @@ void ToolLibraryDialog::printList() {
     f.setBold(true);
     p.setFont(f);
     int y = 40;
-    p.drawText(0, y, QStringLiteral("FurCAM takım listesi — %1").arg(toolCategoryName(category())));
+    p.drawText(0, y, QStringLiteral("FurCAM takım listesi — %1").arg(favTab() ? QStringLiteral("Sık Kullanılanlar") : toolCategoryName(category())));
     y += 30;
     f.setPointSizeF(8.5);
     p.setFont(f);
@@ -685,6 +745,7 @@ void ToolLibraryDialog::choose() {
         d.setProgramMode(m_used);
         if (d.exec() != QDialog::Accepted) return;
         m_program = d.tool();
+        m_program.favorite = false;
     }
     accept();
 }

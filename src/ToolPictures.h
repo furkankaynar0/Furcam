@@ -22,3 +22,4 @@ QPixmap atcPicture(int pocket, int pocketCount, int w, int h, const QString &lab
 QPixmap spindlePicture(const Tool &t, int w, int h);
 // Açılı kafa
 QPixmap angleHeadPicture(double angleDeg, int w, int h);
+QIcon favoriteIcon(int size);  // sarı yıldız: Sık Kullanılanlar

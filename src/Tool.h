@@ -57,6 +57,7 @@ struct Tool {
     int number = 1;                  // Takım No (T)
     int offset = 0;                  // Ofset (H). 0 = takım numarasıyla aynı
     QString name;                    // TakımDeposu adı (takım tanımı)
+    bool favorite = false;           // Depoda "Sık Kullanılanlar" sekmesinde
     QString mountName;               // Bağlama tanımı
     QString description;             // Açıklama
     QString groupCode;               // Grup kodu

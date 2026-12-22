@@ -147,6 +147,7 @@ QJsonObject Tool::toJson() const {
                   {"angleHead", angleHead},
                   {"angleHeadAngle", angleHeadAngle},
                   {"angleHeadOffset", angleHeadOffset}};
+    if (favorite) o["favorite"] = true;
     return o;
 }
 
@@ -155,6 +156,7 @@ Tool Tool::fromJson(const QJsonObject &o) {
     t.number = o.value("number").toInt(t.number);
     t.offset = o.value("offset").toInt(t.offset);
     t.name = o.value("name").toString();
+    t.favorite = o.value("favorite").toBool(false);
     t.mountName = o.value("mountName").toString();
     t.description = o.value("description").toString();
     t.groupCode = o.value("groupCode").toString();

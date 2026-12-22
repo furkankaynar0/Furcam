@@ -104,6 +104,7 @@ struct Tool {
     int station = 1;        // Taret istasyonu (T0101'deki ilk 01)
     int offset = 0;         // Ofset no (0 = istasyonla aynı)
     QString name;
+    bool favorite = false;  // Depoda "Sık Kullanılanlar" sekmesinde
     ToolKind kind = ToolKind::ODTurn;
     QString insert = QStringLiteral("CNMG 120408");  // Kesici uç kodu
     QChar shape = 'C';      // Uç şekli: C (80°), D (55°), V (35°), W (80°), T (60°), S (90°), R (yuvarlak)

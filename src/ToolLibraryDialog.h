@@ -34,7 +34,8 @@ public:
     void setStoragePath(const QString &p);
     void selectNumber(int number);
     // Programa takım seçme: Seç'ten sonra takım penceresi açılır, T orada yazılır (used: programdaki takımlar, T -> ad)
-    void setProgramTools(const std::map<int, QString> &used) { m_assign = true; m_used = used; }
+    void setProgramTools(const std::map<int, QString> &used);
+    void showFavorites();
     const Tool &programTool() const { return m_program; }  // T numarası verilmiş, programa özel ayarlı kopya
 
     // Sütunlar
@@ -45,12 +46,16 @@ private:
     void markModified();  // değişikliği hemen dosyaya yazar (yol verilmişse)
     void rebuildFilterButtons();
     std::vector<Col> columnsFor(ToolCategory c) const;
+    std::vector<Col> shownColumns() const;  // açık sekmenin sütunları
     bool passesFilter(const Tool &t) const;
     int currentIndex() const;  // m_lib.tools içindeki indeks, yoksa -1
     void updateButtons();
     void createTool();
     void editTool();
     void removeTool();
+    void toggleFavorite();
+    bool favTab() const;                  // en baştaki "Sık Kullanılanlar" sekmesi açık mı
+    void showCategory(ToolCategory c);
     void copyTool();
     void chooseColumns();
     void filterDialog();
@@ -87,7 +92,7 @@ private:
     QTableWidget *m_table = nullptr;
     QHBoxLayout *m_filterRow = nullptr;
     QButtonGroup *m_typeButtons = nullptr;
-    QPushButton *m_view = nullptr, *m_create = nullptr, *m_edit = nullptr, *m_delete = nullptr, *m_copy = nullptr;
+    QPushButton *m_view = nullptr, *m_create = nullptr, *m_edit = nullptr, *m_delete = nullptr, *m_copy = nullptr, *m_fav = nullptr;
     QPushButton *m_filterSet = nullptr, *m_filterUse = nullptr;
     QPushButton *m_inchBtn = nullptr, *m_mmBtn = nullptr;
     QPushButton *m_select = nullptr, *m_cancel = nullptr;
