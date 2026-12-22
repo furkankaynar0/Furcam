@@ -1,3 +1,4 @@
+#include "NcPanel.h"
 #include "WireDialog.h"
 #include "Art.h"
 #include "Theme.h"
@@ -344,12 +345,12 @@ WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(pare
     auto *right = new QVBoxLayout;
     auto *split = m_split = new QSplitter(Qt::Vertical);
     m_preview = new WirePreview(m_drawing);
-    m_text = new QPlainTextEdit;
-    m_text->setReadOnly(true);
-    m_text->setFont(mono);
-    m_text->setLineWrapMode(QPlainTextEdit::NoWrap);
+    m_ncPanel = new NcPanel;
+    m_ncPanel->setSimple();
+    m_text = m_ncPanel->view();
+    connect(m_ncPanel->save(), &QPushButton::clicked, this, &WireDialog::saveNc);
     split->addWidget(m_preview);
-    split->addWidget(m_text);
+    split->addWidget(m_ncPanel);
     split->setStretchFactor(0, 3);
     split->setStretchFactor(1, 2);
     right->addWidget(split, 1);
@@ -358,6 +359,7 @@ WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(pare
     right->addWidget(m_info);
     auto *bb = new QDialogButtonBox;
     auto *save = bb->addButton(QStringLiteral("NC Kaydet…"), QDialogButtonBox::ActionRole);
+    m_saveBtn = save;
     m_closeBtn = bb->addButton(QStringLiteral("Kapat"), QDialogButtonBox::RejectRole);
     connect(save, &QPushButton::clicked, this, &WireDialog::saveNc);
     connect(bb, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -412,7 +414,8 @@ WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(pare
 
 void WireDialog::setStage(int stage) {
     m_tabs->setVisible(stage == 1);
-    m_text->setVisible(stage == 2);
+    m_ncPanel->setVisible(stage == 2);
+    m_saveBtn->setVisible(stage == 1);
     m_split->setOrientation(stage == 2 ? Qt::Horizontal : Qt::Vertical);
     if (stage == 2) m_split->setSizes({m_split->width() / 2, m_split->width() / 2});
 }
@@ -876,6 +879,7 @@ void WireDialog::rebuild() {
     QString shown = m_nc;
     shown.remove(QLatin1Char('\r'));
     m_text->setPlainText(shown);
+    m_ncPanel->setControl(s.machine == wire::Machine::Sodick ? QStringLiteral("Sodick VZ300L") : QStringLiteral("Mitsubishi FX30"));
     m_preview->setCuts(cuts);
     QString info = QStringLiteral("%1 kontur, kesim uzunluğu %2 mm").arg(cuts.size()).arg(wire::cutLength(cuts), 0, 'f', 2);
     if (s.machine == wire::Machine::MitsubishiFx) info += QStringLiteral(", tahmini süre %1 dk").arg(wire::cutMinutes(cuts, s), 0, 'f', 1);

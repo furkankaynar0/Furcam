@@ -1,3 +1,4 @@
+#include "Theme.h"
 #include "CrashGuard.h"
 #include "MainWindow.h"
 
@@ -84,6 +85,7 @@ int main(int argc, char *argv[]) {
         if (qEnvironmentVariableIsSet("FURCAM_AUTOPROG")) w.onAutoDrillHoles();
         if (qEnvironmentVariableIsSet("FURCAM_ROTDEMO")) w.rotaryDemo(qEnvironmentVariableIntValue("FURCAM_ROTDEMO"));
         if (qEnvironmentVariableIsSet("FURCAM_SIMAT")) w.simulateDemo(qEnvironmentVariable("FURCAM_SIMAT").toDouble());
+        QTimer::singleShot(200, &w, [&w] { openForShot(&w); });
         QTimer::singleShot(qEnvironmentVariableIsSet("FURCAM_SNAPDEMO") ? 2500 : 1500, &w, [&w, file] {
             w.grab().save(file);
             QApplication::quit();

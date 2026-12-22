@@ -32,3 +32,6 @@ struct PostOptions {
 // Tüm işlemleri sırayla tek bir programa çevirir. Hata/uyarılar warnings'e eklenir.
 QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolLibrary &tools, const PostOptions &opt,
                           QStringList *warnings = nullptr);
+
+// İşlemin programdaki başlık satırı, ör. (CEP KABA - CEP FREZELEME)
+QString ncOpHeader(const Operation &op);

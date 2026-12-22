@@ -88,6 +88,8 @@ private:
     QWidget *m_closeBtn = nullptr;
     WirePreview *m_preview;
     QPlainTextEdit *m_text;
+    class NcPanel *m_ncPanel = nullptr;
+    QWidget *m_saveBtn = nullptr;
     QLabel *m_info;
     QString m_nc;
     bool m_loading = false;

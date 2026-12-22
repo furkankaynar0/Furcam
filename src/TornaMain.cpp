@@ -1,4 +1,5 @@
 // FurCam Torna: CNC torna CAM programı (proje dosyası .tcam)
+#include "Theme.h"
 #include "CrashGuard.h"
 #include "TornaWindow.h"
 
@@ -66,6 +67,7 @@ int main(int argc, char *argv[]) {
     if (shot >= 0 && shot + 2 < args.size()) {
         const QString file = args[shot + 1];
         w.showRibbonPage(args[shot + 2].toInt());
+        QTimer::singleShot(200, &w, [&w] { openForShot(&w); });
         QTimer::singleShot(1500, &w, [&w, file] {
             w.grab().save(file);
             QApplication::quit();

@@ -6,7 +6,10 @@
 // Simülasyon oynatma: takım + tutucu yol boyunca hareket eder, ham parça kademeli işlenir.
 #include "MainWindow.h"
 #include "MillMachine.h"
+#include "Checks.h"
 #include "Simulation.h"
+#include "SimUi.h"
+#include "Theme.h"
 #include "ToolMesh.h"
 #include "Viewer.h"
 
@@ -84,83 +87,94 @@ private:
 void MainWindow::buildSimBar() {
     m_simBar = new QWidget(this);
     m_simBar->setObjectName(QStringLiteral("simBar"));
-    auto *vbox = new QVBoxLayout(m_simBar);
-    vbox->setContentsMargins(8, 4, 8, 4);
-    vbox->setSpacing(2);
-    auto *h = new QHBoxLayout;
-    vbox->addLayout(h);
-    auto btn = [&](QStyle::StandardPixmap px, const QString &tip) {
-        auto *b = new QToolButton(m_simBar);
-        b->setIcon(style()->standardIcon(px));
-        b->setToolTip(tip);
-        b->setAutoRaise(true);
-        b->setIconSize(QSize(22, 22));
+    auto *h = new QHBoxLayout(m_simBar);
+    h->setContentsMargins(12, 6, 10, 6);
+    h->setSpacing(6);
+    const auto add = [h](const QString &icon, const QString &tip) {
+        QToolButton *b = simButton(icon, tip);
         h->addWidget(b);
         return b;
     };
-    QToolButton *first = btn(QStyle::SP_MediaSkipBackward, QStringLiteral("Baştan"));
-    m_simPlayBtn = btn(QStyle::SP_MediaPlay, QStringLiteral("Başlat / Durdur (Boşluk)"));
+    QToolButton *first = add(QStringLiteral("skip-back"), QStringLiteral("Baştan"));
+    QToolButton *prevOp = add(QStringLiteral("chevron-left"), QStringLiteral("Bir önceki işlemin başına git"));
+    m_simPlayBtn = simPlayButton();
+    m_simPlayBtn->setToolTip(QStringLiteral("Başlat / Durdur (Boşluk)"));
     m_simPlayBtn->setShortcut(Qt::Key_Space);
-    QToolButton *last = btn(QStyle::SP_MediaSkipForward, QStringLiteral("Sona git ve sonucu göster (oyma / kalan malzeme renkli)"));
-    h->addWidget(new QLabel(QStringLiteral("Hız:"), m_simBar));
-    m_simSpeed = new QComboBox(m_simBar);
+    h->addWidget(m_simPlayBtn);
+    QToolButton *nextOp = add(QStringLiteral("chevron-right"), QStringLiteral("Güncel işlemi bitir, sonraki işlemin başına git"));
+    QToolButton *last = add(QStringLiteral("skip-forward"), QStringLiteral("Sona git ve sonucu göster (oyma / kalan malzeme renkli)"));
+    m_simTime = new QLabel;
+    m_simTime->setTextFormat(Qt::RichText);
+    m_simTime->setAlignment(Qt::AlignCenter);
+    m_simTime->setMinimumWidth(110);
+    m_simTime->setToolTip(QStringLiteral("Geçen süre / toplam süre (tahmini işleme süresi)"));
+    h->addWidget(m_simTime);
+    m_simSlider = new TimeBar;
+    m_simSlider->setRange(0, kSliderMax);
+    h->addWidget(m_simSlider, 1);
+    m_simSpeed = new QComboBox;
     for (auto [txt, v] : {std::pair{"Çok yavaş", 10}, {"Yavaş", 50}, {"Normal", 250}, {"Hızlı", 1500}, {"Çok hızlı", 8000}, {"En hızlı", 40000}})
         m_simSpeed->addItem(QString::fromUtf8(txt), v);
     m_simSpeed->setCurrentIndex(2);
-    m_simSpeed->setToolTip(QStringLiteral("Takımın ekranda ilerleme hızı (mm/sn)"));
+    m_simSpeed->setToolTip(QStringLiteral("Oynatma hızı"));
+    h->addSpacing(6);
     h->addWidget(m_simSpeed);
-    m_simSlider = new QSlider(Qt::Horizontal, m_simBar);
-    m_simSlider->setRange(0, kSliderMax);
-    m_simSlider->setToolTip(QStringLiteral("Simülasyon konumu; sürükleyerek ileri / geri gidin"));
-    h->addWidget(m_simSlider, 1);
-    m_simLabel = new QLabel(m_simBar);
-    m_simLabel->setMinimumWidth(320);
-    h->addWidget(m_simLabel);
-    m_simMachineBtn = new QToolButton(m_simBar);
-    m_simMachineBtn->setText(QStringLiteral("Tezgah"));
-    m_simMachineBtn->setCheckable(true);
-    m_simMachineBtn->setChecked(QSettings().value(QStringLiteral("sim/machine"), true).toBool());
-    m_simMachineBtn->setToolTip(QStringLiteral("Tezgah görünümü: Wellon VMC 1160 tabla, kızak, kolon, kafa, mengene ve Akko BT40 tutucu.\n"
-                                               "Tutucu / iş mili / kafa ile mengene ve tabla çarpışması, strok sınırları kontrol edilir."));
-    h->insertWidget(h->indexOf(m_simLabel), m_simMachineBtn);
-    QToolButton *close = btn(QStyle::SP_DialogCloseButton, QStringLiteral("Simülasyonu kapat, modele dön"));
-    // İkinci satır: işlem işlem oynatma, kesit, hareket listesi
-    auto *h2 = new QHBoxLayout;
-    vbox->addLayout(h2);
-    auto btn2 = [&](QStyle::StandardPixmap px, const QString &text, const QString &tip) {
-        auto *b = new QToolButton(m_simBar);
-        b->setIcon(style()->standardIcon(px));
-        b->setText(text);
-        b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-        b->setToolTip(tip);
-        b->setAutoRaise(true);
-        h2->addWidget(b);
-        return b;
-    };
-    QToolButton *prevOp = btn2(QStyle::SP_MediaSeekBackward, QStringLiteral("Önceki işlem"), QStringLiteral("Bir önceki işlemin başına git"));
-    QToolButton *nextOp = btn2(QStyle::SP_MediaSeekForward, QStringLiteral("Sonraki işlem"), QStringLiteral("Güncel işlemi bitir, sonraki işlemin başına git"));
-    m_simStopOp = new QCheckBox(QStringLiteral("İşlem sonunda dur"), m_simBar);
+    m_simStopOp = new QCheckBox(QStringLiteral("İşlem sonunda dur"));
+    m_simStopOp->setProperty("fcSwitch", true);
     m_simStopOp->setToolTip(QStringLiteral("Oynatma her işlemin sonunda durur (işlem işlem inceleme)"));
     m_simStopOp->setChecked(QSettings().value(QStringLiteral("sim/stopAtOp"), false).toBool());
-    h2->addWidget(m_simStopOp);
-    h2->addSpacing(16);
-    h2->addWidget(new QLabel(QStringLiteral("Kesit:"), m_simBar));
-    m_secAxis = new QComboBox(m_simBar);
+    h->addSpacing(6);
+    h->addWidget(m_simStopOp);
+    QToolButton *movesBtn = add(QStringLiteral("list"), QStringLiteral("Hareketler: güncel işlemin hareket listesi (satıra tıklayınca o harekete gider)"));
+    QToolButton *close = add(QStringLiteral("x"), QStringLiteral("Simülasyonu kapat, modele dön"));
+
+    // 3B ekranın üstünde görünüm seçimi
+    m_simModes = new ModeBar(m_viewer);
+    m_simMachineBtn = m_simModes->add(QStringLiteral("Tezgah"), QStringLiteral("Tezgah görünümü: Wellon VMC 1160 tabla, kızak, kolon, kafa, mengene ve Akko BT40 tutucu.\n"
+                                                                               "Tutucu / iş mili / kafa ile mengene ve tabla çarpışması, strok sınırları kontrol edilir."));
+    m_simMachineBtn->setChecked(QSettings().value(QStringLiteral("sim/machine"), true).toBool());
+    QToolButton *toolBtn = m_simModes->add(QStringLiteral("Takım"), QStringLiteral("Tezgah gizlenir, yalnız parça ve takım görünür"));
+    toolBtn->setChecked(!m_simMachineBtn->isChecked());
+    m_simSectionBtn = m_simModes->add(QStringLiteral("Kesit"), QStringLiteral("Kesit görünümü: parça bir düzlemle kesilir, kesilen yüz renkli görünür"));
+    m_simResultBtn = m_simModes->add(QStringLiteral("Kalan talaş"), QStringLiteral("Sona gider ve sonucu renkli gösterir: oyma kırmızı, kalan malzeme mavi"));
+    auto *secPanel = new QWidget;
+    auto *sl = new QHBoxLayout(secPanel);
+    sl->setContentsMargins(8, 0, 6, 0);
+    sl->setSpacing(6);
+    m_secAxis = new QComboBox;
     m_secAxis->addItems({QStringLiteral("Yok"), QStringLiteral("X"), QStringLiteral("Y"), QStringLiteral("Z")});
-    m_secAxis->setToolTip(QStringLiteral("Kesit görünümü: parça bu eksene dik düzlemle kesilir, kesilen yüz renkli görünür"));
-    h2->addWidget(m_secAxis);
-    m_secSlider = new QSlider(Qt::Horizontal, m_simBar);
+    m_secAxis->setToolTip(QStringLiteral("Kesit düzleminin dik olduğu eksen"));
+    m_secSlider = new QSlider(Qt::Horizontal);
     m_secSlider->setRange(0, 1000);
     m_secSlider->setValue(500);
-    m_secSlider->setMaximumWidth(220);
+    m_secSlider->setFixedWidth(160);
     m_secSlider->setToolTip(QStringLiteral("Kesit düzleminin konumu (kütük boyunca)"));
-    h2->addWidget(m_secSlider);
-    m_secFlip = new QCheckBox(QStringLiteral("Ters"), m_simBar);
+    m_secFlip = new QCheckBox(QStringLiteral("Ters"));
+    m_secFlip->setProperty("fcSwitch", true);
     m_secFlip->setToolTip(QStringLiteral("Düzlemin diğer yanını göster"));
-    h2->addWidget(m_secFlip);
-    h2->addSpacing(16);
-    QToolButton *movesBtn = btn2(QStyle::SP_FileDialogDetailedView, QStringLiteral("Hareketler"), QStringLiteral("Güncel işlemin hareket listesi (satıra tıklayınca o harekete gider)"));
-    h2->addStretch(1);
+    sl->addWidget(m_secAxis);
+    sl->addWidget(m_secSlider);
+    sl->addWidget(m_secFlip);
+    m_simModes->addPanel(secPanel);
+    secPanel->hide();
+    connect(toolBtn, &QToolButton::clicked, this, [this, toolBtn] {
+        toolBtn->setChecked(true);
+        m_simMachineBtn->setChecked(false);
+    });
+    connect(m_simMachineBtn, &QToolButton::clicked, this, [this] { m_simMachineBtn->setChecked(true); });
+    connect(m_simMachineBtn, &QToolButton::toggled, toolBtn, [toolBtn](bool on) { toolBtn->setChecked(!on); });
+    connect(m_simSectionBtn, &QToolButton::clicked, this, [this](bool on) { m_secAxis->setCurrentIndex(on ? 2 : 0); });
+    connect(m_secAxis, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, secPanel](int i) {
+        m_simSectionBtn->setChecked(i > 0);
+        secPanel->setVisible(i > 0);
+        m_simModes->place();
+    });
+    connect(m_simResultBtn, &QToolButton::clicked, this, [this](bool on) {
+        simSetPlaying(false);
+        if (on) simFinish();
+        else if (m_player) simSeek(m_player->position(), true);  // renksiz simülasyona dön
+    });
+    m_simCard = new SimCard(m_viewer, Qt::BottomLeftCorner);
     connect(prevOp, &QToolButton::clicked, this, [this] { simStep(-1); });
     connect(nextOp, &QToolButton::clicked, this, [this] { simStep(+1); });
     connect(m_simStopOp, &QCheckBox::toggled, this, [](bool on) { QSettings().setValue(QStringLiteral("sim/stopAtOp"), on); });
@@ -367,7 +381,9 @@ void MainWindow::onSimulate(bool uptoSelected) {
     m_viewer->setStockVisible(false);
     m_showingSim = true;
     updateViewCard();
+    simBuildParts();
     m_simBar->show();
+    m_simModes->show();
     m_simMachine = std::make_shared<MillMachineHolder>();
     m_simMachine->m = machine::buildMill(ctx.stock);
     m_simMachine->m.travelX = m_machine.travelX;
@@ -383,7 +399,7 @@ void MainWindow::onSimulate(bool uptoSelected) {
 
 void MainWindow::simSetPlaying(bool on) {
     m_simPlaying = on && m_player;
-    if (m_simPlayBtn) m_simPlayBtn->setIcon(style()->standardIcon(m_simPlaying ? QStyle::SP_MediaPause : QStyle::SP_MediaPlay));
+    if (m_simPlayBtn) setPlayIcon(m_simPlayBtn, m_simPlaying);
     if (m_simPlaying) {
         if (!m_simClock->isValid()) m_simClock->start();
         m_simLastTick = m_simClock->elapsed();
@@ -426,6 +442,7 @@ void MainWindow::simTick() {
 void MainWindow::simSeek(double s, bool forceMesh) {
     if (!m_player) return;
     m_player->seek(s);
+    if (m_simResultBtn) m_simResultBtn->setChecked(false);
     const Tool *t = m_player->currentTool();
     if (t != m_simShownTool) {
         m_simShownTool = t;
@@ -463,22 +480,50 @@ void MainWindow::simUpdateUi() {
     const QVector3D p = m_player->toolPosition();
     setTrackPosition(p, QStringLiteral("Takım ucu · %1. %2%3").arg(m_player->currentOpIndex() + 1).arg(m_player->currentOpName(),
                          t ? QStringLiteral(" · T%1").arg(t->number) : QString()));
-    m_simLabel->setText(QStringLiteral("%1. %2  |  %3  |  X%4 Y%5 Z%6  |  %%7")
-                            .arg(m_player->currentOpIndex() + 1)
-                            .arg(m_player->currentOpName())
-                            .arg(t ? QStringLiteral("T%1 Ø%2").arg(t->number).arg(t->diameter, 0, 'g', 4) : QStringLiteral("takım yok"))
-                            .arg(p.x(), 0, 'f', 1)
-                            .arg(p.y(), 0, 'f', 1)
-                            .arg(p.z(), 0, 'f', 1)
-                            .arg(f * 100, 0, 'f', 1));
-    if (m_simMachine && t && m_simMachineBtn && m_simMachineBtn->isChecked()) {
+    const double sec = m_simSlider->secondsAt(f * kSliderMax), total = m_simSlider->totalSeconds();
+    m_simTime->setText(QStringLiteral("<b>%1</b> <span style='color:%3'>/ %2</span>").arg(simClock(sec), simClock(total), currentTheme().ribbon.dim.name()));
+    const Bounds mb = modelBounds();
+    const QVector3D q = p - (mb.valid ? m_stock.originPoint(mb) : QVector3D());
+    const auto n = [](float v) { return QString::number(double(v), 'f', 2); };
+    const int si = m_player->currentOpIndex();
+    const int oi = si >= 0 && si < int(m_simOpMap.size()) ? m_simOpMap[size_t(si)] : -1;
+    QList<QPair<QString, QString>> rows = {{QStringLiteral("Şu an"), QStringLiteral("%1. %2").arg(oi >= 0 ? oi + 1 : si + 1).arg(m_player->currentOpName())},
+                                           {QStringLiteral("Takım"), t ? QStringLiteral("T%1 Ø%2 %3").arg(t->number).arg(t->diameter, 0, 'g', 4).arg(toolTypeName(t->type)) : QStringLiteral("yok")},
+                                           {QStringLiteral("Konum"), QStringLiteral("X %1  Y %2  Z %3").arg(n(q.x()), n(q.y()), n(q.z()))}};
+    if (oi >= 0 && oi < int(m_ops.size())) {
+        const OpParams &op = m_ops[size_t(oi)].p;
+        rows.push_back({QStringLiteral("Hız"), m_player->currentRapid() ? QStringLiteral("S%1  hızlı hareket").arg(op.rpm) : QStringLiteral("S%1  F%2").arg(op.rpm).arg(op.feed, 0, 'f', 0)});
+    }
+    SimCard::State state = SimCard::Plain;
+    QString title = QStringLiteral("Simülasyon");
+    if (m_simMachine && t && m_simMachineBtn->isChecked()) {
         const QStringList hits = machine::millHits(m_simMachine->m, p, *t);
-        const AkkoBt40Er &ak = akkoHolderFor(*t);
-        m_simLabel->setText(m_simLabel->text() + QStringLiteral("  |  %1").arg(QString::fromLatin1(ak.code)) +
-                            (hits.isEmpty() ? QString() : QStringLiteral("  |  ⚠ %1").arg(hits.join(QStringLiteral(", ")))));
-        m_simLabel->setStyleSheet(hits.isEmpty() ? QString() : QStringLiteral("color:#e03030;font-weight:bold"));
-    } else
-        m_simLabel->setStyleSheet(QString());
+        rows.push_back({QStringLiteral("Tutucu"), QString::fromLatin1(akkoHolderFor(*t).code)});
+        for (const QString &hit : hits) rows.push_back({QStringLiteral("Dikkat"), hit});
+        state = hits.isEmpty() ? SimCard::Good : SimCard::Bad;
+        title = hits.isEmpty() ? QStringLiteral("Bu konumda çarpışma yok") : QStringLiteral("Çarpışma var");
+    }
+    m_simCard->setInfo(state, title, rows);
+}
+
+// Zaman çubuğunun parçaları: her işlem yol uzunluğu kadar yer kaplar, süresi tahmini işleme süresidir
+void MainWindow::simBuildParts() {
+    std::vector<TimeBar::Part> parts;
+    const double L = m_player ? m_player->totalLength() : 0;
+    for (int i = 0; L > 0 && i < m_player->opCount() && i < int(m_simOpMap.size()); ++i) {
+        const double a = m_player->opStart(i), b = m_player->opEnd(i);
+        const int oi = m_simOpMap[size_t(i)];
+        if (a < 0 || b <= a || oi < 0 || oi >= int(m_ops.size())) continue;
+        const Operation &op = m_ops[size_t(oi)];
+        TimeBar::Part q;
+        q.from = parts.empty() ? 0 : parts.back().to;
+        q.to = int(std::lround(b / L * kSliderMax));
+        q.number = QString::number(oi + 1);
+        q.name = op.name;
+        q.seconds = estimateSeconds(op.path, op.p, m_machine);
+        parts.push_back(q);
+    }
+    m_simSlider->setParts(std::move(parts));
 }
 
 void MainWindow::simApplyMachine(bool on) {
@@ -526,6 +571,7 @@ void MainWindow::simFinish() {
     simSeek(m_player->totalLength(), true);
     // Sonuç: ince ızgarayla renkli simülasyon ve çarpışma raporu; takım son konumunda kalır
     runFullSimulation(m_simUpto);
+    if (m_player && m_simResultBtn) m_simResultBtn->setChecked(true);
     simUpdateUi();
 }
 
@@ -536,11 +582,16 @@ void MainWindow::simClose() {
     if (m_movesModel) m_movesModel->setMoves(nullptr, {});
     m_viewer->setSection(0, 0);
     if (m_secAxis) {
-        QSignalBlocker b(m_secAxis);
-        m_secAxis->setCurrentIndex(0);
+        m_secAxis->setCurrentIndex(0);  // Kesit ayarları da kapanır
     }
     m_simShownTool = nullptr;
     if (m_simBar) m_simBar->hide();
+    if (m_simModes) m_simModes->hide();
+    if (m_simCard) m_simCard->hide();
+    if (m_simSectionBtn) {
+        QSignalBlocker b(m_simSectionBtn);
+        m_simSectionBtn->setChecked(false);
+    }
     m_viewer->setToolMesh(Mesh());
     m_viewer->setToolTransform(QMatrix4x4());
     if (m_viewer->partCount() > 0) {

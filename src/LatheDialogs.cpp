@@ -613,7 +613,7 @@ protected:
         part.lineTo(160, 130);
         part.lineTo(160, 175);
         part.closeSubpath();
-        p.setPen(QPen(QColor(110, 200, 230), 9));
+        p.setPen(QPen(QColor(190, 198, 205), 9));
         p.setBrush(Qt::NoBrush);
         p.drawPath(part);
         QLinearGradient g(0, 70, 0, 175);
@@ -637,12 +637,12 @@ protected:
         p.setBrush(Qt::NoBrush);
         p.drawEllipse(QPointF(205, 50), 5, 5);
         // kesikli yaklaşma
-        QPen dash(QColor(30, 80, 220), 3, Qt::DashLine);
+        QPen dash(currentTheme().ribbon.accentBright, 3, Qt::DashLine);
         p.setPen(dash);
         p.drawLine(QPointF(198, 70), QPointF(198, 140));
         p.drawLine(QPointF(198, 140), QPointF(185, 140));
         p.setPen(Qt::NoPen);
-        p.setBrush(QColor(30, 80, 220));
+        p.setBrush(currentTheme().ribbon.accentBright);
         QPolygonF arrow;
         arrow << QPointF(165, 140) << QPointF(185, 130) << QPointF(185, 150);
         p.drawPolygon(arrow);
@@ -675,11 +675,11 @@ protected:
         p.drawPolygon(ins);
         p.setBrush(Qt::NoBrush);
         p.drawEllipse(QPointF(154, 106), 5, 5);
-        p.setPen(QPen(QColor(30, 80, 220), 4));
+        p.setPen(QPen(currentTheme().ribbon.accentBright, 4));
         p.drawLine(QPointF(140, 135), QPointF(60, 135));
         p.drawLine(QPointF(140, 135), QPointF(140, 165));
         p.setPen(Qt::NoPen);
-        p.setBrush(QColor(30, 80, 220));
+        p.setBrush(currentTheme().ribbon.accentBright);
         QPolygonF a1, a2;
         a1 << QPointF(45, 135) << QPointF(65, 125) << QPointF(65, 145);
         a2 << QPointF(140, 182) << QPointF(130, 162) << QPointF(150, 162);
@@ -733,7 +733,7 @@ protected:
         const double W = width(), H = height();
         const double x0 = W * 0.12, x1 = W * 0.80, yTop = H * 0.18, yAx = H * 0.86;
         auto P = [&](double u, double v) { return QPointF(x0 + (x1 - x0) * u, yAx - (yAx - yTop) * v); };  // u: 0 arka .. 1 alın, v: 0 eksen .. 1 kütük
-        pa.fillRect(QRectF(P(0, 1), P(1, 0)), QColor(120, 215, 235));
+        pa.fillRect(QRectF(P(0, 1), P(1, 0)), QColor(203, 211, 217));
         // parça: arkada flanş, sonra geriye inen konik (ters kesim), alında kademe
         QPolygonF part{P(0, 0), P(0, 0.92), P(0.18, 0.9), P(0.2, 0.22), P(0.88, 0.42), P(0.9, 0.42), P(0.9, 0), P(0, 0)};
         QLinearGradient g(P(0, 1), P(0, 0));
@@ -743,7 +743,7 @@ protected:
         pa.setPen(QPen(QColor(30, 30, 30), 1.5));
         pa.drawPolygon(part);
         // pasolar
-        pa.setPen(QPen(QColor(220, 30, 40), 2));
+        pa.setPen(QPen(currentTheme().ribbon.accentBright, 2));
         const int n = 9;
         for (int i = 0; i < n; ++i) {
             const double v = 0.97 - i * (0.97 - 0.25) / (n - 1);

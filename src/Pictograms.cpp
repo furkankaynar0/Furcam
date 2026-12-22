@@ -1,4 +1,5 @@
 #include "Pictograms.h"
+#include "Theme.h"
 #include "Art.h"
 
 #include <QBrush>
@@ -29,7 +30,7 @@ QPolygonF poly(const Iso &i, std::initializer_list<std::array<double, 3>> pts) {
 void drawBox(QPainter &p, const Iso &i, double x0, double y0, double z0, double x1, double y1, double z1, QColor top, QColor left, QColor right, bool wire = false) {
     if (wire) {
         p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(QColor(60, 60, 60), 1));
+        p.setPen(QPen(currentTheme().ribbon.dim, 1));
     } else {
         p.setPen(QPen(top.darker(160), 1));
     }
@@ -91,17 +92,17 @@ QPixmap featurePart(int w, int h) {
     setup(p);
     const double s = std::min(w, h) / 6.0;
     const Iso i{w * 0.50, h * 0.25, s};
-    const QColor top(60, 150, 230), left(30, 100, 190), right(20, 80, 160);
+    const QColor top(221, 228, 233), left(176, 187, 196), right(150, 162, 172);
     drawBox(p, i, 0, 0, 0, 3.4, 2.6, 1.0, top, left, right);
     // cep (koyu)
-    p.setPen(QPen(QColor(10, 40, 90), 1));
-    p.setBrush(QColor(10, 50, 110));
+    p.setPen(QPen(QColor(82, 100, 114), 1));
+    p.setBrush(QColor(70, 84, 96));
     p.drawPolygon(poly(i, {{0.5, 0.5, 1.0}, {1.8, 0.5, 1.0}, {1.8, 1.5, 1.0}, {0.5, 1.5, 1.0}}));
     // ada
     drawBox(p, i, 2.2, 0.4, 1.0, 3.0, 1.0, 1.3, top.lighter(110), left, right);
     // delikler
-    ellipseOnTop(p, i, 2.5, 1.9, 1.0, 0.35, QColor(10, 50, 110));
-    ellipseOnTop(p, i, 1.1, 2.1, 1.0, 0.22, QColor(10, 50, 110));
+    ellipseOnTop(p, i, 2.5, 1.9, 1.0, 0.35, QColor(70, 84, 96));
+    ellipseOnTop(p, i, 1.1, 2.1, 1.0, 0.22, QColor(70, 84, 96));
     return pm;
 }
 
@@ -114,8 +115,8 @@ QPixmap featureFound(FeatureView v, int w, int h) {
     drawBox(p, i, 0, 0, 0, 3.4, 2.6, 1.0, Qt::NoBrush, Qt::NoBrush, Qt::NoBrush, true);
     const bool all = v == FeatureView::AllPart;
     if (all || v == FeatureView::Pocket || v == FeatureView::OpenPocket) {
-        const QColor g(60, 170, 60, 220);
-        p.setPen(QPen(QColor(20, 90, 20), 1));
+        const QColor g = currentTheme().ribbon.accentBright;
+        p.setPen(QPen(g.darker(170), 1));
         p.setBrush(g);
         p.drawPolygon(poly(i, {{0.5, 0.5, 1.0}, {1.8, 0.5, 1.0}, {1.8, 1.5, 1.0}, {0.5, 1.5, 1.0}}));
         p.setBrush(g.darker(120));
@@ -123,19 +124,19 @@ QPixmap featureFound(FeatureView v, int w, int h) {
         p.drawPolygon(poly(i, {{1.8, 0.5, 1.0}, {1.8, 1.5, 1.0}, {1.8, 1.5, 0.4}, {1.8, 0.5, 0.4}}));
     }
     if (all || v == FeatureView::Island) {
-        drawBox(p, i, 2.2, 0.4, 1.0, 3.0, 1.0, 1.3, QColor(240, 170, 60), QColor(200, 130, 30), QColor(170, 110, 20));
+        drawBox(p, i, 2.2, 0.4, 1.0, 3.0, 1.0, 1.3, QColor(242, 193, 92), QColor(200, 130, 30), QColor(170, 110, 20));
     }
     if (all || v == FeatureView::Flat) {
-        p.setPen(QPen(kBlue, 1.5, Qt::DashLine));
+        p.setPen(QPen(currentTheme().ribbon.accent, 1.5, Qt::DashLine));
         p.setBrush(Qt::NoBrush);
         p.drawPolygon(poly(i, {{0, 0, 0}, {3.4, 0, 0}, {3.4, 2.6, 0}, {0, 2.6, 0}}));
     }
     if (all || v == FeatureView::Holes) {
-        cylinder(p, i, 2.5, 1.9, 0.0, 1.0, 0.35, QColor(40, 190, 230));
-        cylinder(p, i, 1.1, 2.1, 0.0, 1.0, 0.22, QColor(40, 190, 230));
+        cylinder(p, i, 2.5, 1.9, 0.0, 1.0, 0.35, QColor(88, 108, 124));
+        cylinder(p, i, 1.1, 2.1, 0.0, 1.0, 0.22, QColor(88, 108, 124));
     }
     if (v == FeatureView::Wall) {
-        p.setPen(QPen(kRed, 2));
+        p.setPen(QPen(currentTheme().ribbon.accentBright, 2));
         p.drawLine(i.p(0, 2.6, 1.0), i.p(3.4, 2.6, 1.0));
         p.drawLine(i.p(3.4, 0, 1.0), i.p(3.4, 2.6, 1.0));
     }
@@ -147,7 +148,7 @@ QPixmap pictoArrow(int w, int h) {
     QPainter p(&pm);
     setup(p);
     p.setPen(Qt::NoPen);
-    p.setBrush(kRed);
+    p.setBrush(currentTheme().ribbon.accentBright);
     const double cy = h / 2.0, th = h * 0.14, hw = h * 0.34;
     QPolygonF a;
     a << QPointF(0, cy - th) << QPointF(w * 0.62, cy - th) << QPointF(w * 0.62, cy - hw) << QPointF(w, cy) << QPointF(w * 0.62, cy + hw) << QPointF(w * 0.62, cy + th) << QPointF(0, cy + th);

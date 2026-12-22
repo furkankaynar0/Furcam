@@ -30,3 +30,5 @@ const Theme &savedTheme();  // QSettings ui/theme        // son uygulanan tema
 QIcon themeSwatch(const Theme &t);  // Menüde gösterilen küçük renk örneği
 // Temayı uygular (palet, yazı tipi, bütün pencerelerin stili); üst çubuk renklerini ayrıca Ribbon::setColors ile verin
 void applyAppTheme(const Theme &t);
+// Belge görüntüsü: FURCAM_POP=<komut adı> penceresini açar (FURCAM_POPSHOT ile kaydedilir)
+void openForShot(QWidget *w);
