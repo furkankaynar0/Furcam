@@ -71,6 +71,8 @@ add_library(furcamcore STATIC
   src/Lathe3D.cpp
   src/LatheFeatures.cpp
   src/LatheProject.cpp
+  src/Thumbnail.cpp
+  src/Thumbnail.h
   src/LatheProject.h
   src/DwgImport.cpp
   src/DwgImport.h

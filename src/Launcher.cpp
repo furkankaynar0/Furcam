@@ -1,6 +1,7 @@
 #include "Launcher.h"
 #include "RecentFiles.h"
 #include "RibbonIcons.h"
+#include "Thumbnail.h"
 
 #include <QApplication>
 #include <QCoreApplication>
@@ -14,15 +15,18 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QProcess>
+#include <QPointer>
 #include <QPushButton>
 #include <QSettings>
 #include <QStyle>
+#include <QThreadPool>
 #include <QVBoxLayout>
 
 namespace {
 const char *kRecentKeys[] = {"recent/files", "torna/recent", "tel/recent"};
 const char *kModeNames[] = {"Freze", "Torna", "Tel Erozyon"};
 constexpr int kRoleMode = Qt::UserRole + 1;
+constexpr int kThumbSize = 88;  // listedeki parça önizlemesi (piksel)
 }  // namespace
 
 QString Launcher::exePath(int mode) {
@@ -112,7 +116,7 @@ Launcher::Launcher(QWidget *parent) : QWidget(parent) {
     auto *c2 = new QVBoxLayout;
     c2->addWidget(head(QStringLiteral("Son Kullanılan Dosyalar")));
     m_files = new QListWidget;
-    m_files->setIconSize(QSize(28, 28));
+    m_files->setIconSize(QSize(kThumbSize, kThumbSize));
     connect(m_files, &QListWidget::itemClicked, this, [this](QListWidgetItem *it) {
         const QString path = it->data(Qt::UserRole).toString();
         if (path.isEmpty()) return;
@@ -156,6 +160,7 @@ void Launcher::refresh() {
         it->setData(kRoleMode, r.mode);
         it->setToolTip(QStringLiteral("%1 ile aç: %2").arg(QLatin1String(kModeNames[r.mode]), QDir::toNativeSeparators(r.path)));
         m_files->addItem(it);
+        loadThumbnail(r.path);
         if (!dirs.contains(fi.absolutePath())) dirs << fi.absolutePath();
         if (m_files->count() >= 20) break;
     }
@@ -169,6 +174,23 @@ void Launcher::refresh() {
         it->setData(Qt::UserRole, d);
         m_dirs->addItem(it);
     }
+}
+
+// Parça önizlemesi arka planda hazırlanır; hazır olana kadar programın simgesi görünür
+void Launcher::loadThumbnail(const QString &path) {
+    const int px = int(kThumbSize * devicePixelRatioF());
+    const qreal dpr = devicePixelRatioF();
+    QPointer<Launcher> self(this);
+    QThreadPool::globalInstance()->start([self, path, px, dpr] {
+        QImage img = thumb::forFile(path, px);
+        if (img.isNull()) return;
+        img.setDevicePixelRatio(dpr);
+        QMetaObject::invokeMethod(qApp, [self, path, img] {
+            if (!self) return;
+            for (int i = 0; i < self->m_files->count(); ++i)
+                if (self->m_files->item(i)->data(Qt::UserRole).toString() == path) self->m_files->item(i)->setIcon(QIcon(QPixmap::fromImage(img)));
+        });
+    });
 }
 
 bool Launcher::launch(int mode, const QStringList &args) {

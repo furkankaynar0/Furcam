@@ -19,6 +19,7 @@ public:
 
 private:
     void refresh();
+    void loadThumbnail(const QString &path);
     void openProjectDialog();
     void openFromFolder(const QString &dir);
     QListWidget *m_files = nullptr;
