@@ -40,6 +40,7 @@ private:
     QMenu *makeThemeMenu();
     void applyTheme(int index);
     void updateWindowTitle();
+    void updateSteps();  // üstteki adımların onay işaretleri
     bool maybeSave();                          // kaydedilmemiş değişiklik: sor. false: iptal
     void onSaveProject(bool saveAs);
     void onOpenProject();
@@ -51,7 +52,6 @@ private:
 
     LatheWorkspace *m_lathe = nullptr;
     Ribbon *m_ribbon = nullptr;
-    QMenu *m_cycleMenu = nullptr;
     QDockWidget *m_docks[5] = {};
     bool m_syncPage = false;
     QString m_projectPath;

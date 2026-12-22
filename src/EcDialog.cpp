@@ -246,7 +246,7 @@ void EcDialog::finish(bool profileList, const QString &profileTitle) {
                     it->setCheckState(on ? Qt::Checked : Qt::Unchecked);
                 }
             if (m_geom->count() == 0) {
-                gl->addWidget(new QLabel(m_openCurves ? QStringLiteral("Çizim yok (DOSYA > DXF İçe Aktar).") : QStringLiteral("Kapalı çizim yok (DOSYA > DXF İçe Aktar).")));
+                gl->addWidget(new QLabel(m_openCurves ? QStringLiteral("Çizim yok (Dosya > DXF İçe Aktar).") : QStringLiteral("Kapalı çizim yok (Dosya > DXF İçe Aktar).")));
                 m_geom->setMaximumHeight(60);
             }
             gl->addWidget(m_geom);
@@ -257,7 +257,7 @@ void EcDialog::finish(bool profileList, const QString &profileTitle) {
             gl->addWidget(all);
             l->addWidget(grp);
         }
-        // Tanınan unsurlar (UNSURLAR > Unsur Bul ile bulunanlar): işaretlenen unsurlarda çalışır
+        // Tanınan unsurlar (Unsurlar > Unsur Bul ile bulunanlar): işaretlenen unsurlarda çalışır
         {
             auto *grp = new QGroupBox(QStringLiteral("Unsurlar (modelde tanınan)"));
             auto *gl = new QVBoxLayout(grp);
@@ -273,7 +273,7 @@ void EcDialog::finish(bool profileList, const QString &profileTitle) {
                     it->setCheckState(on ? Qt::Checked : Qt::Unchecked);
                 }
             if (m_featList->count() == 0)
-                gl->addWidget(new QLabel(QStringLiteral("Unsur yok: model açın, UNSURLAR > Unsur Bul.")));
+                gl->addWidget(new QLabel(QStringLiteral("Unsur yok: model açın, Unsurlar > Unsur Bul.")));
             gl->addWidget(m_featList, 1);
             auto *hb = new QHBoxLayout;
             auto *all = new QPushButton(QStringLiteral("Tümü"));

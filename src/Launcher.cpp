@@ -55,7 +55,7 @@ Launcher::Launcher(QWidget *parent) : QWidget(parent) {
     setStyleSheet(QStringLiteral(
         "#launcher { background: palette(base); }"
         "QLabel#startTitle { font-size: 34px; font-weight: 300; }"
-        "QLabel#startSub { font-size: 14px; color: palette(mid); }"
+        "QLabel#startSub { font-size: 14px; color: palette(dark); }"
         "QLabel#startHead { font-size: 18px; color: palette(link); margin-top: 10px; }"
         "QPushButton.modeTile { text-align: left; padding: 12px 16px; font-size: 17px; border: 1px solid palette(mid);"
         " background: palette(button); min-width: 330px; }"

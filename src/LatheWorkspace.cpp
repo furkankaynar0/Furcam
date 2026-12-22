@@ -9,6 +9,11 @@
 #include "MachineModel.h"
 #include "Viewer.h"
 #include "RibbonIcons.h"
+#include "Art.h"
+#include "OpListDelegate.h"
+#include "Theme.h"
+#include "ViewCard.h"
+#include <QPushButton>
 #include <QClipboard>
 #include <QButtonGroup>
 #include <QQuaternion>
@@ -67,12 +72,21 @@ struct LatheMachineHolder {
     machine::LatheMachine m;
 };
 namespace {
+QLabel *infoBox() {
+    auto *l = new QLabel;
+    l->setWordWrap(true);
+    l->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    l->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    l->setStyleSheet(QStringLiteral("QLabel { background: palette(alternate-base); border-radius: 8px; padding: 8px 10px; }"));
+    return l;
+}
+
 bool cAxisOp(OpKind k) { return k == OpKind::CDrillAxial || k == OpKind::CDrillRadial || isCMill(k); }
 }
 
 namespace {
 const QColor kStock(240, 196, 130), kStockEdge(190, 130, 60), kPart(176, 186, 200), kPartEdge(52, 64, 82);
-const QColor kRapid(220, 60, 60), kFeed(31, 95, 168), kThread(170, 60, 190), kChuck(95, 100, 110);
+const QColor kRapid(31, 122, 224), kFeed(12, 140, 128), kThread(170, 60, 190), kChuck(95, 100, 110);
 
 QPolygonF polyTo(const Poly &p, const std::function<QPointF(double, double)> &f, bool mirror) {
     QPolygonF q;
@@ -179,13 +193,13 @@ void LatheView::mouseReleaseEvent(QMouseEvent *) { m_dragging = false; }
 void LatheView::paintEvent(QPaintEvent *) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    const QPalette pal = palette();
-    const bool dark = pal.color(QPalette::Window).lightness() < 110;
+    const Theme &th = currentTheme();
+    const bool dark = th.dark;
     QLinearGradient bg(0, 0, 0, height());
-    bg.setColorAt(0, dark ? QColor(42, 46, 54) : QColor(250, 251, 253));
-    bg.setColorAt(1, dark ? QColor(28, 30, 36) : QColor(222, 229, 238));
+    bg.setColorAt(0, th.view1);
+    bg.setColorAt(1, th.view2);
     p.fillRect(rect(), bg);
-    const QColor textC = dark ? QColor(220, 225, 232) : QColor(40, 52, 70);
+    const QColor textC = th.ribbon.text;
     if (!m_job) return;
     auto S = [this](double z, double r) { return toScreen(z, r); };
     const Stock &st = m_job->stock;
@@ -196,7 +210,7 @@ void LatheView::paintEvent(QPaintEvent *) {
         double step = 10;
         while (step * m_s < 40) step *= 2;
         while (step * m_s > 160) step /= 2;
-        p.setPen(QPen(dark ? QColor(60, 66, 76) : QColor(226, 232, 240), 1));
+        p.setPen(QPen(dark ? th.view1.lighter(118) : th.view2.lighter(107), 1));
         const QPointF w0 = toWorld(QPointF(0, height())), w1 = toWorld(QPointF(width(), 0));
         for (double z = std::floor(w0.x() / step) * step; z <= w1.x(); z += step) p.drawLine(S(z, w0.y()), S(z, w1.y()));
         for (double r = std::floor(w0.y() / step) * step; r <= w1.y(); r += step) p.drawLine(S(w0.x(), r), S(w1.x(), r));
@@ -396,6 +410,9 @@ LatheWorkspace::LatheWorkspace(QWidget *parent) : QWidget(parent) {
         m_viewStack->addWidget(m_view);
         m_viewStack->addWidget(m_view3d);
         v->addWidget(m_viewStack, 1);
+        m_card = new ViewCard(m_viewStack);
+        connect(m_card->primary(), &QPushButton::clicked, this, [this] { if (m_sel >= 0) editOperation(m_sel); });
+        connect(m_card->secondary(), &QPushButton::clicked, this, [this] { startSimulation(); });
         connect(m_b2d, &QToolButton::clicked, this, [this] { set3D(false); });
         connect(m_b3d, &QToolButton::clicked, this, [this] { set3D(true); });
         connect(m_view3d, &Viewer::pointPicked, this, [this](QVector3D pt, bool) { if (m_pickFace) alignFaceAt(pt); });
@@ -540,6 +557,8 @@ QWidget *LatheWorkspace::buildPartTab() {
     auto *post = new QPushButton(QStringLiteral("Tezgah / post ayarları…"));
     connect(post, &QPushButton::clicked, this, [this] { postSettingsDialog(); });
     v->addWidget(post);
+    m_opsInfo = infoBox();
+    v->addWidget(m_opsInfo);
     v->addStretch(1);
     syncStockToUi();
     auto *sa = new QScrollArea;
@@ -558,66 +577,39 @@ QToolBar *panelBar() {
     tb->setStyleSheet(QStringLiteral("QToolBar { border: none; background: transparent; spacing: 2px; }"));
     return tb;
 }
-QLabel *infoBox() {
-    auto *l = new QLabel;
-    l->setWordWrap(true);
-    l->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    l->setAlignment(Qt::AlignTop | Qt::AlignLeft);
-    l->setStyleSheet(QStringLiteral("QLabel { background: palette(alternate-base); border: 1px solid palette(mid); padding: 6px; }"));
-    return l;
-}
 }  // namespace
 
 QWidget *LatheWorkspace::buildOpsTab() {
     auto *w = new QWidget;
     auto *v = new QVBoxLayout(w);
-    v->setContentsMargins(2, 2, 2, 2);
-    auto *tb = panelBar();
-    auto *addMenu = new QMenu(this);
-    for (int k = 0; k < int(OpKind::Count); ++k)
-        addMenu->addAction(latheOpIcon(OpKind(k), 20), opKindName(OpKind(k)), this, [this, k] { addOperation(OpKind(k)); });
-    auto *toolBtn = new QToolButton;
-    toolBtn->setText(QStringLiteral("Takım"));
-    toolBtn->setToolTip(QStringLiteral("Takım deposundan takım seç ve T numarasını ver"));
-    toolBtn->setIcon(cmdIcon(Cmd::FeatTurn));
-    toolBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    connect(toolBtn, &QToolButton::clicked, this, [this] { addFromLibrary(); });
-    tb->addWidget(toolBtn);
-    auto *addBtn = new QToolButton;
-    addBtn->setText(QStringLiteral("Strateji"));
-    addBtn->setToolTip(QStringLiteral("Torna işlemi ekle (seçili takımın altına)"));
-    addBtn->setIcon(latheOpIcon(OpKind::RoughOD, 20));
-    addBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    addBtn->setPopupMode(QToolButton::InstantPopup);
-    addBtn->setMenu(addMenu);
-    tb->addWidget(addBtn);
-    tb->addSeparator();
-    auto icoAct = [tb, this](const QIcon &ic, const QString &tip, auto fn) {
-        QAction *a = tb->addAction(ic, QString(), this, fn);
-        a->setToolTip(tip);
-        if (auto *b = qobject_cast<QToolButton *>(tb->widgetForAction(a))) b->setToolButtonStyle(Qt::ToolButtonIconOnly);
-        return a;
-    };
-    icoAct(cmdIcon(Cmd::Recompute), QStringLiteral("Tümünü hesapla (F5)"), [this] { computeAll(); });
-    icoAct(cmdIcon(Cmd::Simulate), QStringLiteral("Simüle et"), [this] { startSimulation(); });
-    tb->addSeparator();
-    icoAct(cmdIcon(Cmd::SetupPanel), QStringLiteral("Seçili işlemi düzenle"), [this] { if (m_sel >= 0) editOperation(m_sel); });
-    icoAct(style()->standardIcon(QStyle::SP_ArrowUp), QStringLiteral("Yukarı taşı"), [this] { moveOp(-1); });
-    icoAct(style()->standardIcon(QStyle::SP_ArrowDown), QStringLiteral("Aşağı taşı"), [this] { moveOp(1); });
-    icoAct(style()->standardIcon(QStyle::SP_TrashIcon), QStringLiteral("Sil (Del)"), [this] { deleteOp(); });
-    tb->addSeparator();
-    icoAct(cmdIcon(Cmd::SaveGcode), QStringLiteral("NC kodu göster"), [this] { generateNc(); showTab(PanelNc); });
-    v->addWidget(tb);
+    v->setContentsMargins(8, 2, 8, 8);
+    v->setSpacing(6);
+    m_opsHeader = new QWidget;
+    auto *head = new QHBoxLayout(m_opsHeader);
+    head->setContentsMargins(12, 9, 10, 3);
+    auto *title = new QLabel(QStringLiteral("İşlemler"));
+    title->setStyleSheet(QStringLiteral("font-family: '%1'; font-weight: bold; font-size: 19px;").arg(art::condensed()));
+    head->addWidget(title);
+    head->addStretch(1);
+    m_opsTime = new QLabel;
+    m_opsTime->setToolTip(QStringLiteral("Toplam tahmini süre"));
+    head->addWidget(m_opsTime);
     m_opsTree = new QTreeWidget;
-    m_opsTree->setHeaderLabels({QStringLiteral("Talimatlar")});
-    m_opsTree->setIconSize(QSize(24, 24));
-    m_opsTree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    oplist::setup(m_opsTree);
     m_opsTree->setContextMenuPolicy(Qt::CustomContextMenu);
     auto *del = new QShortcut(QKeySequence::Delete, m_opsTree, nullptr, nullptr, Qt::WidgetWithChildrenShortcut);
     connect(del, &QShortcut::activated, this, [this] { deleteOp(); });
-    v->addWidget(m_opsTree, 3);
-    m_opsInfo = infoBox();
-    v->addWidget(m_opsInfo, 1);
+    v->addWidget(m_opsTree, 1);
+    auto *add = new QPushButton(art::line(QStringLiteral("plus")), QStringLiteral("Depodan takım ekle"));
+    add->setToolTip(QStringLiteral("Takım deposundan takım seç ve T numarasını ver. Yeni işlemler bu takımın altına gelir."));
+    add->setAutoDefault(false);
+    add->setStyleSheet(QStringLiteral("QPushButton { background: transparent; border: 1px dashed palette(dark); padding: 5px; } QPushButton:hover { background: palette(highlight); }"));
+    connect(add, &QPushButton::clicked, this, [this] { addFromLibrary(); });
+    v->addWidget(add);
+    m_opsFoot = new QLabel;
+    m_opsFoot->setWordWrap(true);
+    m_opsFoot->setStyleSheet(QStringLiteral("color: palette(dark); font-size: 13px;"));
+    v->addWidget(m_opsFoot);
     connect(m_opsTree, &QTreeWidget::itemSelectionChanged, this, [this] {
         auto *it = m_opsTree->currentItem();
         const QVariant tv = it ? it->data(0, kRoleTool) : QVariant();
@@ -730,16 +722,14 @@ QWidget *LatheWorkspace::buildNcPanel() {
         emit message(QStringLiteral("NC kod panoya kopyalandı."));
     });
     tb->addSeparator();
-    tb->addAction(cmdIcon(Cmd::ToolLib), QStringLiteral("İşlem ağacına dön"), this, [this] { showTab(PanelOps); });
+    tb->addAction(cmdIcon(Cmd::ToolLib), QStringLiteral("İşlemlere dön"), this, [this] { showTab(PanelOps); });
     v->addWidget(tb);
     m_nc = new QPlainTextEdit;
     m_nc->setReadOnly(true);
     m_nc->setLineWrapMode(QPlainTextEdit::NoWrap);
-    QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-    mono.setPointSize(10);
-    m_nc->setFont(mono);
+    m_nc->setFont(art::mono(10));
     m_nc->setStyleSheet(QStringLiteral("QPlainTextEdit { background: palette(base); border: 1px solid palette(mid); }"));
-    m_nc->setPlaceholderText(QStringLiteral("Fanuc 0i-TF Plus NC kodu burada görünecek.\n\nİŞLEME sekmesinden işlem ekleyin, sonra NC KOD sekmesinde\n\"NC Kod Oluştur\" düğmesine basın."));
+    m_nc->setPlaceholderText(QStringLiteral("Fanuc 0i-TF Plus NC kodu burada görünecek.\n\nİşleme adımından işlem ekleyin, sonra NC Kod adımında\n\"NC Kod Oluştur\" düğmesine basın."));
     new NcHl(m_nc->document());
     v->addWidget(m_nc, 1);
     m_ncInfo = infoBox();
@@ -902,22 +892,6 @@ void LatheWorkspace::refreshTools() {
     m_toolsTree->resizeColumnToContents(1);
 }
 
-namespace {
-QString clockDuration(double minutes) {
-    const long cs = std::lround(std::max(0.0, minutes) * 6000.0);
-    const long h = cs / 360000, mi = (cs / 6000) % 60, se = (cs / 100) % 60, c = cs % 100;
-    return QStringLiteral("%1:%2:%3.%4").arg(h, 2, 10, QLatin1Char('0')).arg(mi, 2, 10, QLatin1Char('0')).arg(se, 2, 10, QLatin1Char('0')).arg(c, 2, 10, QLatin1Char('0'));
-}
-QString toolInstruction(const Tool *t, int station) {
-    if (!t) return QStringLiteral("T%1 (programda yok)").arg(station, 2, 10, QLatin1Char('0'));
-    const QString cat = t->isLive() ? QStringLiteral("Tahrikli Takımlar") : (t->kind == ToolKind::Drill || t->kind == ToolKind::CenterDrill) ? QStringLiteral("Delik Takımları")
-                                                                                                                                              : QStringLiteral("Torna Takımları");
-    QString d = t->name.toUpper();
-    if (!t->insert.isEmpty()) d += QStringLiteral(" · ") + t->insert.toUpper();
-    return QStringLiteral("%1 %2 : %3").arg(t->tCode(), cat, d);
-}
-}  // namespace
-
 void LatheWorkspace::refreshOps() {
     const int keep = m_sel;
     m_opsTree->blockSignals(true);
@@ -931,77 +905,66 @@ void LatheWorkspace::refreshOps() {
     };
     bool allDone = true;
     for (const Operation &op : m_job.ops) allDone = allDone && !op.dirty;
-    auto *root = new QTreeWidgetItem(m_opsTree, {QStringLiteral("Operasyon 1: Fanuc 0i-TF Plus torna: %1")
-                                                     .arg(m_job.ops.empty() ? clockDuration(0) : clockDuration(cycleMinutes(m_job)))});
-    root->setIcon(0, cmdIcon(Cmd::SaveGcode));
-    root->setToolTip(0, QStringLiteral("Post: Fanuc 0i-TF Plus · Tezgah: SMEC SL2500BM · Toplam tahmini süre"));
-    int n = 1;
+    m_opsTime->setText(m_job.ops.empty() ? QString()
+                                         : QStringLiteral("Süre <b>%1%2</b>").arg(oplist::shortTime(cycleMinutes(m_job) * 60), allDone ? QString() : QStringLiteral("+")));
     {
         const bool stock = m_job.setup.datumRef == 1, back = m_job.setup.datumEnd == 1;
-        auto *setup = new QTreeWidgetItem(root, {QStringLiteral("%1 Ayar · G%2 Z0: %3 %4 · Kütük Ø%5 × %6").arg(n++).arg(std::clamp(m_post.workOffset, 54, 59))
-                                                     .arg(stock ? QStringLiteral("kütük") : QStringLiteral("parça"), back ? QStringLiteral("arkası") : QStringLiteral("önü"))
-                                                     .arg(m_job.stock.diameter, 0, 'f', 1).arg(m_job.stock.length, 0, 'f', 1)});
-        setup->setIcon(0, cmdIcon(Cmd::Origin));
+        m_opsFoot->setText(QStringLiteral("Kütük Ø%1 × %2 · G%3 Z0: %4 %5")
+                               .arg(m_job.stock.diameter, 0, 'f', 1).arg(m_job.stock.length, 0, 'f', 1).arg(std::clamp(m_post.workOffset, 54, 59))
+                               .arg(stock ? QStringLiteral("kütük") : QStringLiteral("parça"), back ? QStringLiteral("arkası") : QStringLiteral("önü")));
     }
-    int groupTool = -1, toolCount = 0;
-    auto toolNode = [&](int st, bool pending) {
+    auto toolNode = [&](int st) {
         const Tool *t = m_job.tool(st);
-        if (toolCount++ > 0) {
-            auto *tc = new QTreeWidgetItem(root, {QStringLiteral("%1 Takımdeğiştir").arg(n++)});
-            tc->setIcon(0, cmdIcon(Cmd::ToolLib));
-            tc->setData(0, kRoleTool, st);
-        }
-        auto *g = new QTreeWidgetItem(root, {QStringLiteral("%1 %2%3").arg(n++).arg(toolInstruction(t, st), pending ? QStringLiteral("  (işlem ekleyin)") : QString())});
+        auto *g = new QTreeWidgetItem(m_opsTree, {t ? t->name : QStringLiteral("programda yok")});
         g->setIcon(0, t ? latheToolIcon(*t, 24) : cmdIcon(Cmd::FeatTurn));
         g->setData(0, kRoleTool, st);
-        g->setToolTip(0, (t ? t->tCode() + QStringLiteral(" ") + t->name + QStringLiteral(" · ") + toolKindName(t->kind) + QStringLiteral("\n") : QString()) +
-                             QStringLiteral("Tıklayın: bu takımı seçer; yeni işlemler bunun altına eklenir"));
-        if (st == m_activeTool) {
-            QFont f = g->font(0);
-            f.setBold(true);
-            g->setFont(0, f);
-            g->setForeground(0, QColor(31, 95, 168));
-        }
-        if (pending) g->setForeground(0, QColor(120, 128, 140));
+        g->setData(0, oplist::RoleKind, int(oplist::Tool));
+        g->setData(0, oplist::RoleTag, t ? t->tCode() : QStringLiteral("T%1").arg(st, 2, 10, QLatin1Char('0')));
+        g->setData(0, oplist::RoleActive, st == m_activeTool);
+        g->setToolTip(0, (t ? t->tCode() + QStringLiteral(" ") + t->name + QStringLiteral(" · ") + toolKindName(t->kind) + (t->insert.isEmpty() ? QString() : QStringLiteral(" · ") + t->insert) + QStringLiteral("\n") : QString()) +
+                             QStringLiteral("Tıklayın: bu takımı seçer; yeni işlemler bunun altına eklenir\nÇift tık: takımı düzenle, T numarasını değiştir"));
+        return g;
     };
+    QTreeWidgetItem *group = nullptr, *current = nullptr;
+    int groupTool = -1;
     for (int i = 0; i < int(m_job.ops.size()); ++i) {
         const Operation &op = m_job.ops[size_t(i)];
-        if (op.p.station != groupTool) {
-            toolNode(op.p.station, false);
+        if (op.p.station != groupTool || !group) {
+            group = toolNode(op.p.station);
             groupTool = op.p.station;
         }
-        QString label = QStringLiteral("%1 %2").arg(n++).arg(op.title());
-        if (op.dirty) label += QStringLiteral("  (hesaplanmadı)");
-        else if (!op.warnings.isEmpty()) label += QStringLiteral("  (uyarı var)");
-        auto *it = new QTreeWidgetItem(root, {label});
+        auto *it = new QTreeWidgetItem(group, {op.title()});
         it->setIcon(0, latheOpIcon(op.kind, 24));
         it->setData(0, kRoleOp, i);
-        it->setToolTip(0, op.warnings.join('\n'));
-        if (op.dirty) it->setForeground(0, QColor(150, 150, 150));
-        else if (!op.warnings.isEmpty()) it->setForeground(0, QColor(190, 100, 0));
-        auto detail = [&](const QString &t, QColor c = QColor()) {
-            auto *d = new QTreeWidgetItem(it, {t});
-            d->setData(0, kRoleOp, i);
-            if (c.isValid()) d->setForeground(0, c);
-        };
-        if (!op.dirty && !op.moves.empty()) {
+        it->setData(0, oplist::RoleKind, int(oplist::Op));
+        it->setData(0, oplist::RoleTag, QStringLiteral("%1.").arg(i + 1));
+        it->setData(0, oplist::RoleState, int(op.dirty ? oplist::Dirty : op.warnings.isEmpty() ? oplist::Ready : oplist::Warning));
+        QString tip = op.title();
+        if (op.dirty) tip += QStringLiteral("\nHesaplanmadı: Tümünü hesapla (F5)");
+        else if (!op.moves.empty()) {
             double feedLen = 0;
             for (size_t k = 1; k < op.moves.size(); ++k)
                 if (op.moves[k].type != Move::Rapid) feedLen += std::hypot(op.moves[k].z - op.moves[k - 1].z, op.moves[k].r - op.moves[k - 1].r);
-            detail(QStringLiteral("Süre: %1 · S%2 F%3").arg(clockDuration(opMinutes(op))).arg(op.p.rpm).arg(op.p.feed));
-            detail(QStringLiteral("Kesme uzunluğu: %1 mm · %2 hareket").arg(feedLen, 0, 'f', 0).arg(op.moves.size()));
+            const QString time = oplist::shortTime(opMinutes(op) * 60);
+            it->setData(0, oplist::RoleRight, time);
+            tip += QStringLiteral("\nSüre %1 · S%2 F%3\nKesme %4 mm · %5 hareket").arg(time).arg(op.p.rpm).arg(op.p.feed).arg(feedLen, 0, 'f', 0).arg(op.moves.size());
         }
-        for (const QString &w : op.warnings) detail(QStringLiteral("⚠ ") + w, QColor(190, 100, 0));
-        if (i == keep) it->setSelected(true), m_opsTree->setCurrentItem(it);
+        for (const QString &w : op.warnings) tip += QStringLiteral("\nUyarı: ") + w;
+        it->setToolTip(0, tip);
+        if (i == keep) current = it;
     }
+    auto hint = [](QTreeWidgetItem *it, const QString &t) {
+        it->setText(0, t);
+        it->setData(0, oplist::RoleKind, int(oplist::Hint));
+        it->setFlags(Qt::ItemIsEnabled);
+    };
     bool activeUsed = false;
     for (const Operation &o : m_job.ops) activeUsed = activeUsed || o.p.station == m_activeTool;
-    if (m_activeTool > 0 && !activeUsed) toolNode(m_activeTool, true);
-    if (m_job.ops.empty() && m_activeTool <= 0) {
-        auto *hint = new QTreeWidgetItem(root, {QStringLiteral("Takım Deposu'ndan takım seçip T numarasını verin, sonra işlem ekleyin")});
-        hint->setForeground(0, QColor(120, 128, 140));
-    }
-    root->setExpanded(true);
+    if (m_activeTool > 0 && !activeUsed) hint(new QTreeWidgetItem(toolNode(m_activeTool)), QStringLiteral("Yukarıdan bir işlem seçin, bu takımın altına eklenir."));
+    if (m_job.ops.empty() && m_activeTool <= 0)
+        hint(new QTreeWidgetItem(m_opsTree), QStringLiteral("Henüz işlem yok. Depodan takım ekleyip T numarasını verin, sonra yukarıdan işlem seçin."));
+    m_opsTree->expandAll();
+    if (current) current->setSelected(true), m_opsTree->setCurrentItem(current);
     m_opsTree->blockSignals(false);
     if (m_opsInfo) {
         // FurCam Freze İşlem paneli gibi: makine, kütük, parça, süre
@@ -1024,6 +987,32 @@ void LatheWorkspace::refreshOps() {
     m_view->setSelectedOp(m_sel);
     viewsChanged();
 }
+
+// Seçili işlem kartı: devir, ilerleme, süre
+void LatheWorkspace::updateCard() {
+    if (!m_card) return;
+    if (m_simOn || m_sel < 0 || m_sel >= int(m_job.ops.size())) {
+        m_card->hide();
+        return;
+    }
+    const Operation &op = m_job.ops[size_t(m_sel)];
+    QList<QPair<QString, QString>> v = {{QStringLiteral("S"), QString::number(op.p.rpm)}, {QStringLiteral("F"), QString::number(op.p.feed)}};
+    if (!op.dirty && !op.moves.empty()) {
+        Job one = m_job;
+        one.ops.assign(1, op);
+        v.push_back({QStringLiteral("Süre"), oplist::shortTime(cycleMinutes(one) * 60)});
+    }
+    m_card->primary()->setText(QStringLiteral("Ayarları aç"));
+    m_card->secondary()->setText(QStringLiteral("İzle"));
+    m_card->show(QStringLiteral("%1. %2").arg(m_sel + 1).arg(op.title()), v, op.warnings.join('\n'));
+}
+
+void LatheWorkspace::setViewColors(const QColor &top, const QColor &bottom) {
+    if (m_view3d) m_view3d->setBackground(top, bottom);
+    if (m_view) m_view->update();
+}
+
+void LatheWorkspace::closeSimulation() { closeSim(); }
 
 void LatheWorkspace::opsChanged() {
     if (m_simOn) { m_simOn = false; m_simTimer->stop(); m_view->setRemaining(nullptr); m_view->setTool(nullptr, 0, 0); m_view->setPathLimit(-1, -1); m_simTool = nullptr; m_3dMeshDirty = true; }
@@ -1297,6 +1286,7 @@ void LatheWorkspace::startSimulation() {
     for (const Operation &op : m_job.ops) dirty = dirty || op.dirty;
     if (dirty) computeAll();
     m_simOn = true;
+    updateCard();
     m_simCache = makeSimCache();
     if (m_simMachineBtn && m_simMachineBtn->isChecked() && !is3D()) set3D(true);
     m_simSlider->blockSignals(true);
@@ -1512,6 +1502,7 @@ QJsonObject LatheWorkspace::toJson() const {
 void LatheWorkspace::closeSim() {
     m_simTimer->stop();
     m_simOn = false;
+    updateCard();
     m_playBtn->setText(QStringLiteral("▶"));
     m_view->setRemaining(nullptr);
     m_view->setTool(nullptr, 0, 0);
@@ -1745,6 +1736,7 @@ void LatheWorkspace::set3D(bool on) {
 }
 
 void LatheWorkspace::viewsChanged(bool meshToo) {
+    updateCard();
     if (m_view) m_view->update();
     if (meshToo) m_3dMeshDirty = true;
     if (!is3D()) return;
@@ -1974,16 +1966,16 @@ QWidget *LatheWorkspace::buildSetupPanel() {
 
     // Ayar başlığı
     auto *band = new QLabel(QStringLiteral("  Ayar"));
-    band->setStyleSheet(QStringLiteral("background:#8a8f98; color:white; font-weight:bold; font-size:15px; padding:4px;"));
+    band->setStyleSheet(QStringLiteral("background: palette(window); font-family: '%1'; font-weight: bold; font-size: 16px; padding: 4px;").arg(art::condensed()));
     v->addWidget(band);
     auto *partHdr = new QWidget;
     auto *ph = new QHBoxLayout(partHdr);
     ph->setContentsMargins(4, 0, 4, 0);
-    auto *pl = new QLabel(QStringLiteral("▼ Parça"));
-    pl->setStyleSheet(QStringLiteral("color:#3a6ea5; font-weight:bold;"));
+    auto *pl = new QLabel(QStringLiteral("Parça"));
+    pl->setStyleSheet(QStringLiteral("color: palette(link); font-weight: bold;"));
     ph->addWidget(pl);
     m_setupModel = new QLabel;
-    m_setupModel->setStyleSheet(QStringLiteral("color:#555;"));
+    m_setupModel->setStyleSheet(QStringLiteral("color: palette(dark);"));
     ph->addWidget(m_setupModel, 1);
     v->addWidget(partHdr);
 
@@ -2076,7 +2068,7 @@ QWidget *LatheWorkspace::buildSetupPanel() {
     v->addWidget(tg);
     auto *items = new QLabel;
     items->setObjectName(QStringLiteral("setupItems"));
-    items->setStyleSheet(QStringLiteral("color:#3a4a5e; padding-left:8px;"));
+    items->setStyleSheet(QStringLiteral("color: palette(dark); padding-left: 8px;"));
     v->addWidget(items);
     return box;
 }
@@ -2242,7 +2234,7 @@ QWidget *LatheWorkspace::buildFeaturesTab() {
     m_featInfo = new QLabel(QStringLiteral("Şeritten veya buradan Unsur Bul ile parçanın işlenebilecek yerlerini bulun. "
                                            "Unsura çift tıklayınca önerilen işlem, sağ tıklayınca diğer işlemler açılır."));
     m_featInfo->setWordWrap(true);
-    m_featInfo->setStyleSheet(QStringLiteral("color:#555;"));
+    m_featInfo->setStyleSheet(QStringLiteral("color: palette(dark);"));
     v->addWidget(m_featInfo);
     connect(m_featTree, &QTreeWidget::itemSelectionChanged, this, [this] {
         auto *it = m_featTree->currentItem();

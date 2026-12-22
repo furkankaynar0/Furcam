@@ -1,4 +1,7 @@
 #include "WireDialog.h"
+#include "Art.h"
+#include "Theme.h"
+#include <QLinearGradient>
 #include <QCheckBox>
 #include <QMouseEvent>
 #include <functional>
@@ -64,10 +67,15 @@ protected:
     void paintEvent(QPaintEvent *) override {
         QPainter g(this);
         g.setRenderHint(QPainter::Antialiasing);
-        g.fillRect(rect(), QColor(28, 32, 38));
+        const Theme &th = currentTheme();
+        QLinearGradient bg(0, 0, 0, height());
+        bg.setColorAt(0, th.view1);
+        bg.setColorAt(1, th.view2);
+        g.fillRect(rect(), bg);
+        const QColor ink = th.ribbon.text, dimInk = th.ribbon.dim;
         QPointF mn, mx;
         if (!m_d.bounds(mn, mx)) {
-            g.setPen(Qt::lightGray);
+            g.setPen(dimInk);
             g.drawText(rect(), Qt::AlignCenter, QStringLiteral("Çizim yok"));
             return;
         }
@@ -90,12 +98,12 @@ protected:
             return pp;
         };
         // sıfır noktası
-        g.setPen(QPen(QColor(120, 200, 120), 1));
+        g.setPen(QPen(th.ribbon.ok, 1));
         const QPointF z = T({0, 0});
         g.drawLine(z, z + QPointF(18, 0));
         g.drawLine(z, z - QPointF(0, 18));
         g.drawText(z + QPointF(4, 14), QStringLiteral("X0 Y0"));
-        g.setPen(QPen(QColor(110, 118, 130), 1));
+        g.setPen(QPen(dimInk, 1));
         for (const auto &pl : m_d.items) {
             if (pl.pts.size() < 2) continue;
             QPainterPath pp(T(pl.pts.front()));
@@ -106,12 +114,12 @@ protected:
         QPointF prev = QPointF(0, 0);
         int k = 1;
         for (const auto &c : m_cuts) {
-            g.setPen(QPen(QColor(90, 100, 120), 1, Qt::DotLine));
+            g.setPen(QPen(dimInk, 1, Qt::DotLine));
             g.drawLine(T(prev), T(c.start));
             const auto pts = wire::tessellate(c, 0.02);
             QPainterPath pp(T(pts.front()));
             for (size_t i = 1; i < pts.size(); ++i) pp.lineTo(T(pts[i]));
-            g.setPen(QPen(QColor(80, 170, 255), 2));
+            g.setPen(QPen(th.ribbon.accentBright, 2.4));
             g.drawPath(pp);
             if (c.xyuv()) {  // 4 eksen: üst profil ve birkaç tel çizgisi
                 g.setPen(QPen(QColor(230, 90, 230), 1.5, Qt::DashLine));
@@ -123,27 +131,27 @@ protected:
                 for (size_t i = 0; i < c.lower.size(); i += stepN) g.drawLine(T(c.lower[i]), T(c.upper[i]));
             }
             if (c.open) {
-                g.setPen(QPen(QColor(255, 160, 60), 1.5));
+                g.setPen(QPen(QColor(0xF0641E), 1.5));
                 g.drawLine(T(c.segs.empty() ? c.entry : c.segs.back().end), T(c.finish));
             }
             if (!c.rough.empty()) {
-                g.setPen(QPen(QColor(110, 200, 120), 1));
+                g.setPen(QPen(th.ribbon.ok, 1));
                 g.drawPath(poly(wire::tessellateSegs(c.start, c.rough, 0.02)));
             }
-            g.setPen(QPen(QColor(255, 160, 60), 1.5));
+            g.setPen(QPen(QColor(0xF0641E), 1.5));
             if (c.lead.empty()) g.drawLine(T(c.start), T(c.entry));
             else g.drawPath(poly(wire::tessellateSegs(c.start, c.lead, 0.01)));
             g.setBrush(QColor(230, 70, 70));
             g.setPen(Qt::NoPen);
             g.drawEllipse(T(c.start), 3.5, 3.5);
             g.setBrush(Qt::NoBrush);
-            g.setPen(QColor(235, 235, 235));
+            g.setPen(ink);
             g.drawText(T(c.start) + QPointF(5, -5), QString::number(k++));
             prev = c.start;
         }
         // Unsur ağacında seçilen konturlar
         g.setBrush(Qt::NoBrush);
-        g.setPen(QPen(QColor(255, 220, 60), 3.5));
+        g.setPen(QPen(QColor(0xF0A01E), 4));
         for (int i : m_hl) {
             if (i < 0 || i >= int(m_d.items.size()) || m_d.items[size_t(i)].pts.size() < 2) continue;
             const Polyline2D &pl = m_d.items[size_t(i)];
@@ -175,9 +183,10 @@ WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(pare
     setWindowTitle(QStringLiteral("Tel Erozyon"));
     resize(1240, 800);
     auto *root = new QHBoxLayout(this);
-    const QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    const QFont mono = art::mono(9.5);
     auto *tabs = new QTabWidget;
-    tabs->setFixedWidth(470);
+    m_tabs = tabs;
+    tabs->setFixedWidth(450);
 
     // ================= Genel =================
     auto *genPage = new QWidget;
@@ -333,7 +342,7 @@ WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(pare
 
     // ================= sağ: önizleme + NC =================
     auto *right = new QVBoxLayout;
-    auto *split = new QSplitter(Qt::Vertical);
+    auto *split = m_split = new QSplitter(Qt::Vertical);
     m_preview = new WirePreview(m_drawing);
     m_text = new QPlainTextEdit;
     m_text->setReadOnly(true);
@@ -400,6 +409,16 @@ WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(pare
         if (!m_db.empty()) applyDbRecipe();
     }
 }
+
+void WireDialog::setStage(int stage) {
+    m_tabs->setVisible(stage == 1);
+    m_text->setVisible(stage == 2);
+    m_split->setOrientation(stage == 2 ? Qt::Horizontal : Qt::Vertical);
+    if (stage == 2) m_split->setSizes({m_split->width() / 2, m_split->width() / 2});
+}
+void WireDialog::setKind(int kind) { m_kind->setCurrentIndex(kind); }
+void WireDialog::setAxes(int mode) { m_axes->setCurrentIndex(mode); }
+void WireDialog::showConditions() { m_tabs->setCurrentIndex(1); }
 
 void WireDialog::setEmbedded() {
     setWindowFlags(Qt::Widget);

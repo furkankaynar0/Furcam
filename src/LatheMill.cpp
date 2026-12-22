@@ -784,7 +784,7 @@ void computeCMill(Operation &op, const Job &job, const Tool &t) {
     }
     if (!t.endMill) op.warnings << QStringLiteral("Takım parmak freze değil (matkap): takım deposundan tahrikli parmak freze seçin");
     if (!g.valid()) {
-        op.warnings << QStringLiteral("Freze unsuru yok: UNSURLAR sekmesinde Unsur Bul ile alın / yan freze unsuru seçip bu işlemi ekleyin");
+        op.warnings << QStringLiteral("Freze unsuru yok: Unsurlar adımında Unsur Bul ile alın / yan freze unsuru seçip bu işlemi ekleyin");
         return;
     }
     const bool face = op.kind == OpKind::CMillFace;

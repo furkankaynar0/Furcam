@@ -1,0 +1,86 @@
+#include "Art.h"
+
+#include <QApplication>
+#include <QFile>
+#include <QFontDatabase>
+#include <QIconEngine>
+#include <QImage>
+#include <QPainter>
+#include <QPalette>
+#include <QPixmapCache>
+
+namespace {
+// Alfa maskesi: 96 px kaynaktan istenen boya küçültülür, sonra boyanır
+class LineEngine : public QIconEngine {
+public:
+    LineEngine(QString name, QColor color) : m_name(std::move(name)), m_color(color) {}
+
+    void paint(QPainter *p, const QRect &rect, QIcon::Mode mode, QIcon::State state) override {
+        const qreal dpr = p->device() ? p->device()->devicePixelRatio() : 1.0;
+        p->drawPixmap(rect.topLeft(), scaledPixmap(rect.size() * dpr, mode, state, dpr));
+    }
+    QPixmap pixmap(const QSize &size, QIcon::Mode mode, QIcon::State state) override { return scaledPixmap(size, mode, state, 1.0); }
+    // size: aygıt pikseli
+    QPixmap scaledPixmap(const QSize &size, QIcon::Mode mode, QIcon::State, qreal dpr) override {
+        const QPalette pal = QApplication::palette();
+        QColor c = m_color.isValid() ? m_color : pal.color(QPalette::Active, QPalette::ButtonText);
+        if (mode == QIcon::Disabled) c = pal.color(QPalette::Disabled, QPalette::ButtonText);
+        const QString key = QStringLiteral("cizgi:%1:%2x%3:%4:%5").arg(m_name).arg(size.width()).arg(size.height()).arg(c.name()).arg(dpr);
+        QPixmap pm;
+        if (QPixmapCache::find(key, &pm)) return pm;
+        const QImage src(QStringLiteral(":/ikon/%1.png").arg(m_name));
+        QImage out(size, QImage::Format_ARGB32_Premultiplied);
+        out.fill(Qt::transparent);
+        if (!src.isNull() && !size.isEmpty()) {
+            const QImage s = src.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            QPainter p(&out);
+            p.drawImage((size.width() - s.width()) / 2, (size.height() - s.height()) / 2, s);
+            p.setCompositionMode(QPainter::CompositionMode_SourceIn);
+            p.fillRect(out.rect(), c);
+        }
+        pm = QPixmap::fromImage(out);
+        pm.setDevicePixelRatio(dpr);
+        QPixmapCache::insert(key, pm);
+        return pm;
+    }
+    QIconEngine *clone() const override { return new LineEngine(*this); }
+
+private:
+    QString m_name;
+    QColor m_color;
+};
+}  // namespace
+
+namespace art {
+
+QIcon line(const QString &name, const QColor &color) { return QIcon(new LineEngine(name, color)); }
+
+QIcon picture(const QString &name) {
+    const QString f = QStringLiteral(":/resim/%1.png").arg(name);
+    return QFile::exists(f) ? QIcon(f) : QIcon();
+}
+
+void loadFonts() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    for (const char *f : {"FurCamSans-Regular", "FurCamSans-Bold", "FurCamSansDar-Regular", "FurCamSansDar-Bold", "FurCamMono-Regular", "FurCamMono-Bold"})
+        QFontDatabase::addApplicationFont(QStringLiteral(":/yazi/%1.ttf").arg(QLatin1String(f)));
+}
+
+QFont uiFont() {
+    QFont f(QStringLiteral("FurCam Sans"));
+    f.setPointSizeF(10.5);
+    return f;
+}
+
+QString condensed() { return QStringLiteral("FurCam Sans Dar"); }
+
+QFont mono(double pt) {
+    QFont f(QStringLiteral("FurCam Mono"));
+    f.setStyleHint(QFont::Monospace);
+    f.setPointSizeF(pt);
+    return f;
+}
+
+}  // namespace art

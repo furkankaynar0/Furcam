@@ -1,5 +1,6 @@
 // Torna işlem ve takım pencereleri, strateji simgeleri
 #include "LatheDialogs.h"
+#include "Art.h"
 
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -71,6 +72,33 @@ void drawInsert(QPainter &p, QPointF tip, double s, double angDeg, double rot, c
 }  // namespace
 
 QIcon latheOpIcon(OpKind k, int size) {
+    const char *pic = nullptr;
+    switch (k) {
+    case OpKind::Face: pic = "t_alin"; break;
+    case OpKind::RoughOD: pic = "t_kaba"; break;
+    case OpKind::FinishOD: pic = "t_finish"; break;
+    case OpKind::RoughID: pic = "t_ickaba"; break;
+    case OpKind::FinishID: pic = "t_icbitir"; break;
+    case OpKind::GrooveOD: pic = "t_kanal"; break;
+    case OpKind::GrooveID: pic = "t_ickanal"; break;
+    case OpKind::Part: pic = "t_kesme"; break;
+    case OpKind::ThreadOD: pic = "t_dis"; break;
+    case OpKind::ThreadID: pic = "t_icdis"; break;
+    case OpKind::Drill: pic = "t_delme"; break;
+    case OpKind::CenterDrill: pic = "t_punta"; break;
+    case OpKind::CDrillAxial: pic = "t_aldelik"; break;
+    case OpKind::CDrillRadial: pic = "t_yandelik"; break;
+    case OpKind::CMillFace: pic = "t_alfreze"; break;
+    case OpKind::CMillSide: pic = "t_yanfreze"; break;
+    case OpKind::StraightTurn: pic = "t_kaba"; break;
+    case OpKind::WaveTurn: pic = "t_kaba"; break;
+    case OpKind::RoughProfile: pic = "t_kaba"; break;
+    case OpKind::ThreadProfile: pic = "t_dis"; break;
+    case OpKind::FinishGroove: pic = "t_kanal"; break;
+    default: break;
+    }
+    if (pic)
+        if (const QIcon i = art::picture(QLatin1String(pic)); !i.isNull()) return i;
     QPixmap pm(size * 2, size * 2);
     pm.fill(Qt::transparent);
     QPainter p(&pm);
@@ -1030,7 +1058,7 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent, Too
         auto *uns = new QLabel(m_work.mill.valid()
                                    ? QStringLiteral("Unsur: Z%1 → Z%2 (%3)").arg(m_work.mill.zTop(), 0, 'f', 2).arg(m_work.mill.zBottom(), 0, 'f', 2)
                                          .arg(m_work.mill.type == 0 ? (m_work.mill.open ? QStringLiteral("alın konturu") : QStringLiteral("alın cebi")) : QStringLiteral("yan cep / kama kanalı"))
-                                   : QStringLiteral("Unsur yok: UNSURLAR sekmesinde Unsur Bul, sonra freze unsurunu seçip bu işlemi ekleyin"));
+                                   : QStringLiteral("Unsur yok: Unsurlar adımında Unsur Bul, sonra freze unsurunu seçip bu işlemi ekleyin"));
         uns->setWordWrap(true);
         f->addRow(QStringLiteral("Geometri"), uns);
         if (k == OpKind::CMillSide)

@@ -1,4 +1,5 @@
 #pragma once
+#include <QColor>
 // Torna modu ekranı: solda Parça / İşlemler / Takımlar, ortada 2D torna görünümü ve simülasyon,
 // sağda NC kod (Fanuc 0i-TF Plus, SMEC SL2500BM).
 #include "Lathe.h"
@@ -124,6 +125,11 @@ public:
     void flipPart();                          // Parçayı Ters Çevir
     void pickRadialFace();                    // Radyal Eksene Paralel Yüzey: 3D'de yüzey seçtirir
 
+    QWidget *opsHeader() const { return m_opsHeader; }  // İşlemler panelinin başlık çubuğu: ad ve toplam süre
+    void setViewColors(const QColor &top, const QColor &bottom);
+    void closeSimulation();
+    int featureCount() const { return int(m_features.size()); }
+
 signals:
     void changed();
     void message(const QString &text);
@@ -182,7 +188,10 @@ private:
     LatheView *m_view = nullptr;
     QWidget *m_panels[PanelCount] = {};
     int m_panel = PanelSetup;
-    QLabel *m_opsInfo = nullptr;
+    QLabel *m_opsInfo = nullptr, *m_opsFoot = nullptr, *m_opsTime = nullptr;
+    QWidget *m_opsHeader = nullptr;
+    class ViewCard *m_card = nullptr;
+    void updateCard();
     QTreeWidget *m_opsTree = nullptr, *m_toolsTree = nullptr;
     QLabel *m_partInfo = nullptr, *m_ncInfo = nullptr, *m_simLabel = nullptr;
     QComboBox *m_axis = nullptr, *m_front = nullptr, *m_drawAxis = nullptr;

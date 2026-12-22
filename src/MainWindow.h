@@ -56,7 +56,7 @@ public:
     void snapDemo();  // ekran görüntüsü: ilk deliğin merkezinde yakalama işareti  // ekran görüntüsü için: oynatmayı başlatıp konuma gider
     // Kendi kendine sınama (komut satırı --selftest): kullanıcı akışını (kaba işlem ekle, düzenle, otomatik delik) arayüzsüz çalıştırır; 0 = başarılı
     int selfTest();
-    // Şerit sekmesini seç (0 DOSYA, 1 AYAR, 2 UNSURLAR, 3 İŞLEME, 4 NC KOD); ekran görüntüsü ve testler için
+    // Adımı seç (0 Dosya, 1 Parça, 2 Unsurlar, 3 İşleme, 4 Simülasyon, 5 NC Kod); ekran görüntüsü ve testler için
     void showRibbonPage(int page);
 
 private slots:
@@ -216,8 +216,12 @@ private:
     QVector3D m_rotCenter;
     QCheckBox *m_showStock = nullptr;
     QLabel *m_info = nullptr;
+    QLabel *m_opsTime = nullptr, *m_opsFoot = nullptr;  // işlem listesinin üstünde süre, altında malzeme / sıfır
 
-    // Şerit ve sol paneller
+    class ViewCard *m_viewCard = nullptr;  // 3B ekranda seçili işlem / unsur kartı
+    void updateViewCard();
+
+    // Üst alan ve sol paneller
     Ribbon *m_ribbon = nullptr;
     QDockWidget *m_setupDock = nullptr, *m_featDock = nullptr, *m_opsDock = nullptr, *m_ncDock = nullptr;
     QWidget *m_stockSection = nullptr;

@@ -156,6 +156,12 @@ add_library(furcamui STATIC
   src/MainWindowPanels.cpp
   src/PhotoReliefDialog.cpp
   src/PhotoReliefDialog.h
+  src/Art.cpp
+  src/Art.h
+  src/OpListDelegate.cpp
+  src/OpListDelegate.h
+  src/ViewCard.cpp
+  src/ViewCard.h
   src/Ribbon.cpp
   src/Ribbon.h
   src/RibbonIcons.cpp

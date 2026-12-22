@@ -1,6 +1,7 @@
 // Ayar paneli (EdgeCAM düzeni): Oturum (ortam, tezgah tipi, malzeme), Ayar (parça; sıfırlama, taşı, döndür),
 // Kütük payları ve en altta bileşen listesi. Resimler programın kendi çizimidir (RibbonIcons, Pictograms).
 #include "MainWindow.h"
+#include "Art.h"
 #include "Pictograms.h"
 #include "RibbonIcons.h"
 #include "Viewer.h"
@@ -37,28 +38,23 @@ QWidget *section(Cmd icon, const QString &title, QWidget *body) {
     head->setChecked(true);
     head->setText(QStringLiteral("  ") + title);
     head->setIcon(cmdIcon(icon));
-    head->setIconSize(QSize(30, 30));
+    head->setIconSize(QSize(19, 19));
     head->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     head->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    head->setStyleSheet(QStringLiteral(
-        "QToolButton { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #8a8f98, stop:1 #6b7079); color: white;"
-        " font-size: 20px; font-weight: 600; border: 1px solid #5a5f68; padding: 4px 8px; text-align: left; }"
-        "QToolButton:hover { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #969ba4, stop:1 #767b84); }"));
-    auto *arrow = new QLabel(QStringLiteral("▼"));
-    arrow->setStyleSheet(QStringLiteral("color: white; font-size: 12px; background: transparent;"));
+    head->setProperty("sectionHead", true);
+    auto *arrow = new QLabel;
+    auto turn = [arrow](bool open) { arrow->setPixmap(art::line(open ? QStringLiteral("chevron-down") : QStringLiteral("chevron-right"), QColor(0x7A8A96)).pixmap(QSize(16, 16), arrow->devicePixelRatioF())); };
+    turn(true);
     arrow->setAttribute(Qt::WA_TransparentForMouseEvents);
     auto *hl = new QHBoxLayout(head);
-    hl->setContentsMargins(6, 0, 0, 0);
-    hl->addWidget(arrow);
+    hl->setContentsMargins(0, 0, 8, 0);
     hl->addStretch(1);
-    head->setMinimumHeight(40);
-    // Ok ile simge çakışmasın diye sol boşluk
-    head->setStyleSheet(head->styleSheet() + QStringLiteral("QToolButton { padding-left: 22px; }"));
+    hl->addWidget(arrow);
+    head->setMinimumHeight(36);
     body->setObjectName(QStringLiteral("sectionBody"));
-    body->setStyleSheet(QStringLiteral("#sectionBody { background: palette(base); border: 1px solid palette(mid); border-top: none; }"));
-    QObject::connect(head, &QToolButton::toggled, body, [body, arrow](bool on) {
+    QObject::connect(head, &QToolButton::toggled, body, [body, turn](bool on) {
         body->setVisible(on);
-        arrow->setText(on ? QStringLiteral("▼") : QStringLiteral("▶"));
+        turn(on);
     });
     v->addWidget(head);
     v->addWidget(body);
@@ -83,7 +79,7 @@ QLabel *bold(const QString &t) {
 QToolButton *roundAction(Cmd icon, const QString &text) {
     auto *b = new QToolButton;
     b->setIcon(cmdIcon(icon));
-    b->setIconSize(QSize(28, 28));
+    b->setIconSize(QSize(20, 20));
     b->setText(QStringLiteral(" ") + text);
     b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     b->setAutoRaise(true);
@@ -101,14 +97,14 @@ QLabel *picture(const QPixmap &pm, const QString &tip) {
 QFrame *hline() {
     auto *f = new QFrame;
     f->setFrameShape(QFrame::HLine);
-    f->setStyleSheet(QStringLiteral("color: palette(mid);"));
+    f->setStyleSheet(QStringLiteral("color: palette(dark);"));
     return f;
 }
 }  // namespace
 
 QWidget *MainWindow::buildAyarWidget() {
     auto *panel = new QWidget;
-    panel->setStyleSheet(QStringLiteral("QWidget#ayarPanel { background: palette(window); }"));
+    panel->setStyleSheet(QStringLiteral("QWidget#ayarPanel { background: palette(button); }"));
     panel->setObjectName(QStringLiteral("ayarPanel"));
     auto *lay = new QVBoxLayout(panel);
     lay->setContentsMargins(4, 4, 4, 4);
@@ -204,7 +200,7 @@ QWidget *MainWindow::buildAyarWidget() {
             b->setIcon(oi);
             b->setIconSize(QSize(20, 20));
             b->setToolTip(tip);
-            b->setStyleSheet(QStringLiteral("QToolButton { border: none; padding: 1px; } QToolButton:hover { background: #dbe8f8; border-radius: 10px; }"));
+            b->setStyleSheet(QStringLiteral("QToolButton { border: none; padding: 1px; } QToolButton:hover { background: palette(highlight); border-radius: 10px; }"));
             return b;
         };
         auto *xyGroup = new QButtonGroup(this);

@@ -49,7 +49,7 @@ void main() {
     float diff2 = max(dot(n, l2), 0.0);
     float hemi = 0.5 + 0.5 * n.y;  // gökyüzü / zemin ortam ışığı
     float spec = pow(max(dot(reflect(-l, n), vec3(0, 0, 1)), 0.0), 32.0);
-    fragColor = vec4(uColor * (0.16 + 0.12 * hemi + 0.62 * diff + 0.18 * diff2) + vec3(0.25) * spec, 1.0);
+    fragColor = vec4(uColor * (0.36 + 0.14 * hemi + 0.46 * diff + 0.16 * diff2) + vec3(0.10) * spec, 1.0);
 })";
 
 const char *kLineVs = R"(#version 330 core
@@ -84,6 +84,8 @@ Viewer::~Viewer() {
     m_lineVbo.destroy();
     m_meshVao.destroy();
     m_lineVao.destroy();
+    m_bgVbo.destroy();
+    m_bgVao.destroy();
     doneCurrent();
 }
 
@@ -379,7 +381,7 @@ int Viewer::uploadTo(const Mesh &mesh, QOpenGLVertexArrayObject &vao, QOpenGLBuf
     data.reserve(mesh.triangles.size() * 27);
     const bool hasColors = mesh.colors.size() == mesh.triangles.size();
     const bool hasVn = mesh.vnormals.size() == mesh.triangles.size() * 3;
-    const QVector3D base(0.62f, 0.68f, 0.76f);
+    const QVector3D base(0.74f, 0.78f, 0.83f);
     for (size_t k = 0; k < mesh.triangles.size(); ++k) {
         const auto &t = mesh.triangles[k];
         const QVector3D c = hasColors ? mesh.colors[k] : base;
@@ -421,7 +423,8 @@ void Viewer::rebuildLines() {
     const QVector3D c = sb.center();
     const float gz = sb.min.z();
     const float gx0 = std::floor((c.x() - ext) / step) * step, gy0 = std::floor((c.y() - ext) / step) * step;
-    const QVector3D grid(0.24f, 0.27f, 0.31f);
+    const QVector3D bg(m_bgBottom.redF(), m_bgBottom.greenF(), m_bgBottom.blueF());
+    const QVector3D grid = lightBackground() ? bg * 0.945f : bg * 1.35f + QVector3D(0.03f, 0.03f, 0.03f);
     if (!m_lathe && m_parts.empty()) {  // tezgah gösterilirken zemin ızgarası yok (tabla var)
         for (float x = gx0; x <= c.x() + ext; x += step) line({x, gy0, gz}, {x, c.y() + ext, gz}, grid);
         for (float y = gy0; y <= c.y() + ext; y += step) line({gx0, y, gz}, {c.x() + ext, y, gz}, grid);
@@ -429,7 +432,7 @@ void Viewer::rebuildLines() {
 
     // Ham parça tel kafes
     if (m_stockVisible && m_stock.valid && m_stockCyl) {
-        const QVector3D a = m_stock.min, b = m_stock.max, col(0.95f, 0.75f, 0.2f);
+        const QVector3D a = m_stock.min, b = m_stock.max, col = lightBackground() ? QVector3D(0.62f, 0.46f, 0.08f) : QVector3D(0.95f, 0.75f, 0.2f);
         const float cx = 0.5f * (a.x() + b.x()), cy = 0.5f * (a.y() + b.y()), r = 0.5f * std::min(b.x() - a.x(), b.y() - a.y());
         const int n = 72;
         for (int k = 0; k < n; ++k) {
@@ -447,7 +450,7 @@ void Viewer::rebuildLines() {
             }
         }
     } else if (m_stockVisible && m_stock.valid) {
-        const QVector3D a = m_stock.min, b = m_stock.max, col(0.95f, 0.75f, 0.2f);
+        const QVector3D a = m_stock.min, b = m_stock.max, col = lightBackground() ? QVector3D(0.62f, 0.46f, 0.08f) : QVector3D(0.95f, 0.75f, 0.2f);
         const QVector3D p[8] = {{a.x(), a.y(), a.z()}, {b.x(), a.y(), a.z()}, {b.x(), b.y(), a.z()}, {a.x(), b.y(), a.z()},
                                 {a.x(), a.y(), b.z()}, {b.x(), a.y(), b.z()}, {b.x(), b.y(), b.z()}, {a.x(), b.y(), b.z()}};
         const int e[12][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6}, {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
@@ -465,8 +468,8 @@ void Viewer::rebuildLines() {
         const float x0 = sb.min.x() - 20, x1 = sb.max.x() + 20;
         for (float x = x0; x < x1; x += 6) line({x, 0, 0}, {std::min(x + 3.5f, x1), 0, 0}, {0.75f, 0.25f, 0.25f});
     } else if (m_axesVisible) {
-        line(m_origin, m_origin + QVector3D(axLen, 0, 0), {0.95f, 0.3f, 0.3f});
-        line(m_origin, m_origin + QVector3D(0, axLen, 0), {0.3f, 0.9f, 0.3f});
+        line(m_origin, m_origin + QVector3D(axLen, 0, 0), {0.88f, 0.2f, 0.2f});
+        line(m_origin, m_origin + QVector3D(0, axLen, 0), {0.1f, 0.65f, 0.25f});
         line(m_origin, m_origin + QVector3D(0, 0, axLen), {0.35f, 0.55f, 1.0f});
     }
 
@@ -510,12 +513,41 @@ QMatrix4x4 Viewer::projMatrix() const {
     return p;
 }
 
+void Viewer::setBackground(const QColor &top, const QColor &bottom) {
+    m_bgTop = top;
+    m_bgBottom = bottom;
+    m_linesDirty = true;
+    update();
+}
+
+// Tüm ekranı kaplayan iki üçgen, yukarıdan aşağı renk geçişi
+void Viewer::paintBackground() {
+    const QVector3D t(m_bgTop.redF(), m_bgTop.greenF(), m_bgTop.blueF()), b(m_bgBottom.redF(), m_bgBottom.greenF(), m_bgBottom.blueF());
+    const LineVertex v[6] = {{{-1, -1, 0}, b}, {{1, -1, 0}, b}, {{1, 1, 0}, t}, {{-1, -1, 0}, b}, {{1, 1, 0}, t}, {{-1, 1, 0}, t}};
+    if (!m_bgVao.isCreated()) m_bgVao.create();
+    if (!m_bgVbo.isCreated()) m_bgVbo.create();
+    glDisable(GL_DEPTH_TEST);
+    m_lineProg->bind();
+    m_lineProg->setUniformValue("uMvp", QMatrix4x4());
+    m_bgVao.bind();
+    m_bgVbo.bind();
+    m_bgVbo.allocate(v, sizeof(v));
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(LineVertex), nullptr);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(LineVertex), reinterpret_cast<void *>(sizeof(QVector3D)));
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    m_bgVao.release();
+    m_lineProg->release();
+    glEnable(GL_DEPTH_TEST);
+}
+
 void Viewer::paintGL() {
     glEnable(GL_DEPTH_TEST);  // QPainter (yakalama işareti) durumu değiştirebilir
     glDisable(GL_BLEND);
-    if (m_lathe) glClearColor(0.93f, 0.94f, 0.96f, 1.0f);
-    else glClearColor(0.16f, 0.18f, 0.21f, 1.0f);
+    glClearColor(m_bgBottom.redF(), m_bgBottom.greenF(), m_bgBottom.blueF(), 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    paintBackground();
     if (m_meshDirty) uploadMesh();
     if (m_linesDirty) rebuildLines();
     if (m_toolDirty) {

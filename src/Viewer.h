@@ -1,4 +1,5 @@
 #pragma once
+#include <QColor>
 #include "Mesh.h"
 #include "Snap.h"
 
@@ -40,6 +41,9 @@ public:
     // Sıfır eksenlerini göster / gizle (Katmanlar)
     void setAxesVisible(bool v);
     void setOverlay(std::vector<Segment> segs);
+    // Arka plan geçişi (tema): üst ve alt renk. Izgara rengi de buna uyar.
+    void setBackground(const QColor &top, const QColor &bottom);
+    bool lightBackground() const { return m_bgBottom.lightnessF() > 0.45f; }
     // Simülasyon için hareketli takım + tutucu modeli (uç noktası orijinde). Boş ağ = gizle.
     void setToolMesh(const Mesh &mesh);
     void setToolPosition(const QVector3D &tip);
@@ -146,6 +150,8 @@ private:
     bool m_clipFlip = false;
     bool m_axesVisible = true;
     bool m_lathe = false;
+    QColor m_bgTop{0xEEF2F5}, m_bgBottom{0xC6D2DB};
+    void paintBackground();
     Bounds m_fitBox;
     QWidget *m_triad = nullptr;
     bool m_meshDirty = false;
@@ -162,9 +168,9 @@ private:
 
     std::unique_ptr<QOpenGLShaderProgram> m_meshProg;
     std::unique_ptr<QOpenGLShaderProgram> m_lineProg;
-    QOpenGLVertexArrayObject m_meshVao, m_lineVao;
+    QOpenGLVertexArrayObject m_meshVao, m_lineVao, m_bgVao;
     QOpenGLBuffer m_meshVbo{QOpenGLBuffer::VertexBuffer};
-    QOpenGLBuffer m_lineVbo{QOpenGLBuffer::VertexBuffer};
+    QOpenGLBuffer m_lineVbo{QOpenGLBuffer::VertexBuffer}, m_bgVbo{QOpenGLBuffer::VertexBuffer};
     int m_meshVertexCount = 0;
     int m_lineVertexCount = 0;
 };

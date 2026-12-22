@@ -34,6 +34,12 @@ public:
     void setPartHeight(double h, bool hasUpper);
     void saveNcFile() { saveNc(); }
 
+    // Çalışma adımı: 0 çizim / unsurlar (yalnız önizleme), 1 kesim (ayarlar + önizleme), 2 NC kod (önizleme + büyük kod alanı)
+    void setStage(int stage);
+    void setKind(int kind);    // dişi, erkek, çizgi üstü
+    void setAxes(int mode);    // 2 eksen, sabit açı, 4 eksen
+    void showConditions();     // Koşullar sekmesi
+
 signals:
     void rebuilt(int cuts, double lengthMm, double minutes);
     void kindChanged(int kind);
@@ -75,6 +81,8 @@ private:
     QComboBox *m_dbTable, *m_dbMat, *m_dbWire, *m_dbThick, *m_dbRecipe;
     QLabel *m_dbInfo;
     std::vector<wire::Recipe> m_db;
+    QTabWidget *m_tabs = nullptr;
+    class QSplitter *m_split = nullptr;
     QListWidget *m_list;
     QGroupBox *m_listGroup = nullptr;
     QWidget *m_closeBtn = nullptr;

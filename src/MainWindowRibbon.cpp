@@ -1,5 +1,5 @@
-// Şeritli üst menü (DOSYA, AYAR, UNSURLAR, İŞLEME, NC KOD) ve soldaki paneller:
-// Ayar, Unsurlar (araç çubuklu unsur ağacı), İşlem (takım > strateji ağacı), NC Kod (önizleme).
+// Üst alan (Dosya menüsü; Parça, Unsurlar, İşleme, Simülasyon, NC Kod adımları) ve soldaki paneller:
+// Parça, Unsurlar, İşlemler (takım > işlem listesi), NC Kod (önizleme).
 #include "Checks.h"
 #include "MainWindow.h"
 #include "ToolLibraryDialog.h"
@@ -10,6 +10,8 @@
 #include "Pictograms.h"
 #include "Ribbon.h"
 #include "RibbonIcons.h"
+#include "Art.h"
+#include "OpListDelegate.h"
 #include "TestParts.h"
 #include "Theme.h"
 #include "ToolPictures.h"
@@ -52,7 +54,7 @@ constexpr int kRoleOp = Qt::UserRole + 1;    // İşlem indeksi (MainWindow.cpp 
 constexpr int kRoleFeat = Qt::UserRole + 2;  // Unsur indeksi
 constexpr int kRoleTool = Qt::UserRole + 3;  // Takım değiştir düğümü: T numarası
 
-enum Page { PageFile, PageSetup, PageFeatures, PageMachining, Page4Axis, PageNc };
+enum Page { PageFile, PageSetup, PageFeatures, PageMachining, PageSim, PageNc };
 
 Pic opPic(OpType t) {
     switch (t) {
@@ -66,7 +68,7 @@ Pic opPic(OpType t) {
     case OpType::RestRough: return Pic::RestRough;
     case OpType::Chamfer2D: return Pic::Chamfer;
     case OpType::AdaptiveRough: return Pic::Adaptive;
-    case OpType::TrochoidalSlot: return Pic::Slot;
+    case OpType::TrochoidalSlot: return Pic::Trochoidal;
     case OpType::Slot: return Pic::Slot;
     case OpType::FloorFinish: return Pic::Floor;
     case OpType::CornerClean: return Pic::Corner;
@@ -161,7 +163,6 @@ QDockWidget *makeDock(QMainWindow *w, const QString &title, const QString &name,
     dock->setObjectName(name);
     dock->setWidget(content);
     dock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
-    dock->setStyleSheet(QStringLiteral("QDockWidget { font-size: 15px; } QDockWidget::title { padding: 4px 6px; background: palette(window); }"));
     return dock;
 }
 }  // namespace
@@ -193,12 +194,6 @@ void MainWindow::buildMenus() {
         a->setToolTip(tip);
         a->setStatusTip(tip);
         connect(a, &QAction::triggered, this, slot);
-        return a;
-    };
-    auto disabled = [this](Cmd icon, const QString &text) {
-        QAction *a = new QAction(cmdIcon(icon), text, this);
-        a->setEnabled(false);
-        a->setToolTip(text + QStringLiteral(": bu sürümde yok"));
         return a;
     };
     auto stratAct = [this](OpType t, const QString &text) {
@@ -259,10 +254,6 @@ void MainWindow::buildMenus() {
     QAction *aSimUpTo = act(Cmd::SimUpTo, QStringLiteral("Seçili işleme kadar"), QStringLiteral("Seçili işleme kadar simüle et"),
                             [this] { onSimulate(true); });
     QAction *aShowModel = act(Cmd::ShowModel, QStringLiteral("Modeli göster"), QStringLiteral("Simülasyondan modele dön"), &MainWindow::onShowModel);
-    auto *simMenu = new QMenu(this);
-    simMenu->addAction(aSim);
-    simMenu->addAction(aSimUpTo);
-    simMenu->addAction(aShowModel);
     QAction *aFind = act(Cmd::FindFeatures, QStringLiteral("Unsur Bul"), QStringLiteral("Modelde delik, cep, düz yüzey gibi unsurları bul"),
                          &MainWindow::onFindFeatures);
     QAction *aRefind = act(Cmd::Refresh, QStringLiteral("Yeniden Bul"), QStringLiteral("Unsurları modelden yeniden bul"), [this] {
@@ -293,36 +284,37 @@ void MainWindow::buildMenus() {
     connect(aShowStock, &QAction::toggled, m_showStock, &QCheckBox::setChecked);
     connect(m_showStock, &QCheckBox::toggled, aShowStock, &QAction::setChecked);
 
-    // ---- Hızlı erişim çubuğu (sekmelerin üstü) ----
+    // ---- Üst çubuk: geri al / yinele (buildEditActions ekler), kaydet, ayar menüsü ----
+    m_ribbon->setModuleName(QStringLiteral("Freze"));
     QToolBar *qa = m_ribbon->quickAccess();
+    qa->addAction(aSavePrj);
     {
-        auto *logo = new QLabel;
-        logo->setPixmap(windowIcon().pixmap(18, 18));
-        logo->setContentsMargins(2, 0, 6, 0);
-        qa->addWidget(logo);
-    }
-    qa->addAction(aOpen);
-    qa->addAction(aSaveStl);
-    qa->addAction(aGcode);
-    qa->addAction(aAbout);
-    qa->addSeparator();
-    qa->addAction(aRecompute);
-    qa->addAction(aSim);
-    qa->addSeparator();
-    {
-        auto *tb = new QToolButton;
-        tb->setIcon(themeSwatch(themes()[0]));
-        tb->setToolTip(QStringLiteral("Tema seç"));
-        tb->setPopupMode(QToolButton::InstantPopup);
-        tb->setMenu(makeThemeMenu());
-        tb->setAutoRaise(true);
-        qa->addWidget(tb);
+        auto *gear = new QToolButton;
+        gear->setIcon(art::line(QStringLiteral("settings")));
+        gear->setToolTip(QStringLiteral("Tema, pencereler, NC kod seçenekleri, kısayollar"));
+        gear->setPopupMode(QToolButton::InstantPopup);
+        auto *gm = new QMenu(gear);
+        QAction *themeSub = gm->addAction(art::line(QStringLiteral("palette")), QStringLiteral("Tema"));
+        themeSub->setMenu(makeThemeMenu());
+        QAction *winSub = gm->addAction(art::line(QStringLiteral("panel-left")), QStringLiteral("Pencereler"));
+        winSub->setMenu(makeWindowsMenu());
+        gm->addSeparator();
+        gm->addAction(cmdIcon(Cmd::SaveGcode), QStringLiteral("NC kod seçenekleri…"), this, &MainWindow::onPostSettings);
+        gm->addAction(cmdIcon(Cmd::Setup), QStringLiteral("Strateji Yöneticisi…"), this, &MainWindow::strategyManager);
+        gm->addAction(cmdIcon(Cmd::Help), QStringLiteral("Kısayol tuşları"), this, [this] {
+            m_keysDock->show();
+            m_keysDock->raise();
+        });
+        gm->addAction(aAbout);
+        gear->setMenu(gm);
+        gear->setProperty("noArrow", true);
+        qa->addWidget(gear);
     }
 
     // ---- Sağdaki görünüm düğmeleri (3D ekranın yanında, dikey) ----
     QToolBar *vt = new QToolBar(QStringLiteral("Görünüm"), this);
     vt->setObjectName(QStringLiteral("viewToolbar"));
-    vt->setIconSize(QSize(28, 28));
+    vt->setIconSize(QSize(21, 21));
     vt->setMovable(false);
     addToolBar(Qt::RightToolBarArea, vt);
     struct V { QString name; Viewer::View v; QString key; Cmd icon; };
@@ -341,16 +333,7 @@ void MainWindow::buildMenus() {
     vt->addAction(aShowStock);
     {
         // Nesne yakalama (osnap): uç, orta, merkez, çeyrek
-        QPixmap pm(32, 32);
-        pm.fill(Qt::transparent);
-        QPainter pp(&pm);
-        pp.setRenderHint(QPainter::Antialiasing);
-        pp.setPen(QPen(QColor(90, 90, 90), 1.5));
-        pp.drawLine(QPointF(3, 27), QPointF(27, 5));
-        pp.setPen(QPen(QColor(20, 170, 60), 2.4));
-        pp.drawRect(QRectF(9, 9, 13, 13));
-        pp.end();
-        QAction *aSnap = new QAction(QIcon(pm), QStringLiteral("Nesne yakalama"), this);
+        QAction *aSnap = new QAction(art::line(QStringLiteral("magnet")), QStringLiteral("Nesne yakalama"), this);
         aSnap->setCheckable(true);
         aSnap->setChecked(QSettings().value(QStringLiteral("ui/snap"), true).toBool());
         aSnap->setToolTip(QStringLiteral("Nesne yakalama: fare uç, orta, merkez ve çeyrek noktalarına yapışır (AutoCAD osnap gibi)"));
@@ -392,7 +375,7 @@ void MainWindow::buildMenus() {
 
     // ================= DOSYA =================
     {
-        RibbonPage *pg = m_ribbon->addPage(QStringLiteral("DOSYA"));
+        RibbonPage *pg = m_ribbon->addPage(QStringLiteral("Dosya"));
         RibbonGroup *pj = pg->addGroup(QStringLiteral("Proje"));
         pj->addLarge(act(Cmd::Open, QStringLiteral("Başlangıç"), QStringLiteral("Başlangıç ekranı: yeni oturum, son kullanılan dosyalar ve klasörler"),
                          [this] { showStartPage(); }),
@@ -424,14 +407,13 @@ void MainWindow::buildMenus() {
 
     // ================= AYAR =================
     {
-        RibbonPage *pg = m_ribbon->addPage(QStringLiteral("AYAR"));
+        RibbonPage *pg = m_ribbon->addPage(QStringLiteral("Parça"));
         RibbonGroup *k = pg->addGroup(QStringLiteral("Kütük"));
-        k->addLarge(disabled(Cmd::StockDb, QStringLiteral("Kütük Veritabanı")), QStringLiteral("Kütük\nVeritabanı"));
         QAction *aStock = act(Cmd::StockSetup, QStringLiteral("Kütük Oluştur"), QStringLiteral("Kütük paylarını ayarla: kütük parçanın etrafına verilen paylarla oluşur"),
                               [this] {
                                   m_setupDock->show();
                                   m_setupDock->raise();
-                                  if (auto *sa = qobject_cast<QScrollArea *>(m_setupDock->widget())) sa->ensureWidgetVisible(m_stockSection);
+                                  if (auto *sa = m_setupDock->widget()->findChild<QScrollArea *>()) sa->ensureWidgetVisible(m_stockSection);
                                   m_offXY->setFocus();
                                   m_offXY->selectAll();
                               });
@@ -452,8 +434,6 @@ void MainWindow::buildMenus() {
                         }),
                     QStringLiteral("Dönme\nMerkezi"));
         RibbonGroup *t = pg->addGroup(QStringLiteral("Tezgah"));
-        t->addLarge(disabled(Cmd::Fixture, QStringLiteral("Fikstür Veritabanı")), QStringLiteral("Fikstür\nVeritabanı"));
-        t->addLarge(disabled(Cmd::Fixture, QStringLiteral("Fikstür Ekle")), QStringLiteral("Fikstür\nEkle"));
         auto *machMenu = new QMenu(this);
         QAction *mAct = machMenu->addAction(cmdIcon(Cmd::Machine), m_machine.name + QStringLiteral(" · Mitsubishi M80"));
         mAct->setCheckable(true);
@@ -506,7 +486,7 @@ void MainWindow::buildMenus() {
 
     // ================= UNSURLAR =================
     {
-        RibbonPage *pg = m_ribbon->addPage(QStringLiteral("UNSURLAR"));
+        RibbonPage *pg = m_ribbon->addPage(QStringLiteral("Unsurlar"));
         RibbonGroup *b = pg->addGroup(QStringLiteral("Unsur Bulma"));
         b->addLarge(aFind, QStringLiteral("Unsur\nBul"));
         RibbonGroup *u = pg->addGroup(QStringLiteral("Unsurlar"));
@@ -522,7 +502,7 @@ void MainWindow::buildMenus() {
                 m_featDock->raise();
                 int n = 0;
                 for (char c : m_featSel) n += c ? 1 : 0;
-                statusBar()->showMessage(n ? QStringLiteral("%1 unsur seçildi. İŞLEME sekmesinden bu unsurlara işlem ekleyebilirsiniz.").arg(n)
+                statusBar()->showMessage(n ? QStringLiteral("%1 unsur seçildi. İşleme adımından bu unsurlara işlem ekleyebilirsiniz.").arg(n)
                                            : QStringLiteral("Bu türde unsur yok. Önce Unsur Bul'u çalıştırın."),
                                          6000);
             });
@@ -552,14 +532,10 @@ void MainWindow::buildMenus() {
         u->addLarge(sel(Cmd::FeatMill, QStringLiteral("Freze"), QStringLiteral("Freze unsurlarını (cep, boşluk, ada) seç"),
                         {Feature::Pocket, Feature::Cavity, Feature::Island}),
                     QStringLiteral("Freze\n"), millMenu);
-        u->addLarge(disabled(Cmd::FeatWire, QStringLiteral("Telkafes Freze Unsuru")), QStringLiteral("Telkafes Freze\nUnsuru"));
         u->addLarge(sel(Cmd::FeatFlat, QStringLiteral("Düz Yüzey"), QStringLiteral("Yukarı bakan düz yüzeyleri seç"), {Feature::Flat}),
                     QStringLiteral("Düz\nYüzey"));
         u->addSmall(sel(Cmd::FeatOpen, QStringLiteral("Açık Freze"), QStringLiteral("Model kenarına açılan cepleri ve dış konturu seç"),
                         {Feature::OpenPocket, Feature::OuterContour}));
-        u->addSmall(disabled(Cmd::FeatMixed, QStringLiteral("Karma")));
-        u->addSmall(disabled(Cmd::FeatSurface, QStringLiteral("Yüzey")));
-        u->addSmall(disabled(Cmd::FeatSpiral, QStringLiteral("Sarmal")));
         QAction *aGroup = new QAction(cmdIcon(Cmd::FeatGroupHoles), QStringLiteral("Delik Unsurlarını Grupla"), this);
         aGroup->setCheckable(true);
         aGroup->setChecked(m_featOpts.groupSimilarHoles);
@@ -572,98 +548,90 @@ void MainWindow::buildMenus() {
         s->addSmall(aClearSel);
     }
 
-    // ================= İŞLEME =================
+    // ================= İŞLEME: strateji kartları =================
     {
-        RibbonPage *pg = m_ribbon->addPage(QStringLiteral("İŞLEME"));
-        RibbonGroup *t = pg->addGroup(QStringLiteral("Takım"));
-        QAction *aTool = new QAction(cmdIcon(Cmd::ToolLib), QStringLiteral("Takım Deposu"), this);
-        aTool->setToolTip(QStringLiteral("Depodan takımı seçin, T numarasını yazın: eklenen stratejiler bu takımın altına gelir."));
-        connect(aTool, &QAction::triggered, this, &MainWindow::pickToolFromStore);
-        t->addLarge(aTool, QStringLiteral("Takım\nDeposu"));
-        RibbonGroup *o = pg->addGroup(QStringLiteral("Otomatik İşleme"));
-        o->addLarge(aAutoDrill, QStringLiteral("Unsur\nİşle"));
-        o->addLarge(aStratMgr, QStringLiteral("Strateji\nYöneticisi"));
-        o->addLarge(aRelief, QStringLiteral("Foto\nKabartma"));
-        o->addLarge(aRecompute, QStringLiteral("Tümünü\nHesapla"));
-        o->addLarge(aSim, QStringLiteral("Simüle\nEt"), simMenu);
-        RibbonGroup *f = pg->addGroup(QStringLiteral("Freze Operasyonları"));
-        f->addLarge(stratAct(OpType::Facing, QStringLiteral("Yüzey Temizleme")), QStringLiteral("Yüzey\nTemizleme"));
-        auto *roughMenu = new QMenu(this);
-        for (OpType ty : {OpType::AdaptiveRough, OpType::ZLevelRough, OpType::PlungeRough, OpType::RestRough})
-            roughMenu->addAction(stratAct(ty, opTypeNames().value(static_cast<int>(ty)) + QStringLiteral("…")));
-        f->addLarge(stratAct(OpType::AdaptiveRough, QStringLiteral("Kaba İşleme")), QStringLiteral("Kaba\nİşleme"), roughMenu);
-        f->addLarge(stratAct(OpType::ZConstFinish, QStringLiteral("Z Seviyeli İşleme")), QStringLiteral("Z Seviyeli\nİşleme"));
-        auto *drillMenu = new QMenu(this);
-        for (OpType ty : {OpType::Drilling, OpType::GunDrill, OpType::ThreadMill})
-            drillMenu->addAction(stratAct(ty, opTypeNames().value(static_cast<int>(ty)) + QStringLiteral("…")));
-        f->addLarge(stratAct(OpType::Drilling, QStringLiteral("Delik")), QStringLiteral("Delik\n"), drillMenu);
-        auto *moreMenu = new QMenu(this);
-        populateStrategyMenu(moreMenu, nullptr);
-        QAction *aMore = new QAction(strategyIcon(Pic::Scallop, 32), QStringLiteral("Daha"), this);
-        aMore->setToolTip(QStringLiteral("Tüm stratejiler: 2D, delik, 3D kaba, 3D bitirme, yansıtma"));
-        f->addLarge(aMore, QStringLiteral("Daha…\n"), moreMenu);
-        RibbonGroup *d2 = pg->addGroup(QStringLiteral("2D Çevrimler"));
-        for (auto [ty, name] : std::initializer_list<std::pair<OpType, const char *>>{
-                 {OpType::Contour2D, "Kontur"}, {OpType::Pocket2D, "Cep"}, {OpType::Slot, "Kanal"}, {OpType::TrochoidalSlot, "Trokoidal Kanal"},
-                 {OpType::Chamfer2D, "Pah Kırma"}, {OpType::Engrave, "Gravür"}, {OpType::TextEngrave, "Yazı"}})
-            d2->addSmall(stratAct(ty, QString::fromUtf8(name)));
-        RibbonGroup *d3 = pg->addGroup(QStringLiteral("3D Bitirme"));
-        for (auto [ty, name] : std::initializer_list<std::pair<OpType, const char *>>{
-                 {OpType::ParallelFinish, "Paralel"}, {OpType::FloorFinish, "Taban Finiş"}, {OpType::Scallop, "Sabit Aralıklı"},
-                 {OpType::CornerClean, "Köşe Temizleme"}, {OpType::SpringPass, "Son Paso"}, {OpType::SurfaceForm, "Yüzey Formu"}})
-            d3->addSmall(stratAct(ty, QString::fromUtf8(name)));
-        RibbonGroup *xf = pg->addGroup(QStringLiteral("Dönüştür"));
-        xf->addLarge(act(Cmd::Move, QStringLiteral("Taşı / Döndür / Aynala"),
-                         QStringLiteral("Seçili işlemin takım yolunu kopyalarla taşı, merkez etrafında döndür ya da aynala"),
-                         [this] { transformSelectedOp(); }),
-                     QStringLiteral("İşlemeyi\nDönüştür"));
-        xf->addLarge(act(Cmd::Rotate, QStringLiteral("4. Eksen (A)"),
-                         QStringLiteral("Seçili işlemi 4. eksende yap: endeksli A açısında (3+1) ya da çizimi silindire sararak"),
-                         [this] { axis4SelectedOp(); }),
-                     QStringLiteral("4. Eksen\n(A)"));
+        RibbonPage *pg = m_ribbon->addPage(QStringLiteral("İşleme"));
+        auto cards = [&](RibbonGroup *g, std::initializer_list<std::pair<OpType, const char *>> list) {
+            for (auto [ty, name] : list) g->addCard(stratAct(ty, QString::fromUtf8(name)));
+        };
+        cards(pg->addTab(QStringLiteral("Kaba")),
+              {{OpType::Facing, "Yüzey temizleme"}, {OpType::AdaptiveRough, "Kaba işleme"}, {OpType::ZLevelRough, "Z seviye kaba"},
+               {OpType::RestRough, "Artık kaba"}, {OpType::PlungeRough, "Çürüterek kaba"}, {OpType::TrochoidalSlot, "Trokoidal kanal"},
+               {OpType::Pocket2D, "2D cep"}, {OpType::Contour2D, "2D kontur"}, {OpType::Slot, "Kanal"}});
+        cards(pg->addTab(QStringLiteral("Bitirme")),
+              {{OpType::ZConstFinish, "Z seviye"}, {OpType::ParallelFinish, "Paralel"}, {OpType::Scallop, "Sabit aralık"},
+               {OpType::FloorFinish, "Taban finiş"}, {OpType::CornerClean, "Köşe temizleme"}, {OpType::SpringPass, "Son paso"},
+               {OpType::SurfaceForm, "Yüzey formu"}, {OpType::ProjectCurve, "Eğri yansıtma"}, {OpType::ProjectBoundary, "Sınır yansıtma"},
+               {OpType::ProjectFlow, "Akış yansıtma"}, {OpType::ProjectCircular, "Daire yansıtma"}});
+        cards(pg->addTab(QStringLiteral("2D")),
+              {{OpType::Contour2D, "Kontur"}, {OpType::Pocket2D, "Cep"}, {OpType::Slot, "Kanal"}, {OpType::TrochoidalSlot, "Trokoidal kanal"},
+               {OpType::Chamfer2D, "Pah kırma"}, {OpType::Engrave, "Gravür"}, {OpType::TextEngrave, "Yazı"}});
+        cards(pg->addTab(QStringLiteral("Delik")),
+              {{OpType::Drilling, "Delik"}, {OpType::GunDrill, "Derin delik"}, {OpType::ThreadMill, "Diş frezeleme"}});
+        // 4. eksen
+        {
+            RibbonGroup *g = pg->addTab(QStringLiteral("4 Eksen"));
+            auto rotAct = [this](const QIcon &ic, const QString &text, const QString &tip, auto slot) {
+                QAction *a = new QAction(ic, text, this);
+                a->setToolTip(tip);
+                a->setStatusTip(tip);
+                connect(a, &QAction::triggered, this, slot);
+                return a;
+            };
+            g->addCard(rotAct(strategyIcon(Pic::RotRough), QStringLiteral("Döner kaba"), QStringLiteral("Kütükten forma, A ekseni döndürülerek yarıçap katmanlarıyla kaba"),
+                              [this] { onAddOperation(OpType::RotaryRough); }));
+            g->addCard(rotAct(strategyIcon(Pic::RotFinish), QStringLiteral("Döner bitirme"), QStringLiteral("Sürekli A ile helis (ya da zikzak) bitirme"),
+                              [this] { onAddOperation(OpType::RotaryFinish); }));
+            g->addCard(rotAct(strategyIcon(Pic::RotIndex), QStringLiteral("Çok yüzlü 3+1"), QStringLiteral("Bir işlemi seçilen A açılarında (ör. 0/90/180/270) tekrarla"),
+                              [this] { axis4MultiFace(); }));
+            auto *wrapMenu = new QMenu(this);
+            for (auto [ty, name] : std::initializer_list<std::pair<OpType, const char *>>{
+                     {OpType::Contour2D, "Kontur"}, {OpType::Pocket2D, "Cep"}, {OpType::Slot, "Kanal"}, {OpType::Engrave, "Gravür"}, {OpType::TextEngrave, "Yazı"}})
+                wrapMenu->addAction(strategyIcon(opPic(ty), 24), QString::fromUtf8(name) + QStringLiteral(" (silindire sar)…"), this, [this, ty] { axis4Wrap(ty); });
+            g->addCard(rotAct(strategyIcon(Pic::RotWrap), QStringLiteral("Silindire sar"), QStringLiteral("Düz çizimdeki kanal / kontur / gravürü silindir yüzeyine sar (A ile)"),
+                              [this] { axis4Wrap(OpType::Slot); }),
+                       QString(), wrapMenu);
+            g->addLarge(act(Cmd::Rotate, QStringLiteral("Seçili İşlemi 4. Eksene Al"),
+                            QStringLiteral("Seçili işlemi 4. eksende yap: endeksli A açısında (3+1) ya da çizimi silindire sararak"), [this] { axis4SelectedOp(); }),
+                        QStringLiteral("Seçili işlemi\n4. eksene al"));
+            g->addLarge(act(Cmd::Machine, QStringLiteral("Döner Tabla Aç"), QStringLiteral("Parça adımı > Kütük: 4. eksen döner tabla ve eksen merkezi"), [this] {
+                            ensureRotary();
+                            m_ribbon->setCurrentPage(PageSetup);
+                        }),
+                        QStringLiteral("Döner tabla\nayarı"));
+        }
+        // Diğer araçlar
+        {
+            RibbonGroup *g = pg->addTab(QStringLiteral("Araçlar"));
+            QAction *aTool = new QAction(cmdIcon(Cmd::ToolLib), QStringLiteral("Depodan Takım Ekle"), this);
+            aTool->setToolTip(QStringLiteral("Depodan takımı seçin, T numarasını yazın: eklenen stratejiler bu takımın altına gelir."));
+            connect(aTool, &QAction::triggered, this, &MainWindow::pickToolFromStore);
+            g->addLarge(aTool, QStringLiteral("Depodan\ntakım ekle"));
+            g->addLarge(aToolLib, QStringLiteral("Takım\ndeposu"));
+            g->addLarge(aStratMgr, QStringLiteral("Strateji\nyöneticisi"));
+            g->addLarge(aRelief, QStringLiteral("Fotoğraftan\nkabartma"));
+            g->addLarge(act(Cmd::Move, QStringLiteral("Taşı / Döndür / Aynala"),
+                            QStringLiteral("Seçili işlemin takım yolunu kopyalarla taşı, merkez etrafında döndür ya da aynala"), [this] { transformSelectedOp(); }),
+                        QStringLiteral("İşlemi taşı /\ndöndür"));
+        }
+        pg->addSide(aAutoDrill, QStringLiteral("Unsurları otomatik işle"));
+        pg->addSide(aRecompute, QStringLiteral("Tümünü hesapla"));
     }
 
-    // ================= 4 EKSEN =================
+    // ================= SİMÜLASYON =================
     {
-        RibbonPage *pg = m_ribbon->addPage(QStringLiteral("4 EKSEN"));
-        auto rotAct = [this](Pic pic, const QString &text, const QString &tip, auto slot) {
-            QAction *a = new QAction(strategyIcon(pic, 32), text, this);
-            a->setToolTip(tip);
-            a->setStatusTip(tip);
-            connect(a, &QAction::triggered, this, slot);
-            return a;
-        };
-        RibbonGroup *g = pg->addGroup(QStringLiteral("Döner Tabla (A, X etrafında)"));
-        g->addLarge(rotAct(Pic::RotRough, QStringLiteral("Döner Kaba"), QStringLiteral("Kütükten forma, A ekseni döndürülerek yarıçap katmanlarıyla kaba"),
-                           [this] { onAddOperation(OpType::RotaryRough); }),
-                    QStringLiteral("Döner\nKaba"));
-        g->addLarge(rotAct(Pic::RotFinish, QStringLiteral("Döner Bitirme"), QStringLiteral("Sürekli A ile helis (ya da zikzak) bitirme"),
-                           [this] { onAddOperation(OpType::RotaryFinish); }),
-                    QStringLiteral("Döner\nBitirme"));
-        g->addLarge(rotAct(Pic::RotIndex, QStringLiteral("Çok Yüzlü (3+1)"), QStringLiteral("Bir işlemi seçilen A açılarında (ör. 0/90/180/270) tekrarla"),
-                           [this] { axis4MultiFace(); }),
-                    QStringLiteral("Çok Yüzlü\n3+1"));
-        auto *wrapMenu = new QMenu(this);
-        for (auto [ty, name] : std::initializer_list<std::pair<OpType, const char *>>{
-                 {OpType::Contour2D, "Kontur"}, {OpType::Pocket2D, "Cep"}, {OpType::Slot, "Kanal"}, {OpType::Engrave, "Gravür"}, {OpType::TextEngrave, "Yazı"}})
-            wrapMenu->addAction(strategyIcon(opPic(ty), 24), QString::fromUtf8(name) + QStringLiteral(" (silindire sar)…"), this, [this, ty] { axis4Wrap(ty); });
-        QAction *aWrap = rotAct(Pic::RotWrap, QStringLiteral("Silindire Sar"), QStringLiteral("Düz çizimdeki kanal / kontur / gravürü silindir yüzeyine sar (A ile)"),
-                                [this] { axis4Wrap(OpType::Slot); });
-        g->addLarge(aWrap, QStringLiteral("Silindire\nSar"), wrapMenu);
-        RibbonGroup *k = pg->addGroup(QStringLiteral("Ayar"));
-        k->addLarge(act(Cmd::Rotate, QStringLiteral("Seçili İşlem"), QStringLiteral("Seçili işlemi A açısına al ya da silindire sar"), [this] { axis4SelectedOp(); }),
-                    QStringLiteral("Seçili\nİşlem"));
-        k->addLarge(act(Cmd::SetupPanel, QStringLiteral("Döner Tabla Aç"), QStringLiteral("Ayar paneli > Kütük: 4. eksen döner tabla ve eksen merkezi"), [this] {
-                        ensureRotary();
-                        m_ribbon->setCurrentPage(PageSetup);
-                    }),
-                    QStringLiteral("Döner\nTabla"));
-        k->addLarge(aSim, QStringLiteral("Simüle\nEt"), simMenu);
+        RibbonPage *pg = m_ribbon->addPage(QStringLiteral("Simülasyon"));
+        RibbonGroup *g = pg->addGroup(QStringLiteral("Simülasyon"));
+        g->addLarge(aSim, QStringLiteral("Tümünü\nsimüle et"));
+        g->addLarge(aSimUpTo, QStringLiteral("Seçili\nişleme kadar"));
+        g->addLarge(aShowModel, QStringLiteral("Modele\ndön"));
+        RibbonGroup *k = pg->addGroup(QStringLiteral("Kontrol"));
+        k->addLarge(aRecompute, QStringLiteral("Tümünü\nhesapla"));
     }
 
     // ================= NC KOD =================
     {
-        RibbonPage *pg = m_ribbon->addPage(QStringLiteral("NC KOD"));
+        RibbonPage *pg = m_ribbon->addPage(QStringLiteral("NC Kod"));
         RibbonGroup *e = pg->addGroup(QStringLiteral("Eylemler"));
         e->addLarge(act(Cmd::ToolLib, QStringLiteral("Takımları Düzenle"), QStringLiteral("Takım kütüphanesini düzenle"), &MainWindow::onToolLibrary),
                     QStringLiteral("Takımları\nDüzenle"));
@@ -672,7 +640,6 @@ void MainWindow::buildMenus() {
                         onGcodePreview();
                     }),
                     QStringLiteral("Optimize\n"));
-        e->addLarge(aSim, QStringLiteral("Simüle\nEt"), simMenu);
         e->addLarge(bindKey(act(Cmd::SaveGcode, QStringLiteral("NC Kod Oluştur"), QStringLiteral("G kodunu oluştur ve soldaki NC Kod panelinde göster"),
                                 &MainWindow::onGcodePreview),
                             QStringLiteral("F9"), QStringLiteral("NC Kod")),
@@ -701,6 +668,13 @@ void MainWindow::buildMenus() {
     buildShortcutPanel();
     applyTheme(QSettings().value(QStringLiteral("ui/theme"), 0).toInt());
     connect(m_ribbon, &Ribbon::pageChanged, this, &MainWindow::onRibbonPage);
+    connect(m_ribbon, &Ribbon::stepClicked, this, [this](int page) {
+        // Simülasyon adımı: her şey hesaplıysa hemen başlar
+        if (page != PageSim || m_ops.empty() || m_showingSim) return;
+        for (const auto &o : m_ops)
+            if (o.dirty) return;
+        onSimulate(false);
+    });
     m_ribbon->setCurrentPage(PageSetup);
     onRibbonPage(PageSetup);
 }
@@ -713,6 +687,9 @@ void MainWindow::onRibbonPage(int page) {
     if (page == PageSetup) d = m_setupDock;
     else if (page == PageFeatures) d = m_featDock;
     else if (page == PageNc) d = m_ncDock;
+    // Solda yalnız adımın paneli durur; ayrılmış (yüzen) paneller yerinde kalır
+    for (QDockWidget *o : {m_setupDock, m_featDock, m_opsDock, m_ncDock, m_layersDock, m_keysDock})
+        if (o && o != d && !o->isFloating()) o->hide();
     d->show();
     d->raise();
     if (page == PageNc && !m_ops.empty()) {
@@ -734,7 +711,17 @@ void MainWindow::buildSetupPanel() {
         scroll->setFrameShape(QFrame::NoFrame);
         scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         scroll->setWidget(buildAyarWidget());
-        m_setupDock = makeDock(this, QStringLiteral("Ayar"), QStringLiteral("setupDock"), scroll);
+        auto *w = new QWidget;
+        auto *v = new QVBoxLayout(w);
+        v->setContentsMargins(0, 0, 0, 0);
+        v->addWidget(scroll, 1);
+        m_info = new QLabel;
+        m_info->setWordWrap(true);
+        m_info->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        m_info->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+        m_info->setStyleSheet(QStringLiteral("QLabel { background: palette(alternate-base); border-top: 1px solid palette(mid); padding: 8px 10px; }"));
+        v->addWidget(m_info);
+        m_setupDock = makeDock(this, QStringLiteral("Parça"), QStringLiteral("setupDock"), w);
     }
 
     // ---- Unsurlar ----
@@ -780,40 +767,26 @@ void MainWindow::buildSetupPanel() {
         m_featDock = makeDock(this, QStringLiteral("Unsurlar"), QStringLiteral("featDock"), w);
     }
 
-    // ---- İşlem: takım > strateji ağacı ----
+    // ---- İşlemler: takım başlığı, altında işlemleri ----
     {
         auto *w = new QWidget;
         auto *v = new QVBoxLayout(w);
-        v->setContentsMargins(2, 2, 2, 2);
-        QToolBar *tb = panelToolbar();
-        tb->addAction(cmdIcon(Cmd::Recompute), QStringLiteral("Tümünü yeniden hesapla"), this, &MainWindow::onRecomputeAll);
-        auto *toolBtn = new QToolButton;
-        toolBtn->setIcon(cmdIcon(Cmd::ToolLib));
-        toolBtn->setText(QStringLiteral("Takım"));
-        toolBtn->setToolTip(QStringLiteral("Takım deposundan takım seç ve T numarasını ver"));
-        toolBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-        connect(toolBtn, &QToolButton::clicked, this, &MainWindow::pickToolFromStore);
-        tb->addWidget(toolBtn);
-        auto *addBtn = new QToolButton;
-        addBtn->setIcon(strategyIcon(Pic::Adaptive, 32));
-        addBtn->setText(QStringLiteral("Strateji"));
-        addBtn->setToolTip(QStringLiteral("Seçili takımın altına strateji ekle"));
-        addBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-        addBtn->setPopupMode(QToolButton::InstantPopup);
-        auto *sm = new QMenu(addBtn);
-        populateStrategyMenu(sm, nullptr);
-        addBtn->setMenu(sm);
-        tb->addWidget(addBtn);
-        tb->addSeparator();
-        tb->addAction(cmdIcon(Cmd::Simulate), QStringLiteral("Simüle et"), this, [this] { onSimulate(false); });
-        tb->addAction(cmdIcon(Cmd::SaveGcode), QStringLiteral("NC kodu göster"), this, [this] {
-            m_ribbon->setCurrentPage(PageNc);
-        });
-        v->addWidget(tb);
+        v->setContentsMargins(8, 2, 8, 8);
+        v->setSpacing(6);
+        auto *head = new QHBoxLayout;
+        auto *title = new QLabel(QStringLiteral("İşlemler"));
+        title->setStyleSheet(QStringLiteral("font-family: '%1'; font-weight: bold; font-size: 19px;").arg(art::condensed()));
+        head->addWidget(title);
+        head->addStretch(1);
+        m_opsTime = new QLabel;
+        m_opsTime->setToolTip(QStringLiteral("Toplam tahmini süre, takım değişimleri dahil"));
+        head->addWidget(m_opsTime);
+        auto *bar = new QWidget;  // panelin başlık çubuğu: ad solda, süre sağda
+        bar->setLayout(head);
+        head->setContentsMargins(12, 9, 10, 3);
         m_tree = new QTreeWidget;
-        m_tree->setHeaderLabel(QStringLiteral("Talimatlar"));
-        m_tree->setIconSize(QSize(20, 20));
-        m_tree->setMinimumHeight(220);
+        oplist::setup(m_tree);
+        m_tree->setMinimumHeight(160);
         m_tree->setContextMenuPolicy(Qt::CustomContextMenu);
         m_tree->setSelectionMode(QAbstractItemView::SingleSelection);
         connect(m_tree, &QTreeWidget::customContextMenuRequested, this, &MainWindow::onTreeContextMenu);
@@ -823,14 +796,19 @@ void MainWindow::buildSetupPanel() {
             if (v.isValid()) onEditOperation(v.toInt());
             else if (it->data(0, kRoleTool).isValid()) editProgramTool(it->data(0, kRoleTool).toInt());
         });
-        v->addWidget(m_tree, 3);
-        m_info = new QLabel;
-        m_info->setWordWrap(true);
-        m_info->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        m_info->setAlignment(Qt::AlignTop | Qt::AlignLeft);
-        m_info->setStyleSheet(QStringLiteral("QLabel { background: palette(alternate-base); border: 1px solid palette(mid); padding: 6px; }"));
-        v->addWidget(m_info, 1);
-        m_opsDock = makeDock(this, QStringLiteral("İşlem"), QStringLiteral("opsDock"), w);
+        v->addWidget(m_tree, 1);
+        auto *add = new QPushButton(art::line(QStringLiteral("plus")), QStringLiteral("Depodan takım ekle"));
+        add->setToolTip(QStringLiteral("Takım deposundan takım seç ve T numarasını ver. Yeni işlemler bu takımın altına gelir."));
+        add->setAutoDefault(false);
+        add->setStyleSheet(QStringLiteral("QPushButton { background: transparent; border: 1px dashed palette(dark); padding: 5px; } QPushButton:hover { background: palette(highlight); }"));
+        connect(add, &QPushButton::clicked, this, &MainWindow::pickToolFromStore);
+        v->addWidget(add);
+        m_opsFoot = new QLabel;
+        m_opsFoot->setWordWrap(true);
+        m_opsFoot->setStyleSheet(QStringLiteral("color: palette(dark); font-size: 13px;"));
+        v->addWidget(m_opsFoot);
+        m_opsDock = makeDock(this, QStringLiteral("İşlemler"), QStringLiteral("opsDock"), w);
+        m_opsDock->setTitleBarWidget(bar);
     }
 
     // ---- NC Kod önizleme ----
@@ -846,20 +824,16 @@ void MainWindow::buildSetupPanel() {
             statusBar()->showMessage(QStringLiteral("NC kod panoya kopyalandı."), 3000);
         });
         tb->addSeparator();
-        tb->addAction(cmdIcon(Cmd::ToolLib), QStringLiteral("İşlem ağacına dön"), this, [this] {
-            m_opsDock->show();
-            m_opsDock->raise();
+        tb->addAction(cmdIcon(Cmd::ToolLib), QStringLiteral("İşlemlere dön"), this, [this] {
+            m_ribbon->setCurrentPage(PageMachining);
         });
         v->addWidget(tb);
         m_ncView = new QPlainTextEdit;
         m_ncView->setReadOnly(true);
         m_ncView->setLineWrapMode(QPlainTextEdit::NoWrap);
-        QFont mono(QStringLiteral("Consolas"));
-        mono.setStyleHint(QFont::Monospace);
-        mono.setPointSize(10);
-        m_ncView->setFont(mono);
+        m_ncView->setFont(art::mono(10));
         m_ncView->setStyleSheet(QStringLiteral("QPlainTextEdit { background: palette(base); border: 1px solid palette(mid); }"));
-        m_ncView->setPlaceholderText(QStringLiteral("NC kod burada görünecek.\n\nİŞLEME sekmesinden işlem ekleyin, sonra NC KOD sekmesinde\n\"NC Kod Oluştur\" düğmesine basın."));
+        m_ncView->setPlaceholderText(QStringLiteral("NC kod burada görünecek.\n\nİşleme adımından işlem ekleyin, sonra NC Kod adımında\n\"NC Kod Oluştur\" düğmesine basın."));
         m_ncHighlighter = new NcHighlighter(m_ncView->document());
         v->addWidget(m_ncView, 1);
         m_ncInfo = new QLabel;
@@ -873,106 +847,89 @@ void MainWindow::buildSetupPanel() {
     tabifyDockWidget(m_setupDock, m_featDock);
     tabifyDockWidget(m_featDock, m_opsDock);
     tabifyDockWidget(m_opsDock, m_ncDock);
-    resizeDocks({m_setupDock}, {380}, Qt::Horizontal);
+    resizeDocks({m_setupDock}, {330}, Qt::Horizontal);
     m_setupDock->raise();
 }
 
-// ---- İşlem ağacı (EdgeCAM düzeni): Talimatlar > Operasyon 1: post: süre > numaralı düz liste ----
-// Takım satırı (T.. Freze Takımları : ..), ikinci takımdan itibaren önce "Takımdeğiştir", işlemler açılır okla
-// (altında süre / uzunluk / uyarılar). Takım deposu bu panelde gösterilmez.
-static QString clockDuration(double s) {
-    const double t = std::max(0.0, s);
-    const long cs = std::lround(t * 100.0);
-    const long h = cs / 360000, mi = (cs / 6000) % 60, se = (cs / 100) % 60, c = cs % 100;
-    return QStringLiteral("%1:%2:%3.%4").arg(h, 2, 10, QLatin1Char('0')).arg(mi, 2, 10, QLatin1Char('0')).arg(se, 2, 10, QLatin1Char('0')).arg(c, 2, 10, QLatin1Char('0'));
-}
-
-static QString toolInstruction(const ToolLibrary &lib, int number) {
-    for (const Tool &t : lib.tools)
-        if (t.number == number) {
-            const QString cat = isHoleTool(t.type) ? QStringLiteral("Delik Takımları") : t.type == ToolType::Engraver ? QStringLiteral("Gravür Takımları") : QStringLiteral("Freze Takımları");
-            const QString d = QStringLiteral("%1 MM ÇAP %2").arg(t.diameter, 0, 'f', 1).arg(toolTypeName(t.type).toUpper());
-            return QStringLiteral("T%1 %2 : %3").arg(t.number).arg(cat, d);
-        }
-    return QStringLiteral("T%1 (programda yok)").arg(number);
-}
-
+// ---- İşlem listesi: takım başlığı (kRoleTool), altında o takımın işlemleri (kRoleOp) ----
 void MainWindow::refreshTree() {
     {
         const QSignalBlocker block(m_tree);
         m_tree->clear();
         std::vector<const Operation *> list;
-        for (const auto &o : m_ops) list.push_back(&o);
-        const QString head = QStringLiteral("Operasyon 1: Mitsubishi M80 %1 eksen: %2").arg(m_stock.rotary ? 4 : 3).arg(clockDuration(m_ops.empty() ? 0.0 : estimateProgramSeconds(list, m_machine)));
-        auto *root = new QTreeWidgetItem(m_tree, {head});
-        root->setIcon(0, cmdIcon(Cmd::SaveGcode));
-        root->setToolTip(0, QStringLiteral("Post: Mitsubishi M80 · Tezgah: %1 · Toplam tahmini süre").arg(m_machine.name));
-        int n = 1;
-        auto *setup = new QTreeWidgetItem(root, {QStringLiteral("%1 Ayar · G54: %2").arg(n++).arg(originDescription())});
-        setup->setIcon(0, cmdIcon(Cmd::Origin));
-        if (!m_drawing.empty()) {
-            auto *dr = new QTreeWidgetItem(root, {QStringLiteral("%1 Çizim: %2 (%3 eleman)").arg(n++).arg(m_drawing.name).arg(m_drawing.items.size())});
-            dr->setIcon(0, cmdIcon(Cmd::ImportDxf));
+        bool allDone = true;
+        for (const auto &o : m_ops) {
+            list.push_back(&o);
+            allDone = allDone && !o.dirty;
         }
-        int groupTool = -1;
-        int toolCount = 0;
-        auto toolNode = [&](int number, bool pending) {
-            if (toolCount++ > 0) {  // ikinci takımdan itibaren takım değiştirme talimatı
-                auto *tc = new QTreeWidgetItem(root, {QStringLiteral("%1 Takımdeğiştir").arg(n++)});
-                tc->setIcon(0, cmdIcon(Cmd::ToolLib));
-                tc->setData(0, kRoleTool, number);
-            }
-            auto *g = new QTreeWidgetItem(root, {QStringLiteral("%1 %2%3").arg(n++).arg(toolInstruction(m_tools, number), pending ? QStringLiteral("  (strateji ekleyin)") : QString())});
-            g->setIcon(0, cmdIcon(Cmd::ToolLib));
+        m_opsTime->setText(m_ops.empty() ? QString()
+                                         : QStringLiteral("Süre <b>%1%2</b>").arg(oplist::shortTime(estimateProgramSeconds(list, m_machine)), allDone ? QString() : QStringLiteral("+")));
+        QString foot = QStringLiteral("%1 · G54 %2").arg(materialNames().value(static_cast<int>(m_material)), originDescription());
+        if (m_stock.rotary) foot += QStringLiteral(" · 4 eksen");
+        if (!m_drawing.empty()) foot += QStringLiteral(" · Çizim: %1 (%2 eleman)").arg(m_drawing.name).arg(m_drawing.items.size());
+        m_opsFoot->setText(foot);
+
+        auto toolNode = [&](int number) {
+            auto *g = new QTreeWidgetItem(m_tree);
+            QString name = QStringLiteral("programda yok");
+            QIcon icon = cmdIcon(Cmd::ToolLib);
             for (const Tool &tl : m_tools.tools)
-                if (tl.number == number) g->setIcon(0, toolTypeIcon(tl.type, 20));
+                if (tl.number == number) {
+                    name = QStringLiteral("Ø%1 %2").arg(QString::number(tl.diameter, 'g', 6), toolTypeName(tl.type).toLower());
+                    icon = toolTypeIcon(tl.type, 24);
+                }
+            g->setText(0, name);
+            g->setIcon(0, icon);
+            g->setData(0, oplist::RoleKind, int(oplist::Tool));
+            g->setData(0, oplist::RoleTag, QStringLiteral("T%1").arg(number));
+            g->setData(0, oplist::RoleActive, number == m_activeTool);
             g->setData(0, kRoleTool, number);
             g->setToolTip(0, toolLabel(m_tools, number) + QStringLiteral("\nTıklayın: bu takımı seçer; yeni stratejiler bunun altına eklenir\nÇift tık: takımı düzenle, T numarasını değiştir"));
-            if (number == m_activeTool) {
-                QFont f = g->font(0);
-                f.setBold(true);
-                g->setFont(0, f);
-                g->setForeground(0, QColor(31, 95, 168));
-            }
-            if (pending) g->setForeground(0, QColor(120, 128, 140));
+            return g;
         };
+        QTreeWidgetItem *group = nullptr;
+        int groupTool = -1;
         for (int i = 0; i < static_cast<int>(m_ops.size()); ++i) {
             const Operation &op = m_ops[static_cast<size_t>(i)];
-            if (op.p.toolNumber != groupTool) {
-                toolNode(op.p.toolNumber, false);
+            if (op.p.toolNumber != groupTool || !group) {
+                group = toolNode(op.p.toolNumber);
                 groupTool = op.p.toolNumber;
             }
-            QString label = QStringLiteral("%1 %2").arg(n++).arg(op.name);
-            if (op.dirty) label += QStringLiteral("  (hesaplanmadı)");
-            else if (!op.warnings.isEmpty()) label += QStringLiteral("  (uyarı var)");
-            auto *it = new QTreeWidgetItem(root, {label});
+            auto *it = new QTreeWidgetItem(group, {op.name});
             it->setIcon(0, strategyIcon(opPic(op.type), 32));
             it->setData(0, kRoleOp, i);
-            it->setToolTip(0, op.warnings.join('\n'));
-            if (!op.warnings.isEmpty()) it->setForeground(0, QColor(190, 100, 0));
-            if (i == m_selectedOp) it->setSelected(true);
-            // Açılır ayrıntı: süre, kesme uzunluğu, hareket sayısı, uyarılar
-            auto detail = [&](const QString &t, QColor c = QColor()) {
-                auto *d = new QTreeWidgetItem(it, {t});
-                d->setData(0, kRoleOp, i);
-                if (c.isValid()) d->setForeground(0, c);
-            };
-            if (!op.dirty && !op.path.moves.empty()) {
-                detail(QStringLiteral("Süre: %1").arg(clockDuration(estimateSeconds(op.path, op.p, m_machine))));
-                detail(QStringLiteral("Kesme uzunluğu: %1 mm · %2 hareket").arg(op.path.feedLength(), 0, 'f', 0).arg(op.path.moves.size()));
+            it->setData(0, oplist::RoleKind, int(oplist::Op));
+            it->setData(0, oplist::RoleTag, QStringLiteral("%1.").arg(i + 1));
+            it->setData(0, oplist::RoleState, int(op.dirty ? oplist::Dirty : op.warnings.isEmpty() ? oplist::Ready : oplist::Warning));
+            QString tip = QStringLiteral("%1 (%2)").arg(op.name, op.typeName());
+            if (op.dirty) tip += QStringLiteral("\nHesaplanmadı: Tümünü hesapla ya da F5");
+            else if (!op.path.moves.empty()) {
+                const double sec = estimateSeconds(op.path, op.p, m_machine);
+                it->setData(0, oplist::RoleRight, oplist::shortTime(sec));
+                tip += QStringLiteral("\nSüre %1 · kesme %2 mm · %3 hareket").arg(oplist::shortTime(sec)).arg(op.path.feedLength(), 0, 'f', 0).arg(op.path.moves.size());
             }
-            for (const QString &w : op.warnings) detail(w, QColor(190, 100, 0));
+            for (const QString &w : op.warnings) tip += QStringLiteral("\nUyarı: ") + w;
+            it->setToolTip(0, tip);
+            if (i == m_selectedOp) it->setSelected(true);
         }
         // Seçilmiş ama henüz işlemi olmayan takım: sonda bekler
         bool activeUsed = false;
         for (const auto &o : m_ops) activeUsed = activeUsed || o.p.toolNumber == m_activeTool;
-        if (m_activeTool > 0 && !activeUsed) toolNode(m_activeTool, true);
-        if (m_ops.empty() && m_activeTool <= 0) {
-            auto *hint = new QTreeWidgetItem(root, {QStringLiteral("Takım Deposu'ndan takım seçip T numarasını verin, sonra strateji ekleyin")});
-            hint->setForeground(0, QColor(120, 128, 140));
-        }
-        root->setExpanded(true);  // işlemler kapalı: ok ile açılır
+        auto hint = [&](QTreeWidgetItem *it, const QString &t) {
+            it->setText(0, t);
+            it->setData(0, oplist::RoleKind, int(oplist::Hint));
+            it->setFlags(Qt::ItemIsEnabled);
+        };
+        if (m_activeTool > 0 && !activeUsed) hint(new QTreeWidgetItem(toolNode(m_activeTool)), QStringLiteral("Yukarıdan bir strateji seçin, bu takımın altına eklenir."));
+        if (m_ops.empty() && m_activeTool <= 0)
+            hint(new QTreeWidgetItem(m_tree), QStringLiteral("Henüz işlem yok. Depodan takım ekleyip T numarasını verin, sonra yukarıdan strateji seçin."));
+        m_tree->expandAll();
     }
+    bool ready = !m_ops.empty();
+    for (const auto &o : m_ops) ready = ready && !o.dirty;
+    m_ribbon->setStepDone(PageSetup, modelBounds().valid);
+    m_ribbon->setStepDone(PageFeatures, !m_features.empty());
+    m_ribbon->setStepDone(PageMachining, ready);
     refreshFeatureTree();
     refreshComponents();
 }
@@ -982,7 +939,7 @@ void MainWindow::refreshFeatureTree() {
     const QSignalBlocker block(m_featTree);
     m_featTree->clear();
     if (m_features.empty()) {
-        auto *it = new QTreeWidgetItem(m_featTree, {m_mesh.empty() ? QStringLiteral("Model yok: DOSYA sekmesinden model açın")
+        auto *it = new QTreeWidgetItem(m_featTree, {m_mesh.empty() ? QStringLiteral("Model yok: Dosya menüsünden model açın")
                                                                    : QStringLiteral("Unsur bulunmadı: Unsur Bul'u çalıştırın")});
         it->setForeground(0, QColor(120, 128, 140));
         return;
@@ -1119,7 +1076,7 @@ void MainWindow::onGcodePreview() {
     if (!m_ncView) return;
     if (m_ops.empty()) {
         m_ncView->clear();
-        m_ncInfo->setText(QStringLiteral("İşlem yok. İŞLEME sekmesinden takım seçip strateji ekleyin."));
+        m_ncInfo->setText(QStringLiteral("İşlem yok. İşleme adımından takım seçip strateji ekleyin."));
         return;
     }
     const QString base = m_mesh.empty() ? (m_drawing.empty() ? QStringLiteral("program") : m_drawing.name) : m_mesh.name;
@@ -1312,6 +1269,8 @@ void MainWindow::applyTheme(int index) {
     const Theme &t = list[size_t(index)];
     applyAppTheme(t);
     m_ribbon->setColors(t.ribbon);
+    m_viewer->setBackground(t.view1, t.view2);
+    refreshOverlay();
     if (m_ncHighlighter) static_cast<NcHighlighter *>(m_ncHighlighter)->setDark(t.dark);
     QSettings().setValue(QStringLiteral("ui/theme"), index);
     // Panellerin palette() başvurulu stilleri yeni renklerle yeniden çizilsin

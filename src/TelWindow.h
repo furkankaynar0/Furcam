@@ -37,6 +37,8 @@ private:
     void treeSelection();
     void setChecks(const std::vector<bool> &on);
     void updateTitle();
+    void onRibbonPage(int page);
+    void updateSteps();
 
     Ribbon *m_ribbon = nullptr;
     QTreeWidget *m_tree = nullptr;

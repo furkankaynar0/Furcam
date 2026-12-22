@@ -6,6 +6,10 @@
 #include "RecentFiles.h"
 #include "Ribbon.h"
 #include "RibbonIcons.h"
+#include "Art.h"
+#include "Theme.h"
+#include <QMenu>
+#include <QToolButton>
 #include "Theme.h"
 #include "WireDialog.h"
 
@@ -52,6 +56,8 @@ QString launchExe(const QString &name) {
     return exe;
 }
 
+enum Page { PageFile, PageDrawing, PageFeatures, PageCut, PageNc };
+
 Polyline2D rectPl(double x0, double y0, double x1, double y1, double r) {
     Polyline2D pl;
     pl.closed = true;
@@ -80,6 +86,7 @@ Polyline2D circlePl(double cx, double cy, double d) {
 
 // ============================================================================
 TelWindow::TelWindow(QWidget *parent) : QMainWindow(parent) {
+    setAppModule(AppModule::Wire);
     resize(1500, 950);
     m_ribbon = new Ribbon(this);
     setMenuWidget(m_ribbon);
@@ -94,7 +101,6 @@ TelWindow::TelWindow(QWidget *parent) : QMainWindow(parent) {
     m_tree->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     m_tree->header()->setSectionResizeMode(1, QHeaderView::Stretch);
     m_tree->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    m_tree->setStyleSheet(QStringLiteral("QTreeWidget { font-size: 14px; } QTreeWidget::item { padding: 3px; }"));
     connect(m_tree, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem *, int col) {
         if (col == 0 && !m_filling) treeChanged();
     });
@@ -103,17 +109,16 @@ TelWindow::TelWindow(QWidget *parent) : QMainWindow(parent) {
     auto *hint = new QLabel(QStringLiteral("İşaretli unsurlar telle kesilir. Seçilen unsur önizlemede sarı görünür. "
                                            "Başlangıç deliği: önizlemede konturun yanına tıklayın, sağ tık geri alır."));
     hint->setWordWrap(true);
-    hint->setStyleSheet(QStringLiteral("color: palette(mid);"));
+    hint->setStyleSheet(QStringLiteral("color: palette(dark);"));
     v->addWidget(hint);
     m_summary = new QLabel;
     m_summary->setWordWrap(true);
     m_summary->setStyleSheet(QStringLiteral("font-weight: 600; padding: 4px;"));
     v->addWidget(m_summary);
-    m_treeDock = new QDockWidget(QStringLiteral("Unsur Ağacı"), this);
+    m_treeDock = new QDockWidget(QStringLiteral("Unsurlar"), this);
     m_treeDock->setObjectName(QStringLiteral("telTreeDock"));
     m_treeDock->setWidget(panel);
     m_treeDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
-    m_treeDock->setStyleSheet(QStringLiteral("QDockWidget { font-size: 15px; } QDockWidget::title { padding: 4px 6px; background: palette(window); }"));
     addDockWidget(Qt::LeftDockWidgetArea, m_treeDock);
     resizeDocks({m_treeDock}, {360}, Qt::Horizontal);
 
@@ -123,11 +128,26 @@ TelWindow::TelWindow(QWidget *parent) : QMainWindow(parent) {
     setCentralWidget(m_center);
 
     buildRibbon();
+    connect(m_ribbon, &Ribbon::pageChanged, this, &TelWindow::onRibbonPage);
     applyTheme(QSettings().value(QStringLiteral("ui/theme"), 0).toInt());
     resetWire();
     rebuildTree();
     updateTitle();
-    statusBar()->showMessage(QStringLiteral("FurCam Tel Erozyon: Sodick VZ300L / Mitsubishi FX30. DOSYA > Çizim Aç ile DXF / DWG çizimi ya da STL model açın."), 8000);
+    statusBar()->showMessage(QStringLiteral("FurCam Tel Erozyon: Sodick VZ300L / Mitsubishi FX30. Çizim Aç ile DXF / DWG çizimi ya da STL model açın."), 8000);
+}
+
+// Çizim / Unsurlar: solda unsur ağacı. Kesim: ayarlar. NC Kod: önizleme ve program yan yana.
+void TelWindow::onRibbonPage(int page) {
+    if (!m_wire || page == PageFile) return;
+    m_wire->setStage(page == PageCut ? 1 : page == PageNc ? 2 : 0);
+    if (!m_treeDock->isFloating()) m_treeDock->setVisible(page != PageCut && page != PageNc);
+}
+
+void TelWindow::updateSteps() {
+    const bool cuts = m_wire && !m_wire->cutItems().empty();
+    m_ribbon->setStepDone(PageDrawing, !m_drawing.empty());
+    m_ribbon->setStepDone(PageFeatures, cuts);
+    m_ribbon->setStepDone(PageCut, cuts);
 }
 
 void TelWindow::showRibbonPage(int page) { m_ribbon->setCurrentPage(page); }
@@ -136,6 +156,8 @@ void TelWindow::updateTitle() {
     QString t = QStringLiteral("FurCam Tel Erozyon %1").arg(QApplication::applicationVersion());
     if (!m_drawing.name.isEmpty()) t = QFileInfo(m_drawing.name).fileName() + QStringLiteral(" - ") + t;
     setWindowTitle(t);
+    m_ribbon->setFileName(m_drawing.name);
+    updateSteps();
 }
 
 void TelWindow::applyTheme(int index) {
@@ -175,40 +197,49 @@ void TelWindow::buildRibbon() {
         if (!QProcess::startDetached(launchExe(exe), {})) statusBar()->showMessage(QStringLiteral("%1 başlatılamadı").arg(exe), 6000);
     };
 
-    // ---- DOSYA ----
-    RibbonPage *pg = m_ribbon->addPage(QStringLiteral("DOSYA"));
+    QAction *aNew = act(Cmd::Session, QStringLiteral("Yeni"), QStringLiteral("Çizimi kapat, boş başla (tezgah ve koşul ayarları kalır)"), QStringLiteral("Ctrl+N"), [this] {
+        m_drawing = Drawing2D();
+        resetWire();
+        rebuildTree();
+        updateTitle();
+    });
+    QAction *aOpen = act(Cmd::ImportDxf, QStringLiteral("Çizim Aç"),
+                         QStringLiteral("DXF / DWG çizimi ya da STL model aç: kapalı konturlar unsur ağacına gelir (STL'de alt ve üst kesit, açılı duvar 4 eksen)"),
+                         QStringLiteral("Ctrl+O"), openDlg);
+    QAction *aSample = act(Cmd::TestPart, QStringLiteral("Örnek Plaka"), QStringLiteral("Deneme için matris delikli kalıp plakası"), QString(), [this] { loadSample(); });
+    QAction *aSave = act(Cmd::SaveGcode, QStringLiteral("NC Kaydet"), QStringLiteral("Tel erozyon programını dosyaya kaydet"), QStringLiteral("Ctrl+G"),
+                         [this] { if (m_wire) m_wire->saveNcFile(); });
+
+    // ---- Dosya menüsü ----
+    RibbonPage *pg = m_ribbon->addPage(QStringLiteral("Dosya"));
     {
         RibbonGroup *g = pg->addGroup(QStringLiteral("Çizim"));
-        g->addLarge(act(Cmd::Session, QStringLiteral("Yeni"), QStringLiteral("Çizimi kapat, boş başla (tezgah ve koşul ayarları kalır)"), QStringLiteral("Ctrl+N"),
-                        [this] {
-                            m_drawing = Drawing2D();
-                            resetWire();
-                            rebuildTree();
-                            updateTitle();
-                        }),
-                    QStringLiteral("Yeni"));
-        g->addLarge(act(Cmd::ImportDxf, QStringLiteral("Çizim Aç"), QStringLiteral("DXF / DWG çizimi ya da STL model aç: kapalı konturlar unsur ağacına gelir (STL'de alt ve üst kesit, açılı duvar 4 eksen)"), QStringLiteral("Ctrl+O"), openDlg),
-                    QStringLiteral("Çizim\nAç"));
-        g->addLarge(act(Cmd::TestPart, QStringLiteral("Örnek Plaka"), QStringLiteral("Deneme için matris delikli kalıp plakası"), QString(), [this] { loadSample(); }),
-                    QStringLiteral("Örnek\nPlaka"));
+        g->addLarge(aNew);
+        g->addLarge(aOpen, QStringLiteral("Çizim\nAç"));
+        g->addLarge(aSample, QStringLiteral("Örnek\nPlaka"));
     }
     {
         RibbonGroup *g = pg->addGroup(QStringLiteral("Çıktı"));
-        g->addLarge(act(Cmd::SaveGcode, QStringLiteral("NC Kaydet"), QStringLiteral("Tel erozyon programını dosyaya kaydet"), QStringLiteral("Ctrl+G"),
-                        [this] { if (m_wire) m_wire->saveNcFile(); }),
-                    QStringLiteral("NC\nKaydet"));
+        g->addLarge(aSave, QStringLiteral("NC\nKaydet"));
     }
     {
         RibbonGroup *g = pg->addGroup(QStringLiteral("FurCam"));
-        g->addLarge(act(Cmd::Machine, QStringLiteral("Freze"), QStringLiteral("FurCam Freze'yi aç"), QString(), [start] { start(QStringLiteral("FurCamFreze")); }),
-                    QStringLiteral("Freze"));
-        g->addLarge(act(Cmd::Part, QStringLiteral("Torna"), QStringLiteral("FurCam Torna'yı aç"), QString(), [start] { start(QStringLiteral("FurCamTorna")); }),
-                    QStringLiteral("Torna"));
-        g->addLarge(act(Cmd::Exit, QStringLiteral("Çıkış"), QStringLiteral("Programı kapat"), QString(), [this] { close(); }), QStringLiteral("Çıkış"));
+        g->addLarge(act(Cmd::Machine, QStringLiteral("Freze"), QStringLiteral("FurCam Freze'yi aç"), QString(), [start] { start(QStringLiteral("FurCamFreze")); }));
+        g->addLarge(act(Cmd::Part, QStringLiteral("Torna"), QStringLiteral("FurCam Torna'yı aç"), QString(), [start] { start(QStringLiteral("FurCamTorna")); }));
+        g->addLarge(act(Cmd::Exit, QStringLiteral("Çıkış"), QStringLiteral("Programı kapat"), QString(), [this] { close(); }));
+    }
+
+    // ---- Çizim ----
+    pg = m_ribbon->addPage(QStringLiteral("Çizim"));
+    {
+        RibbonGroup *g = pg->addGroup(QStringLiteral("Çizim"));
+        g->addLarge(aOpen, QStringLiteral("Çizim\naç"));
+        g->addLarge(aSample, QStringLiteral("Örnek\nplaka"));
+        g->addLarge(aNew, QStringLiteral("Yeni"));
     }
 
     // ---- UNSURLAR ----
-    pg = m_ribbon->addPage(QStringLiteral("UNSURLAR"));
+    pg = m_ribbon->addPage(QStringLiteral("Unsurlar"));
     {
         RibbonGroup *g = pg->addGroup(QStringLiteral("Unsurlar"));
         g->addLarge(act(Cmd::FindFeatures, QStringLiteral("Unsurları Bul"),
@@ -249,17 +280,51 @@ void TelWindow::buildRibbon() {
         g->addSmall(act(Cmd::CollapseAll, QStringLiteral("Hepsini Kapat"), QStringLiteral("Ağacı daralt"), QString(), [this] { m_tree->collapseAll(); }));
     }
 
+    // ---- Kesim: tip ve eksen kartları ----
+    pg = m_ribbon->addPage(QStringLiteral("Kesim"));
+    {
+        auto card = [this](const QString &pic, const QString &text, const QString &tip, auto fn) {
+            auto *a = new QAction(art::picture(pic), text, this);
+            a->setToolTip(tip);
+            a->setStatusTip(tip);
+            connect(a, &QAction::triggered, this, fn);
+            return a;
+        };
+        RibbonGroup *g = pg->addGroup(QStringLiteral("Kesim tipi"));
+        g->addCard(card(QStringLiteral("w_matris"), QStringLiteral("Dişi / matris"), QStringLiteral("İç konturlar ve delikler, tel ofsetli"), [this] { if (m_wire) m_wire->setKind(0); }));
+        g->addCard(card(QStringLiteral("w_zimba"), QStringLiteral("Erkek / zımba"), QStringLiteral("Dış konturlar, tel ofsetli"), [this] { if (m_wire) m_wire->setKind(1); }));
+        g->addCard(card(QStringLiteral("w_delik"), QStringLiteral("Çizgi üstü"), QStringLiteral("Tel merkezi tam çizginin üstünden gider, ofset yok; açık çizgiler de kesilir"),
+                        [this] { if (m_wire) m_wire->setKind(2); }));
+        RibbonGroup *k = pg->addGroup(QStringLiteral("Açılı kesim"));
+        k->addLarge(act(Cmd::FeatFlat, QStringLiteral("Dik Kesim"), QStringLiteral("2 eksen, dik kesim"), QString(), [this] { if (m_wire) m_wire->setAxes(0); }), QStringLiteral("Dik\nkesim"));
+        k->addCard(card(QStringLiteral("w_konik"), QStringLiteral("Konik"), QStringLiteral("Sabit açı (G51 / G52 A)"), [this] { if (m_wire) m_wire->setAxes(1); }));
+        k->addCard(card(QStringLiteral("w_4eks"), QStringLiteral("4 eksen"), QStringLiteral("Üst / alt farklı profil (XYUV, STL)"), [this] { if (m_wire) m_wire->setAxes(2); }));
+        RibbonGroup *c = pg->addGroup(QStringLiteral("Koşullar"));
+        c->addLarge(act(Cmd::StockDb, QStringLiteral("Koşul Tablosu"), QStringLiteral("Tezgah koşul veritabanı, pasolar ve ofsetler"), QString(), [this] { if (m_wire) m_wire->showConditions(); }),
+                    QStringLiteral("Koşul\ntablosu"));
+    }
+
+    // ---- NC Kod ----
+    pg = m_ribbon->addPage(QStringLiteral("NC Kod"));
+    pg->addGroup(QStringLiteral("Çıktı"))->addLarge(aSave, QStringLiteral("NC kodu\nkaydet"));
+
+    m_ribbon->setModuleName(QStringLiteral("Tel Erozyon"));
     QToolBar *qa = m_ribbon->quickAccess();
-    auto *logo = new QLabel;
-    logo->setPixmap(windowIcon().pixmap(18, 18));
-    logo->setContentsMargins(2, 0, 6, 0);
-    qa->addWidget(logo);
-    QAction *a = qa->addAction(cmdIcon(Cmd::ImportDxf), QString());
-    a->setToolTip(QStringLiteral("Çizim aç (Ctrl+O)"));
-    connect(a, &QAction::triggered, this, openDlg);
-    a = qa->addAction(cmdIcon(Cmd::SaveGcode), QString());
-    a->setToolTip(QStringLiteral("NC kaydet (Ctrl+G)"));
-    connect(a, &QAction::triggered, this, [this] { if (m_wire) m_wire->saveNcFile(); });
+    qa->addAction(aSave);
+    auto *gear = new QToolButton;
+    gear->setIcon(art::line(QStringLiteral("palette")));
+    gear->setToolTip(QStringLiteral("Tema seç"));
+    gear->setPopupMode(QToolButton::InstantPopup);
+    gear->setProperty("noArrow", true);
+    auto *tm = new QMenu(gear);
+    for (int i = 0; i < int(themes().size()); ++i)
+        tm->addAction(themeSwatch(themes()[size_t(i)]), themes()[size_t(i)].name, this, [this, i] {
+            QSettings().setValue(QStringLiteral("ui/theme"), i);
+            applyTheme(i);
+        });
+    gear->setMenu(tm);
+    qa->addWidget(gear);
+    m_ribbon->setCurrentPage(PageDrawing);
 }
 
 // ============================================================================
@@ -289,7 +354,7 @@ bool TelWindow::openDrawing(const QString &pathIn) {
     m_wire->setPartHeight(0, false);
     rebuildTree();
     updateTitle();
-    m_ribbon->setCurrentPage(1);
+    m_ribbon->setCurrentPage(PageFeatures);
     statusBar()->showMessage(QStringLiteral("%1 açıldı: %2 eleman").arg(m_drawing.name).arg(m_drawing.items.size()), 6000);
     return true;
 }
@@ -317,7 +382,7 @@ bool TelWindow::openStl(const QString &path) {
     m_wire->setPartHeight(h, anyUpper);
     rebuildTree();
     updateTitle();
-    m_ribbon->setCurrentPage(1);
+    m_ribbon->setCurrentPage(PageFeatures);
     int nUp = 0;
     for (const Polyline2D &p : m_drawing.items) nUp += p.upper.empty() ? 0 : 1;
     statusBar()->showMessage(QStringLiteral("%1 açıldı: %2 kontur, kalınlık %3 mm%4").arg(m_drawing.name).arg(m_drawing.items.size()).arg(h, 0, 'f', 3)
@@ -351,7 +416,7 @@ void TelWindow::loadSample() {
     resetWire();
     rebuildTree();
     updateTitle();
-    m_ribbon->setCurrentPage(1);
+    m_ribbon->setCurrentPage(PageFeatures);
 }
 
 void TelWindow::resetWire() {
@@ -364,11 +429,13 @@ void TelWindow::resetWire() {
     m_wire->setEmbedded();
     m_center->layout()->addWidget(m_wire);
     m_wire->show();
+    onRibbonPage(m_ribbon->currentPage());
     connect(m_wire, &WireDialog::kindChanged, this, [this] { defaultChecks(); });
     connect(m_wire, &WireDialog::rebuilt, this, [this](int n, double len, double min) {
         QString t = QStringLiteral("%1 kontur kesilecek, %2 mm").arg(n).arg(len, 0, 'f', 1);
         if (min >= 0) t += QStringLiteral(", ~%1 dk").arg(min, 0, 'f', 1);
         m_summary->setText(t);
+        updateSteps();
     });
 }
 
