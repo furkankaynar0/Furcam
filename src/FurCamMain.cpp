@@ -2,6 +2,7 @@
 // FurCam.exe dosya.fcam / dosya.tcam: doğrudan ilgili programda açar.
 #include "Launcher.h"
 #include "Theme.h"
+#include "Thumbnail.h"
 
 #include <QApplication>
 #include <QFileInfo>
@@ -10,6 +11,13 @@
 #include <QTimer>
 
 int main(int argc, char *argv[]) {
+    // Parça önizleme resmi (başlangıç ekranı ve Windows masaüstü çağırır): pencere açılmaz
+    if (argc >= 2 && qstrcmp(argv[1], "--onizleme") == 0) {
+        QCoreApplication core(argc, argv);
+        const QStringList a = core.arguments();
+        return a.size() >= 5 ? thumb::runCommand(a[2], a[3], a[4].toInt()) : 1;
+    }
+
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("FurCAM"));
     QApplication::setOrganizationName(QStringLiteral("FurCAM"));

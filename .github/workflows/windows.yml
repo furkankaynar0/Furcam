@@ -33,11 +33,19 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
 
       # STEP / IGES okuma için OpenCASCADE (vcpkg). İlk derleme uzun sürer, sonra önbellekten gelir.
+      # Anahtar Windows imajının sürümünü içerir: imaj (derleyici, vcpkg) değişince yeni paket saklanır.
+      - name: OpenCASCADE önbellek anahtarı
+        id: occt
+        shell: pwsh
+        run: '"key=occt-vcpkg-x64-windows-release-v2-$env:ImageVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append'
+
       - name: OpenCASCADE önbelleği
-        uses: actions/cache@v4
+        id: occtcache
+        uses: actions/cache/restore@v4
         with:
           path: C:\vcpkg-bin
-          key: occt-vcpkg-x64-windows-release-v1
+          key: ${{ steps.occt.outputs.key }}
+          restore-keys: occt-vcpkg-x64-windows-release-v2-
 
       - name: OpenCASCADE kur (STEP/IGES)
         shell: pwsh
@@ -47,6 +55,15 @@ jobs:
           New-Item -ItemType Directory -Force -Path C:\vcpkg-bin | Out-Null
           & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install "opencascade[core]:x64-windows-release" --clean-after-build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # Hemen saklanır: sonraki adımlar başarısız olsa da uzun derleme boşa gitmez
+      - name: OpenCASCADE önbelleğini sakla
+        if: steps.occtcache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: C:\vcpkg-bin
+          key: ${{ steps.occt.outputs.key }}
 
       - name: Yapılandır
         shell: pwsh
@@ -96,6 +113,7 @@ jobs:
           Copy-Item build/FurCamTorna.exe dist/FurCAM/
           Copy-Item build/FurCamTel.exe dist/FurCAM/
           Copy-Item build/FurCam.exe dist/FurCAM/
+          Copy-Item build/FurCamOnizleme.dll dist/FurCAM/
           # OpenCASCADE ve bağımlı DLL'ler (vcpkg derleme klasörüne kopyalar)
           Get-ChildItem build -Filter *.dll | Copy-Item -Destination dist/FurCAM/
           windeployqt --release --no-translations --compiler-runtime dist/FurCAM/FurCamFreze.exe
@@ -156,6 +174,21 @@ jobs:
           & $iscc /Qp "/DAppVersion=$num" "/DSourceDir=$PWD\dist\FurCAM" "/DOutputDir=$PWD\dist" installer\FurCAM.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "SETUP=dist/FurCAM-Setup-v$num.exe" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Masaüstü önizleme sınaması (kurulum + Windows küçük resimleri)
+        shell: pwsh
+        run: |
+          $env:QT_OPENGL = 'software'
+          & tools/onizleme-sinama.ps1 -Setup $env:SETUP -OutDir dist/onizleme
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Önizleme resimlerini sakla
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: onizleme
+          path: dist/onizleme/*.png
 
       - name: Derleme çıktısını sakla
         # Artifact kotası dolsa bile yayın (Releases) engellenmesin

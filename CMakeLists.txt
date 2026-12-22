@@ -71,6 +71,8 @@ add_library(furcamcore STATIC
   src/Lathe3D.cpp
   src/LatheFeatures.cpp
   src/LatheProject.cpp
+  src/Thumbnail.cpp
+  src/Thumbnail.h
   src/LatheProject.h
   src/DwgImport.cpp
   src/DwgImport.h
@@ -219,6 +221,13 @@ endforeach()
 if(MSVC)
   target_compile_options(furcamui PRIVATE /Zi)
   target_compile_options(furcamcore PRIVATE /Zi)
+endif()
+
+# Windows masaüstü / Gezgin parça önizlemesi: bağımsız küçük DLL (statik CRT), resmi FurCam.exe çizer
+if(WIN32)
+  add_library(FurCamOnizleme SHARED src/shell/ThumbnailProvider.cpp src/shell/FurCamOnizleme.def)
+  set_target_properties(FurCamOnizleme PROPERTIES AUTOMOC OFF AUTORCC OFF PREFIX "" MSVC_RUNTIME_LIBRARY "MultiThreaded")
+  target_link_libraries(FurCamOnizleme PRIVATE ole32 shell32 shlwapi gdi32)
 endif()
 
 # Testler
