@@ -168,6 +168,7 @@ QDockWidget *makeDock(QMainWindow *w, const QString &title, const QString &name,
 }  // namespace
 
 Pic opPicFor(OpType t) { return opPic(t); }
+QIcon opTypePicture(int t) { return strategyIcon(opPic(static_cast<OpType>(t)), 64); }
 
 // ============================================================================================
 // Şerit

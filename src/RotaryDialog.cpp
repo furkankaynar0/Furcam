@@ -1,10 +1,15 @@
 #include "RotaryDialog.h"
+#include "OpForm.h"
+#include "OpShell.h"
+#include "Theme.h"
 
 #include "Pictograms.h"
 
+#include <QFrame>
+#include <QPushButton>
+#include <QTabWidget>
 #include <QCheckBox>
 #include <QComboBox>
-#include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QGroupBox>
@@ -35,26 +40,28 @@ RotaryDialog::RotaryDialog(const Operation &op, const MachiningContext &ctx, Mat
     setWindowIcon(strategyIcon(rough ? Pic::RotRough : Pic::RotFinish, 32));
     if (m_op.name.isEmpty()) m_op.name = rough ? QStringLiteral("Döner kaba") : QStringLiteral("Döner bitirme");
     auto *lay = new QVBoxLayout(this);
-    auto *head = new QHBoxLayout;
-    auto *pic = new QLabel;
-    pic->setPixmap(strategyIcon(rough ? Pic::RotRough : Pic::RotFinish, 64).pixmap(64, 64));
-    head->addWidget(pic);
+    lay->setContentsMargins(0, 0, 0, 0);
+    auto *tabs = new QTabWidget;
+    auto page = [tabs](const QString &name, std::initializer_list<QWidget *> parts) {
+        auto *w = new QWidget;
+        auto *v = new QVBoxLayout(w);
+        for (QWidget *part : parts) v->addWidget(part);
+        tabs->addTab(OpForm::page(OpForm::take(w), tabs->count() == 0), name);
+    };
     auto *txt = new QLabel(rough ? QStringLiteral("<b>Döner kaba</b><br>Parça A ekseninde döner, takım üstten yarıçap katmanlarıyla kütüğü forma indirir.<br>"
                                                   "Yalnız malzeme olan yerler kesilir, pasolar arası kalkmadan döner.")
                                  : QStringLiteral("<b>Döner bitirme</b><br>Parça A ekseninde sürekli döner, takım yüzeyi helis ya da X boyunca zikzakla izler.<br>"
                                                   "Küre uçlu takım önerilir."));
     txt->setWordWrap(true);
-    head->addWidget(txt, 1);
-    lay->addLayout(head);
+    auto *closed = new QLabel;
+    closed->setWordWrap(true);
+    closed->setVisible(!ctx.aAxis);
     if (!ctx.aAxis) {
-        auto *w = new QLabel(QStringLiteral("<span style='color:#c05000'>Döner tabla Ayar panelinde kapalı; Tamam'a basınca otomatik açılır.</span>"));
-        w->setWordWrap(true);
-        lay->addWidget(w);
+        closed->setText(QStringLiteral("<span style='color:#c05000'>Döner tabla Ayar panelinde kapalı; Tamam'a basınca otomatik açılır.</span>"));
     }
 
-    auto *gTool = new QGroupBox(QStringLiteral("Takım ve kesme"));
+    auto *gTool = new QGroupBox(QStringLiteral("Kesme değerleri"));
     auto *ft = new QFormLayout(gTool);
-    ft->addRow(QStringLiteral("Takım"), new QLabel(opToolTitle(ctx, op.p.toolNumber)));
     m_rpm = new QSpinBox;
     m_rpm->setRange(100, std::max(100, maxRpm));
     m_rpm->setValue(std::clamp(op.p.rpm, 100, std::max(100, maxRpm)));
@@ -69,7 +76,6 @@ RotaryDialog::RotaryDialog(const Operation &op, const MachiningContext &ctx, Mat
     ft->addRow(QStringLiteral("Devir"), rowRpm);
     ft->addRow(QStringLiteral("İlerleme"), m_feed);
     ft->addRow(QStringLiteral("Dalma ilerlemesi"), m_plunge);
-    lay->addWidget(gTool);
 
     auto *gCut = new QGroupBox(QStringLiteral("Kesim"));
     auto *fc = new QFormLayout(gCut);
@@ -94,7 +100,6 @@ RotaryDialog::RotaryDialog(const Operation &op, const MachiningContext &ctx, Mat
     m_quality->setCurrentIndex(rough ? (r >= 0.8 ? 0 : r >= 0.4 ? 1 : 2) : (r >= 0.35 ? 0 : r >= 0.15 ? 1 : 2));
     m_quality->setToolTip(QStringLiteral("Hesap ızgarası ve açı adımı. Hassas daha düzgün yüzey verir, hesap biraz uzar."));
     fc->addRow(QStringLiteral("Hassasiyet"), m_quality);
-    lay->addWidget(gCut);
 
     auto *gArea = new QGroupBox(QStringLiteral("Alan"));
     auto *fa = new QFormLayout(gArea);
@@ -135,18 +140,33 @@ RotaryDialog::RotaryDialog(const Operation &op, const MachiningContext &ctx, Mat
     aw->setToolTip(QStringLiteral("Yalnız bu A açıları arasındaki bölge işlenir (ör. 30 → 150). İkisi eşitse tam tur.\n"
                                   "Bitirmede aralık verilirse yol X boyunca zikzak olur."));
     fa->addRow(QStringLiteral("A aralığı"), aw);
-    lay->addWidget(gArea);
 
     m_info = new QLabel;
     m_info->setWordWrap(true);
     if (ctx.aAxis)
         m_info->setText(QStringLiteral("A ekseni: Y %1, Z %2 (model). G54 Y/Z eksen merkezinde olmalı.").arg(ctx.aY, 0, 'f', 3).arg(ctx.aZ, 0, 'f', 3));
-    lay->addWidget(m_info);
 
-    auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    connect(bb, &QDialogButtonBox::accepted, this, &QDialog::accept);
-    connect(bb, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    lay->addWidget(bb);
+    page(QStringLiteral("Kesme"), {txt, closed, gCut, gTool});
+    page(QStringLiteral("Alan"), {gArea, m_info});
+    auto *foot = new QFrame;
+    foot->setObjectName(QStringLiteral("fcBottom"));
+    foot->setStyleSheet(dialogFootStyle());
+    auto *fh = new QHBoxLayout(foot);
+    fh->setContentsMargins(10, 6, 10, 6);
+    fh->addStretch(1);
+    auto *ok = new QPushButton(QStringLiteral("TAMAM"));
+    ok->setObjectName(QStringLiteral("ok"));
+    ok->setDefault(true);
+    auto *cancel = new QPushButton(QStringLiteral("İptal"));
+    cancel->setObjectName(QStringLiteral("cancel"));
+    connect(ok, &QPushButton::clicked, this, &QDialog::accept);
+    connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
+    fh->addWidget(ok);
+    fh->addWidget(cancel);
+    auto *shell = new OpShell(opTypePicture(int(op.type)), windowTitle(), opToolTitle(ctx, op.p.toolNumber), tabs, nullptr, foot, this);
+    shell->build({});
+    lay->addWidget(shell);
+    resize(760, 540);
     // Yeni işlemde kesme değerleri takıma göre
     if (op.p.rpm == OpParams{}.rpm && std::abs(op.p.feed - OpParams{}.feed) < 1e-9) applyCutting();
 }

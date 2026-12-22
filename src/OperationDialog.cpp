@@ -1,4 +1,6 @@
 #include "OperationDialog.h"
+#include "OpForm.h"
+#include "OpShell.h"
 #include "Art.h"
 #include "Theme.h"
 #include "TopDepth.h"
@@ -83,14 +85,7 @@ struct Grid {
     }
     void section(const QString &title) {
         auto *w = new QWidget;
-        auto *h = new QHBoxLayout(w);
-        h->setContentsMargins(0, 6, 0, 0);
-        auto *t = new QLabel(QStringLiteral("<b>%1</b>").arg(title));
-        auto *line = new QFrame;
-        line->setFrameShape(QFrame::HLine);
-        line->setFrameShadow(QFrame::Sunken);
-        h->addWidget(t);
-        h->addWidget(line, 1);
+        w->setProperty("fcSection", title);
         g->addWidget(w, row++, 0, 1, 4);
     }
     void wide(QWidget *w) { g->addWidget(w, row++, 0, 1, 4); }
@@ -123,27 +118,6 @@ QLabel *picLabel() {
     return l;
 }
 
-QWidget *picBox(QLabel *pic, QPushButton *help) {
-    auto *w = new QWidget;
-    auto *h = new QHBoxLayout(w);
-    h->setContentsMargins(0, 0, 0, 0);
-    h->addStretch();
-    h->addWidget(help, 0, Qt::AlignTop);
-    h->addWidget(pic, 0, Qt::AlignTop);
-    return w;
-}
-
-QWidget *scrolled(QWidget *form) {
-    auto *w = new QWidget;
-    auto *v = new QVBoxLayout(w);
-    v->addWidget(form);
-    v->addStretch();
-    auto *sc = new QScrollArea;
-    sc->setWidget(w);
-    sc->setWidgetResizable(true);
-    sc->setFrameShape(QFrame::NoFrame);
-    return sc;
-}
 }  // namespace
 
 OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ctx, MaterialGroup material, int maxRpm, QWidget *parent)
@@ -164,7 +138,7 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
 
     auto helpBtn = [this] {
         auto *b = new QPushButton(QStringLiteral("?"));
-        b->setFixedSize(28, 28);
+        b->setFixedSize(24, 24);
         b->setToolTip(QStringLiteral("Bu sekmedeki ayarların açıklaması"));
         b->setStyleSheet(QStringLiteral("QPushButton{padding:0;border:none;border-radius:14px;background:palette(button);color:palette(text);font-weight:bold;font-size:15px;}"));
         connect(b, &QPushButton::clicked, this, &OperationDialog::showHelp);
@@ -524,20 +498,30 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     m_plungeAtFeed->setToolTip(QStringLiteral("Boş bölgeye inerken baştan dalma ilerlemesi kullanılır. Değilse güvenlik mesafesine kadar hızlı (G00) iner."));
     ga.pair(QStringLiteral("İlerleme Hızıyla Dal"), m_plungeAtFeed);
 
-    // Resim, her sekmenin sağ üstünde (sağ sütunu boş ilk satırların yanında), EdgeCAM düzeninde
+    // Resim, her sekmenin sağ üstünde (sağ sütunu boş ilk satırların yanında)
     m_picGeneral = picLabel();
     m_picDepth = picLabel();
     m_picControl = picLabel();
     m_picApproach = picLabel();
-    gg.g->addWidget(picBox(m_picGeneral, helpBtn()), 1, 2, 3, 2, Qt::AlignRight | Qt::AlignTop);
-    gd.g->addWidget(picBox(m_picDepth, helpBtn()), 0, 2, 4, 2, Qt::AlignRight | Qt::AlignTop);
-    gc.g->addWidget(picBox(m_picControl, helpBtn()), 0, 2, 5, 2, Qt::AlignRight | Qt::AlignTop);
-    ga.g->addWidget(picBox(m_picApproach, helpBtn()), 0, 2, 3, 2, Qt::AlignRight | Qt::AlignTop);
+    auto addPic = [&](Grid &g, QLabel *pic) {
+        QPushButton *h = helpBtn();
+        pic->setProperty("fcPic", true);
+        h->setProperty("fcHelp", true);
+        g.g->addWidget(pic, 0, 2, 3, 1);
+        g.g->addWidget(h, 0, 3, 3, 1);
+    };
+    addPic(gg, m_picGeneral);
+    addPic(gd, m_picDepth);
+    addPic(gc, m_picControl);
+    addPic(ga, m_picApproach);
     m_tabs = new QTabWidget;
-    m_tabs->addTab(scrolled(genForm), QStringLiteral("Genel"));
-    m_tabs->addTab(scrolled(depForm), QStringLiteral("Derinlik"));
-    m_tabs->addTab(scrolled(conForm), QStringLiteral("Kontrol"));
-    m_tabs->addTab(scrolled(appForm), QStringLiteral("Yaklaşma"));
+    OpForm::Parts gen = OpForm::take(genForm);
+    OpForm::Parts stock = OpForm::split(gen, QStringLiteral("Kütük"));
+    m_tabs->addTab(OpForm::page(std::move(gen), true), QStringLiteral("Kesme"));
+    m_tabs->addTab(OpForm::page(OpForm::take(depForm), false), QStringLiteral("Derinlik"));
+    m_tabs->addTab(OpForm::page(OpForm::take(conForm), false), QStringLiteral("Kontrol"));
+    m_tabs->addTab(OpForm::page(OpForm::take(appForm), false), QStringLiteral("Yaklaşma"));
+    m_tabs->addTab(OpForm::page(std::move(stock), false), QStringLiteral("Kütük"));
 
     // =================== SINIR SAYFASI ===================
     auto *bndPage = new QWidget;
@@ -679,44 +663,16 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     // =================== ŞERİT + SAYFALAR ===================
     m_stack = new QStackedWidget;
     m_stack->addWidget(m_tabs);
-    m_stack->addWidget(bndPage);
-    m_stack->addWidget(startPage);
-    m_stack->addWidget(infoPage);
-    auto *strip = new QWidget;
-    strip->setObjectName(QStringLiteral("fcStrip"));
-    strip->setStyleSheet(dialogStripStyle());
-    auto *sl = new QHBoxLayout(strip);
-    sl->setContentsMargins(0, 0, 0, 0);
-    sl->setSpacing(0);
-    m_pages = new QButtonGroup(this);
-    const struct {
-        oppic::Strip s;
-        const char *tip;
-    } stripDefs[] = {{oppic::Strip::Operation, "İşlem parametreleri"},
-                     {oppic::Strip::Boundary, "Sınır / unsurlar"},
-                     {oppic::Strip::Start, "Başlangıç noktası"},
-                     {oppic::Strip::Info, "Bilgi ve uyarılar"}};
-    for (int k = 0; k < 4; ++k) {
-        auto *b = new QToolButton;
-        b->setCheckable(true);
-        b->setIcon(oppic::stripIcon(stripDefs[k].s, 24));
-        b->setIconSize(QSize(24, 24));
-        b->setFixedSize(52, 46);
-        b->setToolTip(QString::fromUtf8(stripDefs[k].tip));
-        m_pages->addButton(b, k);
-        sl->addWidget(b);
+    for (QWidget *w : {bndPage, startPage, infoPage}) {
+        auto *sc = new QScrollArea;
+        sc->setWidget(w);
+        sc->setWidgetResizable(true);
+        sc->setFrameShape(QFrame::NoFrame);
+        m_stack->addWidget(sc);
     }
-    sl->addStretch();
-    auto *toolL = new QLabel(opToolTitle(m_ctx, m_op.p.toolNumber));
-    toolL->setStyleSheet(QStringLiteral("color:palette(dark);font-weight:bold;padding-right:8px;"));
-    toolL->setToolTip(QStringLiteral("İşlemin takımı. Değiştirmek için soldaki listede işleme sağ tıklayın."));
-    sl->addWidget(toolL);
-    sl->addSpacing(12);
-    m_pages->button(0)->setChecked(true);
-    connect(m_pages, &QButtonGroup::idClicked, this, [this](int id) {
+    connect(m_stack, &QStackedWidget::currentChanged, this, [this](int id) {
         if (id != kBoundaryPage) m_pickTarget = 0;
-        m_stack->setCurrentIndex(id);
-        if (id == kBoundaryPage) buildPicker();
+        else buildPicker();
     });
     connect(m_picker, &Viewer::pointPicked, this, [this](QVector3D pt, bool) {
         if (m_pickTarget == 1 || m_pickTarget == 2) {
@@ -770,14 +726,11 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     auto *lay = new QVBoxLayout(this);
     lay->setContentsMargins(0, 0, 0, 0);
     lay->setSpacing(0);
-    lay->addWidget(strip);
-    auto *mid = new QWidget;
-    auto *ml = new QVBoxLayout(mid);
-    ml->setContentsMargins(8, 6, 8, 6);
-    ml->addWidget(m_stack);
-    lay->addWidget(mid, 1);
-    lay->addWidget(bottom);
-    resize(640, 760);
+    m_tabs->setCurrentIndex(0);
+    m_shell = new OpShell(opTypePicture(int(op.type)), op.typeName(), opToolTitle(m_ctx, m_op.p.toolNumber), m_tabs, m_stack, bottom, this);
+    m_shell->build({QStringLiteral("Sınır"), QStringLiteral("Başlangıç noktası"), QStringLiteral("Bilgi")}, !op.warnings.isEmpty());
+    lay->addWidget(m_shell);
+    resize(800, 740);
 
     // Tüm ayarlar her stratejide açık; yalnız bir onay kutusuna bağlı alanlar (updateState) soluklaşır.
 
@@ -856,8 +809,6 @@ int OperationDialog::tabCount() const { return m_tabs->count(); }
 void OperationDialog::showPage(int page, int tab) {
     if (page >= 0 && page < m_stack->count()) {
         m_stack->setCurrentIndex(page);
-        m_pages->button(page)->setChecked(true);
-        if (page == kBoundaryPage) buildPicker();
     }
     if (tab >= 0 && tab < m_tabs->count()) m_tabs->setCurrentIndex(tab);
 }
@@ -877,6 +828,7 @@ void OperationDialog::updateState() {
     if (auto *mdl = qobject_cast<QStandardItemModel *>(m_stockType->model()))
         if (QStandardItem *it = mdl->item(1)) it->setEnabled(!ad);
     setWindowTitle(opTypeNames().value(static_cast<int>(t)));
+    if (m_shell) m_shell->setTitle(windowTitle());
 
     // Resimler
     const int picStrat = ad ? 2 : zl ? strat : (t == OpType::ParallelFinish ? 1 : t == OpType::Scallop || t == OpType::Pocket2D ? 0 : 3);
@@ -924,7 +876,7 @@ void OperationDialog::showHelp() {
         "<b>güvenlik mesafesi</b> malzeme üstü boşluktur. <b>İlerleme hızıyla dal</b>: boş yere inişte G01.</li></ul>"};
     const int page = m_stack->currentIndex();
     QString text;
-    if (page == 0) text = QString::fromUtf8(help[std::clamp(m_tabs->currentIndex(), 0, 3)]);
+    if (page == 0) text = QString::fromUtf8(help[m_tabs->currentIndex() > 3 ? 0 : std::max(0, m_tabs->currentIndex())]);
     else if (page == kBoundaryPage) text = QStringLiteral("<b>Sınır</b><br>İşlem yalnız seçili unsurlarda / çizimlerde çalışır. Takımın sınıra göre konumu Kontrol sekmesindedir.");
     else if (page == 2) text = QStringLiteral("<b>Başlangıç noktası</b><br>Otomatik değilse kaba işleme bu noktaya en yakın yerden başlar.");
     else text = QStringLiteral("<b>Bilgi</b><br>Son hesabın özeti ve uyarıları.");

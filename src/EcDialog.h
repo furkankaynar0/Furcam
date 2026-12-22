@@ -19,9 +19,8 @@ class QSpinBox;
 class QStackedWidget;
 class QTabWidget;
 
-// EdgeCAM düzenindeki strateji pencerelerinin ortak iskeleti: üstte siyah sayfa şeridi (İşlem, Takım, Sınır, Bilgi),
-// İşlem sayfasında stratejiye özel sekmeler, her sekmenin sağ üstünde yardım düğmesi ve açıklama resmi, altta
-// siyah çubukta ? / TAMAM / İptal. Alt sınıf sekmeleri kurar, applyParams ile ayarları yazar.
+// Strateji pencerelerinin ortak iskeleti (OpShell): solda bölümler, sağda ayarlar; her bölümün sağ üstünde açıklama resmi,
+// altta ? / Malzemeye göre öner / TAMAM / İptal. Alt sınıf sekmeleri kurar, applyParams ile ayarları yazar.
 class EcDialog : public OpDialogBase {
     Q_OBJECT
 public:
@@ -104,7 +103,8 @@ private:
     QDoubleSpinBox *m_cEntryX = nullptr, *m_cEntryY = nullptr, *m_cExitX = nullptr, *m_cExitY = nullptr;
 
     QStackedWidget *m_stack = nullptr;
-    QButtonGroup *m_pages = nullptr;
+    std::vector<std::pair<QString, QWidget *>> m_extra;  // ilk sayfadan ayrılan bölümler (Kütük)
+    int m_helpTabs = 0;
     QDoubleSpinBox *m_feed = nullptr, *m_plunge = nullptr;
     QSpinBox *m_rpm = nullptr;
     QList<QComboBox *> m_techs;

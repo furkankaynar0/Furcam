@@ -1,5 +1,7 @@
 #include "Launcher.h"
+#include "Art.h"
 #include "RecentFiles.h"
+#include "Theme.h"
 
 #include <QApplication>
 #include <QCoreApplication>
@@ -10,14 +12,18 @@
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPainter>
+#include <QPainterPath>
 #include <QProcess>
 #include <QPushButton>
 #include <QSettings>
 #include <QStandardPaths>
-#include <QStyle>
+#include <QStyledItemDelegate>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cmath>
@@ -30,6 +36,150 @@ const char *kModeIcons[] = {":/baslat-freze.png", ":/baslat-torna.png", ":/basla
 QIcon modeIcon(int mode) { return QIcon(QLatin1String(kModeIcons[std::clamp(mode, 0, 2)])); }
 constexpr int kRoleMode = Qt::UserRole + 1;
 constexpr int kThumbSize = 88;  // listedeki parça önizlemesi (piksel)
+const char *kModePictures[] = {":/kart-freze.png", ":/kart-torna.png", ":/kart-tel.png"};
+const char *kModeTags[] = {"Freze", "Torna", "Tel"};
+// Program renkleri: Freze turuncu, Torna yeşil, Tel Erozyon mavi
+const QColor kModeColors[] = {QColor(0xC4500C), QColor(0x0B7A6B), QColor(0x1D5FC4)};
+
+QColor mix(const QColor &a, const QColor &b, double t) {
+    return QColor::fromRgbF(float(a.redF() + (b.redF() - a.redF()) * t), float(a.greenF() + (b.greenF() - a.greenF()) * t),
+                            float(a.blueF() + (b.blueF() - a.blueF()) * t));
+}
+
+QFont condensedFont(int px) {
+    QFont f(art::condensed());
+    f.setPixelSize(px);
+    f.setBold(true);
+    return f;
+}
+
+// Büyük program kartı: üstte 3B resim, altta program simgesi, adı ve tezgahlar
+class ModeCard : public QPushButton {
+public:
+    ModeCard(int mode, const QString &machine, const QString &detail) : m_mode(mode), m_machine(machine), m_detail(detail), m_pic(QLatin1String(kModePictures[mode])) {
+        setCursor(Qt::PointingHandCursor);
+        setMinimumSize(300, 230);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        setAccessibleName(QLatin1String(kModeNames[mode]));
+        setText(QLatin1String(kModeNames[mode]));
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+        const QPalette &pal = palette();
+        const QColor base = pal.color(QPalette::Base), accent = kModeColors[m_mode];
+        const bool dark = currentTheme().dark, hot = underMouse() || hasFocus();
+        const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
+        QPainterPath card;
+        card.addRoundedRect(r, 14, 14);
+        p.save();
+        p.setClipPath(card);
+        p.fillRect(r, base);
+        const int footH = 88;
+        const QRectF top(r.left(), r.top(), r.width(), r.height() - footH);
+        QRadialGradient g(top.center(), top.width() * 0.7);
+        g.setColorAt(0, mix(base, accent, dark ? 0.10 : 0.03));
+        g.setColorAt(1, mix(base, accent, (dark ? 0.32 : 0.24) + (hot ? 0.08 : 0)));
+        p.fillRect(top, g);
+        // resim kutuya sığar; Torna aynası sol kenardan girer
+        const double k = std::min(top.width() / m_pic.width(), top.height() / m_pic.height()) * (m_mode == Launcher::Torna ? 1.12 : 1.06);
+        const QSizeF sz(m_pic.width() * k, m_pic.height() * k);
+        const double x = m_mode == Launcher::Torna ? top.left() : top.center().x() - sz.width() / 2;
+        const double y = m_mode == Launcher::Torna ? top.top() : top.center().y() - sz.height() / 2;
+        p.setClipRect(top, Qt::IntersectClip);
+        p.drawPixmap(QRectF(QPointF(x, y), sz), m_pic, QRectF(m_pic.rect()));
+        p.restore();
+
+        const QRectF foot(r.left() + 18, top.bottom(), r.width() - 36, footH);
+        modeIcon(m_mode).paint(&p, QRect(int(foot.left()), int(foot.top() + 18), 52, 52));
+        const double tx = foot.left() + 68, tw = foot.right() - tx;
+        p.setPen(pal.color(QPalette::Text));
+        p.setFont(condensedFont(24));
+        p.drawText(QRectF(tx, foot.top() + 8, tw, 32), Qt::AlignLeft | Qt::AlignVCenter, text());
+        QFont f = font();
+        f.setPixelSize(13);
+        const QFontMetrics fm(f);
+        p.setFont(f);
+        p.drawText(QRectF(tx, foot.top() + 40, tw, 18), Qt::AlignLeft | Qt::AlignVCenter, fm.elidedText(m_machine, Qt::ElideRight, int(tw)));
+        p.setPen(pal.color(QPalette::Dark));
+        p.drawText(QRectF(tx, foot.top() + 58, tw, 18), Qt::AlignLeft | Qt::AlignVCenter, fm.elidedText(m_detail, Qt::ElideRight, int(tw)));
+        p.setPen(QPen(hot ? accent : pal.color(QPalette::Mid), hot ? 2 : 1));
+        p.setBrush(Qt::NoBrush);
+        p.drawPath(card);
+    }
+    void enterEvent(QEnterEvent *e) override { QPushButton::enterEvent(e); update(); }
+    void leaveEvent(QEvent *e) override { QPushButton::leaveEvent(e); update(); }
+
+private:
+    int m_mode;
+    QString m_machine, m_detail;
+    QPixmap m_pic;
+};
+
+constexpr int kRoleName = Qt::UserRole + 2;
+constexpr int kRoleInfo = Qt::UserRole + 3;
+
+// Son dosya satırı: parça önizlemesi, ad, yer ve tarih, sağda program etiketi
+class FileDelegate : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const override {
+        const auto *v = qobject_cast<const QListView *>(parent());
+        return v && v->gridSize().isValid() ? v->gridSize() : QSize(300, kThumbSize + 10);
+    }
+    void paint(QPainter *p, const QStyleOptionViewItem &o, const QModelIndex &ix) const override {
+        const QString name = ix.data(kRoleName).toString();
+        if (name.isEmpty()) return QStyledItemDelegate::paint(p, o, ix);
+        p->save();
+        p->setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+        const QPalette &pal = o.palette;
+        const QRect r = o.rect.adjusted(2, 2, -10, -3);
+        if (o.state & QStyle::State_MouseOver) {
+            p->setPen(Qt::NoPen);
+            p->setBrush(pal.color(QPalette::Highlight));
+            p->drawRoundedRect(r, 9, 9);
+        }
+        p->setPen(pal.color(QPalette::Mid));
+        p->drawLine(r.left(), o.rect.bottom(), r.right(), o.rect.bottom());
+        const QRect th(r.left() + 6, r.top(), kThumbSize + 14, r.height());
+        ix.data(Qt::DecorationRole).value<QIcon>().paint(p, th);
+        const int mode = std::clamp(ix.data(kRoleMode).toInt(), 0, 2);
+        const QString tag = QLatin1String(kModeTags[mode]);
+        QFont tf = condensedFont(14);
+        const int tagW = QFontMetrics(tf).horizontalAdvance(tag) + 20;
+        const QRectF tr(r.right() - tagW - 6, r.center().y() - 13, tagW, 26);
+        const QColor base = currentTheme().palette.color(QPalette::Base), c = kModeColors[mode];  // listenin kendi zemini saydam
+        p->setPen(Qt::NoPen);
+        p->setBrush(mix(base, c, currentTheme().dark ? 0.45 : 0.13));
+        p->drawRoundedRect(tr, 7, 7);
+        p->setPen(currentTheme().dark ? QColor(Qt::white) : c);
+        p->setFont(tf);
+        p->drawText(tr, Qt::AlignCenter, tag);
+        const int tx = th.right() + 12, tw = int(tr.left()) - tx - 10;
+        QFont nf = o.font;
+        nf.setPixelSize(15);
+        nf.setBold(true);
+        p->setFont(nf);
+        p->setPen(pal.color(QPalette::Text));
+        p->drawText(QRect(tx, r.center().y() - 22, tw, 22), Qt::AlignLeft | Qt::AlignVCenter, QFontMetrics(nf).elidedText(name, Qt::ElideMiddle, tw));
+        QFont sf = o.font;
+        sf.setPixelSize(13);
+        p->setFont(sf);
+        p->setPen(pal.color(QPalette::Dark));
+        p->drawText(QRect(tx, r.center().y() + 2, tw, 20), Qt::AlignLeft | Qt::AlignVCenter,
+                    QFontMetrics(sf).elidedText(ix.data(kRoleInfo).toString(), Qt::ElideMiddle, tw));
+        p->restore();
+    }
+};
+
+QString niceDate(const QDateTime &t) {
+    const qint64 days = t.date().daysTo(QDate::currentDate());
+    if (days == 0) return QStringLiteral("bugün ") + t.toString(QStringLiteral("HH:mm"));
+    if (days == 1) return QStringLiteral("dün ") + t.toString(QStringLiteral("HH:mm"));
+    return t.toString(QStringLiteral("dd.MM.yyyy HH:mm"));
+}
 }  // namespace
 
 QString Launcher::exePath(int mode) {
@@ -50,94 +200,133 @@ int Launcher::modeForFile(const QString &path) {
 
 Launcher::Launcher(QWidget *parent) : QWidget(parent) {
     setWindowTitle(QStringLiteral("FurCam %1").arg(QApplication::applicationVersion()));
-    resize(1280, 780);
+    resize(1280, 820);
     setObjectName(QStringLiteral("launcher"));
-    setStyleSheet(QStringLiteral(
-        "#launcher { background: palette(base); }"
-        "QLabel#startTitle { font-size: 34px; font-weight: 300; }"
-        "QLabel#startSub { font-size: 14px; color: palette(dark); }"
-        "QLabel#startHead { font-size: 18px; color: palette(link); margin-top: 10px; }"
-        "QPushButton.modeTile { text-align: left; padding: 12px 16px; font-size: 17px; border: 1px solid palette(mid);"
-        " background: palette(button); min-width: 330px; }"
-        "QPushButton.modeTile:hover, QPushButton.smallTile:hover { background: palette(highlight); color: palette(highlighted-text); }"
-        "QPushButton.smallTile { text-align: left; padding: 8px 16px; font-size: 14px; border: 1px solid palette(mid);"
-        " background: palette(button); min-width: 330px; }"
-        "QListWidget { border: 1px solid palette(mid); font-size: 14px; }"
-        "QListWidget::item { padding: 6px; }"));
+    applyStyle();
 
     auto *outer = new QVBoxLayout(this);
-    outer->setContentsMargins(44, 28, 44, 28);
+    outer->setContentsMargins(36, 22, 36, 22);
+    outer->setSpacing(18);
     auto *top = new QHBoxLayout;
+    top->setSpacing(12);
     auto *logo = new QLabel;
-    logo->setPixmap(QIcon(QStringLiteral(":/furcam-logo.png")).pixmap(QSize(72, 72), devicePixelRatioF()));
+    logo->setPixmap(QIcon(QStringLiteral(":/furcam-logo.png")).pixmap(QSize(48, 48), devicePixelRatioF()));
     top->addWidget(logo);
-    auto *tv = new QVBoxLayout;
     auto *title = new QLabel(QStringLiteral("FurCam"));
     title->setObjectName(QStringLiteral("startTitle"));
-    auto *sub = new QLabel(QStringLiteral("Başlangıç  ·  sürüm %1").arg(QApplication::applicationVersion()));
-    sub->setObjectName(QStringLiteral("startSub"));
-    tv->addWidget(title);
-    tv->addWidget(sub);
-    top->addLayout(tv);
+    auto *ver = new QLabel(QStringLiteral("sürüm %1").arg(QApplication::applicationVersion()));
+    ver->setObjectName(QStringLiteral("startSub"));
+    top->addWidget(title);
+    top->addWidget(ver, 0, Qt::AlignBottom);
     top->addStretch(1);
+    auto *open = new QPushButton(art::line(QStringLiteral("folder-open")), QStringLiteral("Proje aç"));
+    open->setToolTip(QStringLiteral("Freze (.fcam) veya Torna (.tcam) projesi"));
+    connect(open, &QPushButton::clicked, this, [this] { openProjectDialog(); });
+    // Tema burada da seçilir; üç program aynı ayarı kullanır
+    auto *theme = new QPushButton(art::line(QStringLiteral("palette")), QStringLiteral("Tema"));
+    auto *tm = new QMenu(theme);
+    for (int i = 0; i < int(themes().size()); ++i) {
+        const Theme &t = themes()[size_t(i)];
+        connect(tm->addAction(themeSwatch(t), t.name), &QAction::triggered, this, [this, i] {
+            QSettings().setValue(QStringLiteral("ui/theme"), i);
+            applyAppTheme(themes()[size_t(i)]);
+            applyStyle();
+        });
+    }
+    theme->setMenu(tm);
+    for (QPushButton *b : {open, theme}) {
+        b->setMinimumHeight(38);
+        b->setIconSize(QSize(20, 20));
+        top->addWidget(b);
+    }
     outer->addLayout(top);
 
+    // ---- Programlar ----
+    auto *cards = new QHBoxLayout;
+    cards->setSpacing(18);
+    auto card = [&](int mode, const QString &machine, const QString &detail, const QStringList &args) {
+        auto *c = new ModeCard(mode, machine, detail);
+        connect(c, &QPushButton::clicked, this, [this, mode, args] { launch(mode, args); });
+        cards->addWidget(c, 1);
+    };
+    card(Freze, QStringLiteral("Wellon VMC 1160"), QStringLiteral("Mitsubishi M80, 4. eksen"), {QStringLiteral("--yeni")});
+    card(Torna, QStringLiteral("SMEC SL2500BM"), QStringLiteral("Fanuc 0i-TF Plus, C ekseni"), {});
+    card(Tel, QStringLiteral("Mitsubishi FX30, Sodick VZ300L"), QStringLiteral("2 ve 4 eksen kesim"), {});
+    outer->addLayout(cards, 5);
+
     auto *cols = new QHBoxLayout;
-    cols->setSpacing(30);
-    outer->addLayout(cols, 1);
+    cols->setSpacing(24);
+    outer->addLayout(cols, 4);
     auto head = [](const QString &t) {
         auto *l = new QLabel(t);
         l->setObjectName(QStringLiteral("startHead"));
         return l;
     };
-    auto tile = [this](const QIcon &ic, const QString &t, const QString &sub, const char *cls, int iconSize, auto &&fn) {
-        auto *b = new QPushButton(ic, t + QStringLiteral("\n") + sub);
-        b->setProperty("class", QLatin1String(cls));
-        b->setIconSize(QSize(iconSize, iconSize));
-        b->setCursor(Qt::PointingHandCursor);
-        connect(b, &QPushButton::clicked, this, fn);
-        return b;
-    };
 
-    // ---- Yeni ----
-    auto *c1 = new QVBoxLayout;
-    c1->setSpacing(10);
-    c1->addWidget(head(QStringLiteral("Yeni")));
-    c1->addWidget(tile(modeIcon(Freze), QStringLiteral("Freze"), QStringLiteral("Wellon VMC 1160 · Mitsubishi M80 · 4. eksen"), "modeTile", 64,
-                       [this] { launch(Freze, {QStringLiteral("--yeni")}); }));
-    c1->addWidget(tile(modeIcon(Torna), QStringLiteral("Torna"), QStringLiteral("SMEC SL2500BM · Fanuc 0i-TF Plus · C ekseni"), "modeTile", 64,
-                       [this] { launch(Torna); }));
-    c1->addWidget(tile(modeIcon(Tel), QStringLiteral("Tel Erozyon"), QStringLiteral("Sodick VZ300L · Mitsubishi FX30"), "modeTile", 64,
-                       [this] { launch(Tel); }));
-    c1->addWidget(head(QStringLiteral("Aç")));
-    c1->addWidget(tile(QIcon(QStringLiteral(":/baslat-ac.png")), QStringLiteral("Proje Aç"), QStringLiteral("Freze (.fcam) veya Torna (.tcam) projesi"), "smallTile", 48,
-                       [this] { openProjectDialog(); }));
-    c1->addStretch(1);
-    cols->addLayout(c1);
-
-    // ---- Son Kullanılan Dosyalar ----
+    // ---- Son dosyalar: iki sütun ----
     auto *c2 = new QVBoxLayout;
-    c2->addWidget(head(QStringLiteral("Son Kullanılan Dosyalar")));
+    auto *fh = new QHBoxLayout;
+    fh->addWidget(head(QStringLiteral("Son dosyalar")));
+    fh->addStretch(1);
+    auto *search = new QLineEdit;
+    search->setPlaceholderText(QStringLiteral("Dosya ara"));
+    search->setClearButtonEnabled(true);
+    search->addAction(art::line(QStringLiteral("search")), QLineEdit::LeadingPosition);
+    search->setFixedWidth(230);
+    fh->addWidget(search);
+    c2->addLayout(fh);
     m_files = new QListWidget;
     m_files->setIconSize(QSize(kThumbSize, kThumbSize));
+    m_files->setItemDelegate(new FileDelegate(m_files));
+    m_files->setFlow(QListView::LeftToRight);
+    m_files->setWrapping(true);
+    m_files->setResizeMode(QListView::Adjust);
+    m_files->setSelectionMode(QAbstractItemView::NoSelection);
+    m_files->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    m_files->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_files->setMouseTracking(true);
+    m_files->setCursor(Qt::PointingHandCursor);
+    m_files->viewport()->installEventFilter(this);
     connect(m_files, &QListWidget::itemClicked, this, [this](QListWidgetItem *it) {
         const QString path = it->data(Qt::UserRole).toString();
         if (path.isEmpty()) return;
         launch(it->data(kRoleMode).toInt(), {path});
     });
+    connect(search, &QLineEdit::textChanged, this, [this](const QString &q) {
+        for (int i = 0; i < m_files->count(); ++i) {
+            QListWidgetItem *it = m_files->item(i);
+            it->setHidden(!q.trimmed().isEmpty() && !it->data(Qt::UserRole).toString().contains(q.trimmed(), Qt::CaseInsensitive));
+        }
+    });
     c2->addWidget(m_files, 1);
-    cols->addLayout(c2, 3);
+    cols->addLayout(c2, 21);
 
-    // ---- Son Kullanılan Klasörler ----
+    // ---- Klasörler ----
     auto *c3 = new QVBoxLayout;
-    c3->addWidget(head(QStringLiteral("Son Kullanılan Klasörler")));
+    c3->addWidget(head(QStringLiteral("Klasörler")));
+    c3->addSpacing(6);
     m_dirs = new QListWidget;
-    m_dirs->setIconSize(QSize(24, 24));
+    m_dirs->setObjectName(QStringLiteral("dirs"));
+    m_dirs->setIconSize(QSize(20, 20));
+    m_dirs->setTextElideMode(Qt::ElideMiddle);
+    m_dirs->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_dirs->setCursor(Qt::PointingHandCursor);
     connect(m_dirs, &QListWidget::itemClicked, this, [this](QListWidgetItem *it) { openFromFolder(it->data(Qt::UserRole).toString()); });
     c3->addWidget(m_dirs, 1);
-    cols->addLayout(c3, 2);
+    cols->addLayout(c3, 10);
 
     refresh();
+}
+
+void Launcher::applyStyle() {
+    setStyleSheet(QStringLiteral(
+        "#launcher { background: %2; }"
+        "QLabel#startTitle { font-family: '%1'; font-size: 32px; font-weight: bold; }"
+        "QLabel#startSub { font-size: 13px; color: palette(dark); }"
+        "QLabel#startHead { font-family: '%1'; font-size: 20px; font-weight: bold; }"
+        "QListWidget { border: none; background: transparent; font-size: 14px; }"
+        "QListWidget#dirs::item { padding: 11px 4px; border-bottom: 1px solid palette(mid); }"
+        "QListWidget#dirs::item:hover { background: palette(highlight); color: palette(highlighted-text); }").arg(art::condensed(), currentTheme().ribbon.bg.name()));
 }
 
 void Launcher::refresh() {
@@ -154,10 +343,9 @@ void Launcher::refresh() {
     QStringList dirs;
     for (const R &r : all) {
         const QFileInfo fi(r.path);
-        auto *it = new QListWidgetItem(modeIcon(r.mode),
-                                       QStringLiteral("%1   [%2]\n%3  ·  %4")
-                                           .arg(fi.fileName(), QLatin1String(kModeNames[r.mode]), QDir::toNativeSeparators(fi.absolutePath()),
-                                                fi.lastModified().toString(QStringLiteral("dd.MM.yyyy HH:mm"))));
+        auto *it = new QListWidgetItem(modeIcon(r.mode), QString());
+        it->setData(kRoleName, fi.fileName());
+        it->setData(kRoleInfo, QStringLiteral("%1, %2").arg(QDir(fi.absolutePath()).dirName(), niceDate(fi.lastModified())));
         it->setData(Qt::UserRole, r.path);
         it->setData(kRoleMode, r.mode);
         it->setToolTip(QStringLiteral("%1 ile aç: %2").arg(QLatin1String(kModeNames[r.mode]), QDir::toNativeSeparators(r.path)));
@@ -172,10 +360,21 @@ void Launcher::refresh() {
         m_files->addItem(it);
     }
     for (const QString &d : dirs) {
-        auto *it = new QListWidgetItem(style()->standardIcon(QStyle::SP_DirIcon), QDir::toNativeSeparators(d));
+        auto *it = new QListWidgetItem(art::line(QStringLiteral("folder-open")), QDir::toNativeSeparators(d));
+        it->setToolTip(QDir::toNativeSeparators(d));
         it->setData(Qt::UserRole, d);
         m_dirs->addItem(it);
     }
+}
+
+// Son dosyalar her zaman iki eşit sütun
+bool Launcher::eventFilter(QObject *o, QEvent *e) {
+    if (e->type() == QEvent::Resize && m_files && o == m_files->viewport()) {
+        const int w = std::max(1, (m_files->viewport()->width() - 2) / 2);
+        m_files->setGridSize(QSize(w, kThumbSize + 10));
+        QTimer::singleShot(0, m_files, [this] { m_files->doItemsLayout(); });
+    }
+    return QWidget::eventFilter(o, e);
 }
 
 // Parça önizlemesi: dosya değişmedikçe diskteki kopyası kullanılır. Yoksa ayrı süreçte (FurCam --onizleme) sırayla

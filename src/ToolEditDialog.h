@@ -80,6 +80,7 @@ private:
     std::map<int, QString> m_used;
     int m_currentNumber = 0;
     QLabel *m_numberLabel = nullptr, *m_offsetLabel = nullptr, *m_numberNote = nullptr;
+    class QFrame *m_numberBox = nullptr;
     QLabel *m_title = nullptr;
     QTabWidget *m_tabs = nullptr;
     // Genel

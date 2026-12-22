@@ -3,8 +3,9 @@
 #include "Operations.h"
 
 #include <QDialog>
+#include <QIcon>
 
-// İşlem penceresi ortak arayüzü: genel işlem penceresi (OperationDialog) ve strateji başına EdgeCAM düzenindeki pencereler.
+// İşlem penceresi ortak arayüzü: genel işlem penceresi (OperationDialog) ve stratejiye özel pencereler.
 class OpDialogBase : public QDialog {
 public:
     using QDialog::QDialog;
@@ -16,7 +17,8 @@ public:
 };
 
 // Pencere başlığında bilgi olarak: "T9  Ø10 mm  D10 düz parmak". Takım burada seçilmez, soldaki işlem listesinden gelir
+QIcon opTypePicture(int type);  // strateji kartındaki 3B resim (MainWindowRibbon.cpp)
 QString opToolTitle(const MachiningContext &ctx, int number);
 
-// Stratejiye uygun pencereyi oluşturur (EdgeCAM düzeninde özel penceresi olanlar için o, diğerlerine genel pencere).
+// Stratejiye uygun pencereyi oluşturur (özel penceresi olanlar için o, diğerlerine genel pencere).
 OpDialogBase *createOpDialog(const Operation &op, const MachiningContext &ctx, MaterialGroup material, int maxRpm, QWidget *parent);

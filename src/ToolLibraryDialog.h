@@ -86,7 +86,8 @@ private:
 
     QTabBar *m_tabs = nullptr;
     QTableWidget *m_table = nullptr;
-    QHBoxLayout *m_filterRow = nullptr;
+    class QVBoxLayout *m_filterRow = nullptr;
+    class QLineEdit *m_search = nullptr;
     QButtonGroup *m_typeButtons = nullptr;
     QPushButton *m_view = nullptr, *m_create = nullptr, *m_edit = nullptr, *m_delete = nullptr, *m_copy = nullptr, *m_fav = nullptr;
     QPushButton *m_filterSet = nullptr, *m_filterUse = nullptr;

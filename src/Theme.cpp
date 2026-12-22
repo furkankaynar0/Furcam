@@ -1,3 +1,6 @@
+#include <QEvent>
+#include <QLibrary>
+#include <QWidget>
 #include <QSettings>
 #include "Theme.h"
 #include "Art.h"
@@ -219,6 +222,9 @@ QCheckBox::indicator:hover, QRadioButton::indicator:hover { border-color: @accen
 QCheckBox::indicator:checked, QGroupBox::indicator:checked { background: @accent; border-color: @accent; image: url(:/ikon/onay.png); }
 QRadioButton::indicator:checked { border: 5px solid @accent; width: 7px; height: 7px; }
 QCheckBox::indicator:disabled, QRadioButton::indicator:disabled { background: @bg; border-color: @border; }
+QCheckBox[fcSwitch="true"]::indicator { width: 38px; height: 22px; border: none; border-radius: 11px; background: @tick; image: url(:/ikon/anahtar-kapali.png); }
+QCheckBox[fcSwitch="true"]::indicator:checked { background: @accent; image: url(:/ikon/anahtar-acik.png); }
+QCheckBox[fcSwitch="true"]::indicator:disabled { background: @border; }
 
 QGroupBox { border: 1px solid @border; border-radius: 9px; margin-top: 12px; padding: 12px 8px 8px 8px; }
 QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top left; left: 10px; padding: 0 5px; color: @text; font-family: '@cond'; font-weight: bold; }
@@ -263,6 +269,39 @@ QProgressBar::chunk { background: @accentBright; border-radius: 6px; }
 )"), t.ribbon);
 }
 }  // namespace
+
+#ifdef Q_OS_WIN
+namespace {
+// Pencere başlığı Windows 11'de temanın renginde: açılır pencerede öndeki koyu, arkada kalan soluk (eski Windows'ta etkisiz)
+class CaptionPainter : public QObject {
+public:
+    using QObject::QObject;
+    bool eventFilter(QObject *o, QEvent *e) override {
+        const QEvent::Type t = e->type();
+        if (o->isWidgetType() && (t == QEvent::Show || t == QEvent::WindowActivate || t == QEvent::WindowDeactivate || t == QEvent::StyleChange)) {
+            auto *w = static_cast<QWidget *>(o);
+            if (w->isWindow() && w->testAttribute(Qt::WA_WState_Created) && (w->windowType() == Qt::Dialog || w->windowType() == Qt::Window))
+                paint(w, t != QEvent::WindowDeactivate && (t == QEvent::Show || w->isActiveWindow() || t == QEvent::WindowActivate));
+        }
+        return QObject::eventFilter(o, e);
+    }
+
+private:
+    static void paint(QWidget *w, bool front) {
+        using Fn = long(__stdcall *)(void *, unsigned long, const void *, unsigned long);
+        static const Fn set = reinterpret_cast<Fn>(QLibrary::resolve(QStringLiteral("dwmapi"), "DwmSetWindowAttribute"));
+        if (!set) return;
+        const RibbonColors &c = currentTheme().ribbon;
+        const bool dialog = w->windowType() == Qt::Dialog;
+        const QColor bg = dialog ? (front ? c.head : c.headBack) : c.page, fg = dialog ? QColor(Qt::white) : c.text;
+        const unsigned long caption = bg.red() | bg.green() << 8 | bg.blue() << 16, text = fg.red() | fg.green() << 8 | fg.blue() << 16;
+        void *h = reinterpret_cast<void *>(w->winId());
+        set(h, 35, &caption, sizeof caption);  // DWMWA_CAPTION_COLOR
+        set(h, 36, &text, sizeof text);        // DWMWA_TEXT_COLOR
+    }
+};
+}  // namespace
+#endif
 
 void setAppModule(AppModule m) {
     g_module = m;
@@ -331,6 +370,10 @@ void applyAppTheme(const Theme &t) {
     for (size_t i = 0; i < themes().size(); ++i)
         if (themes()[i].name == t.name) g_current = int(i);
     art::loadFonts();
+#ifdef Q_OS_WIN
+    static auto *caption = new CaptionPainter(qApp);
+    qApp->installEventFilter(caption);
+#endif
     qApp->setStyleSheet(QString());
     QApplication::setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
     QApplication::setFont(art::uiFont());
