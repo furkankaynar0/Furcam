@@ -768,7 +768,7 @@ QPushButton *editButton() {
 
 }  // namespace
 
-LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent, ToolPicker pickTool) : QDialog(parent), m_op(op), m_work(op) {
+LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : QDialog(parent), m_op(op), m_work(op) {
     setWindowTitle(opKindName(op.kind));
     setWindowIcon(latheOpIcon(op.kind));
     setStyleSheet(QStringLiteral("QDialog { background:#f4f6f9; }"));
@@ -777,7 +777,17 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent, Too
     v->setSpacing(0);
     auto *titleL = new QLabel(opKindName(op.kind));
     titleL->setStyleSheet(QStringLiteral("font-size:22px; color:#202833; padding:8px 12px 6px 12px;"));
-    v->addWidget(titleL);
+    // Takım bilgi olarak yazar; burada seçilmez, soldaki işlem listesinden gelir
+    auto *toolL = new QLabel;
+    if (const Tool *t = job.tool(op.p.station)) toolL->setText(QStringLiteral("%1  %2").arg(t->tCode(), t->name));
+    else toolL->setText(QStringLiteral("T%1 (programda yok)").arg(op.p.station));
+    toolL->setStyleSheet(QStringLiteral("font-size:14px; color:#4a5566; padding:8px 12px 6px 12px;"));
+    toolL->setToolTip(QStringLiteral("İşlemin takımı. Değiştirmek için soldaki listede işleme sağ tıklayın."));
+    auto *th = new QHBoxLayout;
+    th->addWidget(titleL);
+    th->addStretch(1);
+    th->addWidget(toolL);
+    v->addLayout(th);
     // koyu şerit: sekme kısayolları (EdgeCAM düzeni)
     auto *band = new QFrame;
     band->setStyleSheet(QStringLiteral("QFrame { background:#111; } QToolButton { background:#2a2a2a; border:none; border-bottom:3px solid #2a2a2a; color:white; padding:6px; }"
@@ -1106,49 +1116,6 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent, Too
         B->dbl(fl, QStringLiteral("İlerleme (mm/tur)"), p.feed, 0.005, 2, 3);
     }
     B->check(fl, QStringLiteral("Soğutma (M08)"), p.coolant);
-    // takım
-    auto *tool = new QComboBox;
-    auto fits = [k](const Tool &t) { return toolFits(k, t.kind) || toolFits(sideVariant(k, !opIsOutside(k, &t)), t.kind); };
-    auto fillTools = [tool, &job, fits](int station) {
-        tool->clear();
-        int ti = -1;
-        for (const Tool &t : job.tools) {
-            if (!fits(t)) continue;
-            tool->addItem(latheToolIcon(t, 16), QStringLiteral("%1  %2").arg(t.tCode(), t.name), t.station);
-            if (t.station == station) ti = tool->count() - 1;
-        }
-        if (tool->count() == 0) tool->addItem(QStringLiteral("Uygun takım yok: Takım Deposu'ndan ekleyin"), station);
-        tool->setCurrentIndex(std::max(0, ti));
-    };
-    fillTools(p.station);
-    tool->setMinimumWidth(200);
-    fr->addRow(QStringLiteral("Takım No"), tool);
-    if (pickTool) {
-        auto *store = new QPushButton(QStringLiteral("Takım Deposu…"));
-        store->setAutoDefault(false);
-        store->setToolTip(QStringLiteral("Depodan takım seç, T numarasını ver ve bu işlemde kullan"));
-        fr->addRow(QString(), store);
-        connect(store, &QPushButton::clicked, this, [this, pickTool, tool, &job, fits, fillTools] {
-            const int cur = tool->currentData().toInt();
-            const int n = pickTool(this);
-            if (n <= 0) return;
-            const Tool *t = job.tool(n);
-            const bool ok = t && fits(*t);
-            fillTools(ok ? n : cur);
-            if (t && !ok)
-                QMessageBox::information(this, QStringLiteral("Takım"), QStringLiteral("%1 %2 bu işleme uymuyor. Programa eklendi, işlemin takımı değişmedi.").arg(t->tCode(), t->name));
-        });
-    }
-    connect(tool, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, tool, &job, titleL] {
-        const Tool *t = job.tool(tool->currentData().toInt());
-        if (!t) return;
-        const OpKind nk = sideVariant(m_work.kind, t->isInternal());
-        if (nk != m_work.kind) {
-            m_work.kind = nk;
-            titleL->setText(opKindName(nk));
-            setWindowTitle(opKindName(nk));
-        }
-    });
     if (!live) {
         // devir tek yerde: G97 sabit devir (G50 / G96 yazılmaz). Eski kayıtlarda kesme hızından hesaplanan devir buraya alınır
         const double refD = rpmRefDia(m_work, job);
@@ -1398,10 +1365,9 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent, Too
     fh->addWidget(cancel);
     v->addWidget(foot);
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
-    connect(ok, &QPushButton::clicked, this, [this, B, name, tool, desc] {
+    connect(ok, &QPushButton::clicked, this, [this, B, name, desc] {
         B->run();
         m_work.name = name->text().trimmed();
-        m_work.p.station = tool->currentData().toInt();
         m_work.p.comment = desc->text().trimmed();
         m_work.dirty = true;
         m_op = m_work;

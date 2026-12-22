@@ -13,6 +13,12 @@
 #include "ZLevelDialog.h"
 #include "RotaryDialog.h"
 
+QString opToolTitle(const MachiningContext &ctx, int number) {
+    const Tool *t = ctx.tools ? ctx.tools->find(number) : nullptr;
+    if (!t) return QStringLiteral("T%1 (programda yok)").arg(number);
+    return QStringLiteral("T%1  Ø%2 mm  %3").arg(number).arg(t->diameter, 0, 'g', 4).arg(t->name.isEmpty() ? toolTypeName(t->type) : t->name);
+}
+
 OpDialogBase *createOpDialog(const Operation &op, const MachiningContext &ctx, MaterialGroup material, int maxRpm, QWidget *parent) {
     switch (op.type) {
     case OpType::Facing: return new FacingDialog(op, ctx, material, maxRpm, parent);

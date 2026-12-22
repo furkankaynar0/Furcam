@@ -655,6 +655,26 @@ QWidget *LatheWorkspace::buildOpsTab() {
             return;
         }
         m.addAction(QStringLiteral("Düzenle…"), this, [this] { if (m_sel >= 0) editOperation(m_sel); });
+        if (m_sel >= 0 && m_sel < int(m_job.ops.size())) {  // takım strateji penceresinde değil burada değişir
+            const int idx = m_sel;
+            const Operation &op = m_job.ops[size_t(idx)];
+            QMenu *tm = m.addMenu(QStringLiteral("Takımını değiştir"));
+            for (const Tool &t : m_job.tools) {
+                if (!toolFits(op.kind, t.kind) && !toolFits(sideVariant(op.kind, t.isInternal()), t.kind)) continue;
+                const int st = t.station;
+                QAction *a = tm->addAction(QStringLiteral("%1  %2").arg(t.tCode(), t.name), this, [this, idx, st] { setOpTool(idx, st); });
+                a->setCheckable(true);
+                a->setChecked(st == op.p.station);
+            }
+            tm->addSeparator();
+            tm->addAction(QStringLiteral("Takım Deposu…"), this, [this, idx] {
+                const std::vector<Tool> before = m_job.tools;
+                const int st = pickDepotTool(this);
+                if (st <= 0) return;
+                toolsUpdated(before);
+                setOpTool(idx, st);
+            });
+        }
         m.addAction(QStringLiteral("Kopyala"), this, [this] {
             if (m_sel < 0) return;
             Operation c = m_job.ops[m_sel];
@@ -1050,7 +1070,7 @@ void LatheWorkspace::addOperation(OpKind k, bool showDialog) {
     if (!ensureToolFor(k, showDialog)) return;
     Operation op = makeOperation(k, m_job);
     applyActiveTool(op);
-    if (showDialog && !runOpDialog(op)) return;
+    if (showDialog && !(LatheOpDialog(op, m_job, this).exec() == QDialog::Accepted)) return;
     const int at = insertIndexFor(op.p.station);
     m_job.ops.insert(m_job.ops.begin() + at, op);
     m_sel = at;
@@ -1062,7 +1082,7 @@ void LatheWorkspace::addOperation(OpKind k, bool showDialog) {
 
 void LatheWorkspace::editOperation(int i) {
     if (i < 0 || i >= int(m_job.ops.size())) return;
-    if (!runOpDialog(m_job.ops[size_t(i)])) return;
+    if (!(LatheOpDialog(m_job.ops[size_t(i)], m_job, this).exec() == QDialog::Accepted)) return;
     compute(m_job.ops[i], m_job, i);
     // sonraki işlemler bunun sonucuna bağlı olabilir (ön delik)
     for (int j = i + 1; j < int(m_job.ops.size()); ++j) m_job.ops[j].dirty = true;
@@ -1208,15 +1228,22 @@ bool LatheWorkspace::ensureToolFor(OpKind k, bool ask) {
     return false;
 }
 
-bool LatheWorkspace::runOpDialog(Operation &op) {
-    const std::vector<Tool> before = m_job.tools;
-    LatheOpDialog d(op, m_job, this, [this](QWidget *w) { return pickDepotTool(w); });
-    if (d.exec() != QDialog::Accepted) {
-        m_job.tools = before;  // pencerede depodan alınan takım da geri döner
-        return false;
+void LatheWorkspace::setOpTool(int index, int station) {
+    const Tool *t = m_job.tool(station);
+    if (index < 0 || index >= int(m_job.ops.size()) || !t) return;
+    Operation &op = m_job.ops[size_t(index)];
+    const OpKind k = sideVariant(op.kind, t->isInternal());
+    if (!toolFits(op.kind, t->kind) && !toolFits(k, t->kind)) {
+        QMessageBox::information(this, QStringLiteral("Takım"), QStringLiteral("%1 %2 bu işleme uymuyor, işlemin takımı değişmedi.").arg(t->tCode(), t->name));
+        return;
     }
-    toolsUpdated(before);
-    return true;
+    if (!toolFits(op.kind, t->kind)) op.kind = k;
+    m_activeTool = station;
+    applyActiveTool(op);  // takımın kesme değerleri de gelir
+    m_sel = index;
+    compute(op, m_job, index);
+    for (int j = index + 1; j < int(m_job.ops.size()); ++j) m_job.ops[size_t(j)].dirty = true;  // sonrakiler buna bağlı olabilir
+    opsChanged();
 }
 
 void LatheWorkspace::addFromLibrary() {
@@ -2330,7 +2357,7 @@ void LatheWorkspace::addOperationForFeature(int fi, OpKind k, bool showDialog) {
     applyFeature(op, f, m_job);
     if (m_featOpt.profileIncludesGrooves && f.type == LatheFeature::OuterProfile) op.p.ignoreUndercuts = false;
     if (m_featOpt.innerIncludesGrooves && f.type == LatheFeature::InnerProfile) op.p.ignoreUndercuts = false;
-    if (showDialog && !runOpDialog(op)) return;
+    if (showDialog && !(LatheOpDialog(op, m_job, this).exec() == QDialog::Accepted)) return;
     const int at = insertIndexFor(op.p.station);
     m_job.ops.insert(m_job.ops.begin() + at, op);
     m_sel = at;

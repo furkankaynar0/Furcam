@@ -568,12 +568,7 @@ void MainWindow::onAddOperation(OpType type) {
     }
     UndoState before = snapshot(QString());
     std::unique_ptr<OpDialogBase> dlg(createOpDialog(op, ctx, m_material, m_maxRpm, this));
-    dlg->setToolPicker([this](QWidget *w, ToolCategory c) { return pickDepotTool(w, c); });
-    if (dlg->exec() != QDialog::Accepted) {
-        m_tools = before.tools;  // pencerede depodan alınan takım da geri döner
-        return;
-    }
-    markToolChanges(before.tools);
+    if (dlg->exec() != QDialog::Accepted) return;
     Operation res = dlg->result();
     computeOp(res);
     // Seçili takımın son işleminin arkasına ekle (ağaçta o takımın altına düşer); yoksa sona
@@ -597,12 +592,7 @@ void MainWindow::onEditOperation(int index) {
     if (index < 0 || index >= static_cast<int>(m_ops.size())) return;
     UndoState before = snapshot(QStringLiteral("\"%1\" düzenlendi").arg(m_ops[static_cast<size_t>(index)].name));
     std::unique_ptr<OpDialogBase> dlg(createOpDialog(m_ops[static_cast<size_t>(index)], context(), m_material, m_maxRpm, this));
-    dlg->setToolPicker([this](QWidget *w, ToolCategory c) { return pickDepotTool(w, c); });
-    if (dlg->exec() != QDialog::Accepted) {
-        m_tools = before.tools;  // pencerede depodan alınan takım da geri döner
-        return;
-    }
-    markToolChanges(before.tools);
+    if (dlg->exec() != QDialog::Accepted) return;
     Operation res = dlg->result();
     computeOp(res);
     commitUndo(std::move(before));
@@ -636,6 +626,24 @@ void MainWindow::onTreeContextMenu(const QPoint &pos) {
     const int idx = it->data(0, kRoleOp).toInt();
     QMenu menu(this);
     menu.addAction(QStringLiteral("Düzenle…\tCtrl+E"), this, [this, idx] { onEditOperation(idx); });
+    {  // takım strateji penceresinde değil burada değişir
+        QMenu *tm = menu.addMenu(QStringLiteral("Takımını değiştir"));
+        for (const Tool &t : m_tools.tools) {
+            const int n = t.number;
+            QAction *a = tm->addAction(QStringLiteral("T%1  %2").arg(n).arg(t.name), this, [this, idx, n] { setOpTool(idx, n); });
+            a->setCheckable(true);
+            a->setChecked(n == m_ops[static_cast<size_t>(idx)].p.toolNumber);
+        }
+        tm->addSeparator();
+        tm->addAction(QStringLiteral("Takım Deposu…"), this, [this, idx] {
+            const Tool *cur = m_tools.find(m_ops[static_cast<size_t>(idx)].p.toolNumber);
+            UndoState before = snapshot(QString());
+            const int n = pickDepotTool(this, cur ? cur->category() : ToolCategory::Milling);
+            if (n <= 0) return;
+            markToolChanges(before.tools);
+            setOpTool(idx, n, &before);
+        });
+    }
     menu.addAction(QStringLiteral("Yeniden hesapla\tF5"), this, [this, idx] {
         computeOp(m_ops[static_cast<size_t>(idx)]);
         refreshTree();
@@ -787,7 +795,7 @@ int MainWindow::selfTest() {
                     QCoreApplication::processEvents();
                     dlg.grab().save(QStringLiteral("%1/%2-sekme%3.png").arg(shotDir, o.type == OpType::Facing ? QStringLiteral("yuzey") : o.type == OpType::ZLevelRough ? QStringLiteral("kaba") : o.type == OpType::Drilling ? QStringLiteral("delik") : o.type == OpType::FloorFinish ? QStringLiteral("taban") : o.type == OpType::Slot ? QStringLiteral("kanal") : o.type == OpType::Chamfer2D ? QStringLiteral("pah") : o.type == OpType::Engrave ? QStringLiteral("gravur") : o.type == OpType::TextEngrave ? QStringLiteral("yazi") : o.type == OpType::ParallelFinish ? QStringLiteral("paralel") : o.type == OpType::Scallop ? QStringLiteral("sabit") : QStringLiteral("islem")).arg(tb + 1));
                 }
-                dlg.showPage(2);
+                dlg.showPage(1);  // sınır
                 for (int k = 0; k < 5; ++k) QCoreApplication::processEvents();
                 dlg.grab().save(QStringLiteral("%1/sinir-%2.png").arg(shotDir).arg(static_cast<int>(o.type)));
                 dlg.hide();
@@ -926,6 +934,10 @@ int MainWindow::selfTest() {
         if (m_ops[0].p.toolNumber != 21 || m_tools.find(4) || m_tools.tools.size() != 2) fail("T değiştirme");
         undo();
         if (m_ops[0].p.toolNumber != 4 || !m_tools.find(4)) fail("T geri al");
+        setOpTool(0, 9);  // işlem listesinden takım değiştirme
+        if (m_ops[0].p.toolNumber != 9 || m_activeTool != 9) fail("işlemin takımı");
+        undo();
+        if (m_ops[0].p.toolNumber != 4) fail("işlemin takımı geri al");
         std::map<int, int> given;
         const ToolLibrary plan = planningTools();
         if (plan.tools.size() != depot.size() + 2) fail("plan takımları");

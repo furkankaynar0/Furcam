@@ -9,6 +9,7 @@
 #include <QSettings>
 #include <QStatusBar>
 #include <algorithm>
+#include <cmath>
 #include <set>
 
 namespace {
@@ -96,6 +97,27 @@ void MainWindow::pickToolFromStore() {
     commitUndo(std::move(before));
     m_activeTool = 0;
     setActiveTool(n);
+}
+
+void MainWindow::setOpTool(int index, int number, UndoState *before) {
+    const Tool *t = m_tools.find(number);
+    if (index < 0 || index >= static_cast<int>(m_ops.size()) || !t) return;
+    Operation &op = m_ops[static_cast<size_t>(index)];
+    if (op.p.toolNumber == number && !before) return;
+    UndoState start = before ? std::move(*before) : snapshot(QString());
+    start.label = QStringLiteral("\"%1\" takımı değişti").arg(op.name);
+    op.p.toolNumber = number;
+    const CuttingData c = suggestCutting(*t, m_material, m_maxRpm);
+    op.p.rpm = c.rpm;
+    op.p.feed = std::round(c.feed);
+    op.p.plungeFeed = c.plungeFeed;
+    commitUndo(std::move(start));
+    computeOp(op);
+    m_activeTool = number;
+    m_selectedOp = index;
+    refreshTree();
+    refreshOverlay();
+    updateInfo();
 }
 
 void MainWindow::editProgramTool(int number) {

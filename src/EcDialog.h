@@ -54,7 +54,6 @@ protected:
     // Sayfaları ve düzeni kur (alt sınıf yapıcısının sonunda). profileList: Sınır sayfasında kapalı çizim listesi
     void finish(bool profileList, const QString &profileTitle);
 
-    QComboBox *toolCombo() const { return m_tool; }
     // Parçadan nokta seç düğmesi: Sınır sayfasındaki 3B görünümde tıklanan nokta x / y'ye yazılır.
     // after: seçimden sonra (ör. Giriş Noktası kutusunu "Nokta" yapmak için)
     QPushButton *pickButton(QDoubleSpinBox *x, QDoubleSpinBox *y, const QString &what, QColor color, std::function<void()> after = {},
@@ -80,14 +79,9 @@ protected slots:
 
 private slots:
     void showHelp();
-    void openLibrary();
-    void updateToolInfo();
-
-protected:
-    virtual void toolsChanged() {}  // programa depodan takım eklendi (alt pencerenin kendi takım listesi varsa)
 
 private:
-    void fillToolCombo(int selectNumber);
+    static constexpr int kBoundaryPage = 1;  // sayfalar: işlem, sınır, bilgi
     void buildPicker();            // 3B seçici (ilk gösterimde; yakalama noktaları hesaplanır)
     void refreshPicker();          // unsur vurgusu, giriş / çıkış işaretleri
     void onPicked(QVector3D p, bool add);
@@ -114,8 +108,6 @@ private:
     QDoubleSpinBox *m_feed = nullptr, *m_plunge = nullptr;
     QSpinBox *m_rpm = nullptr;
     QList<QComboBox *> m_techs;
-    QComboBox *m_tool = nullptr;
-    QLabel *m_toolInfo = nullptr;
     QCheckBox *m_coolant = nullptr;
     QListWidget *m_geom = nullptr;
 };

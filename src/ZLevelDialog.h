@@ -39,7 +39,6 @@ private:
     QComboBox *m_cutDir = nullptr, *m_comp = nullptr;
     QDoubleSpinBox *m_ofs = nullptr, *m_xyOfs = nullptr, *m_zOfs = nullptr, *m_minR = nullptr, *m_tol = nullptr;
     QLineEdit *m_comment = nullptr;
-    QSpinBox *m_toolNo = nullptr;
     QPushButton *m_multiBtn = nullptr;
     // Derinlik
     QComboBox *m_end = nullptr;
