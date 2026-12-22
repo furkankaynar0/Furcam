@@ -22,22 +22,6 @@ struct Iso {
     QPointF p(double x, double y, double z) const { return {ox + (x - y) * 0.866 * s, oy + (x + y) * 0.5 * s - z * s}; }
 };
 
-QPolygonF quad(const Iso &i, std::array<std::array<double, 3>, 4> q) {
-    QPolygonF pg;
-    for (const auto &v : q) pg << i.p(v[0], v[1], v[2]);
-    return pg;
-}
-
-QPainterPath ellipseTop(const Iso &i, double cx, double cy, double z, double r) {
-    QPainterPath path;
-    for (int k = 0; k <= 40; ++k) {
-        const double a = 2 * M_PI * k / 40;
-        const QPointF q = i.p(cx + r * std::cos(a), cy + r * std::sin(a), z);
-        k == 0 ? path.moveTo(q) : path.lineTo(q);
-    }
-    return path;
-}
-
 void arrow(QPainter &p, QPointF a, QPointF b, QColor c, double w = 1.6, double head = 3.2) {
     p.setPen(QPen(c, w, Qt::SolidLine, Qt::RoundCap));
     const double ang = std::atan2(b.y() - a.y(), b.x() - a.x());
