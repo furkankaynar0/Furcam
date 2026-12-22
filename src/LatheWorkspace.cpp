@@ -319,19 +319,29 @@ void LatheView::paintEvent(QPaintEvent *) {
     }
 
     // bilgi
-    p.setPen(textC);
     const QPointF w = toWorld(m_mouse);
-    p.drawText(QRectF(8, height() - 22, width() - 16, 18), Qt::AlignLeft | Qt::AlignVCenter,
+    auto note = [&](double y, const QString &t) {  // koyu aynanın üstünde de okunan yazı
+        const double tw = p.fontMetrics().horizontalAdvance(t);
+        QColor bg = th.ribbon.page;
+        bg.setAlpha(225);
+        p.setPen(Qt::NoPen);
+        p.setBrush(bg);
+        p.drawRoundedRect(QRectF(8, y, tw + 20, 26), 7, 7);
+        p.setPen(textC);
+        p.drawText(QRectF(18, y, tw + 4, 26), Qt::AlignLeft | Qt::AlignVCenter, t);
+    };
+    note(height() - 34,
                QStringLiteral("Z %1   X %2 (çap)").arg(w.x(), 0, 'f', 3).arg(2 * w.y(), 0, 'f', 3));
     QString info = QStringLiteral("Kütük Ø%1 × %2   alın payı %3   ayna ağzı Z%4").arg(st.diameter).arg(st.length).arg(st.faceAllow).arg(st.chuckZ(), 0, 'f', 1);
     if (pr.valid()) info += QStringLiteral("   |   Parça Ø%1 × %2%3").arg(2 * pr.maxR, 0, 'f', 2).arg(-pr.zMin, 0, 'f', 2)
                                .arg(pr.inner.empty() ? QString() : QStringLiteral("  (delikli)"));
-    p.drawText(QRectF(8, 6, width() - 16, 18), Qt::AlignLeft | Qt::AlignVCenter, info);
+    note(8, info);
+    p.setBrush(Qt::NoBrush);
     if (!pr.valid()) {
         QFont f = p.font();
         f.setPointSizeF(f.pointSizeF() * 1.3);
         p.setFont(f);
-        p.drawText(rect(), Qt::AlignCenter, QStringLiteral("TORNA: şeritten STEP / STL model veya DXF / DWG çizim açın\nya da \"Örnek Mil\" ile deneyin"));
+        p.drawText(rect(), Qt::AlignCenter, QStringLiteral("STEP / STL model veya DXF / DWG çizim açın\nya da \"Örnek Mil\" ile deneyin"));
     }
 }
 
@@ -396,7 +406,7 @@ LatheWorkspace::LatheWorkspace(QWidget *parent) : QWidget(parent) {
         vb->addWidget(m_view3dBar);
         vb->addStretch(1);
         auto *findBtn = new QToolButton;
-        findBtn->setText(QStringLiteral("Unsur Bul..."));
+        findBtn->setText(QStringLiteral("Unsur bul"));
         findBtn->setToolTip(QStringLiteral("Parçanın işlenebilecek yerlerini (profil, yüzey, kanal, diş, iç çap, delikler) unsur olarak bul"));
         connect(findBtn, &QToolButton::clicked, this, [this] { findFeatures(true); });
         vb->addWidget(findBtn);
@@ -425,16 +435,16 @@ LatheWorkspace::LatheWorkspace(QWidget *parent) : QWidget(parent) {
         auto *bl = new QHBoxLayout(bar);
         bl->setContentsMargins(6, 3, 6, 3);
         m_playBtn = new QToolButton;
-        m_playBtn->setText(QStringLiteral("▶"));
+        m_playBtn->setIcon(art::line(QStringLiteral("play")));
         m_playBtn->setToolTip(QStringLiteral("Simülasyonu oynat / durdur"));
         auto *startBtn = new QToolButton;
-        startBtn->setText(QStringLiteral("⏮"));
+        startBtn->setIcon(art::line(QStringLiteral("skip-back")));
         startBtn->setToolTip(QStringLiteral("Başa"));
         auto *endBtn = new QToolButton;
-        endBtn->setText(QStringLiteral("⏭"));
+        endBtn->setIcon(art::line(QStringLiteral("skip-forward")));
         endBtn->setToolTip(QStringLiteral("Sona (tüm talaş)"));
         auto *closeBtn = new QToolButton;
-        closeBtn->setText(QStringLiteral("✕"));
+        closeBtn->setIcon(art::line(QStringLiteral("x")));
         closeBtn->setToolTip(QStringLiteral("Simülasyonu kapat"));
         m_simSlider = new QSlider(Qt::Horizontal);
         m_simSpeed = new QComboBox;
@@ -474,18 +484,18 @@ LatheWorkspace::LatheWorkspace(QWidget *parent) : QWidget(parent) {
             if (v >= m_simSlider->maximum()) {
                 m_simSlider->setValue(m_simSlider->maximum());
                 m_simTimer->stop();
-                m_playBtn->setText(QStringLiteral("▶"));
+                m_playBtn->setIcon(art::line(QStringLiteral("play")));
             } else
                 m_simSlider->setValue(v);
         });
         connect(m_simSlider, &QSlider::valueChanged, this, [this](int v) { simSeek(v); });
         connect(m_playBtn, &QToolButton::clicked, this, [this] {
             if (!m_simOn) startSimulation();
-            if (m_simTimer->isActive()) { m_simTimer->stop(); m_playBtn->setText(QStringLiteral("▶")); }
+            if (m_simTimer->isActive()) { m_simTimer->stop(); m_playBtn->setIcon(art::line(QStringLiteral("play"))); }
             else {
                 if (m_simSlider->value() >= m_simSlider->maximum()) m_simSlider->setValue(0);
                 m_simTimer->start();
-                m_playBtn->setText(QStringLiteral("⏸"));
+                m_playBtn->setIcon(art::line(QStringLiteral("pause")));
             }
         });
         connect(startBtn, &QToolButton::clicked, this, [this] { if (!m_simOn) startSimulation(); m_simSlider->setValue(0); });
@@ -505,12 +515,17 @@ QWidget *LatheWorkspace::buildPartTab() {
     v->addWidget(buildSetupPanel());
     auto *g = new QGroupBox(QStringLiteral("Parça profili"));
     auto *f = new QFormLayout(g);
+    f->setRowWrapPolicy(QFormLayout::WrapLongRows);
     m_axis = new QComboBox;
     m_axis->addItems({QStringLiteral("Otomatik"), QStringLiteral("X ekseni"), QStringLiteral("Y ekseni"), QStringLiteral("Z ekseni")});
     m_front = new QComboBox;
     m_front->addItems({QStringLiteral("Eksenin + ucu (sağ / üst)"), QStringLiteral("Eksenin - ucu (sol / alt)")});
     m_drawAxis = new QComboBox;
     m_drawAxis->addItems({QStringLiteral("Otomatik"), QStringLiteral("Y = 0 çizgisi"), QStringLiteral("Çizimin alt kenarı"), QStringLiteral("Çizimin ortası (tam kesit)")});
+    for (QComboBox *c : {m_axis, m_front, m_drawAxis}) {
+        c->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        c->setMinimumContentsLength(10);
+    }
     f->addRow(QStringLiteral("Dönme ekseni (3D)"), m_axis);
     f->addRow(QStringLiteral("Alın (Z0) tarafı"), m_front);
     f->addRow(QStringLiteral("Eksen (2D çizim)"), m_drawAxis);
@@ -1503,7 +1518,7 @@ void LatheWorkspace::closeSim() {
     m_simTimer->stop();
     m_simOn = false;
     updateCard();
-    m_playBtn->setText(QStringLiteral("▶"));
+    m_playBtn->setIcon(art::line(QStringLiteral("play")));
     m_view->setRemaining(nullptr);
     m_view->setTool(nullptr, 0, 0);
     m_view->setPathLimit(-1, -1);
@@ -1914,31 +1929,6 @@ void LatheWorkspace::rebuild3DOverlay() {
 
 // ---------------- Ayar paneli ----------------
 
-namespace {
-// Taşı / Dön resmi: dört yönlü ok
-class MoveIcon : public QWidget {
-public:
-    MoveIcon() { setFixedSize(64, 64); }
-protected:
-    void paintEvent(QPaintEvent *) override {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        p.setPen(QPen(QColor(70, 75, 85), 2));
-        p.setBrush(QColor(225, 230, 238));
-        const QPointF c(32, 32);
-        for (int k = 0; k < 4; ++k) {
-            p.save();
-            p.translate(c);
-            p.rotate(90 * k);
-            p.drawPolygon(QPolygonF{QPointF(4, -4), QPointF(18, -4), QPointF(18, -9), QPointF(29, 0), QPointF(18, 9), QPointF(18, 4), QPointF(4, 4)});
-            p.restore();
-        }
-        p.setPen(QPen(QColor(70, 75, 85), 2));
-        p.drawArc(QRectF(20, 20, 24, 24), 30 * 16, 300 * 16);
-    }
-};
-}  // namespace
-
 QWidget *LatheWorkspace::buildSetupPanel() {
     auto *box = new QWidget;
     auto *v = new QVBoxLayout(box);
@@ -1961,6 +1951,8 @@ QWidget *LatheWorkspace::buildSetupPanel() {
         emit message(QStringLiteral("Malzeme: %1 (yeni işlemlerde kesme hızı ×%2)").arg(latheMaterials().value(i)).arg(materialVcFactor(i), 0, 'f', 2));
         emit changed();
     });
+    m_material->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_material->setMinimumContentsLength(10);
     tf->addRow(QStringLiteral("Malzeme"), m_material);
     v->addWidget(top);
 
@@ -2010,20 +2002,8 @@ QWidget *LatheWorkspace::buildSetupPanel() {
     v->addWidget(sg);
 
     // Taşı / Dön
-    auto *tg = new QGroupBox(QStringLiteral("Taşı"));
+    auto *tg = new QGroupBox(QStringLiteral("Taşı / Döndür"));
     auto *tgl = new QGridLayout(tg);
-    tgl->addWidget(new MoveIcon, 0, 0, 3, 1);
-    tgl->addWidget(new QLabel(QStringLiteral("Taşı/Dön")), 0, 1);
-    auto *cPart = new QCheckBox(QStringLiteral("Parça"));
-    cPart->setChecked(true);
-    cPart->setEnabled(false);
-    auto *cStock = new QCheckBox(QStringLiteral("Kütük"));
-    auto *cFix = new QCheckBox(QStringLiteral("Fikstür"));
-    cStock->setEnabled(false);
-    cFix->setEnabled(false);
-    tgl->addWidget(cPart, 1, 1);
-    tgl->addWidget(cStock, 2, 1);
-    tgl->addWidget(cFix, 3, 1);
     m_moveStep = new QDoubleSpinBox;
     m_moveStep->setRange(0.001, 1000);
     m_moveStep->setDecimals(3);
@@ -2034,37 +2014,40 @@ QWidget *LatheWorkspace::buildSetupPanel() {
     m_rotStep->setDecimals(2);
     m_rotStep->setValue(90);
     m_rotStep->setSuffix(QStringLiteral(" derece"));
-    tgl->addWidget(m_moveStep, 1, 2);
-    tgl->addWidget(m_rotStep, 2, 2);
+    tgl->addWidget(m_moveStep, 1, 0);
+    tgl->addWidget(m_rotStep, 2, 0);
+    tgl->setColumnStretch(0, 1);
     auto mkb = [&](const QString &t, const QString &tip, std::function<void()> fn) {
-        auto *b = new QToolButton;
+        auto *b = new QPushButton;
         b->setText(t);
         b->setToolTip(tip);
-        connect(b, &QToolButton::clicked, this, fn);
+        b->setAutoDefault(false);
+        b->setStyleSheet(QStringLiteral("QPushButton { padding: 4px 9px; min-width: 14px; }"));
+        connect(b, &QPushButton::clicked, this, fn);
         return b;
     };
     auto *mv = new QHBoxLayout;
-    mv->addWidget(mkb(QStringLiteral("◀ Z−"), QStringLiteral("Parçayı kütük içinde aynaya doğru taşı (alın payı artar)"), [this] { movePart(-m_moveStep->value()); }));
-    mv->addWidget(mkb(QStringLiteral("Z+ ▶"), QStringLiteral("Parçayı kütük içinde alına doğru taşı (alın payı azalır)"), [this] { movePart(m_moveStep->value()); }));
-    tgl->addLayout(mv, 1, 3);
+    mv->addWidget(mkb(QStringLiteral("Z−"), QStringLiteral("Parçayı kütük içinde aynaya doğru taşı (alın payı artar)"), [this] { movePart(-m_moveStep->value()); }));
+    mv->addWidget(mkb(QStringLiteral("Z+"), QStringLiteral("Parçayı kütük içinde alına doğru taşı (alın payı azalır)"), [this] { movePart(m_moveStep->value()); }));
+    tgl->addLayout(mv, 1, 1);
     auto *rt = new QHBoxLayout;
-    rt->addWidget(mkb(QStringLiteral("⟲ X"), QStringLiteral("Parçayı radyal (X) eksen etrafında döndür: iş mili ekseni değişir"), [this] { rotateModel(0, m_rotStep->value()); }));
-    rt->addWidget(mkb(QStringLiteral("⟲ Z"), QStringLiteral("Parçayı iş mili (Z) ekseni etrafında döndür: C delik açıları değişir"), [this] { rotateModel(1, m_rotStep->value()); }));
+    rt->addWidget(mkb(QStringLiteral("X"), QStringLiteral("Parçayı radyal (X) eksen etrafında döndür: iş mili ekseni değişir"), [this] { rotateModel(0, m_rotStep->value()); }));
+    rt->addWidget(mkb(QStringLiteral("Z"), QStringLiteral("Parçayı iş mili (Z) ekseni etrafında döndür: C delik açıları değişir"), [this] { rotateModel(1, m_rotStep->value()); }));
     rt->addWidget(mkb(QStringLiteral("Sıfırla"), QStringLiteral("Döndürmeleri kaldır"), [this] {
         m_job.setup.setRotation(QMatrix4x4());
         reextract();
     }));
-    tgl->addLayout(rt, 2, 3);
+    tgl->addLayout(rt, 2, 1);
     auto *radial = new QPushButton(QStringLiteral("  Radyal Eksene Paralel Yüzey"));
-    radial->setIcon(style()->standardIcon(QStyle::SP_DialogApplyButton));
+    radial->setIcon(art::line(QStringLiteral("rotate-3d")));
     radial->setToolTip(QStringLiteral("3D görünümde düz bir yüzey tıklayın: o yüzey radyal eksene paralel (iş miline dik, alın gibi) olacak şekilde parça döner"));
     connect(radial, &QPushButton::clicked, this, [this] { pickRadialFace(); });
     auto *flip = new QPushButton(QStringLiteral("  Parçayı Ters Çevir"));
-    flip->setIcon(style()->standardIcon(QStyle::SP_BrowserReload));
+    flip->setIcon(art::line(QStringLiteral("refresh-cw")));
     flip->setToolTip(QStringLiteral("Alın ile arka yer değiştirir (ikinci bağlama)"));
     connect(flip, &QPushButton::clicked, this, [this] { flipPart(); });
-    tgl->addWidget(radial, 4, 0, 1, 4);
-    tgl->addWidget(flip, 5, 0, 1, 4);
+    tgl->addWidget(radial, 4, 0, 1, 2);
+    tgl->addWidget(flip, 5, 0, 1, 2);
     v->addWidget(tg);
     auto *items = new QLabel;
     items->setObjectName(QStringLiteral("setupItems"));

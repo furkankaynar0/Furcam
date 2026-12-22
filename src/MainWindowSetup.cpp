@@ -64,7 +64,7 @@ QWidget *section(Cmd icon, const QString &title, QWidget *body) {
 // Mavi "?" yardım simgesi: üzerine gelince açıklama
 QLabel *helpMark(const QString &tip) {
     auto *l = new QLabel;
-    l->setPixmap(cmdIcon(Cmd::Help).pixmap(16, 16));
+    l->setPixmap(art::line(QStringLiteral("circle-help")).pixmap(16, 16));
     l->setToolTip(tip);
     return l;
 }
@@ -343,6 +343,7 @@ QWidget *MainWindow::buildAyarWidget() {
     auto *stockW = new QWidget;
     auto *form = new QFormLayout(stockW);
     form->setContentsMargins(14, 8, 14, 8);
+    form->setRowWrapPolicy(QFormLayout::WrapLongRows);
     form->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
     auto spin = [this](double v) {
         auto *s = new QDoubleSpinBox;
@@ -394,10 +395,10 @@ QWidget *MainWindow::buildAyarWidget() {
     m_showStock = new QCheckBox(QStringLiteral("Kütüğü göster"));
     m_showStock->setChecked(true);
     connect(m_showStock, &QCheckBox::toggled, m_viewer, &Viewer::setStockVisible);
-    form->addRow(QString(), m_showStock);
+    form->addRow(m_showStock);
     // 4. eksen (A): X'e paralel döner eksen
     m_rotary = new QCheckBox(QStringLiteral("4. eksen döner tabla (A, X etrafında)"));
-    m_rotary->setToolTip(QStringLiteral("4 EKSEN şeridi: döner kaba, döner bitirme, çok yüzlü (3+1), silindire sarma. Posta A ekseni yazılır.\n"
+    m_rotary->setToolTip(QStringLiteral("İşleme > 4 Eksen: döner kaba, döner bitirme, çok yüzlü (3+1), silindire sarma. Posta A ekseni yazılır.\n"
                                         "G54 Y0 Z0 otomatik olarak döner eksenin merkezine alınır (X seçilen sıfırdan)."));
     m_rotAuto = new QCheckBox(QStringLiteral("Eksen merkezi = parça merkezi (Y, Z)"));
     m_rotAuto->setChecked(true);
@@ -418,8 +419,8 @@ QWidget *MainWindow::buildAyarWidget() {
     connect(m_rotary, &QCheckBox::toggled, this, [this, syncRot] { syncRot(); onStockOffsetEdited(); });
     connect(m_rotAuto, &QCheckBox::toggled, this, [this, syncRot] { syncRot(); onStockOffsetEdited(); });
     syncRot();
-    form->addRow(QString(), m_rotary);
-    form->addRow(QString(), m_rotAuto);
+    form->addRow(m_rotary);
+    form->addRow(m_rotAuto);
     form->addRow(bold(QStringLiteral("Eksen Y / Z (model)")), [&] {
         auto *w2 = new QWidget;
         auto *h2 = new QHBoxLayout(w2);
