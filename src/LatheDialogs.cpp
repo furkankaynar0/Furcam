@@ -785,13 +785,14 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
     bh->setSpacing(2);
     auto *tabs = new QTabWidget;
     tabs->setDocumentMode(true);
-    const QStringList bandNames = {QStringLiteral("Genel"), QStringLiteral("Yaklaşma"), QStringLiteral("Kontrol")};
+    QStringList bandNames = {QStringLiteral("Genel"), QStringLiteral("Yaklaşma"), QStringLiteral("Kontrol")};
+    if (op.kind == OpKind::Part) bandNames << QStringLiteral("Çubuk Çekme");
     QList<QToolButton *> bandBtns;
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < bandNames.size(); ++i) {
         auto *b = new QToolButton;
         b->setCheckable(true);
         b->setChecked(i == 0);
-        b->setIcon(i == 0 ? latheOpIcon(op.kind, 32) : i == 1 ? style()->standardIcon(QStyle::SP_ArrowRight) : style()->standardIcon(QStyle::SP_FileDialogDetailedView));
+        b->setIcon(i == 3 ? style()->standardIcon(QStyle::SP_BrowserReload) : i == 0 ? latheOpIcon(op.kind, 32) : i == 1 ? style()->standardIcon(QStyle::SP_ArrowRight) : style()->standardIcon(QStyle::SP_FileDialogDetailedView));
         b->setIconSize(QSize(36, 36));
         b->setToolTip(bandNames[i]);
         b->setFixedSize(64, 52);
@@ -974,6 +975,9 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
         B->dbl(f, QStringLiteral("Gagalama (0 = yok)"), p.peck, 0, 50, 2, QStringLiteral("mm"));
         B->dbl(f, QStringLiteral("Yavaşlama Mesafesi"), p.slowDist, 0, 50, 2, QStringLiteral("mm"));
         B->dbl(f, QStringLiteral("Yavaş İlerleme"), p.slowPct, 5, 100, 0, QStringLiteral("%"));
+        B->combo(f, QStringLiteral("Ölçü Köşesi (Z)"), p.partCorner,
+                 {QStringLiteral("Takımdaki ayar"), QStringLiteral("Sol köşe (ayna tarafı)"), QStringLiteral("Sağ köşe (parça tarafı)")})
+            ->setToolTip(QStringLiteral("Kesme katerini Z'de hangi köşesinden sıfırlıyorsanız onu seçin. NC'deki Z ölçüleri buna göre yazılır."));
         break;
     case OpKind::ThreadOD: case OpKind::ThreadID: case OpKind::ThreadProfile:
         B->dbl(f, QStringLiteral("Adım (hatve)"), p.pitch, 0.2, 10, 3, QStringLiteral("mm"));
@@ -1299,6 +1303,53 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
         ch->addLayout(pv);
     }
     tabs->addTab(ct, QStringLiteral("Kontrol"));
+
+    // ================= Çubuk Çekme (Kesme) =================
+    if (k == OpKind::Part) {
+        auto *bw = new QWidget;
+        auto *bv = new QVBoxLayout(bw);
+        auto *bf = newForm();
+        auto *on = B->checkL(bf, QStringLiteral("Çubuğu Kater ile Çek (seri)"), p.barPull,
+                             QStringLiteral("Kater parçanın arkasına girer, ayna durup açılır, kater çubuğu çeker, ayna kapanır ve kesme biter. Program WHILE ile adet kadar döner."));
+        bv->addLayout(bf);
+        auto *box = new QWidget;
+        auto *xv = new QVBoxLayout(box);
+        xv->setContentsMargins(0, 0, 0, 0);
+        auto *cf1 = newForm();
+        B->integer(cf1, QStringLiteral("Adet"), p.pullCount, 1, 9999);
+        B->dbl(cf1, QStringLiteral("Giriş Derinliği"), p.pullDepth, 0.5, 20, 2, QStringLiteral("mm"), QStringLiteral("Çekmeden önce katerin parçaya girdiği derinlik (parçanın arka çapından, tek taraf)"));
+        B->dbl(cf1, QStringLiteral("Çekme Z (yeni çubuk alnı)"), p.pullZ, -5, 20, 2, QStringLiteral("mm"), QStringLiteral("Kesme bitince çubuğun alnı bu Z'de kalır: sonraki parçanın alın payı"));
+        B->checkL(cf1, QStringLiteral("Son Parçada da Çek"), p.pullLast,
+                  QStringLiteral("İşaretsiz: son parça çekilmeden kesilir. İşaretli: çubuk sonraki partiye hazır kalır, çubuk boyunun yettiğinden emin olun"));
+        auto *cnt = B->checkL(cf1, QStringLiteral("Tezgah Ekranındaki Sayaçta Say"), p.pullCounter,
+                              QStringLiteral("Her parça bitince tezgahın parça sayacı (#3901) bir artar, istenen adet (#3902) Adet'e eşitlenir. Program başında sayaç sıfırlanır."));
+        auto *m30 = B->checkL(cf1, QStringLiteral("M30 da Sayacı Artırıyor"), p.pullM30Counts,
+                              QStringLiteral("Fanuc'ta normali budur (parametre 6700 bit 0 = 0). İşaretliyse son parçayı M30 sayar, çift sayılmaz. "
+                                             "Parti sonunda sayaç bir eksik kalıyorsa işareti kaldırın."));
+        m30->setEnabled(p.pullCounter);
+        connect(cnt, &QCheckBox::toggled, m30, &QWidget::setEnabled);
+        xv->addLayout(cf1);
+        xv->addWidget(sectionLine(QStringLiteral("Beklemeler (0 = G04 yazılmaz)")));
+        auto *cf2 = newForm();
+        const QString sn = QStringLiteral("sn");
+        B->dbl(cf2, QStringLiteral("Ayna Durunca (M05)"), p.pullDwellStop, 0, 30, 1, sn);
+        B->dbl(cf2, QStringLiteral("Ayna Açınca"), p.pullDwellOpen, 0, 30, 1, sn);
+        B->dbl(cf2, QStringLiteral("Ayna Kapatınca"), p.pullDwellClose, 0, 30, 1, sn);
+        B->dbl(cf2, QStringLiteral("Devir Verince"), p.pullDwellStart, 0, 30, 1, sn);
+        for (int r = 0; r < cf2->rowCount(); ++r)
+            if (auto *d = qobject_cast<QDoubleSpinBox *>(cf2->itemAt(r, QFormLayout::FieldRole)->widget())) d->setSingleStep(0.5);
+        xv->addLayout(cf2);
+        bv->addWidget(box);
+        auto *nt = new QLabel(QStringLiteral("Beklemeyi yalnız tezgah M05 / ayna kodu bitmeden alt satıra geçmiyorsa 0 yapın: ayna açılmadan çekmek kateri kırar, "
+                                             "sıkmadan devir vermek çubuğu fırlatır.\nAyna aç / kapa kodları (M11 / M10) Tezgah / Post Ayarları'ndadır. Kesme programın son işlemi olmalı."));
+        nt->setWordWrap(true);
+        nt->setStyleSheet(QStringLiteral("color:#4a5566;"));
+        bv->addWidget(nt);
+        bv->addStretch(1);
+        box->setEnabled(p.barPull);
+        connect(on, &QCheckBox::toggled, box, &QWidget::setEnabled);
+        tabs->addTab(bw, QStringLiteral("Çubuk Çekme"));
+    }
     (void)hole;
     (void)faceGroove;
 

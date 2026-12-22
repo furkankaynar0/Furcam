@@ -300,7 +300,7 @@ double cycleMinutes(const Job &job, double rapidMmMin) {
 QJsonObject PostSettings::toJson() const {
     QJsonObject o;
     o["programNumber"] = programNumber; o["programName"] = programName; o["shopName"] = shopName;
-    o["maxRpm"] = maxRpm; o["spindleCCW"] = spindleCCW; o["g28Home"] = g28Home; o["toolChangeX"] = toolChangeX;
+    o["maxRpm"] = maxRpm; o["spindleCCW"] = spindleCCW; o["g28Home"] = g28Home; o["g28OneLine"] = g28OneLine; o["toolChangeX"] = toolChangeX;
     o["toolChangeZ"] = toolChangeZ; o["optionalStop"] = optionalStop; o["chipConveyor"] = chipConveyor;
     o["arcs"] = arcs; o["tolerance"] = tolerance; o["cAxisOn"] = cAxisOn; o["cAxisOff"] = cAxisOff; o["liveDir"] = liveDir; o["workOffset"] = workOffset; o["polarRapidFeed"] = polarRapidFeed;
     o["barFeed"] = barFeed; o["barStopStation"] = barStopStation; o["barStopZ"] = barStopZ; o["barDwell"] = barDwell;
@@ -315,6 +315,7 @@ void PostSettings::fromJson(const QJsonObject &o) {
     maxRpm = o.value("maxRpm").toInt(maxRpm);
     spindleCCW = o.value("spindleCCW").toBool(spindleCCW);
     g28Home = o.value("g28Home").toBool(g28Home);
+    g28OneLine = o.value("g28OneLine").toBool(g28OneLine);
     toolChangeX = o.value("toolChangeX").toDouble(toolChangeX);
     toolChangeZ = o.value("toolChangeZ").toDouble(toolChangeZ);
     optionalStop = o.value("optionalStop").toBool(optionalStop);
@@ -330,8 +331,9 @@ void PostSettings::fromJson(const QJsonObject &o) {
     barStopStation = o.value("barStopStation").toInt(barStopStation);
     barStopZ = o.value("barStopZ").toDouble(barStopZ);
     barDwell = o.value("barDwell").toDouble(barDwell);
-    barOpenM = o.value("barOpenM").toString(barOpenM);
-    barCloseM = o.value("barCloseM").toString(barCloseM);
+    // eski kayıtlarda boştu: boşsa tezgahın kodu (M11 / M10) kalır
+    if (const QString m = o.value("barOpenM").toString(); !m.isEmpty()) barOpenM = m;
+    if (const QString m = o.value("barCloseM").toString(); !m.isEmpty()) barCloseM = m;
     barPushM = o.value("barPushM").toString(barPushM);
     partCountM = o.value("partCountM").toString(partCountM);
     barLoop = o.value("barLoop").toBool(barLoop);
@@ -450,7 +452,9 @@ std::vector<Piece> fitChain(const std::vector<QPointF> &pts, double tol, bool ar
 }
 
 void toolChange(Emitter &e, const PostSettings &s) {
-    if (s.g28Home) {
+    if (s.g28Home && s.g28OneLine) {
+        e.add(QStringLiteral("G28 U0. W0."));
+    } else if (s.g28Home) {
         e.add(QStringLiteral("G28 U0."));
         e.add(QStringLiteral("G28 W0."));
     } else {
@@ -468,6 +472,50 @@ QString up(const QString &s) {
     return t;
 }
 
+// Kesme kateriyle çubuk çekme: işin son işlemi olan Kesme'de etkin. pullR: çekmeden önce girilecek yarıçap
+struct BarPull {
+    int op = -1;
+    double pullR = 0, zLeft = 0;  // zLeft: katerin sol (ayna tarafı) köşesi, parça alnına göre
+};
+BarPull findBarPull(const Job &job, const PostSettings &s, QStringList *warnings) {
+    BarPull bp;
+    int last = -1, idx = -1;
+    for (size_t i = 0; i < job.ops.size(); ++i) {
+        const Operation &op = job.ops[i];
+        if (!job.tool(op.p.station) || op.moves.empty()) continue;
+        last = int(i);
+        if (op.kind == OpKind::Part && op.p.barPull) idx = int(i);
+    }
+    if (idx < 0) return bp;
+    auto fail = [&](const QString &w) {
+        if (warnings) *warnings << QStringLiteral("Çubuk çekme yazılmadı: ") + w;
+        return BarPull();
+    };
+    if (idx != last) return fail(QStringLiteral("Kesme programın son işlemi olmalı"));
+    if (s.barOpenM.isEmpty() || s.barCloseM.isEmpty()) return fail(QStringLiteral("ayna aç / kapa kodları tezgah ayarlarında boş"));
+    const Operation &op = job.ops[size_t(idx)];
+    const Tool &t = *job.tool(op.p.station);
+    double rPart = job.profile.outerAt(job.profile.zMin + 0.01);
+    if (rPart <= 0) rPart = job.stock.diameter / 2;
+    double rTop = -1e30, rEnd = 1e30;
+    for (const Move &m : op.moves) { rTop = std::max(rTop, m.r); rEnd = std::min(rEnd, m.r); }
+    bp.op = idx;
+    bp.pullR = rPart - std::max(0.1, op.p.pullDepth);
+    bp.zLeft = op.moves.back().z - (t.refLeft ? 0.0 : std::max(0.1, t.width));
+    if (bp.pullR <= rEnd + 0.5 || bp.pullR >= rTop)
+        return fail(QStringLiteral("giriş derinliği (%1 mm) parçayı koparır ya da parçaya değmez").arg(op.p.pullDepth));
+    if (warnings) {
+        if (op.p.pullZ > job.stock.faceAllow + 1e-6)
+            *warnings << QStringLiteral("Çubuk çekme: çekilen alın Z%1, alın payından (%2) fazla. Takım çubuğa hızlı girebilir, alın payını büyütün")
+                             .arg(num(op.p.pullZ), num(job.stock.faceAllow));
+        if (op.p.pullZ < 0) *warnings << QStringLiteral("Çubuk çekme: çekme Z'si eksi, sonraki parça kısa çıkar");
+        if (op.p.pullCounter && !s.partCountM.isEmpty())
+            *warnings << QStringLiteral("Çubuk çekme: ekran sayacı #3901 ile sayılıyor, tezgah ayarındaki sayaç kodu (%1) çift saymasın diye yazılmadı").arg(s.partCountM);
+        if (s.barFeed) *warnings << QStringLiteral("Çubuk çekme açık: tezgah ayarındaki çubuk sürücü (dayama, M99) yazılmadı");
+    }
+    return bp;
+}
+
 }  // namespace
 
 QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) {
@@ -479,7 +527,7 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
     if (!s.shopName.isEmpty()) e.add(QStringLiteral("(%1)").arg(up(s.shopName)));
     e.add(QStringLiteral("(FURCAM %1)").arg(QDateTime::currentDateTime().toString(QStringLiteral("dd.MM.yyyy HH:mm"))));
     e.add(QStringLiteral("(KUTUK D%1 L%2 ALIN PAYI %3)").arg(num(job.stock.diameter), num(job.stock.length), num(job.stock.faceAllow)));
-    e.add(QStringLiteral("(SURE YAKLASIK %1 DK)").arg(cycleMinutes(job), 0, 'f', 1));
+    e.add(QStringLiteral("(SURE YAKLASIK %1 DK%2)").arg(cycleMinutes(job), 0, 'f', 1).arg(std::any_of(job.ops.begin(), job.ops.end(), [](const Operation &o) { return o.kind == OpKind::Part && o.p.barPull; }) ? QStringLiteral(" / PARCA") : QString()));
     if (job.material > 0) e.add(QStringLiteral("(MALZEME %1)").arg(up(latheMaterials().value(job.material))));
     const double dz = datumZ(job);
     if (job.setup.datumRef != 0 || job.setup.datumEnd != 0)
@@ -504,6 +552,26 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
     e.add(QStringLiteral("G%1 G21 G40 G97 G99 G18").arg(std::clamp(s.workOffset, 54, 59)));
     toolChange(e, s);
     if (s.chipConveyor) e.add(QStringLiteral("M33"));
+    const BarPull pull = findBarPull(job, s, warnings);
+    if (pull.op >= 0) {
+        const OpParams &pp = job.ops[size_t(pull.op)].p;
+        const Tool &pt = *job.tool(pp.station);
+        const int count = std::max(1, pp.pullCount);
+        const bool left = pp.partCorner == 0 ? pt.refLeft : pp.partCorner == 1;
+        const double per = pp.pullZ - pull.zLeft;  // parça başına giden çubuk
+        const double bar = count * per + (pp.pullLast ? per : 0.0) + std::max(0.0, pull.zLeft - job.stock.chuckZ()) + job.stock.grip;
+        e.add(QStringLiteral("(CUBUK CEKME: PARCA BASI %1 MM, CUBUK EN AZ %2 MM)").arg(num(per), QString::number(std::ceil(bar))));
+        e.add(QStringLiteral("(ILK PARCADA CUBUK ALNI Z%1, KATER Z OLCUSU %2 KOSEDEN)").arg(num(pp.pullZ - dz), left ? QStringLiteral("SOL") : QStringLiteral("SAG")));
+        e.add(QStringLiteral("#100=%1 (TOPLAM ADET)").arg(count));
+        e.add(QStringLiteral("#101=1 (PARCA SAYACI)"));
+        e.add(QStringLiteral("#102=%1 (CEKMEDE KATERIN GIDECEGI Z)").arg(num(pp.pullZ + (left ? 0.0 : std::max(0.1, pt.width)) - dz)));
+        if (pp.pullCounter) {
+            e.add(QStringLiteral("#3901=0 (EKRAN SAYACI SIFIRLA)"));
+            e.add(QStringLiteral("#3902=#100 (EKRANDA ISTENEN ADET)"));
+        }
+        e.add(QString());
+        e.add(QStringLiteral("WHILE[#101LE#100]DO1"));
+    }
     int nBlock = 0;
     int seqNo = 100;  // G71 P/Q blok numaraları
     // Aynı takımla ardışık işlemler tek takım bloğunda: arada takım değişimi / G28 (limite dönüş) ve M01 yok
@@ -516,8 +584,17 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
     bool coolantOn = false;
     int lastRpm = -1;
     for (size_t oi = 0; oi < job.ops.size(); ++oi) {
-        const Operation &op = job.ops[oi];
-        const Tool *t = job.tool(op.p.station);
+        const Tool *t = job.tool(job.ops[oi].p.station);
+        // Kesmede ölçü köşesi takımdakinden farklı seçildiyse NC'deki Z'ler uç genişliği kadar kayar (yol / simülasyon aynı)
+        Operation cornerOp;
+        const OpParams &p0 = job.ops[oi].p;
+        const bool otherCorner = t && job.ops[oi].kind == OpKind::Part && p0.partCorner != 0 && (p0.partCorner == 1) != t->refLeft;
+        if (otherCorner) {
+            cornerOp = job.ops[oi];
+            const double w = std::max(0.1, t->width);
+            for (Move &m : cornerOp.moves) m.z += t->refLeft ? w : -w;
+        }
+        const Operation &op = otherCorner ? cornerOp : job.ops[oi];
         if (!t || op.moves.empty()) {
             if (warnings) *warnings << QStringLiteral("%1: takım yolu yok, atlandı").arg(op.title());
             continue;
@@ -537,7 +614,8 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
             e.reset();
         }
         const bool catcher = op.kind == OpKind::Part && !s.catcherInM.isEmpty();
-        if (catcher) e.add(QStringLiteral("%1 (PARCA TUTUCU ILERI)").arg(up(s.catcherInM)));  // kesme bitmeden önce hazır
+        const bool pulling = pull.op == int(oi);
+        if (catcher && !pulling) e.add(QStringLiteral("%1 (PARCA TUTUCU ILERI)").arg(up(s.catcherInM)));  // kesme bitmeden önce hazır
         const QString F = num(p.feed, 3);
         const Move &first = op.moves.front();
         const bool cAxis = isCAxis(op.kind);
@@ -861,6 +939,47 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
             e.lastZ = ce.x() + tz;
             const double safe = outside ? std::max(job.stock.diameter / 2, ce.y()) + p.clearance : std::max(0.0, std::min(ce.y(), op.moves.back().r));
             e.move(QStringLiteral("G00"), e.lastZ, safe);
+        } else if (pulling) {
+            // Kesme + çubuk çekme. Çekmeden sonra Z yazılmaz: kater çekilen (son parçada ilk) Z'de yalnız X'te keser
+            bool done = false;
+            QString label;
+            auto dwell = [&](double sec) { if (sec > 1e-6) e.add(QStringLiteral("G04 X%1").arg(num(sec, 2))); };
+            auto line = [&](const Move &m, double r) {
+                if (!done) {
+                    e.move(m.type == Move::Rapid ? QStringLiteral("G00") : QStringLiteral("G01"), m.z, r, num(p.feed * m.feedPct / 100.0, 3));
+                    return;
+                }
+                const int before = e.lines.size();
+                e.move(m.type == Move::Rapid ? QStringLiteral("G00") : QStringLiteral("G01"), e.lastZ, r, num(p.feed * m.feedPct / 100.0, 3));
+                if (e.lines.size() > before && !label.isEmpty()) { e.lines.last().prepend(label); label.clear(); }
+            };
+            for (size_t i = 1; i < op.moves.size(); ++i) {
+                const Move &m = op.moves[i];
+                if (!done && m.type != Move::Rapid && m.r <= pull.pullR + 1e-9) {
+                    line(m, pull.pullR);
+                    done = true;
+                    if (!p.pullLast) {
+                        e.add(QStringLiteral("IF[#101GE#100]GOTO90 (SON PARCADA CEKME YOK)"));
+                        label = QStringLiteral("N90 ");
+                    }
+                    e.add(QStringLiteral("M05 (AYNA DURDUR)"));
+                    dwell(p.pullDwellStop);
+                    e.add(QStringLiteral("%1 (AYNA AC)").arg(up(s.barOpenM)));
+                    dwell(p.pullDwellOpen);
+                    e.add(QStringLiteral("G00 Z#102 (CUBUGU CEK)"));
+                    e.add(QStringLiteral("%1 (AYNA KAPAT)").arg(up(s.barCloseM)));
+                    dwell(p.pullDwellClose);
+                    e.add(QStringLiteral("G97 S%1 %2 (DEVIR VER)").arg(std::max(1, lastRpm)).arg(M3));
+                    dwell(p.pullDwellStart);
+                    if (catcher) {
+                        e.add(label + QStringLiteral("%1 (PARCA TUTUCU ILERI)").arg(up(s.catcherInM)));
+                        label.clear();
+                    }
+                    e.lastG.clear();
+                    e.lastF.clear();
+                }
+                line(m, m.r);
+            }
         } else {
             // açık yol
             std::vector<QPointF> chain;
@@ -971,11 +1090,22 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
         if (s.optionalStop && nj >= 0) e.add(QStringLiteral("M01"));
     }
     e.add(QString());
+    if (pull.op >= 0) {
+        const OpParams &pp = job.ops[size_t(pull.op)].p;
+        if (pp.pullCounter)
+            e.add(pp.pullM30Counts ? QStringLiteral("IF[#101LT#100]THEN #3901=#101 (EKRAN SAYACI, SONUNCUYU M30 SAYAR)")
+                                   : QStringLiteral("#3901=#101 (EKRAN SAYACI)"));
+        else if (!s.partCountM.isEmpty()) e.add(QStringLiteral("%1 (PARCA SAYACI)").arg(up(s.partCountM)));
+        e.add(QStringLiteral("#101=#101+1"));
+        e.add(QStringLiteral("END1"));
+        e.add(QString());
+    }
     e.add(QStringLiteral("M05"));
     // Çubuk sürme: dayama takımı ön yüze gelir, ayna açılır, çubuk dayamaya sürülür, ayna kapanır
-    const Tool *stopT = s.barFeed ? job.tool(s.barStopStation) : nullptr;
-    if (s.barFeed && !stopT && warnings) *warnings << QStringLiteral("Çubuk sürme: dayama takımı (istasyon %1) takım listesinde yok; sürme yazılmadı").arg(s.barStopStation);
-    if (s.barFeed && (s.barOpenM.isEmpty() || s.barCloseM.isEmpty()) && warnings)
+    const bool barFeed = s.barFeed && pull.op < 0;
+    const Tool *stopT = barFeed ? job.tool(s.barStopStation) : nullptr;
+    if (barFeed && !stopT && warnings) *warnings << QStringLiteral("Çubuk sürme: dayama takımı (istasyon %1) takım listesinde yok; sürme yazılmadı").arg(s.barStopStation);
+    if (barFeed && (s.barOpenM.isEmpty() || s.barCloseM.isEmpty()) && warnings)
         *warnings << QStringLiteral("Çubuk sürme: ayna aç / kapa kodları post ayarlarında boş; sürme yazılmadı");
     if (stopT && !s.barOpenM.isEmpty() && !s.barCloseM.isEmpty()) {
         e.add(QString());
@@ -996,7 +1126,7 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
         e.add(QStringLiteral("G00 Z%1").arg(num(s.barStopZ + 5.0)));
         toolChange(e, s);
     }
-    if (!s.partCountM.isEmpty()) e.add(QStringLiteral("%1 (PARCA SAYACI)").arg(up(s.partCountM)));
+    if (pull.op < 0 && !s.partCountM.isEmpty()) e.add(QStringLiteral("%1 (PARCA SAYACI)").arg(up(s.partCountM)));
     if (s.chipConveyor) e.add(QStringLiteral("M34"));
     e.add(stopT && s.barLoop && !s.barOpenM.isEmpty() && !s.barCloseM.isEmpty() ? QStringLiteral("M99") : QStringLiteral("M30"));
     e.add(QStringLiteral("%"));

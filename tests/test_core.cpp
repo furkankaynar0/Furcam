@@ -4152,6 +4152,79 @@ static void testLathe() {
         back.fromJson(pb.toJson());
         CHECK(back.barFeed && back.barOpenM == "M11" && back.catcherOutM == "M74" && near(back.barStopZ, 1.5));
     }
+    // Kesme kateriyle çubuk çekme + WHILE
+    {
+        Job jp = job;
+        jp.ops.pop_back();  // Kesme son işlem olsun
+        Operation &cut = jp.ops.back();
+        CHECK(cut.kind == OpKind::Part);
+        cut.p.barPull = true;
+        cut.p.pullCount = 7;
+        const lathe::Tool &ct = *jp.tool(cut.p.station);
+        CHECK(ct.refLeft);
+        QStringList w;
+        const QString n = postFanuc(jp, ps, &w);
+        CHECK(w.isEmpty());
+        CHECK(n.contains("#100=7 (") && n.contains("#102=0.5 (") && n.contains("WHILE[#101LE#100]DO1") && n.contains("M30"));
+        // sıra: gir, son parça denetimi, dur, aç, çek, kapat, devir, kes, say, döngü sonu
+        int at = 0;
+        for (const char *k : {"WHILE[", "IF[#101GE#100]GOTO90", "M05 (", "G04 X2.", "M11 (AYNA AC)", "G04 X1.5", "G00 Z#102", "M10 (AYNA KAPAT)",
+                              "G04 X1.5", "(DEVIR VER)", "G04 X1.", "N90 G01 X", "IF[#101LT#100]THEN #3901=#101", "#101=#101+1", "END1", "M05", "M30"}) {
+            const int j = n.indexOf(QLatin1String(k), at);
+            CHECK(j >= 0);
+            if (j >= 0) at = j + 1;
+        }
+        // çekmeden sonra döngü sonuna kadar mutlak Z yok
+        const int a = n.indexOf("G00 Z#102") + 9;
+        CHECK(!n.mid(a, n.indexOf("END1") - a).contains('Z'));
+        // giriş yarıçapı
+        const double rp = jp.profile.outerAt(jp.profile.zMin + 0.01) - 2.5;
+        const QRegularExpressionMatch gm = QRegularExpression(QStringLiteral("X([0-9.]+)( F[0-9.]+)?\nIF\\[")).match(n);
+        CHECK(gm.hasMatch() && near(gm.captured(1).toDouble(), 2 * rp, 0.002));
+        if (qEnvironmentVariableIsSet("FURCAM_DUMP")) std::fprintf(stderr, "%s\n", qPrintable(n));
+        // bekleme 0: G04 yok; son parçada çek: IF / N90 yok
+        cut.p.pullDwellStop = cut.p.pullDwellOpen = cut.p.pullDwellClose = cut.p.pullDwellStart = 0;
+        cut.p.pullLast = true;
+        const QString n0 = postFanuc(jp, ps, nullptr);
+        const int c0 = n0.indexOf("M05 (AYNA DURDUR)");
+        CHECK(c0 > 0 && !n0.mid(c0).contains("G04") && !n0.contains("GOTO") && !n0.contains("N90"));
+        // sağ köşe: kesme Z'si ve çekme Z'si uç genişliği kadar kayar
+        cut.p.partCorner = 2;
+        CHECK(postFanuc(jp, ps, nullptr).contains(QStringLiteral("#102=%1").arg(0.5 + ct.width)));
+        // ekran sayacı
+        CHECK(n.contains("#3901=0") && n.contains("#3902=#100"));
+        cut.p.pullM30Counts = false;
+        CHECK(postFanuc(jp, ps, nullptr).contains("\n#3901=#101"));
+        cut.p.pullCounter = false;
+        CHECK(!postFanuc(jp, ps, nullptr).contains("#39"));
+        // parça tutucu iki yolda da çalışır (N90 onda)
+        cut.p.pullLast = false;
+        PostSettings pc = ps;
+        pc.catcherInM = "M73";
+        CHECK(postFanuc(jp, pc, nullptr).contains("N90 M73"));
+        // G28 yan yana
+        PostSettings po = ps;
+        po.g28OneLine = true;
+        const QString no = postFanuc(jp, po, nullptr), na = postFanuc(jp, ps, nullptr);
+        CHECK(no.count("G28 U0. W0.\n") == na.count("G28 U0.\nG28 W0.\n") && no.contains("G28 U0. W0.\n") && !no.contains("G28 W0.") && !na.contains("U0. W0."));
+        PostSettings po2;
+        po2.fromJson(po.toJson());
+        CHECK(po2.g28OneLine && !PostSettings().g28OneLine);
+        // Kesme son işlem değilse ya da derinlik parçayı koparıyorsa yazılmaz, uyarı verir
+        Job jx = job;
+        jx.ops[jx.ops.size() - 2].p.barPull = true;
+        w.clear();
+        CHECK(!postFanuc(jx, ps, &w).contains("WHILE") && !w.isEmpty());
+        cut.p.pullDepth = 500;
+        w.clear();
+        CHECK(!postFanuc(jp, ps, &w).contains("WHILE") && !w.isEmpty());
+        lathe::OpParams bk;
+        bk.fromJson(cut.p.toJson());
+        CHECK(bk.barPull && bk.pullCount == 7 && bk.partCorner == 2 && near(bk.pullDwellStop, 0));
+        PostSettings old;
+        old.fromJson(QJsonObject{{"barOpenM", ""}, {"barCloseM", ""}});
+        CHECK(old.barOpenM == "M11" && old.barCloseM == "M10");
+    }
     QFile f(QDir::tempPath() + "/furcam_torna.nc");
     if (f.open(QIODevice::WriteOnly)) f.write(nc.toUtf8());
     // proje JSON gidiş-dönüş
