@@ -11,6 +11,11 @@
 #include "Ribbon.h"
 #include "RibbonIcons.h"
 #include "Art.h"
+#include "NcPanel.h"
+#include "PostM80.h"
+#include "SimUi.h"
+#include "ToolMesh.h"
+#include "ViewCard.h"
 #include "OpListDelegate.h"
 #include "TestParts.h"
 #include "Theme.h"
@@ -112,44 +117,6 @@ QString toolLabel(const ToolLibrary &lib, int number) {
                 .arg(toolTypeName(t.type), t.name.isEmpty() ? QString() : QStringLiteral(" · ") + t.name);
     return QStringLiteral("T%1 (programda yok)").arg(number);
 }
-
-// NC kod renklendirme: açıklama gri, G mavi, M kırmızı, T/S/F turuncu, koordinatlar yeşil
-class NcHighlighter : public QSyntaxHighlighter {
-public:
-    explicit NcHighlighter(QTextDocument *doc) : QSyntaxHighlighter(doc) { setDark(false); }
-    void setDark(bool dark) {
-        auto fmt = [](QColor c, bool b = false, bool it = false) {
-            QTextCharFormat f;
-            f.setForeground(c);
-            if (b) f.setFontWeight(QFont::Bold);
-            f.setFontItalic(it);
-            return f;
-        };
-        const auto pick = [dark](QColor light, QColor darkC) { return dark ? darkC : light; };
-        m_rules = {{QRegularExpression(QStringLiteral("\\b[Gg]\\d+(\\.\\d+)?")), fmt(pick(QColor(25, 85, 190), QColor(110, 170, 255)), true)},
-                   {QRegularExpression(QStringLiteral("\\b[Mm]\\d+")), fmt(pick(QColor(200, 40, 40), QColor(255, 110, 100)), true)},
-                   {QRegularExpression(QStringLiteral("\\b[TSFHDtsfhd]-?\\d+(\\.\\d*)?")), fmt(pick(QColor(200, 110, 0), QColor(255, 180, 80)), true)},
-                   {QRegularExpression(QStringLiteral("\\b[XYZIJKRQPxyzijkrqp]-?\\d*\\.?\\d+")), fmt(pick(QColor(20, 130, 60), QColor(120, 215, 140)))},
-                   {QRegularExpression(QStringLiteral("^\\s*[Nn]\\d+")), fmt(QColor(130, 130, 130))},
-                   {QRegularExpression(QStringLiteral("^\\s*[%Oo]\\d*")), fmt(pick(QColor(120, 40, 160), QColor(200, 140, 255)), true)},
-                   {QRegularExpression(QStringLiteral("\\([^)]*\\)|;.*$")), fmt(pick(QColor(128, 136, 148), QColor(140, 148, 160)), false, true)}};
-        rehighlight();
-    }
-
-protected:
-    void highlightBlock(const QString &text) override {
-        for (const auto &r : m_rules) {
-            auto it = r.first.globalMatch(text);
-            while (it.hasNext()) {
-                const auto m = it.next();
-                setFormat(int(m.capturedStart()), int(m.capturedLength()), r.second);
-            }
-        }
-    }
-
-private:
-    std::vector<std::pair<QRegularExpression, QTextCharFormat>> m_rules;
-};
 
 QToolBar *panelToolbar() {
     auto *tb = new QToolBar;
@@ -688,11 +655,19 @@ void MainWindow::onRibbonPage(int page) {
     if (page == PageSetup) d = m_setupDock;
     else if (page == PageFeatures) d = m_featDock;
     else if (page == PageNc) d = m_ncDock;
+    // NC Kod adımında panel geniş açılır; elle verilen genişlik o adım için hatırlanır
+    const int wide = page == PageNc ? 1 : 0;
+    for (QDockWidget *o : {m_setupDock, m_featDock, m_opsDock, m_ncDock})
+        if (o->isVisible() && !o->isFloating() && !o->visibleRegion().isEmpty()) m_dockWidth[m_dockWide] = o->width();
     // Solda yalnız adımın paneli durur; ayrılmış (yüzen) paneller yerinde kalır
     for (QDockWidget *o : {m_setupDock, m_featDock, m_opsDock, m_ncDock, m_layersDock, m_keysDock})
         if (o && o != d && !o->isFloating()) o->hide();
     d->show();
     d->raise();
+    if (wide != m_dockWide) {
+        m_dockWide = wide;
+        if (!d->isFloating()) resizeDocks({d}, {m_dockWidth[wide]}, Qt::Horizontal);
+    }
     if (page == PageNc && !m_ops.empty()) {
         bool allDone = true;
         for (const auto &op : m_ops) allDone = allDone && !op.dirty;
@@ -814,34 +789,18 @@ void MainWindow::buildSetupPanel() {
 
     // ---- NC Kod önizleme ----
     {
-        auto *w = new QWidget;
-        auto *v = new QVBoxLayout(w);
-        v->setContentsMargins(2, 2, 2, 2);
-        QToolBar *tb = panelToolbar();
-        tb->addAction(cmdIcon(Cmd::Refresh), QStringLiteral("NC kodu yeniden oluştur"), this, &MainWindow::onGcodePreview);
-        tb->addAction(cmdIcon(Cmd::SaveStl), QStringLiteral("Dosyaya kaydet"), this, &MainWindow::onSaveGcode);
-        tb->addAction(cmdIcon(Cmd::SelectAll), QStringLiteral("Panoya kopyala"), this, [this] {
-            QApplication::clipboard()->setText(m_ncView->toPlainText());
-            statusBar()->showMessage(QStringLiteral("NC kod panoya kopyalandı."), 3000);
-        });
-        tb->addSeparator();
-        tb->addAction(cmdIcon(Cmd::ToolLib), QStringLiteral("İşlemlere dön"), this, [this] {
-            m_ribbon->setCurrentPage(PageMachining);
-        });
-        v->addWidget(tb);
-        m_ncView = new QPlainTextEdit;
-        m_ncView->setReadOnly(true);
-        m_ncView->setLineWrapMode(QPlainTextEdit::NoWrap);
-        m_ncView->setFont(art::mono(10));
-        m_ncView->setStyleSheet(QStringLiteral("QPlainTextEdit { background: palette(base); border: 1px solid palette(mid); }"));
+        m_ncPanel = new NcPanel;
+        m_ncPanel->setControl(QStringLiteral("Mitsubishi M80"));
+        m_ncView = m_ncPanel->view();
+        m_ncInfo = m_ncPanel->info();
         m_ncView->setPlaceholderText(QStringLiteral("NC kod burada görünecek.\n\nİşleme adımından işlem ekleyin, sonra NC Kod adımında\n\"NC Kod Oluştur\" düğmesine basın."));
-        m_ncHighlighter = new NcHighlighter(m_ncView->document());
-        v->addWidget(m_ncView, 1);
-        m_ncInfo = new QLabel;
-        m_ncInfo->setWordWrap(true);
-        m_ncInfo->setStyleSheet(QStringLiteral("QLabel { background: palette(alternate-base); border: 1px solid palette(mid); padding: 6px; }"));
-        v->addWidget(m_ncInfo);
-        m_ncDock = makeDock(this, QStringLiteral("NC Kod"), QStringLiteral("ncDock"), w);
+        connect(m_ncPanel->refresh(), &QToolButton::clicked, this, &MainWindow::onGcodePreview);
+        connect(m_ncPanel->save(), &QPushButton::clicked, this, &MainWindow::onSaveGcode);
+        connect(m_ncPanel->options(), &QPushButton::clicked, this, &MainWindow::onPostSettings);
+        connect(m_ncPanel, &NcPanel::copied, this, [this] { statusBar()->showMessage(QStringLiteral("NC kod panoya kopyalandı."), 3000); });
+        connect(m_ncPanel, &NcPanel::linePicked, this, &MainWindow::onNcLine);
+        connect(m_ncPanel, &NcPanel::closed, this, &MainWindow::clearNcLine);
+        m_ncDock = makeDock(this, QStringLiteral("NC Kod"), QStringLiteral("ncDock"), m_ncPanel);
     }
 
     for (QDockWidget *d : {m_setupDock, m_featDock, m_opsDock, m_ncDock}) addDockWidget(Qt::LeftDockWidgetArea, d);
@@ -1088,6 +1047,20 @@ void MainWindow::onGcodePreview() {
         return;
     }
     m_ncView->setPlainText(code);
+    {
+        // İşlemlerin koddaki yeri: başlık satırları sırayla aranır
+        std::vector<NcMark> marks;
+        const QStringList lines = code.split(QLatin1Char('\n'));
+        int at = 0;
+        for (int i = 0; i < int(m_ops.size()); ++i) {
+            const int l = int(lines.indexOf(ncOpHeader(m_ops[size_t(i)]), at));
+            if (l < 0) continue;
+            marks.push_back({l, i, m_ops[size_t(i)].name});
+            at = l + 1;
+        }
+        m_ncPanel->setMarks(std::move(marks));
+    }
+    clearNcLine();
     refreshTree();
     std::vector<const Operation *> list;
     for (const auto &o : m_ops) list.push_back(&o);
@@ -1100,6 +1073,42 @@ void MainWindow::onGcodePreview() {
     m_ncInfo->setText(info);
     m_ncDock->show();
     m_ncDock->raise();
+}
+
+// Koddaki satır: takım o satırın sonundaki yerinde gösterilir (3 eksen; simülasyon açıkken karışmaz)
+void MainWindow::onNcLine(int line) {
+    if (m_showingSim || m_player || !m_ncPanel->isVisible()) return;
+    const int oi = m_ncPanel->opAt(line);
+    const Tool *t = nullptr;
+    if (oi >= 0 && oi < int(m_ops.size()))
+        for (const Tool &x : m_tools.tools)
+            if (x.number == m_ops[size_t(oi)].p.toolNumber) t = &x;
+    const NcPosition pos = ncPositionAt(m_ncView->toPlainText(), line);
+    clearNcLine();
+    if (!t || !pos.hasX || !pos.hasY || !pos.hasZ) return;
+    const auto n = [](double v) { return QString::number(v, 'f', 3); };
+    QList<QPair<QString, QString>> rows = {{QStringLiteral("İşlem"), QStringLiteral("%1. %2").arg(oi + 1).arg(m_ops[size_t(oi)].name)},
+                                           {QStringLiteral("Konum"), QStringLiteral("X %1  Y %2  Z %3").arg(n(pos.x), n(pos.y), n(pos.z))}};
+    if (std::abs(pos.a) > 1e-9) rows.push_back({QStringLiteral("A açısı"), n(pos.a)});
+    m_viewCard->hide();
+    m_ncToolShown = true;
+    m_simCard->setInfo(SimCard::Plain, QStringLiteral("Satır %1").arg(line + 1), rows);
+    if (std::abs(pos.a) > 1e-9) return;  // parça dönmüş durumda: takım modelin üstünde yanlış yerde görünür
+    const Bounds mb = modelBounds();
+    const QVector3D p = QVector3D(float(pos.x), float(pos.y), float(pos.z)) + (mb.valid ? m_stock.originPoint(mb) : QVector3D());
+    m_viewer->setToolMesh(toolAssemblyMesh(*t));
+    m_viewer->setToolTransform(QMatrix4x4());
+    m_viewer->setToolPosition(p);
+    setTrackPosition(p, QStringLiteral("NC kod satırı %1").arg(line + 1));
+}
+
+void MainWindow::clearNcLine() {
+    if (!m_ncToolShown) return;
+    m_ncToolShown = false;
+    if (m_player) return;
+    m_viewer->setToolMesh(Mesh());
+    m_simCard->hide();
+    updateViewCard();
 }
 
 void MainWindow::onPostSettings() {
@@ -1118,7 +1127,7 @@ void MainWindow::onPostSettings() {
     tolSpin->setSuffix(QStringLiteral(" mm"));
     tolSpin->setSpecialValueText(QStringLiteral("Kapalı (her nokta)"));
     tolSpin->setToolTip(QStringLiteral("Aynı doğrudaki noktalar tek G1'de birleşir, yaya oturanlar G2/G3 olur.\n"
-                                       "Yol, hesaplanan noktalardan en fazla bu kadar sapar. EdgeCAM postunda da 0.01 mm."));
+                                       "Yol, hesaplanan noktalardan en fazla bu kadar sapar. Önerilen 0.01 mm."));
     form->addRow(QStringLiteral("G-code toleransı"), tolSpin);
     auto *arcChk = new QCheckBox(QStringLiteral("Yayları G2/G3 olarak yaz"));
     arcChk->setChecked(m_postArcs);
@@ -1130,7 +1139,7 @@ void MainWindow::onPostSettings() {
     form->addRow(QString(), hsChk);
     auto *a4 = new QLabel(QStringLiteral("<b>4. eksen (A)</b>"));
     form->addRow(a4);
-    auto *clampChk = new QCheckBox(QStringLiteral("A freni: endeksli işlemde sık, dönmeden önce bırak"));
+    auto *clampChk = new QCheckBox(QStringLiteral("A freni: endekste sık, dönmeden bırak"));
     clampChk->setChecked(m_postAClamp);
     clampChk->setToolTip(QStringLiteral("Döner tablanın fren (kelepçe) M kodları. Makinenizin kılavuzundaki kodları girin; yoksa kapalı bırakın."));
     form->addRow(QString(), clampChk);
@@ -1153,6 +1162,7 @@ void MainWindow::onPostSettings() {
     connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
     connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
     form->addRow(bb);
+    dlg.setMinimumWidth(520);
     if (dlg.exec() != QDialog::Accepted) return;
     m_postTolerance = tolSpin->value();
     m_postArcs = arcChk->isChecked();
@@ -1218,6 +1228,8 @@ void MainWindow::onJobReport() {
     v->addWidget(tb);
     auto *bb = new QDialogButtonBox(QDialogButtonBox::Close);
     QPushButton *copy = bb->addButton(QStringLiteral("Panoya kopyala"), QDialogButtonBox::ActionRole);
+    copy->setAutoDefault(false);
+    bb->button(QDialogButtonBox::Close)->setDefault(true);
     connect(copy, &QPushButton::clicked, &dlg, [tb] { QApplication::clipboard()->setText(tb->toPlainText()); });
     connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
     v->addWidget(bb);
@@ -1272,7 +1284,6 @@ void MainWindow::applyTheme(int index) {
     m_ribbon->setColors(t.ribbon);
     m_viewer->setBackground(t.view1, t.view2);
     refreshOverlay();
-    if (m_ncHighlighter) static_cast<NcHighlighter *>(m_ncHighlighter)->setDark(t.dark);
     QSettings().setValue(QStringLiteral("ui/theme"), index);
     // Panellerin palette() başvurulu stilleri yeni renklerle yeniden çizilsin
     for (QWidget *w : findChildren<QWidget *>())

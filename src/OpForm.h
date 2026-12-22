@@ -60,3 +60,6 @@ private:
     QList<Entry> m_entries;
     bool m_pending = false;
 };
+
+// "Ön Yüzey Profili" -> "Ön yüzey profili" (kısaltmalar aynen kalır)
+QString sentenceCase(const QString &s);

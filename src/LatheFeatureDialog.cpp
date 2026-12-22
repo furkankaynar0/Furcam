@@ -1,4 +1,5 @@
-// Unsur Bul penceresi (torna): EdgeCAM "Unsur Bul" düzeni
+// Unsur Bul penceresi (torna)
+#include "OpForm.h"
 #include "LatheDialogs.h"
 #include "Art.h"
 #include "Theme.h"
@@ -22,7 +23,7 @@ using namespace lathe;
 
 namespace {
 
-// Kesit resmi: mavi parlak gövde, kırmızı unsur çizgileri (dış profil, yüzeyler, iç çap)
+// Kesit resmi: çelik gövde, programın renginde unsur çizgileri (dış profil, yüzeyler, iç çap)
 class FeaturePicture : public QWidget {
 public:
     int kind = 0;  // 0 Unsur Bul ana resim, 1 Z sınırı yok, 2 kanallar profile dahil
@@ -42,20 +43,20 @@ protected:
         else
             body = {P(0.06, 0.15), P(0.62, 0.15), P(0.62, 0.3), P(0.9, 0.3), P(0.9, 0.7), P(0.62, 0.7), P(0.62, 0.85), P(0.06, 0.85)};
         QLinearGradient g(0, 0, 0, H);
-        g.setColorAt(0, QColor(170, 205, 235));
-        g.setColorAt(0.35, QColor(245, 250, 255));
-        g.setColorAt(0.5, QColor(120, 170, 215));
-        g.setColorAt(0.65, QColor(245, 250, 255));
-        g.setColorAt(1, QColor(150, 190, 225));
+        g.setColorAt(0, QColor(168, 178, 186));
+        g.setColorAt(0.35, QColor(236, 240, 243));
+        g.setColorAt(0.5, QColor(196, 204, 210));
+        g.setColorAt(0.65, QColor(236, 240, 243));
+        g.setColorAt(1, QColor(150, 160, 168));
         p.setPen(QPen(QColor(90, 110, 130), 1));
         p.setBrush(g);
         p.drawPolygon(body);
         // iç delik
         QRectF bore = kind == 0 ? QRectF(P(0.06, 0.38), P(0.58, 0.62)) : QRectF(P(0.5, 0.42), P(0.9, 0.58));
         QLinearGradient gb(0, bore.top(), 0, bore.bottom());
-        gb.setColorAt(0, QColor(30, 60, 110));
-        gb.setColorAt(0.5, QColor(140, 180, 220));
-        gb.setColorAt(1, QColor(30, 60, 110));
+        gb.setColorAt(0, QColor(70, 82, 92));
+        gb.setColorAt(0.5, QColor(176, 186, 194));
+        gb.setColorAt(1, QColor(70, 82, 92));
         p.setBrush(gb);
         p.drawRect(bore);
         if (kind == 0) p.drawRect(QRectF(P(0.58, 0.44), P(0.86, 0.56)));
@@ -65,8 +66,8 @@ protected:
         p.setBrush(QColor(240, 240, 240));
         p.setPen(QPen(Qt::black, 1));
         p.drawEllipse(kind == 0 ? P(0.04, 0.5) : P(0.9, 0.5), 4, 4);
-        // kırmızı unsurlar
-        p.setPen(QPen(QColor(230, 20, 30), 3));
+        // unsurlar
+        p.setPen(QPen(currentTheme().ribbon.accentBright, 3));
         p.setBrush(Qt::NoBrush);
         if (kind == 0) {
             p.drawPolyline(QPolygonF{P(0.06, 0.38), P(0.06, 0.18), P(0.22, 0.18), P(0.24, 0.08), P(0.68, 0.08), P(0.82, 0.2), P(0.86, 0.2)});
@@ -76,7 +77,7 @@ protected:
         } else if (kind == 1) {
             p.drawPolyline(QPolygonF{P(0.2, 0.15), P(0.62, 0.15), P(0.62, 0.3), P(0.9, 0.3)});
             p.drawPolyline(QPolygonF{P(0.2, 0.85), P(0.62, 0.85), P(0.62, 0.7), P(0.9, 0.7)});
-            p.fillRect(QRectF(P(0.4, 0.1), P(0.44, 0.2)), Qt::white);
+            p.fillRect(QRectF(P(0.4, 0.1), P(0.44, 0.2)), palette().color(QPalette::Window));
         } else {
             p.drawPolyline(QPolygonF{P(0.06, 0.15), P(0.4, 0.15), P(0.4, 0.22), P(0.46, 0.22), P(0.46, 0.15), P(0.62, 0.15), P(0.62, 0.3), P(0.9, 0.3)});
             p.drawPolyline(QPolygonF{P(0.06, 0.85), P(0.4, 0.85), P(0.4, 0.78), P(0.46, 0.78), P(0.46, 0.85), P(0.62, 0.85), P(0.62, 0.7), P(0.9, 0.7)});
@@ -96,11 +97,12 @@ LatheFeatureDialog::LatheFeatureDialog(LatheFeatureOptions &opt, QWidget *parent
     setWindowTitle(QStringLiteral("Unsur Bul"));
     auto *v = new QVBoxLayout(this);
     v->setContentsMargins(0, 0, 0, 0);
-    auto *title = new QLabel(QStringLiteral("  Unsur Bul"));
+    auto *title = new QLabel(QStringLiteral("Unsur bul"));
     QFont tf = title->font();
     tf.setPointSizeF(tf.pointSizeF() * 1.6);
     title->setFont(tf);
     title->setMinimumHeight(40);
+    title->setIndent(14);
     v->addWidget(title);
     auto *tabs = new QTabWidget;
     v->addWidget(tabs, 1);
@@ -251,6 +253,9 @@ LatheFeatureDialog::LatheFeatureDialog(LatheFeatureOptions &opt, QWidget *parent
     sf->addRow(snote);
     tabs->addTab(sp, QStringLiteral("Seçenekler"));
 
+    for (QLabel *l : findChildren<QLabel *>()) l->setText(sentenceCase(l->text()));
+    for (QGroupBox *b : findChildren<QGroupBox *>()) b->setTitle(sentenceCase(b->title()));
+
     // alt şerit
     auto *band = new QWidget;
     band->setObjectName(QStringLiteral("fcBottom"));
@@ -258,11 +263,11 @@ LatheFeatureDialog::LatheFeatureDialog(LatheFeatureOptions &opt, QWidget *parent
     band->setStyleSheet(dialogFootStyle());
     auto *bl = new QHBoxLayout(band);
     bl->addStretch(1);
-    auto *ok = new QPushButton(QStringLiteral("TAMAM"));
-    auto *cancel = new QPushButton(QStringLiteral("İptal"));
+    auto *ok = new QPushButton(QStringLiteral("Tamam"));
+    auto *cancel = new QPushButton(QStringLiteral("Vazgeç"));
     ok->setObjectName(QStringLiteral("ok"));
-    bl->addWidget(ok);
     bl->addWidget(cancel);
+    bl->addWidget(ok);
     v->addWidget(band);
     connect(ok, &QPushButton::clicked, this, [this] {
         for (auto &a : m_apply) a();
@@ -305,7 +310,7 @@ void LatheFeatureDialog::showTornaOptions() {
     const Row rows[] = {{"Torna Z Sınırı", tz, "İç Çap Z Sınırı", iz},
                         {"Arka Torna Z Sınırlaması", btz, "Ters Bara Z Sınırlaması", bbz},
                         {"Tam Sınır", full, "Torna Profili Kanalları içerir", pg1},
-                        {"İç Çap Derinliği Matkap Çapına Kadar", depthDrill, "Yüzey Porfili Kanalları içerir", fg},
+                        {"İç Çap Derinliği Matkap Çapına Kadar", depthDrill, "Yüzey Profili Kanalları içerir", fg},
                         {"Delik Merkezçizgisini Kaldır", cl, "İç Çap Unsuru Kanalları içerir", ig},
                         {"Şablonları Eşleştir", pat, "Profillerdeki Şablon Unsurları Dahil", ptf}};
     int r = 1;
@@ -328,6 +333,8 @@ void LatheFeatureDialog::showTornaOptions() {
     kl->addWidget(new QLabel(QStringLiteral("Kademeli Kanal Unsurlarını Birleştir")), 1, 0, Qt::AlignRight);
     kl->addWidget(merge, 1, 1);
     g->addWidget(kg, r, 0, 1, 4);
+    for (QLabel *l : pg->findChildren<QLabel *>()) l->setText(sentenceCase(l->text()));
+    for (QGroupBox *b : pg->findChildren<QGroupBox *>()) b->setTitle(sentenceCase(b->title()));
     tabs->addTab(pg, QStringLiteral("Genel"));
     v->addWidget(tabs);
     auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::Help);

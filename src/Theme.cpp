@@ -1,3 +1,14 @@
+#include <QAction>
+#include <QCheckBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFileDialog>
+#include <QLayout>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QScreen>
+#include <QStyle>
+#include <QTimer>
 #include <QEvent>
 #include <QLibrary>
 #include <QWidget>
@@ -184,6 +195,9 @@ QPushButton:hover { border-color: @accentBright; }
 QPushButton:pressed, QPushButton:checked { background: @accentSoft; border-color: @accentBright; }
 QPushButton#ok, QDialogButtonBox QPushButton#ok, QDialogButtonBox QPushButton:default { background: @accent; border-color: @accent; color: @onAccent; font-weight: bold; }
 QPushButton#ok:hover, QDialogButtonBox QPushButton:default:hover { background: @accentBright; border-color: @accentBright; }
+QDialogButtonBox { button-layout: 3; }
+QToolButton#simPlay { background: @accent; border: 1px solid @accent; border-radius: 8px; }
+QToolButton#simPlay:hover { background: @accentBright; border-color: @accentBright; }
 QPushButton:disabled { background: @bg; color: @disabled; border-color: @border; }
 QToolButton { border: 1px solid transparent; border-radius: 6px; padding: 3px; color: @text; }
 QToolButton:hover { background: @bg; }
@@ -222,6 +236,7 @@ QCheckBox::indicator:hover, QRadioButton::indicator:hover { border-color: @accen
 QCheckBox::indicator:checked, QGroupBox::indicator:checked { background: @accent; border-color: @accent; image: url(:/ikon/onay.png); }
 QRadioButton::indicator:checked { border: 5px solid @accent; width: 7px; height: 7px; }
 QCheckBox::indicator:disabled, QRadioButton::indicator:disabled { background: @bg; border-color: @border; }
+QCheckBox[fcSwitch="true"] { min-height: 24px; }
 QCheckBox[fcSwitch="true"]::indicator { width: 38px; height: 22px; border: none; border-radius: 11px; background: @tick; image: url(:/ikon/anahtar-kapali.png); }
 QCheckBox[fcSwitch="true"]::indicator:checked { background: @accent; image: url(:/ikon/anahtar-acik.png); }
 QCheckBox[fcSwitch="true"]::indicator:disabled { background: @border; }
@@ -303,6 +318,87 @@ private:
 }  // namespace
 #endif
 
+namespace {
+// Bütün küçük pencereler aynı görünür: Türkçe düğmeler, anahtar biçimli açma kapama, aynı kenar boşluğu
+class DialogDresser : public QObject {
+public:
+    using QObject::QObject;
+    bool eventFilter(QObject *o, QEvent *e) override {
+        if (e->type() == QEvent::Show && o->isWidgetType())
+            if (auto *d = qobject_cast<QDialog *>(o); d && !d->property("fcDressed").toBool() && !qobject_cast<QFileDialog *>(o)) {
+                d->setProperty("fcDressed", true);
+                dress(d);
+                // Belge görüntüsü: FURCAM_POPSHOT=dosya.png açılan ilk pencereyi kaydeder ve kapatır
+                static bool taken = false;
+                if (const QString shot = qEnvironmentVariable("FURCAM_POPSHOT"); !shot.isEmpty() && !taken && !d->inherits("QProgressDialog")) {
+                    taken = true;
+                    QTimer::singleShot(500, d, [d, shot] {
+                        d->grab().save(shot);
+                        d->reject();
+                    });
+                }
+            }
+        return QObject::eventFilter(o, e);
+    }
+
+private:
+    static void dress(QDialog *d) {
+        static const std::pair<QDialogButtonBox::StandardButton, const char *> names[] = {
+            {QDialogButtonBox::Ok, "Tamam"}, {QDialogButtonBox::Cancel, "Vazgeç"}, {QDialogButtonBox::Close, "Kapat"},
+            {QDialogButtonBox::Yes, "Evet"}, {QDialogButtonBox::No, "Hayır"}, {QDialogButtonBox::Save, "Kaydet"},
+            {QDialogButtonBox::Discard, "Kaydetme"}, {QDialogButtonBox::Apply, "Uygula"}, {QDialogButtonBox::Reset, "Sıfırla"},
+            {QDialogButtonBox::YesToAll, "Hepsine evet"}, {QDialogButtonBox::NoToAll, "Hepsine hayır"}, {QDialogButtonBox::Retry, "Yeniden dene"}};
+        // Kendi yazısı verilmiş düğmelere (ör. Oluştur) dokunulmaz
+        static const QStringList plain = {QStringLiteral("OK"), QStringLiteral("CANCEL"), QStringLiteral("CLOSE"), QStringLiteral("YES"), QStringLiteral("NO"), QStringLiteral("SAVE"),
+                                          QStringLiteral("DISCARD"), QStringLiteral("DON'T SAVE"), QStringLiteral("CLOSE WITHOUT SAVING"), QStringLiteral("APPLY"), QStringLiteral("RESET"),
+                                          QStringLiteral("YES TO ALL"), QStringLiteral("NO TO ALL"), QStringLiteral("RETRY"), QStringLiteral("TAMAM"), QStringLiteral("İPTAL"), QStringLiteral("IPTAL")};
+        for (QDialogButtonBox *bb : d->findChildren<QDialogButtonBox *>())
+            for (const auto &[id, name] : names)
+                if (QPushButton *b = bb->button(id)) {
+                    b->setIcon(QIcon());
+                    const QString t = b->text().remove(QLatin1Char('&'));
+                    if (plain.contains(t.toUpper()) || t == QStringLiteral("İptal")) b->setText(QString::fromUtf8(name));
+                }
+        for (QPushButton *b : d->findChildren<QPushButton *>()) {
+            if (b->text() == QStringLiteral("TAMAM")) b->setText(QStringLiteral("Tamam"));
+            else if (b->text() == QStringLiteral("İptal") && !d->inherits("QProgressDialog")) b->setText(QStringLiteral("Vazgeç"));
+        }
+        for (QCheckBox *c : d->findChildren<QCheckBox *>())
+            if (!c->isTristate() && !c->property("fcSwitch").isValid()) {
+                c->setProperty("fcSwitch", true);
+                c->style()->unpolish(c);
+                c->style()->polish(c);
+                c->updateGeometry();
+            }
+        // Mesaj kutusunun simgesi programın çizgi simgeleriyle aynı aileden
+        if (auto *mb = qobject_cast<QMessageBox *>(d); mb && mb->icon() != QMessageBox::NoIcon) {
+            const RibbonColors &c = currentTheme().ribbon;
+            const bool bad = mb->icon() == QMessageBox::Critical, warn = mb->icon() == QMessageBox::Warning;
+            const QString name = bad || warn ? QStringLiteral("triangle-alert") : mb->icon() == QMessageBox::Question ? QStringLiteral("circle-help") : QStringLiteral("info");
+            const QColor col = bad ? (currentTheme().dark ? QColor(0xFF8A80) : QColor(0xC62828)) : warn ? c.warn : c.accent;
+            mb->setIconPixmap(art::line(name, col).pixmap(QSize(36, 36), mb->devicePixelRatioF()));
+        }
+        QLayout *l = d->layout();
+        if (l && !qobject_cast<QMessageBox *>(d) && !d->findChild<QWidget *>(QStringLiteral("fcBottom"))) {
+            const QMargins m = l->contentsMargins();
+            if (m.left() > 0 && m.left() < 16) l->setContentsMargins(16, std::max(12, m.top()), 16, 14);
+            if (l->spacing() >= 0 && l->spacing() < 8) l->setSpacing(8);
+            QSize need = l->totalMinimumSize();
+            if (l->hasHeightForWidth()) need.setHeight(std::max(need.height(), l->totalHeightForWidth(std::max(d->width(), need.width()))));
+            if (d->screen()) need = need.boundedTo(d->screen()->availableSize() - QSize(20, 60));
+            if (!d->isMaximized() && (d->width() < need.width() || d->height() < need.height())) d->resize(d->size().expandedTo(need));
+        }
+    }
+};
+}  // namespace
+
+void openForShot(QWidget *w) {
+    const QString name = qEnvironmentVariable("FURCAM_POP");
+    if (name.isEmpty()) return;
+    for (QAction *a : w->findChildren<QAction *>())
+        if (a->text().remove(QLatin1Char('&')).simplified() == name) return a->trigger();
+}
+
 void setAppModule(AppModule m) {
     g_module = m;
     // Pencere parçaları doğru yazı tipiyle kurulsun
@@ -374,6 +470,8 @@ void applyAppTheme(const Theme &t) {
     static auto *caption = new CaptionPainter(qApp);
     qApp->installEventFilter(caption);
 #endif
+    static auto *dresser = new DialogDresser(qApp);
+    qApp->installEventFilter(dresser);
     qApp->setStyleSheet(QString());
     QApplication::setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
     QApplication::setFont(art::uiFont());

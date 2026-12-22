@@ -29,16 +29,6 @@ namespace {
 bool explicitlyHidden(const QWidget *w) { return w->isHidden() && w->testAttribute(Qt::WA_WState_ExplicitShowHide); }
 
 // "Paralellik Açısı" -> "Paralellik açısı"; kısaltmalar (XY, NC, G41) olduğu gibi kalır
-QString sentenceCase(const QString &s) {
-    static const QLocale tr(QLocale::Turkish, QLocale::Turkey);
-    QStringList words = s.simplified().split(QLatin1Char(' '));
-    for (int i = 1; i < words.size(); ++i) {
-        const QString &w = words[i];
-        if (w.isEmpty() || !w[0].isLetter() || w == tr.toUpper(w)) continue;
-        words[i] = tr.toLower(w.left(1)) + w.mid(1);
-    }
-    return words.join(QLatin1Char(' '));
-}
 
 // Birim etiketten kutunun içine geçer: "İlerleme (mm/dk)" -> "İlerleme", kutuda "950 mm/dk"
 QString withUnit(QString label, QWidget *field) {
@@ -494,4 +484,15 @@ QWidget *OpForm::page(Parts parts, bool mainPage) {
     sc->setFrameShape(QFrame::NoFrame);
     sc->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     return sc;
+}
+
+QString sentenceCase(const QString &s) {
+    static const QLocale tr(QLocale::Turkish, QLocale::Turkey);
+    QStringList words = s.simplified().split(QLatin1Char(' '));
+    for (int i = 1; i < words.size(); ++i) {
+        const QString &w = words[i];
+        if (w.isEmpty() || !w[0].isLetter() || w == tr.toUpper(w)) continue;
+        words[i] = tr.toLower(w.left(1)) + w.mid(1);
+    }
+    return words.join(QLatin1Char(' '));
 }

@@ -174,9 +174,13 @@ private:
     const Tool *m_simShownTool = nullptr;
     QWidget *m_simBar = nullptr;
     class QToolButton *m_simPlayBtn = nullptr;
-    class QSlider *m_simSlider = nullptr;
+    class TimeBar *m_simSlider = nullptr;
     QComboBox *m_simSpeed = nullptr;
-    QLabel *m_simLabel = nullptr;
+    QLabel *m_simTime = nullptr;               // geçen / toplam süre
+    class SimCard *m_simCard = nullptr;        // çarpışma, takım, konum
+    class ModeBar *m_simModes = nullptr;       // Tezgah / Takım / Kesit / Kalan talaş
+    class QToolButton *m_simResultBtn = nullptr, *m_simSectionBtn = nullptr;
+    void simBuildParts();
     class QTimer *m_simTimer = nullptr;
     qint64 m_simLastTick = 0, m_simLastMesh = 0;
     class QElapsedTimer *m_simClock = nullptr;
@@ -229,7 +233,12 @@ private:
     QTreeWidget *m_compTree = nullptr;
     QPlainTextEdit *m_ncView = nullptr;
     QLabel *m_ncInfo = nullptr;
-    class QSyntaxHighlighter *m_ncHighlighter = nullptr;
+    class NcPanel *m_ncPanel = nullptr;
+    void onNcLine(int line);     // koddaki satırın takım konumu 3B ekranda gösterilir
+    void clearNcLine();
+    bool m_ncToolShown = false;
+    int m_dockWidth[2] = {330, 500};  // sol panel genişliği: diğer adımlar, NC Kod
+    int m_dockWide = 0;
     int m_theme = 0;
     int m_activeTool = 0;  // İŞLEME: seçili takım; yeni işlemler bu takımla eklenir (0 = otomatik)
 

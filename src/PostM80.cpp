@@ -187,7 +187,7 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
         }
 
         w.line(QString());
-        w.line(QStringLiteral("(%1 - %2)").arg(asciiComment(op.name), asciiComment(op.typeName())));
+        w.line(ncOpHeader(op));
         // Açıklama (işlem penceresi > Genel > Açıklama): her satır ayrı yorum
         for (const QString &cl : op.p.comment.split(QLatin1Char('\n'), Qt::SkipEmptyParts))
             if (!asciiComment(cl).isEmpty()) w.line(QStringLiteral("(%1)").arg(asciiComment(cl)));
@@ -612,3 +612,5 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
     w.line(QStringLiteral("%"));
     return w.text;
 }
+
+QString ncOpHeader(const Operation &op) { return QStringLiteral("(%1 - %2)").arg(asciiComment(op.name), asciiComment(op.typeName())); }

@@ -10,6 +10,9 @@
 #include "Viewer.h"
 #include "RibbonIcons.h"
 #include "Art.h"
+#include "NcPanel.h"
+#include "SimUi.h"
+#include "Theme.h"
 #include "OpListDelegate.h"
 #include "Theme.h"
 #include "ViewCard.h"
@@ -93,28 +96,6 @@ QPolygonF polyTo(const Poly &p, const std::function<QPointF(double, double)> &f,
     for (const QPointF &pt : p) q << f(pt.x(), mirror ? -pt.y() : pt.y());
     return q;
 }
-
-class NcHl : public QSyntaxHighlighter {
-public:
-    explicit NcHl(QTextDocument *d) : QSyntaxHighlighter(d) {
-        auto fmt = [](QColor c, bool bold = false) { QTextCharFormat f; f.setForeground(c); if (bold) f.setFontWeight(QFont::Bold); return f; };
-        m_rules = {{QRegularExpression(QStringLiteral("\\([^)]*\\)")), fmt(QColor(110, 130, 110))},
-                   {QRegularExpression(QStringLiteral("\\bG0?0\\b")), fmt(QColor(200, 60, 60), true)},
-                   {QRegularExpression(QStringLiteral("\\bG\\d+")), fmt(QColor(31, 95, 168), true)},
-                   {QRegularExpression(QStringLiteral("\\bM\\d+")), fmt(QColor(170, 60, 190), true)},
-                   {QRegularExpression(QStringLiteral("\\bT\\d{4}")), fmt(QColor(200, 120, 0), true)},
-                   {QRegularExpression(QStringLiteral("^N\\d+")), fmt(QColor(0, 120, 120), true)}};
-    }
-protected:
-    void highlightBlock(const QString &text) override {
-        for (auto &r : m_rules) {
-            auto it = r.first.globalMatch(text);
-            while (it.hasNext()) { auto m = it.next(); setFormat(int(m.capturedStart()), int(m.capturedLength()), r.second); }
-        }
-    }
-private:
-    std::vector<std::pair<QRegularExpression, QTextCharFormat>> m_rules;
-};
 
 constexpr int kRoleOp = Qt::UserRole + 1;
 constexpr int kRoleTool = Qt::UserRole + 3;  // İşlem ağacında takım düğümü: istasyon
@@ -433,29 +414,29 @@ LatheWorkspace::LatheWorkspace(QWidget *parent) : QWidget(parent) {
         });
         auto *bar = new QWidget;
         auto *bl = new QHBoxLayout(bar);
-        bl->setContentsMargins(6, 3, 6, 3);
-        m_playBtn = new QToolButton;
-        m_playBtn->setIcon(art::line(QStringLiteral("play")));
+        bl->setContentsMargins(12, 6, 10, 6);
+        bl->setSpacing(6);
+        auto *startBtn = simButton(QStringLiteral("skip-back"), QStringLiteral("Başa"));
+        auto *prevBtn = simButton(QStringLiteral("chevron-left"), QStringLiteral("Bir önceki işlemin başına git"));
+        m_playBtn = simPlayButton();
         m_playBtn->setToolTip(QStringLiteral("Simülasyonu oynat / durdur"));
-        auto *startBtn = new QToolButton;
-        startBtn->setIcon(art::line(QStringLiteral("skip-back")));
-        startBtn->setToolTip(QStringLiteral("Başa"));
-        auto *endBtn = new QToolButton;
-        endBtn->setIcon(art::line(QStringLiteral("skip-forward")));
-        endBtn->setToolTip(QStringLiteral("Sona (tüm talaş)"));
-        auto *closeBtn = new QToolButton;
-        closeBtn->setIcon(art::line(QStringLiteral("x")));
-        closeBtn->setToolTip(QStringLiteral("Simülasyonu kapat"));
-        m_simSlider = new QSlider(Qt::Horizontal);
+        auto *nextBtn = simButton(QStringLiteral("chevron-right"), QStringLiteral("Sonraki işlemin başına git"));
+        auto *endBtn = simButton(QStringLiteral("skip-forward"), QStringLiteral("Sona (tüm talaş)"));
+        auto *closeBtn = simButton(QStringLiteral("x"), QStringLiteral("Simülasyonu kapat"));
+        m_simTime = new QLabel;
+        m_simTime->setTextFormat(Qt::RichText);
+        m_simTime->setAlignment(Qt::AlignCenter);
+        m_simTime->setMinimumWidth(100);
+        m_simTime->setToolTip(QStringLiteral("Geçen süre / toplam süre (tahmini işleme süresi)"));
+        m_simSlider = new TimeBar;
+        m_simSlider->setEnabled(false);
         m_simSpeed = new QComboBox;
         m_simSpeed->addItems({QStringLiteral("Yavaş"), QStringLiteral("Normal"), QStringLiteral("Hızlı"), QStringLiteral("Çok hızlı")});
         m_simSpeed->setCurrentIndex(1);
-        m_simLabel = new QLabel(QStringLiteral("Simülasyon kapalı"));
-        m_simLabel->setMinimumWidth(260);
-        bl->addWidget(startBtn);
-        bl->addWidget(m_playBtn);
-        bl->addWidget(endBtn);
+        m_simSpeed->setToolTip(QStringLiteral("Oynatma hızı"));
+        for (QWidget *w : std::initializer_list<QWidget *>{startBtn, prevBtn, m_playBtn, nextBtn, endBtn, m_simTime}) bl->addWidget(w);
         bl->addWidget(m_simSlider, 1);
+        bl->addSpacing(6);
         bl->addWidget(m_simSpeed);
         m_simMachineBtn = new QToolButton;
         m_simMachineBtn->setText(QStringLiteral("Tezgah"));
@@ -463,6 +444,26 @@ LatheWorkspace::LatheWorkspace(QWidget *parent) : QWidget(parent) {
         m_simMachineBtn->setChecked(QSettings().value(QStringLiteral("lathe/simMachine"), true).toBool());
         m_simMachineBtn->setToolTip(QStringLiteral("3B tezgah görünümü (SMEC SL2500BM): ayna, taret ve tüm istasyonlardaki kalemler (Akko ölçüleri).\n"
                                                    "C ekseni işlemlerinde ayna C açısına döner, tahrikli takım döner. Kalem / taret – ayna çarpışması gösterilir."));
+        m_simCard = new SimCard(m_viewStack, Qt::BottomRightCorner);
+        const auto jump = [this](int dir) {
+            if (!m_simOn) startSimulation();
+            if (m_simTimer->isActive()) { m_simTimer->stop(); setPlayIcon(m_playBtn, false); }
+            std::vector<int> starts;  // işlemlerin ilk hareketi
+            int n = 0;
+            for (const Operation &op : m_job.ops) {
+                if (!op.moves.empty()) starts.push_back(n);
+                n += int(op.moves.size());
+            }
+            const int v = m_simSlider->value();
+            int to = dir > 0 ? m_simSlider->maximum() : 0;
+            for (int s : starts) {
+                if (dir > 0 && s > v) { to = s; break; }
+                if (dir < 0 && s < v) to = s;
+            }
+            m_simSlider->setValue(to);
+        };
+        connect(prevBtn, &QToolButton::clicked, this, [jump] { jump(-1); });
+        connect(nextBtn, &QToolButton::clicked, this, [jump] { jump(+1); });
         connect(m_simMachineBtn, &QToolButton::toggled, this, [this](bool on) {
             QSettings().setValue(QStringLiteral("lathe/simMachine"), on);
             if (on && m_simOn && !is3D()) set3D(true);
@@ -470,7 +471,6 @@ LatheWorkspace::LatheWorkspace(QWidget *parent) : QWidget(parent) {
             viewsChanged(true);
         });
         bl->addWidget(m_simMachineBtn);
-        bl->addWidget(m_simLabel);
         bl->addWidget(closeBtn);
         v->addWidget(bar);
         split->addWidget(mid);
@@ -484,18 +484,18 @@ LatheWorkspace::LatheWorkspace(QWidget *parent) : QWidget(parent) {
             if (v >= m_simSlider->maximum()) {
                 m_simSlider->setValue(m_simSlider->maximum());
                 m_simTimer->stop();
-                m_playBtn->setIcon(art::line(QStringLiteral("play")));
+                setPlayIcon(m_playBtn, false);
             } else
                 m_simSlider->setValue(v);
         });
         connect(m_simSlider, &QSlider::valueChanged, this, [this](int v) { simSeek(v); });
         connect(m_playBtn, &QToolButton::clicked, this, [this] {
             if (!m_simOn) startSimulation();
-            if (m_simTimer->isActive()) { m_simTimer->stop(); m_playBtn->setIcon(art::line(QStringLiteral("play"))); }
+            if (m_simTimer->isActive()) { m_simTimer->stop(); setPlayIcon(m_playBtn, false); }
             else {
                 if (m_simSlider->value() >= m_simSlider->maximum()) m_simSlider->setValue(0);
                 m_simTimer->start();
-                m_playBtn->setIcon(art::line(QStringLiteral("pause")));
+                setPlayIcon(m_playBtn, true);
             }
         });
         connect(startBtn, &QToolButton::clicked, this, [this] { if (!m_simOn) startSimulation(); m_simSlider->setValue(0); });
@@ -582,17 +582,6 @@ QWidget *LatheWorkspace::buildPartTab() {
     sa->setWidget(w);
     return sa;
 }
-
-namespace {
-// FurCam Freze panel araç çubuğu düzeni: küçük simgeler, çerçevesiz
-QToolBar *panelBar() {
-    auto *tb = new QToolBar;
-    tb->setIconSize(QSize(18, 18));
-    tb->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    tb->setStyleSheet(QStringLiteral("QToolBar { border: none; background: transparent; spacing: 2px; }"));
-    return tb;
-}
-}  // namespace
 
 QWidget *LatheWorkspace::buildOpsTab() {
     auto *w = new QWidget;
@@ -745,31 +734,61 @@ QWidget *LatheWorkspace::buildToolsTab() {
 }
 
 QWidget *LatheWorkspace::buildNcPanel() {
-    auto *w = new QWidget;
-    auto *v = new QVBoxLayout(w);
-    v->setContentsMargins(2, 2, 2, 2);
-    QToolBar *tb = panelBar();
-    tb->setToolButtonStyle(Qt::ToolButtonIconOnly);
-    tb->addAction(cmdIcon(Cmd::Refresh), QStringLiteral("NC kodu yeniden oluştur"), this, [this] { generateNc(); });
-    tb->addAction(cmdIcon(Cmd::SaveStl), QStringLiteral("Dosyaya kaydet"), this, [this] { saveNc(); });
-    tb->addAction(cmdIcon(Cmd::SelectAll), QStringLiteral("Panoya kopyala"), this, [this] {
-        QApplication::clipboard()->setText(m_nc->toPlainText());
-        emit message(QStringLiteral("NC kod panoya kopyalandı."));
-    });
-    tb->addSeparator();
-    tb->addAction(cmdIcon(Cmd::ToolLib), QStringLiteral("İşlemlere dön"), this, [this] { showTab(PanelOps); });
-    v->addWidget(tb);
-    m_nc = new QPlainTextEdit;
-    m_nc->setReadOnly(true);
-    m_nc->setLineWrapMode(QPlainTextEdit::NoWrap);
-    m_nc->setFont(art::mono(10));
-    m_nc->setStyleSheet(QStringLiteral("QPlainTextEdit { background: palette(base); border: 1px solid palette(mid); }"));
+    m_ncPanel = new NcPanel;
+    m_ncPanel->setControl(QStringLiteral("Fanuc 0i-TF Plus"));
+    m_nc = m_ncPanel->view();
+    m_ncInfo = m_ncPanel->info();
     m_nc->setPlaceholderText(QStringLiteral("Fanuc 0i-TF Plus NC kodu burada görünecek.\n\nİşleme adımından işlem ekleyin, sonra NC Kod adımında\n\"NC Kod Oluştur\" düğmesine basın."));
-    new NcHl(m_nc->document());
-    v->addWidget(m_nc, 1);
-    m_ncInfo = infoBox();
-    v->addWidget(m_ncInfo);
-    return w;
+    connect(m_ncPanel->refresh(), &QToolButton::clicked, this, [this] { generateNc(); });
+    connect(m_ncPanel->save(), &QPushButton::clicked, this, [this] { saveNc(); });
+    connect(m_ncPanel->options(), &QPushButton::clicked, this, [this] { postSettingsDialog(); });
+    connect(m_ncPanel, &NcPanel::copied, this, [this] { emit message(QStringLiteral("NC kod panoya kopyalandı.")); });
+    connect(m_ncPanel, &NcPanel::linePicked, this, &LatheWorkspace::onNcLine);
+    connect(m_ncPanel, &NcPanel::closed, this, &LatheWorkspace::clearNcLine);
+    return m_ncPanel;
+}
+
+// İşlemlerin koddaki yeri: "N1 (AD)" ya da "(AD - AYNI TAKIM T0101)" satırları. Yolu olmayan işlem kodda yoktur.
+void LatheWorkspace::setNcMarks() {
+    static const QRegularExpression head(QStringLiteral("^N\\d+ \\(|- AYNI TAKIM T\\d+\\)$"));
+    std::vector<int> ops;
+    for (int i = 0; i < int(m_job.ops.size()); ++i)
+        if (!m_job.ops[size_t(i)].moves.empty() && m_job.tool(m_job.ops[size_t(i)].p.station)) ops.push_back(i);
+    std::vector<NcMark> marks;
+    const QStringList lines = m_nc->toPlainText().split(QLatin1Char('\n'));
+    for (int l = 0; l < lines.size() && marks.size() < ops.size(); ++l)
+        if (lines[l].contains(head)) {
+            const int op = ops[marks.size()];
+            marks.push_back({l, op, m_job.ops[size_t(op)].title()});
+        }
+    m_ncPanel->setMarks(std::move(marks));
+}
+
+void LatheWorkspace::onNcLine(int line) {
+    if (m_simOn || !m_ncPanel->isVisible()) return;
+    const int oi = m_ncPanel->opAt(line);
+    clearNcLine();
+    if (oi < 0 || oi >= int(m_job.ops.size())) return;
+    const Operation &op = m_job.ops[size_t(oi)];
+    const Tool *t = m_job.tool(op.p.station);
+    const NcPosition pos = ncPositionAt(m_nc->toPlainText(), line);
+    if (!t || !pos.hasX || !pos.hasZ) return;
+    m_ncToolShown = true;
+    m_view->setTool(t, pos.z, pos.x / 2, pos.c);
+    if (m_card) m_card->hide();
+    m_simCard->setInfo(SimCard::Plain, QStringLiteral("Satır %1").arg(line + 1),
+                       {{QStringLiteral("İşlem"), QStringLiteral("%1. %2").arg(oi + 1).arg(op.title())},
+                        {QStringLiteral("Takım"), QStringLiteral("%1 %2").arg(t->tCode(), t->name)},
+                        {QStringLiteral("Konum"), QStringLiteral("X %1  Z %2").arg(pos.x, 0, 'f', 3).arg(pos.z, 0, 'f', 3)}});
+}
+
+void LatheWorkspace::clearNcLine() {
+    if (!m_ncToolShown) return;
+    m_ncToolShown = false;
+    if (m_simOn) return;
+    m_view->setTool(nullptr, 0, 0);
+    m_simCard->hide();
+    updateCard();
 }
 
 void LatheWorkspace::showTab(int i) {
@@ -1050,7 +1069,8 @@ void LatheWorkspace::setViewColors(const QColor &top, const QColor &bottom) {
 void LatheWorkspace::closeSimulation() { closeSim(); }
 
 void LatheWorkspace::opsChanged() {
-    if (m_simOn) { m_simOn = false; m_simTimer->stop(); m_view->setRemaining(nullptr); m_view->setTool(nullptr, 0, 0); m_view->setPathLimit(-1, -1); m_simTool = nullptr; m_3dMeshDirty = true; }
+    if (m_simOn) { m_simOn = false; m_simTimer->stop(); m_view->setRemaining(nullptr); m_view->setTool(nullptr, 0, 0); m_view->setPathLimit(-1, -1); m_simTool = nullptr; m_3dMeshDirty = true;
+        m_simCard->hide(); m_simTime->clear(); m_simSlider->setParts({}); m_simSlider->setEnabled(false); setPlayIcon(m_playBtn, false); }
     m_simCache.reset();
     updateMachine3D();
     refreshOps();
@@ -1327,6 +1347,7 @@ void LatheWorkspace::startSimulation() {
     bool dirty = false;
     for (const Operation &op : m_job.ops) dirty = dirty || op.dirty;
     if (dirty) computeAll();
+    m_ncToolShown = false;
     m_simOn = true;
     updateCard();
     m_simCache = makeSimCache();
@@ -1334,6 +1355,8 @@ void LatheWorkspace::startSimulation() {
     m_simSlider->blockSignals(true);
     m_simSlider->setRange(0, std::max(0, simTotal() - 1));
     m_simSlider->setValue(0);
+    simBuildParts();
+    m_simSlider->setEnabled(true);
     m_simSlider->blockSignals(false);
     simSeek(0);
 }
@@ -1360,12 +1383,40 @@ void LatheWorkspace::simSeek(int g) {
     m_simOp = oi;
     m_simMove = mi;
     viewsChanged(true);
-    m_simLabel->setText(QStringLiteral("N%1 %2  %3/%4%5%6%7").arg(oi + 1).arg(op.title()).arg(g + 1).arg(simTotal())
-                            .arg(cAxisOp(op.kind) ? QStringLiteral("  C%1").arg(m_simC, 0, 'f', 3) : QString())
-                            .arg(m_sim.warnings.isEmpty() ? QString() : QStringLiteral("  ⚠ %1").arg(m_sim.warnings.size()))
-                            .arg(m_machineHits.isEmpty() ? QString() : QStringLiteral("  ⚠ %1").arg(m_machineHits.join(QStringLiteral(", ")))));
-    m_simLabel->setStyleSheet(m_machineHits.isEmpty() ? QString() : QStringLiteral("color:#d02020;font-weight:bold"));
-    m_simLabel->setToolTip((m_machineHits + m_sim.warnings).join('\n'));
+    const double sec = m_simSlider->secondsAt(g), total = m_simSlider->totalSeconds();
+    m_simTime->setText(QStringLiteral("<b>%1</b> <span style='color:%3'>/ %2</span>").arg(simClock(sec), simClock(total), currentTheme().ribbon.dim.name()));
+    QList<QPair<QString, QString>> rows = {{QStringLiteral("Şu an"), QStringLiteral("%1. %2").arg(oi + 1).arg(op.title())},
+                                           {QStringLiteral("Takım"), t ? QStringLiteral("%1 %2").arg(t->tCode(), t->name) : QStringLiteral("yok")}};
+    if (mi >= 0 && mi < int(op.moves.size()))
+        rows.push_back({QStringLiteral("Konum"), QStringLiteral("X %1  Z %2%3").arg(2 * op.moves[mi].r, 0, 'f', 3).arg(op.moves[mi].z, 0, 'f', 3)
+                                                     .arg(cAxisOp(op.kind) ? QStringLiteral("  C %1").arg(m_simC, 0, 'f', 3) : QString())});
+    rows.push_back({QStringLiteral("Hareket"), QStringLiteral("%1 / %2").arg(g + 1).arg(simTotal())});
+    const QStringList hits = m_machineHits + m_sim.warnings;
+    for (int i = 0; i < std::min(3, int(hits.size())); ++i) rows.push_back({QStringLiteral("Dikkat"), hits[i].size() > 70 ? hits[i].left(68) + QStringLiteral("…") : hits[i]});
+    if (hits.size() > 3) rows.push_back({QString(), QStringLiteral("ve %1 uyarı daha").arg(hits.size() - 3)});
+    m_simCard->setInfo(hits.isEmpty() ? SimCard::Good : SimCard::Bad,
+                       !m_machineHits.isEmpty() ? QStringLiteral("Çarpışma var") : hits.isEmpty() ? QStringLiteral("Buraya kadar uyarı yok") : QStringLiteral("Uyarı var"), rows);
+}
+
+// Zaman çubuğunun parçaları: her işlem hareket sayısı kadar yer kaplar
+void LatheWorkspace::simBuildParts() {
+    std::vector<TimeBar::Part> parts;
+    int n = 0;
+    Job one = m_job;
+    for (size_t i = 0; i < m_job.ops.size(); ++i) {
+        const Operation &op = m_job.ops[i];
+        if (op.moves.empty()) continue;
+        one.ops.assign(1, op);
+        TimeBar::Part p;
+        p.from = n;
+        n += int(op.moves.size());
+        p.to = std::min(n, m_simSlider->maximum());
+        p.number = QString::number(i + 1);
+        p.name = op.title();
+        p.seconds = cycleMinutes(one) * 60;
+        parts.push_back(p);
+    }
+    m_simSlider->setParts(std::move(parts));
 }
 
 void LatheWorkspace::generateNc() {
@@ -1375,6 +1426,7 @@ void LatheWorkspace::generateNc() {
     QStringList warns;
     const QString code = postFanuc(m_job, m_post, &warns);
     m_nc->setPlainText(code);
+    setNcMarks();
     const SimResult sim = simulate(m_job);
     warns << sim.warnings;
     for (const Operation &op : m_job.ops)
@@ -1545,12 +1597,14 @@ void LatheWorkspace::closeSim() {
     m_simTimer->stop();
     m_simOn = false;
     updateCard();
-    m_playBtn->setIcon(art::line(QStringLiteral("play")));
+    setPlayIcon(m_playBtn, false);
     m_view->setRemaining(nullptr);
     m_view->setTool(nullptr, 0, 0);
     m_view->setPathLimit(-1, -1);
-    m_simLabel->setText(QStringLiteral("Simülasyon kapalı"));
-    m_simLabel->setStyleSheet(QString());
+    m_simCard->hide();
+    m_simTime->clear();
+    m_simSlider->setParts({});
+    m_simSlider->setEnabled(false);
     m_simTool = nullptr;
     m_simCache.reset();
     m_machineHits.clear();
@@ -1614,6 +1668,7 @@ void LatheWorkspace::restoreProject(const QJsonObject &o, const Mesh *mesh, cons
     m_activeTool = m_job.tool(ui.value("activeTool").toInt(0)) ? ui.value("activeTool").toInt(0) : 0;
     refreshOps();
     m_nc->setPlainText(o.value("nc").toString());
+    setNcMarks();
     m_ncInfo->setText(o.value("ncInfo").toString());
     if (m_featuresFound) {
         refreshFeatures();
@@ -1639,6 +1694,7 @@ void LatheWorkspace::newProject() {
     m_sel = -1;
     m_view->setHighlight({});
     m_nc->clear();
+    m_ncPanel->setMarks({});
     m_ncInfo->clear();
     syncStockToUi();
     refreshTools();
