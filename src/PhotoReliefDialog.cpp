@@ -100,7 +100,7 @@ PhotoReliefDialog::PhotoReliefDialog(const ToolLibrary &lib, const QString &imag
                                            "Yüz ve detay için yüksek kontrastlı, düz arka planlı fotoğraf en iyi sonucu verir."));
     hint->setWordWrap(true);
     hint->setMaximumWidth(420);
-    hint->setStyleSheet(QStringLiteral("color: palette(mid);"));
+    hint->setStyleSheet(QStringLiteral("color: palette(dark);"));
     left->addWidget(hint);
     left->addStretch();
     root->addLayout(left);

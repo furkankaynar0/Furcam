@@ -1,5 +1,8 @@
 #include "Pictograms.h"
 #include "MainWindow.h"
+#include "Theme.h"
+#include "ViewCard.h"
+#include <QPushButton>
 #include "CadImport.h"
 #include <map>
 #include "FeatureDialogs.h"
@@ -69,6 +72,8 @@ constexpr int kRoleTool = Qt::UserRole + 3;  // Takım düğümü: T numarası
 }
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
+    setAppModule(AppModule::Mill);
+    applyAppTheme(savedTheme());  // parçalar kurulmadan önce: yazı tipi ve renkler hepsine ulaşsın
     setWindowTitle(QStringLiteral("FurCam Freze %1").arg(QApplication::applicationVersion()));
     resize(1400, 860);
 
@@ -86,6 +91,19 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         m_centerStack->addWidget(new QWidget);  // 0: başlangıç ekranı (aşağıda kurulur)
         m_centerStack->addWidget(central);       // 1: 3B çalışma alanı
     }
+    m_viewCard = new ViewCard(m_viewer);
+    connect(m_viewCard->primary(), &QPushButton::clicked, this, [this] {
+        if (m_selectedOp >= 0) onEditOperation(m_selectedOp);
+        else showRibbonPage(3);  // seçili unsurlara işlem ekle: İşleme adımı
+    });
+    connect(m_viewCard->secondary(), &QPushButton::clicked, this, [this] {
+        if (m_selectedOp >= 0) onSimulate(true);
+        else {
+            std::fill(m_featSel.begin(), m_featSel.end(), 0);
+            updateFeatureSelectionInTree();
+            refreshOverlay();
+        }
+    });
     connect(m_viewer, &Viewer::pointPicked, this, &MainWindow::onPointPicked);
     connect(m_viewer, &Viewer::emptyPicked, this, [this](bool add) {
         if (add || m_features.empty()) return;
@@ -114,7 +132,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     });
     refreshTree();
     updateInfo();
-    statusBar()->showMessage(QStringLiteral("Hazır. DOSYA sekmesinden STL modeli veya DXF çizimi açın, ya da test parçası oluşturun."));
+    statusBar()->showMessage(QStringLiteral("Hazır. Dosya menüsünden STL modeli veya DXF çizimi açın, ya da test parçası oluşturun."));
 }
 
 QString MainWindow::toolLibraryPath() const {
@@ -855,8 +873,8 @@ int MainWindow::selfTest() {
     }
     // Şerit sekmeleri, NC kod önizlemesi ve temalar
     {
-        step(QStringLiteral("şerit sekmeleri ve NC kod önizlemesi"));
-        for (int pg = 0; pg < 5; ++pg) {
+        step(QStringLiteral("adımlar ve NC kod önizlemesi"));
+        for (int pg = 0; pg < m_ribbon->pageCount(); ++pg) {
             showRibbonPage(pg);
             QCoreApplication::processEvents();
         }
@@ -1106,13 +1124,13 @@ void MainWindow::refreshOverlay() {
             }
         }
     }
-    // Unsurlar: seçili olanlar sarı (üst ve alt kenar), diğerleri silik turuncu
+    // Unsurlar: seçili olanlar turkuaz (üst ve alt kenar), diğerleri silik gri
     for (size_t k = 0; k < m_features.size() && !m_showingSim; ++k) {
         const Feature &f = m_features[k];
         const bool on = k < m_featSel.size() && m_featSel[k];
         if (!on && f.type == Feature::Flat) continue;
         if (!layerOn(QStringLiteral("feat:%1").arg(int(f.type)))) continue;
-        const QVector3D col = on ? QVector3D(1.0f, 0.92f, 0.1f) : QVector3D(0.55f, 0.4f, 0.2f);
+        const QVector3D col = on ? QVector3D(0.05f, 0.62f, 0.56f) : QVector3D(0.42f, 0.5f, 0.57f);
         auto loop = [&](const std::vector<QPointF> &pl, double z) {
             for (size_t i = 0; i < pl.size(); ++i) {
                 const QPointF a = pl[i], b = pl[(i + 1) % pl.size()];
@@ -1130,10 +1148,15 @@ void MainWindow::refreshOverlay() {
         const Operation &op = m_ops[static_cast<size_t>(k)];
         if (!layerOn(QStringLiteral("tool:%1").arg(op.p.toolNumber))) continue;
         const bool selected = (m_selectedOp < 0) || k == m_selectedOp;
-        const float dim = selected ? 1.0f : 0.35f;
-        const QVector3D cRapid = QVector3D(0.9f, 0.3f, 0.3f) * dim;
-        const QVector3D cFeed = QVector3D(0.2f, 0.85f, 0.95f) * dim;
-        const QVector3D cPlunge = QVector3D(0.95f, 0.85f, 0.2f) * dim;
+        // Kesme: programın vurgu rengi, hızlı: mavi, dalış: yeşil. Seçili olmayan yollar arka plana karışır.
+        auto tone = [&](const QColor &c) {
+            const QColor bg = currentTheme().view2;
+            const float k = selected ? 1.0f : 0.38f;
+            return QVector3D(c.redF() * k + bg.redF() * (1 - k), c.greenF() * k + bg.greenF() * (1 - k), c.blueF() * k + bg.blueF() * (1 - k));
+        };
+        const QVector3D cRapid = tone(currentTheme().dark ? QColor(0x6FB2FF) : QColor(0x1F7AE0));
+        const QVector3D cFeed = tone(currentTheme().ribbon.accentBright);
+        const QVector3D cPlunge = tone(currentTheme().dark ? QColor(0x5CCB8F) : QColor(0x1B7F4B));
         const auto &mv = op.path.moves;
         // 4. eksen: yol makine koordinatında; parça üzerinde göstermek için A açısı geri alınır
         double ay = 0, az = 0;
@@ -1147,7 +1170,38 @@ void MainWindow::refreshOverlay() {
     m_viewer->setOverlay(std::move(segs));
 }
 
+// Seçili işlem: devir, ilerleme, derinlik, süre. İşlem yoksa seçili unsurlar.
+void MainWindow::updateViewCard() {
+    if (!m_viewCard) return;
+    if (!m_showingSim && m_selectedOp >= 0 && m_selectedOp < static_cast<int>(m_ops.size())) {
+        const Operation &op = m_ops[static_cast<size_t>(m_selectedOp)];
+        QList<QPair<QString, QString>> v = {{QStringLiteral("Devir"), QString::number(op.p.rpm)},
+                                            {QStringLiteral("İlerleme"), QString::number(op.p.feed, 'f', 0)}};
+        if (!op.dirty && !op.path.moves.empty()) {
+            float zmin = 1e9f;
+            for (const Move &m : op.path.moves)
+                if (m.type != Move::Rapid) zmin = std::min(zmin, m.p.z());
+            const Bounds mb = modelBounds();
+            if (mb.valid && zmin < 1e8f) v.push_back({QStringLiteral("En derin Z"), QString::number(double(zmin - m_stock.originPoint(mb).z()), 'f', 2)});
+            v.push_back({QStringLiteral("Süre"), formatDuration(estimateSeconds(op.path, op.p, m_machine))});
+        }
+        m_viewCard->primary()->setText(QStringLiteral("Ayarları aç"));
+        m_viewCard->secondary()->setText(QStringLiteral("İzle"));
+        m_viewCard->show(QStringLiteral("%1. %2").arg(m_selectedOp + 1).arg(op.name), v, op.warnings.join('\n'));
+        return;
+    }
+    const std::vector<int> fs = m_showingSim ? std::vector<int>{} : selectedFeatures();
+    if (fs.empty()) {
+        m_viewCard->hide();
+        return;
+    }
+    m_viewCard->primary()->setText(QStringLiteral("İşlem ekle"));
+    m_viewCard->secondary()->setText(QStringLiteral("Seçimi kaldır"));
+    m_viewCard->show(fs.size() == 1 ? m_features[size_t(fs[0])].describe() : QStringLiteral("%1 unsur seçili").arg(fs.size()), {});
+}
+
 void MainWindow::updateInfo() {
+    updateViewCard();
     const Bounds mb = modelBounds();
     if (!mb.valid) {
         m_info->setText(QStringLiteral("<b>Makine:</b> %1<br>Model veya çizim yüklü değil.").arg(m_machine.name));
@@ -1237,7 +1291,7 @@ bool MainWindow::generateGcode(QString &code, QStringList &warnings, const QStri
 
 void MainWindow::onSaveGcode() {
     if (m_ops.empty()) {
-        QMessageBox::information(this, QStringLiteral("G-code"), QStringLiteral("Önce İŞLEME sekmesinden en az bir işlem ekleyin."));
+        QMessageBox::information(this, QStringLiteral("G-code"), QStringLiteral("Önce İşleme adımından en az bir işlem ekleyin."));
         return;
     }
     const QString base = m_mesh.empty() ? (m_drawing.empty() ? QStringLiteral("program") : m_drawing.name) : m_mesh.name;
@@ -1328,6 +1382,7 @@ void MainWindow::runFullSimulation(bool uptoSelected) {
     m_viewer->setMesh(r.mesh);
     m_viewer->setStockVisible(false);
     m_showingSim = true;
+    updateViewCard();
     statusBar()->showMessage(QStringLiteral("Simülasyon tamamlandı (%1 sn, ızgara %2 mm). Simülasyon > Modeli göster ile geri dönün.")
                                  .arg(t.elapsed() / 1000.0, 0, 'f', 1)
                                  .arg(res, 0, 'f', 2));
@@ -1387,6 +1442,7 @@ void MainWindow::onShowModel() {
     m_viewer->setStockVisible(m_showStock->isChecked());
     m_showingSim = false;
     refreshOverlay();
+    updateViewCard();
 }
 
 void MainWindow::onAbout() {
@@ -1422,7 +1478,7 @@ void MainWindow::onFindFeatures() {
     statusBar()->showMessage(QStringLiteral("%1 unsur bulundu.").arg(m_features.size()), 6000);
 }
 
-// Strateji menüsü: gruplu, simgeli. Desteklenmeyen EdgeCAM çevrimleri soluk gösterilir.
+// Strateji menüsü (sağ tık): gruplu, resimli.
 void MainWindow::populateStrategyMenu(QMenu *menu, QToolBar *tb) {
     const QStringList names = opTypeNames();
     auto add = [&](QMenu *m, OpType t, Pic pic, bool toolbar = false) {
@@ -1430,17 +1486,12 @@ void MainWindow::populateStrategyMenu(QMenu *menu, QToolBar *tb) {
         QAction *a = m->addAction(strategyIcon(pic), names[i] + QStringLiteral("…"), this, [this, t] { onAddOperation(t); });
         if (tb && toolbar) tb->addAction(a);
     };
-    auto grey = [&](QMenu *m, const QString &name, Pic pic) {
-        QAction *a = m->addAction(strategyIcon(pic), name);
-        a->setEnabled(false);
-        a->setToolTip(QStringLiteral("Bu sürümde yok"));
-    };
     QMenu *g2 = menu->addMenu(QStringLiteral("2D / 2.5D çevrimler"));
     add(g2, OpType::Facing, Pic::Facing, true);
     add(g2, OpType::Contour2D, Pic::Contour, true);
     add(g2, OpType::Pocket2D, Pic::Pocket, true);
     add(g2, OpType::Slot, Pic::Slot);
-    add(g2, OpType::TrochoidalSlot, Pic::Slot, true);
+    add(g2, OpType::TrochoidalSlot, Pic::Trochoidal, true);
     add(g2, OpType::Chamfer2D, Pic::Chamfer, true);
     add(g2, OpType::Engrave, Pic::Engrave);
     add(g2, OpType::TextEngrave, Pic::Text);
@@ -1462,7 +1513,6 @@ void MainWindow::populateStrategyMenu(QMenu *menu, QToolBar *tb) {
     add(gf, OpType::CornerClean, Pic::Corner);
     add(gf, OpType::SpringPass, Pic::Spring);
     add(gf, OpType::SurfaceForm, Pic::IsoLines);
-    grey(gf, QStringLiteral("Yüzey hattında tarama (gerçek yüzey gerekir)"), Pic::IsoLines);
     QMenu *gp = menu->addMenu(QStringLiteral("Yansıtma"));
     add(gp, OpType::ProjectCurve, Pic::ProjCurve);
     add(gp, OpType::ProjectBoundary, Pic::ProjBoundary);
@@ -1474,8 +1524,4 @@ void MainWindow::populateStrategyMenu(QMenu *menu, QToolBar *tb) {
     g4->addAction(strategyIcon(Pic::RotIndex), QStringLiteral("Çok yüzlü endeksli (3+1)…"), this, [this] { axis4MultiFace(); });
     g4->addAction(strategyIcon(Pic::RotWrap), QStringLiteral("Silindire sar (kanal)…"), this, [this] { axis4Wrap(OpType::Slot); });
     g4->addAction(strategyIcon(Pic::RotIndex), QStringLiteral("Seçili işlemi 4. eksene al…"), this, [this] { axis4SelectedOp(); });
-    QMenu *gx = menu->addMenu(QStringLiteral("5 eksen (bu sürümde yok)"));
-    grey(gx, QStringLiteral("Beş eksen"), Pic::FiveAxis);
-    grey(gx, QStringLiteral("İleri beş eksen"), Pic::FiveAxis);
-    grey(gx, QStringLiteral("Eklemeli imalat"), Pic::Additive);
 }

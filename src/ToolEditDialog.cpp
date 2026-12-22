@@ -1,4 +1,6 @@
 #include "ToolEditDialog.h"
+#include "Art.h"
+#include "Theme.h"
 #include <QTimer>
 
 #include "ToolLibraryDialog.h"
@@ -48,7 +50,7 @@ QLabel *picLabel() {
     auto *l = new QLabel;
     l->setFixedSize(kPicW, kPicH);
     l->setAlignment(Qt::AlignCenter);
-    l->setStyleSheet(QStringLiteral("QLabel{background:white;border:1px solid #c8cdd5;}"));
+    l->setStyleSheet(QStringLiteral("QLabel{background:white;border:1px solid palette(mid);border-radius:8px;}"));
     return l;
 }
 
@@ -122,14 +124,12 @@ ToolEditDialog::ToolEditDialog(const Tool &tool, const ToolLibrary *lib, QWidget
     buildSpindle(pages[4]);
     buildAngleHead(pages[5]);
 
-    // Alt çubuk: koyu şerit, solda yardım, sağda TAMAM / İptal (EdgeCAM düzeni)
+    // Alt çubuk: solda yardım, sağda TAMAM / İptal
     auto *bar = new QFrame;
-    bar->setObjectName(QStringLiteral("toolEditBar"));
-    bar->setStyleSheet(QStringLiteral("#toolEditBar{background:#111;}"
-                                      "#toolEditBar QPushButton{min-width:110px;min-height:26px;color:white;border:1px solid #ddd;background:#111;}"
-                                      "#toolEditBar QPushButton#ok{background:#1874cd;border-color:#1874cd;}"
-                                      "#toolEditBar QToolButton{color:white;background:#1874cd;border-radius:12px;min-width:24px;min-height:24px;font-weight:bold;}"));
+    bar->setObjectName(QStringLiteral("fcBottom"));
+    bar->setStyleSheet(dialogFootStyle());
     auto *helpBtn = new QToolButton;
+    helpBtn->setObjectName(QStringLiteral("help"));
     helpBtn->setText(QStringLiteral("?"));
     helpBtn->setToolTip(QStringLiteral("Yardım"));
     auto *ok = new QPushButton(QStringLiteral("TAMAM"));
@@ -478,7 +478,7 @@ void ToolEditDialog::buildLoading(QWidget *w) {
     g->setColumnStretch(1, 1);
     auto *note = new QLabel(QStringLiteral("Tutucu ölçüleri çarpışma kontrolünde kullanılır. Pensten taşma, Diğer sekmesindeki Max Kesme Boyu ile aynıdır."));
     note->setWordWrap(true);
-    note->setStyleSheet(QStringLiteral("color:#555"));
+    note->setStyleSheet(QStringLiteral("color: palette(dark);"));
     m_picLoad = picLabel();
     auto *h = new QHBoxLayout(w);
     auto *left = new QVBoxLayout;
@@ -571,7 +571,7 @@ void ToolEditDialog::buildSpindle(QWidget *w) {
     auto *sug = new QPushButton(QStringLiteral("Önerilen değerleri yaz"));
     m_suggestInfo = new QLabel;
     m_suggestInfo->setWordWrap(true);
-    m_suggestInfo->setStyleSheet(QStringLiteral("color:#555"));
+    m_suggestInfo->setStyleSheet(QStringLiteral("color: palette(dark);"));
     connect(sug, &QPushButton::clicked, this, &ToolEditDialog::suggestCuts);
     auto *g = new QGridLayout;
     int r = 0;
@@ -615,7 +615,7 @@ void ToolEditDialog::buildAngleHead(QWidget *w) {
     g->addWidget(m_ahOffset, 2, 1);
     auto *note = new QLabel(QStringLiteral("Wellon VMC 1160'ta açılı kafa yok. Bilgi kütüphanede saklanır ama post açılı kafa kodu üretmez."));
     note->setWordWrap(true);
-    note->setStyleSheet(QStringLiteral("color:#555"));
+    note->setStyleSheet(QStringLiteral("color: palette(dark);"));
     g->addWidget(note, 3, 0, 1, 2);
     g->setColumnStretch(1, 1);
     m_picAngle = picLabel();

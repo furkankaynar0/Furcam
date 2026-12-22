@@ -1,4 +1,5 @@
 #include "ToolPictures.h"
+#include "Art.h"
 
 #include <QLinearGradient>
 #include <QPainter>
@@ -325,6 +326,25 @@ QString n(double v) { return QString::number(v, 'g', 4); }
 }  // namespace
 
 QIcon toolTypeIcon(ToolType type, int size) {
+    // Sık kullanılan tipler 3B resimle; özel biçimliler (T, lolipop, kırlangıç, konik...) kendi kesitiyle çizilir
+    const char *pic = nullptr;
+    switch (type) {
+    case ToolType::FlatEndMill: pic = "k_duz"; break;
+    case ToolType::SlotDrill: pic = "k_duz"; break;
+    case ToolType::BallEndMill: pic = "k_kure"; break;
+    case ToolType::BullNose: pic = "k_radus"; break;
+    case ToolType::FaceMill: pic = "k_tarama"; break;
+    case ToolType::Drill: pic = "k_matkap"; break;
+    case ToolType::Tap: pic = "k_kilavuz"; break;
+    case ToolType::ThreadMill: pic = "k_kilavuz"; break;
+    case ToolType::Chamfer: pic = "k_pah"; break;
+    case ToolType::Countersink: pic = "k_pah"; break;
+    case ToolType::Engraver: pic = "k_pah"; break;
+    case ToolType::CenterDrill: pic = "k_punta"; break;
+    default: break;
+    }
+    if (pic)
+        if (const QIcon i = art::picture(QLatin1String(pic)); !i.isNull()) return i;
     QPixmap pm(size, size);
     pm.fill(Qt::transparent);
     QPainter pa(&pm);

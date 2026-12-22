@@ -1,5 +1,7 @@
 // Unsur Bul penceresi (torna): EdgeCAM "Unsur Bul" düzeni
 #include "LatheDialogs.h"
+#include "Art.h"
+#include "Theme.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -92,7 +94,6 @@ QCheckBox *chk(bool v) {
 
 LatheFeatureDialog::LatheFeatureDialog(LatheFeatureOptions &opt, QWidget *parent) : QDialog(parent), m_opt(opt), m_work(opt) {
     setWindowTitle(QStringLiteral("Unsur Bul"));
-    setStyleSheet(QStringLiteral("QDialog { background:#f4f6f9; }"));
     auto *v = new QVBoxLayout(this);
     v->setContentsMargins(0, 0, 0, 0);
     auto *title = new QLabel(QStringLiteral("  Unsur Bul"));
@@ -233,7 +234,7 @@ LatheFeatureDialog::LatheFeatureDialog(LatheFeatureOptions &opt, QWidget *parent
                                             "Freze unsurları modelin eksene dik kesitlerinin tornalanmış profille farkından bulunur: "
                                             "üstü açık olanlar alından (G12.1, eksenel freze), çevreye açık olanlar yandan (G07.1, radyal freze) işlenir."));
     fnote->setWordWrap(true);
-    fnote->setStyleSheet(QStringLiteral("color:#555"));
+    fnote->setStyleSheet(QStringLiteral("color: palette(dark);"));
     ff->addRow(fnote);
     tabs->addTab(fp, QStringLiteral("Freze"));
     m_apply.push_back([=, &w] { w.findMill = cMill->isChecked(); w.axialHoles = cAx->isChecked(); w.radialHoles = cRad->isChecked(); w.maxHoleDia = maxH->value(); w.faceMill = cFm->isChecked(); w.sideMill = cSm->isChecked(); });
@@ -246,19 +247,20 @@ LatheFeatureDialog::LatheFeatureDialog(LatheFeatureOptions &opt, QWidget *parent
                                             "sağ tıklayınca diğer işlemler eklenir; işlem unsurun Z aralığı ve ölçüleriyle açılır. "
                                             "Profil değişince (eksen, ters çevirme, döndürme) unsurlar kendiliğinden yeniden bulunur."));
     snote->setWordWrap(true);
-    snote->setStyleSheet(QStringLiteral("color:#555"));
+    snote->setStyleSheet(QStringLiteral("color: palette(dark);"));
     sf->addRow(snote);
     tabs->addTab(sp, QStringLiteral("Seçenekler"));
 
     // alt şerit
     auto *band = new QWidget;
-    band->setStyleSheet(QStringLiteral("background:#111;"));
+    band->setObjectName(QStringLiteral("fcBottom"));
+    band->setAttribute(Qt::WA_StyledBackground);
+    band->setStyleSheet(dialogFootStyle());
     auto *bl = new QHBoxLayout(band);
     bl->addStretch(1);
     auto *ok = new QPushButton(QStringLiteral("TAMAM"));
     auto *cancel = new QPushButton(QStringLiteral("İptal"));
-    ok->setStyleSheet(QStringLiteral("QPushButton{background:#1463ff;color:white;padding:6px 30px;border:1px solid white;}"));
-    cancel->setStyleSheet(QStringLiteral("QPushButton{background:#111;color:white;padding:6px 30px;border:1px solid white;}"));
+    ok->setObjectName(QStringLiteral("ok"));
     bl->addWidget(ok);
     bl->addWidget(cancel);
     v->addWidget(band);

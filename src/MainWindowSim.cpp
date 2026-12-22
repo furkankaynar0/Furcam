@@ -321,6 +321,7 @@ bool MainWindow::maybeRotarySim(bool uptoSelected, double fraction) {
     m_viewer->setStockVisible(false);
     m_viewer->setOverlay({});  // takım yolu çizgileri sonucu örtmesin (Modeli göster ile geri gelir)
     m_showingSim = true;
+    updateViewCard();
     statusBar()->showMessage(QStringLiteral("4 eksen simülasyonu tamamlandı (%1 sn): %2, G0 çarpma %3. Simülasyon > Modeli göster ile geri dönün.")
                                  .arg(t.elapsed() / 1000.0, 0, 'f', 1)
                                  .arg(!r.hasModel ? QStringLiteral("model yok") : r.gougeCells > 0 ? QStringLiteral("oyma en fazla %1 mm").arg(r.maxGouge, 0, 'f', 2) : QStringLiteral("oyma yok"))
@@ -365,6 +366,7 @@ void MainWindow::onSimulate(bool uptoSelected) {
     m_viewer->setMesh(m_player->stockMesh());
     m_viewer->setStockVisible(false);
     m_showingSim = true;
+    updateViewCard();
     m_simBar->show();
     m_simMachine = std::make_shared<MillMachineHolder>();
     m_simMachine->m = machine::buildMill(ctx.stock);

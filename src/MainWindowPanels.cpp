@@ -2,6 +2,7 @@
 // Katmanlar paneli (model, kütük, çizim, unsur tipleri, takım yolları göster / gizle),
 // Takip (anlık X Y Z, G54'e göre) ve Bilgi Penceresi (durum mesajları geçmişi), Pencereler menüsü.
 #include "MainWindow.h"
+#include "Ribbon.h"
 #include "RibbonIcons.h"
 #include "TestParts.h"
 #include "Viewer.h"
@@ -39,7 +40,6 @@ QDockWidget *panelDock(QMainWindow *w, const QString &title, const QString &name
     dock->setObjectName(name);
     dock->setWidget(content);
     dock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable | QDockWidget::DockWidgetClosable);
-    dock->setStyleSheet(QStringLiteral("QDockWidget { font-size: 15px; } QDockWidget::title { padding: 4px 6px; background: palette(window); }"));
     return dock;
 }
 
@@ -309,7 +309,7 @@ void MainWindow::buildExtraPanels() {
         resizeDocks({m_infoDock}, {110}, Qt::Vertical);
     }
     QSettings st;
-    if (!st.value(QStringLiteral("ui/bottomPanels"), true).toBool()) {
+    if (!st.value(QStringLiteral("ui/altPaneller"), false).toBool()) {
         m_infoDock->hide();
         m_trackDock->hide();
     }
@@ -364,7 +364,7 @@ QMenu *MainWindow::makeWindowsMenu() {
                 d->setVisible(on);
                 if (on) d->raise();
                 if (d == m_infoDock || d == m_trackDock)
-                    QSettings().setValue(QStringLiteral("ui/bottomPanels"), m_infoDock->isVisible() || m_trackDock->isVisible());
+                    QSettings().setValue(QStringLiteral("ui/altPaneller"), m_infoDock->isVisible() || m_trackDock->isVisible());
             });
         }
         menu->addSeparator();
@@ -384,14 +384,12 @@ QMenu *MainWindow::makeWindowsMenu() {
             for (QDockWidget *d : {m_infoDock, m_trackDock}) {
                 d->setFloating(false);
                 addDockWidget(Qt::BottomDockWidgetArea, d);
-                d->show();
+                d->hide();
             }
             tabifyDockWidget(m_infoDock, m_trackDock);
-            m_infoDock->raise();
-            resizeDocks({m_setupDock}, {380}, Qt::Horizontal);
-            resizeDocks({m_infoDock}, {110}, Qt::Vertical);
-            m_setupDock->raise();
-            QSettings().setValue(QStringLiteral("ui/bottomPanels"), true);
+            resizeDocks({m_setupDock}, {330}, Qt::Horizontal);
+            QSettings().setValue(QStringLiteral("ui/altPaneller"), false);
+            onRibbonPage(m_ribbon->currentPage());
         });
     });
     return menu;

@@ -17,6 +17,7 @@
 #include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QFileInfo>
+#include "Ribbon.h"
 #include <QMessageBox>
 #include <QRadioButton>
 #include <QSettings>
@@ -33,6 +34,7 @@ void MainWindow::updateWindowTitle() {
     QString t = QStringLiteral("FurCam Freze %1").arg(QApplication::applicationVersion());
     if (!m_projectPath.isEmpty()) t = QFileInfo(m_projectPath).fileName() + QStringLiteral(" - ") + t;
     setWindowTitle(t);
+    m_ribbon->setFileName(m_projectPath.isEmpty() ? (m_mesh.empty() ? (m_drawing.empty() ? QString() : m_drawing.name) : m_mesh.name) : QFileInfo(m_projectPath).fileName());
 }
 
 bool MainWindow::saveProjectTo(const QString &path) {

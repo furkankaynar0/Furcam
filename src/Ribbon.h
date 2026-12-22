@@ -1,37 +1,64 @@
 #pragma once
-// Şeritli (ribbon) üst menü: hızlı erişim çubuğu + sekmeler (DOSYA, AYAR, UNSURLAR, İŞLEME, NC KOD).
-// Her sekme gruplardan oluşur; grupta büyük (simge üstte, yazı altta) ve küçük (3'lü sütun) düğmeler bulunur.
+// FurCam üst alanı. İki satır:
+//  1) Üst çubuk: logo, program adı, Dosya menüsü, dosya adı; ortada iş adımları (Parça, Unsurlar, İşleme, ...); sağda hızlı düğmeler ve komut arama
+//  2) Bant: seçili adımın komutları. İşleme adımında resimli strateji kartları (solda kategori düğmeleri, sağda ana komutlar)
 #include <QColor>
+#include <QIcon>
+#include <QList>
+#include <QString>
 #include <QWidget>
 
 class QAction;
+class QButtonGroup;
+class QGridLayout;
 class QHBoxLayout;
+class QLabel;
+class QLineEdit;
 class QMenu;
 class QStackedWidget;
-class QTabBar;
+class QStandardItemModel;
 class QToolBar;
 class QToolButton;
 class QVBoxLayout;
+class StepButton;
 
-// Şerit renkleri (temaya göre değişir)
+// Arayüz renkleri (temaya göre değişir). Varsayılanlar açık tema.
 struct RibbonColors {
-    QColor bar{243, 245, 248}, page{255, 255, 255}, border{201, 211, 224}, text{27, 42, 64}, dim{80, 96, 122};
-    QColor accent{31, 95, 168}, accentText{31, 95, 168}, hover{219, 232, 248}, disabled{160, 168, 180};
+    QColor bar{0xFBFCFD}, page{0xFBFCFD}, bg{0xEDF1F4}, field{0xFFFFFF}, border{0xD3DCE2};
+    QColor text{0x15242F}, dim{0x526472}, disabled{0x9AA8B2};
+    QColor accent{0xC4500C}, accentBright{0xF0641E}, accentSoft{0xFBE9DF}, accentOn{0xFFFFFF};
+    QColor sel{0x15242F}, selText{0xFFFFFF};         // seçili adım / sekme
+    QColor head{0x15242F}, headBack{0x51636F};       // pencere başlığı: öndeki, arkadaki
+    QColor card1{0xF3F6F8}, card2{0xDDE5EA};         // kart zemini
+    QColor ok{0x1B7F4B}, warn{0xB45F06};
 };
+// Stil metnindeki @ad yer tutucularını renklerle doldurur
+QString ribbonFill(QString style, const RibbonColors &c);
 
 class RibbonGroup : public QWidget {
     Q_OBJECT
 public:
+    struct Entry {
+        QAction *action = nullptr;
+        QMenu *menu = nullptr;
+    };
     RibbonGroup(const QString &title, QWidget *parent = nullptr);
     // Büyük düğme. label boşsa eylemin yazısı kullanılır; "\n" ile iki satıra bölünebilir.
     QToolButton *addLarge(QAction *a, const QString &label = QString(), QMenu *menu = nullptr);
-    // Küçük düğme (16 px simge + yazı); üçü bir sütun oluşturur.
+    // Küçük düğme (simge + yazı); üçü bir sütun oluşturur.
     QToolButton *addSmall(QAction *a, QMenu *menu = nullptr);
+    // Resimli strateji kartı
+    QToolButton *addCard(QAction *a, const QString &label = QString(), QMenu *menu = nullptr);
+    QString title() const { return m_title; }
+    const QList<Entry> &entries() const { return m_entries; }
 
 private:
+    QToolButton *make(QAction *a, const QString &objectName, const QString &label, QMenu *menu);
+    QString m_title;
     QHBoxLayout *m_row = nullptr;
     QVBoxLayout *m_smallCol = nullptr;
     int m_smallCount = 0;
+    QList<Entry> m_entries;
 };
 
 class RibbonPage : public QWidget {
@@ -39,26 +66,59 @@ class RibbonPage : public QWidget {
 public:
     explicit RibbonPage(QWidget *parent = nullptr);
     RibbonGroup *addGroup(const QString &title);
+    // Kategori: soldaki düğmeye basınca kartları görünür
+    RibbonGroup *addTab(const QString &title);
+    // Sağdaki ana komut düğmesi (ikisi bir sütun)
+    void addSide(QAction *a, const QString &label = QString());
+    int currentTab() const;
+    void setCurrentTab(int i);
+    int tabCount() const { return int(m_tabGroups.size()); }
+    const QList<RibbonGroup *> &groups() const { return m_groups; }
 
 private:
-    QHBoxLayout *m_lay = nullptr;
+    QHBoxLayout *m_lay = nullptr, *m_groupRow = nullptr;
+    QGridLayout *m_cats = nullptr, *m_side = nullptr;
+    QButtonGroup *m_catButtons = nullptr;
+    QStackedWidget *m_tabStack = nullptr;
+    QList<RibbonGroup *> m_groups, m_tabGroups;
+    int m_sideCount = 0;
 };
 
 class Ribbon : public QWidget {
     Q_OBJECT
 public:
     explicit Ribbon(QWidget *parent = nullptr);
+    void setModuleName(const QString &name);  // "Freze", "Torna", "Tel Erozyon"
+    void setFileName(const QString &name);
     QToolBar *quickAccess() const { return m_quick; }
+    // İlk sayfa "Dosya" menüsüdür; sonrakiler numaralı adım olur
     RibbonPage *addPage(const QString &title);
+    RibbonPage *page(int i) const;
+    int pageCount() const;
     int currentPage() const;
     void setCurrentPage(int i);
+    void setStepDone(int page, bool done);  // adımın numarası yerine onay işareti
     void setColors(const RibbonColors &c);
 
 signals:
     void pageChanged(int index);
+    void stepClicked(int index);  // kullanıcı adıma bastı (pageChanged'den sonra)
+
+protected:
+    void resizeEvent(QResizeEvent *e) override;
 
 private:
+    void fillFileMenu();
+    void collectCommands();
+    QLabel *m_logo = nullptr, *m_module = nullptr, *m_file = nullptr;
+    QToolButton *m_fileBtn = nullptr;
+    QMenu *m_fileMenu = nullptr;
+    QWidget *m_steps = nullptr;
+    QHBoxLayout *m_stepRow = nullptr;
+    QList<StepButton *> m_stepButtons;
     QToolBar *m_quick = nullptr;
-    QTabBar *m_tabs = nullptr;
+    QLineEdit *m_search = nullptr;
+    QStandardItemModel *m_commands = nullptr;
     QStackedWidget *m_stack = nullptr;
+    QList<RibbonPage *> m_pages;
 };

@@ -10,6 +10,7 @@
 #include "ProjectIO.h"
 #include "Ribbon.h"
 #include "RibbonIcons.h"
+#include "Art.h"
 #include "Theme.h"
 
 #include <QAction>
@@ -45,15 +46,14 @@ using lathe::OpKind;
 namespace {
 const QString kTcamFilter = QStringLiteral("FurCam Torna projesi (*.tcam)");
 const QString kOpenFilter = QStringLiteral("FurCam Torna projesi (*.tcam);;Eski FurCAM projesi, torna işi (*.fcam)");
-// Şerit sekmeleri FurCam Freze ile aynı düzende
-enum Page { PageFile, PageSetup, PageFeatures, PageMachining, PageNc };
+// Adımlar FurCam Freze ile aynı düzende
+enum Page { PageFile, PageSetup, PageFeatures, PageMachining, PageSim, PageNc };
 
 QDockWidget *makeDock(QMainWindow *w, const QString &title, const QString &name, QWidget *content) {
     auto *dock = new QDockWidget(title, w);
     dock->setObjectName(name);
     dock->setWidget(content);
     dock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
-    dock->setStyleSheet(QStringLiteral("QDockWidget { font-size: 15px; } QDockWidget::title { padding: 4px 6px; background: palette(window); }"));
     return dock;
 }
 
@@ -69,6 +69,8 @@ int pageForPanel(int panel) {
 }  // namespace
 
 TornaWindow::TornaWindow(QWidget *parent) : QMainWindow(parent) {
+    setAppModule(AppModule::Lathe);
+    applyAppTheme(savedTheme());  // parçalar kurulmadan önce: yazı tipi ve renkler hepsine ulaşsın
     resize(1500, 950);
     // FurCam Freze düzeni: şerit üstte, solda sekmeli paneller (Ayar / Unsurlar / İşlem / Takımlar / NC Kod), ortada görünüm
     m_ribbon = new Ribbon(this);
@@ -78,15 +80,16 @@ TornaWindow::TornaWindow(QWidget *parent) : QMainWindow(parent) {
     setDockNestingEnabled(false);
     {
         struct D { int panel; QString title, name; };
-        const D ds[] = {{LatheWorkspace::PanelSetup, QStringLiteral("Ayar"), QStringLiteral("tornaSetupDock")},
+        const D ds[] = {{LatheWorkspace::PanelSetup, QStringLiteral("Parça"), QStringLiteral("tornaSetupDock")},
                         {LatheWorkspace::PanelFeatures, QStringLiteral("Unsurlar"), QStringLiteral("tornaFeatDock")},
-                        {LatheWorkspace::PanelOps, QStringLiteral("İşlem"), QStringLiteral("tornaOpsDock")},
+                        {LatheWorkspace::PanelOps, QStringLiteral("İşlemler"), QStringLiteral("tornaOpsDock")},
                         {LatheWorkspace::PanelTools, QStringLiteral("Takımlar"), QStringLiteral("tornaToolsDock")},
                         {LatheWorkspace::PanelNc, QStringLiteral("NC Kod"), QStringLiteral("tornaNcDock")}};
         QDockWidget *prev = nullptr;
         for (const D &d : ds) {
             QDockWidget *dock = makeDock(this, d.title, d.name, m_lathe->panel(d.panel));
             m_docks[d.panel] = dock;
+            if (d.panel == LatheWorkspace::PanelOps) dock->setTitleBarWidget(m_lathe->opsHeader());
             addDockWidget(Qt::LeftDockWidgetArea, dock);
             if (prev) tabifyDockWidget(prev, dock);
             prev = dock;
@@ -95,7 +98,7 @@ TornaWindow::TornaWindow(QWidget *parent) : QMainWindow(parent) {
                 if (vis) m_lathe->setCurrentPanel(panel);
             });
         }
-        resizeDocks({m_docks[LatheWorkspace::PanelSetup]}, {430}, Qt::Horizontal);
+        resizeDocks({m_docks[LatheWorkspace::PanelSetup]}, {330}, Qt::Horizontal);
         m_docks[LatheWorkspace::PanelSetup]->raise();
     }
     connect(m_lathe, &LatheWorkspace::panelRequested, this, [this](int panel) { raisePanel(panel); });
@@ -108,6 +111,15 @@ TornaWindow::TornaWindow(QWidget *parent) : QMainWindow(parent) {
     buildRibbon();
     applyTheme(QSettings().value(QStringLiteral("ui/theme"), 0).toInt());
     connect(m_ribbon, &Ribbon::pageChanged, this, &TornaWindow::onRibbonPage);
+    connect(m_ribbon, &Ribbon::stepClicked, this, [this](int page) {
+        // Simülasyon adımı: her şey hesaplıysa hemen başlar
+        if (page != PageSim || m_lathe->job().ops.empty()) return;
+        for (const auto &o : m_lathe->job().ops)
+            if (o.dirty) return;
+        m_lathe->startSimulation();
+    });
+    connect(m_lathe, &LatheWorkspace::changed, this, &TornaWindow::updateSteps);
+    updateSteps();
     m_ribbon->setCurrentPage(PageSetup);
     onRibbonPage(PageSetup);
     updateWindowTitle();
@@ -119,12 +131,14 @@ void TornaWindow::showRibbonPage(int page) { m_ribbon->setCurrentPage(page); }
 void TornaWindow::raisePanel(int panel) {
     QDockWidget *d = m_docks[std::clamp(panel, 0, int(LatheWorkspace::PanelCount) - 1)];
     if (!d) return;
+    for (QDockWidget *o : m_docks)  // solda tek panel durur; ayrılmış paneller yerinde kalır
+        if (o && o != d && !o->isFloating()) o->hide();
     d->show();
     d->raise();
     m_lathe->setCurrentPanel(panel);
     // şerit sekmesi panele uysun (FurCam Freze gibi)
     const int pg = pageForPanel(panel);
-    if (m_ribbon->currentPage() != PageFile && m_ribbon->currentPage() != pg) {
+    if (m_ribbon->currentPage() != PageFile && m_ribbon->currentPage() != pg && !(m_ribbon->currentPage() == PageSim && pg == PageMachining)) {
         m_syncPage = true;
         m_ribbon->setCurrentPage(pg);
         m_syncPage = false;
@@ -132,6 +146,7 @@ void TornaWindow::raisePanel(int panel) {
 }
 
 void TornaWindow::onRibbonPage(int page) {
+    updateSteps();
     if (m_syncPage || page == PageFile) return;
     // sekmenin paneli öne gelir; o sekmeye ait bir panel zaten öndeyse o kalır (ör. AYAR'da Takımlar)
     const int cur = m_lathe->currentPanel();
@@ -144,11 +159,22 @@ void TornaWindow::onRibbonPage(int page) {
     if (page == PageNc && m_lathe->ncText().isEmpty() && !m_lathe->job().ops.empty()) m_lathe->generateNc();
 }
 
+void TornaWindow::updateSteps() {
+    const lathe::Job &j = m_lathe->job();
+    bool ready = !j.ops.empty();
+    for (const auto &o : j.ops) ready = ready && !o.dirty;
+    m_ribbon->setStepDone(PageSetup, j.profile.valid());
+    m_ribbon->setStepDone(PageFeatures, m_lathe->featureCount() > 0);
+    m_ribbon->setStepDone(PageMachining, ready);
+    m_ribbon->setStepDone(PageNc, !m_lathe->ncText().isEmpty());
+}
+
 void TornaWindow::updateWindowTitle() {
     QString t = QStringLiteral("FurCam Torna %1").arg(QApplication::applicationVersion());
     if (!m_projectPath.isEmpty()) t = QFileInfo(m_projectPath).fileName() + (m_modified ? QStringLiteral(" *") : QString()) + QStringLiteral(" - ") + t;
     else if (m_modified) t = QStringLiteral("Adsız * - ") + t;
     setWindowTitle(t);
+    m_ribbon->setFileName((m_projectPath.isEmpty() ? (m_modified ? QStringLiteral("Adsız") : QString()) : QFileInfo(m_projectPath).fileName()) + (m_modified ? QStringLiteral(" *") : QString()));
 }
 
 // ============================================================================
@@ -161,32 +187,29 @@ void TornaWindow::buildRibbon() {
 }
 
 void TornaWindow::buildQuickAccess() {
-    // Hızlı erişim çubuğu (sekmelerin üstü), FurCam Freze gibi
+    m_ribbon->setModuleName(QStringLiteral("Torna"));
     QToolBar *qa = m_ribbon->quickAccess();
-    auto add = [this, qa](Cmd icon, const QString &tip, auto fn) {
-        QAction *a = qa->addAction(cmdIcon(icon), QString());
-        a->setToolTip(tip);
-        connect(a, &QAction::triggered, this, fn);
-    };
-    auto *logo = new QLabel;
-    logo->setPixmap(windowIcon().pixmap(18, 18));
-    logo->setContentsMargins(2, 0, 6, 0);
-    qa->addWidget(logo);
-    add(Cmd::Open, QStringLiteral("Proje aç (Ctrl+O)"), [this] { onOpenProject(); });
-    add(Cmd::SaveStl, QStringLiteral("Projeyi kaydet (Ctrl+S)"), [this] { onSaveProject(false); });
-    add(Cmd::SaveGcode, QStringLiteral("NC kodu kaydet (Ctrl+G)"), [this] { m_lathe->saveNc(); });
-    add(Cmd::About, QStringLiteral("Hakkında"), [this] { onAbout(); });
-    qa->addSeparator();
-    add(Cmd::Recompute, QStringLiteral("Tümünü hesapla (F5)"), [this] { m_lathe->computeAll(); });
-    add(Cmd::Simulate, QStringLiteral("Simüle et (Ctrl+R)"), [this] { m_lathe->startSimulation(); });
-    qa->addSeparator();
-    auto *tb = new QToolButton;
-    tb->setIcon(themeSwatch(themes()[0]));
-    tb->setToolTip(QStringLiteral("Tema seç"));
-    tb->setPopupMode(QToolButton::InstantPopup);
-    tb->setMenu(makeThemeMenu());
-    tb->setAutoRaise(true);
-    qa->addWidget(tb);
+    QAction *save = qa->addAction(cmdIcon(Cmd::SaveStl), QString());
+    save->setToolTip(QStringLiteral("Projeyi kaydet (Ctrl+S)"));
+    connect(save, &QAction::triggered, this, [this] { onSaveProject(false); });
+    auto *gear = new QToolButton;
+    gear->setIcon(art::line(QStringLiteral("settings")));
+    gear->setToolTip(QStringLiteral("Tema, paneller, tezgah / post ayarları"));
+    gear->setPopupMode(QToolButton::InstantPopup);
+    gear->setProperty("noArrow", true);
+    auto *gm = new QMenu(gear);
+    QAction *themeSub = gm->addAction(art::line(QStringLiteral("palette")), QStringLiteral("Tema"));
+    themeSub->setMenu(makeThemeMenu());
+    QMenu *panels = gm->addMenu(art::line(QStringLiteral("panel-left")), QStringLiteral("Paneller"));
+    const std::pair<int, QString> ps[] = {{LatheWorkspace::PanelSetup, QStringLiteral("Parça")}, {LatheWorkspace::PanelFeatures, QStringLiteral("Unsurlar")},
+                                          {LatheWorkspace::PanelOps, QStringLiteral("İşlemler")}, {LatheWorkspace::PanelTools, QStringLiteral("Programdaki takımlar")},
+                                          {LatheWorkspace::PanelNc, QStringLiteral("NC Kod")}};
+    for (const auto &[panel, name] : ps) panels->addAction(name, this, [this, panel = panel] { raisePanel(panel); });
+    gm->addSeparator();
+    gm->addAction(cmdIcon(Cmd::Machine), QStringLiteral("Tezgah / post ayarları…"), this, [this] { m_lathe->postSettingsDialog(); });
+    gm->addAction(cmdIcon(Cmd::About), QStringLiteral("Hakkında"), this, [this] { onAbout(); });
+    gear->setMenu(gm);
+    qa->addWidget(gear);
 }
 
 void TornaWindow::buildFilePage() {
@@ -201,7 +224,7 @@ void TornaWindow::buildFilePage() {
         connect(a, &QAction::triggered, this, fn);
         return a;
     };
-    RibbonPage *pg = m_ribbon->addPage(QStringLiteral("DOSYA"));
+    RibbonPage *pg = m_ribbon->addPage(QStringLiteral("Dosya"));
     {
         RibbonGroup *g = pg->addGroup(QStringLiteral("Proje"));
         g->addLarge(act(Cmd::Session, QStringLiteral("Yeni"), QStringLiteral("Yeni torna projesi (tezgah ayarları kalır, takım listesi boş başlar)"), QStringLiteral("Ctrl+N"),
@@ -291,7 +314,7 @@ void TornaWindow::buildLathePage() {
 
     // ================= AYAR =================
     {
-        RibbonPage *pg = m_ribbon->addPage(QStringLiteral("AYAR"));
+        RibbonPage *pg = m_ribbon->addPage(QStringLiteral("Parça"));
         {
             RibbonGroup *g = pg->addGroup(QStringLiteral("Parça"));
             g->addLarge(act(cmdIcon(Cmd::Open), QStringLiteral("Model Aç"), QStringLiteral("STEP / IGES / STL parça aç ve dönme profilini çıkar"),
@@ -333,7 +356,7 @@ void TornaWindow::buildLathePage() {
 
     // ================= UNSURLAR =================
     {
-        RibbonPage *pg = m_ribbon->addPage(QStringLiteral("UNSURLAR"));
+        RibbonPage *pg = m_ribbon->addPage(QStringLiteral("Unsurlar"));
         RibbonGroup *g = pg->addGroup(QStringLiteral("Unsur"));
         g->addLarge(aFind, QStringLiteral("Unsur\nBul"));
         g->addLarge(act(cmdIcon(Cmd::FeatTurn), QStringLiteral("Unsurlar"), QStringLiteral("Bulunan unsurlar paneli"),
@@ -345,76 +368,46 @@ void TornaWindow::buildLathePage() {
                      QStringLiteral("2D /\n3D"));
     }
 
-    // ================= İŞLEME =================
+    // ================= İŞLEME: strateji kartları =================
     {
-        RibbonPage *pg = m_ribbon->addPage(QStringLiteral("İŞLEME"));
-        {
-            RibbonGroup *g = pg->addGroup(QStringLiteral("Takım"));
-            g->addLarge(act(cmdIcon(Cmd::ToolLib), QStringLiteral("Takım Deposu"), aStore->toolTip(), [this] { m_lathe->addFromLibrary(); }),
-                        QStringLiteral("Takım\nDeposu"));
-        }
-        {
-            RibbonGroup *g = pg->addGroup(QStringLiteral("Otomatik İşleme"));
-            g->addLarge(act(cmdIcon(Cmd::FindFeatures), QStringLiteral("Unsur Bul"), aFind->toolTip(), [this] { m_lathe->findFeatures(true); }),
-                        QStringLiteral("Unsur\nBul"));
-            g->addLarge(aCalc, QStringLiteral("Tümünü\nHesapla"));
-            g->addLarge(aSim, QStringLiteral("Simüle\nEt"));
-        }
-        {
-            RibbonGroup *g = pg->addGroup(QStringLiteral("Torna Operasyonları"));
-            auto full = [](QToolButton *b) { b->setMinimumWidth(b->sizeHint().width()); };
-            full(g->addSmall(opAct(OpKind::RoughOD, QStringLiteral("Kaba Tornalama"))));
-            full(g->addSmall(opAct(OpKind::FinishOD, QStringLiteral("Finish Tornalama"))));
-            full(g->addSmall(opAct(OpKind::Part, QStringLiteral("Kesme"))));
-            full(g->addSmall(opAct(OpKind::GrooveOD, QStringLiteral("Kaba Kanal"))));
-            full(g->addSmall(opAct(OpKind::FinishGroove, QStringLiteral("Finish Kanal"))));
-            // Torna Çevrimi: tüm çevrimler (EdgeCAM menüsü)
-            auto *menu = new QMenu(this);
-            menu->setToolTipsVisible(true);
-            menu->addAction(opAct(OpKind::Drill, QStringLiteral("Delik")));
-            menu->addSeparator();
-            menu->addAction(opAct(OpKind::StraightTurn, QStringLiteral("Düz Tornalama")));
-            menu->addAction(opAct(OpKind::RoughOD, QStringLiteral("Kaba Tornalama")));
-            menu->addAction(opAct(OpKind::WaveTurn, QStringLiteral("Dalgaformu Tornalama")));
-            menu->addAction(opAct(OpKind::RoughProfile, QStringLiteral("Kaba Profil")));
-            menu->addAction(opAct(OpKind::Part, QStringLiteral("Kesme")));
-            menu->addAction(opAct(OpKind::ThreadProfile, QStringLiteral("Diş Profili")));
-            menu->addAction(opAct(OpKind::FinishOD, QStringLiteral("Finish Tornalama")));
-            menu->addAction(opAct(OpKind::ThreadOD, QStringLiteral("Diş")));
-            menu->addSeparator();
-            menu->addAction(opAct(OpKind::GrooveOD, QStringLiteral("Kaba Kanal")));
-            menu->addAction(opAct(OpKind::FinishGroove, QStringLiteral("Finish Kanal")));
-            menu->addAction(opAct(OpKind::FaceGrooveRough, QStringLiteral("Yan Kaba Kanal")));
-            menu->addAction(opAct(OpKind::FaceGrooveFinish, QStringLiteral("Yan Finish Kanal")));
-            auto *cyc = new QAction(latheOpIcon(OpKind::FinishOD, 32), QStringLiteral("Torna Çevrimi"), this);
-            cyc->setToolTip(QStringLiteral("Tüm torna çevrimleri"));
-            full(g->addSmall(cyc, menu));
-            full(g->addSmall(opAct(OpKind::Face, QStringLiteral("Alın Tornalama"))));
-            full(g->addSmall(opAct(OpKind::StraightTurn, QStringLiteral("Düz Tornalama"))));
-            full(g->addSmall(opAct(OpKind::ThreadOD, QStringLiteral("Diş (G76)"))));
-            m_cycleMenu = menu;
-        }
-        {
-            RibbonGroup *g = pg->addGroup(QStringLiteral("İç İşleme / Delik"));
-            g->addSmall(opAct(OpKind::CenterDrill, QStringLiteral("Punta")));
-            g->addSmall(opAct(OpKind::Drill, QStringLiteral("Delme")));
-            g->addSmall(opAct(OpKind::RoughID, QStringLiteral("İç Kaba")));
-            g->addSmall(opAct(OpKind::FinishID, QStringLiteral("İç Bitirme")));
-            g->addSmall(opAct(OpKind::GrooveID, QStringLiteral("İç Kanal")));
-            g->addSmall(opAct(OpKind::ThreadID, QStringLiteral("İç Diş")));
-        }
-        {
-            RibbonGroup *g = pg->addGroup(QStringLiteral("C Ekseni"));
-            g->addLarge(opAct(OpKind::CDrillAxial, QStringLiteral("Eksenel Delik")), QStringLiteral("Alından\nDelik"));
-            g->addLarge(opAct(OpKind::CDrillRadial, QStringLiteral("Radyal Delik")), QStringLiteral("Yandan\nDelik"));
-            g->addLarge(opAct(OpKind::CMillFace, QStringLiteral("Alından Freze")), QStringLiteral("Alından\nFreze"));
-            g->addLarge(opAct(OpKind::CMillSide, QStringLiteral("Yandan Freze")), QStringLiteral("Yandan\nFreze"));
-        }
+        RibbonPage *pg = m_ribbon->addPage(QStringLiteral("İşleme"));
+        auto cards = [&](const QString &tab, std::initializer_list<std::pair<OpKind, const char *>> list) {
+            RibbonGroup *g = pg->addTab(tab);
+            for (auto [k, name] : list) g->addCard(opAct(k, QString::fromUtf8(name)));
+        };
+        cards(QStringLiteral("Dış"),
+              {{OpKind::Face, "Alın tornalama"}, {OpKind::RoughOD, "Kaba tornalama"}, {OpKind::FinishOD, "Finish tornalama"}, {OpKind::GrooveOD, "Kaba kanal"},
+               {OpKind::FinishGroove, "Finish kanal"}, {OpKind::ThreadOD, "Diş (G76)"}, {OpKind::Part, "Kesme"}, {OpKind::StraightTurn, "Düz tornalama"},
+               {OpKind::WaveTurn, "Dalgaformu"}, {OpKind::RoughProfile, "Kaba profil"}, {OpKind::ThreadProfile, "Diş profili"},
+               {OpKind::FaceGrooveRough, "Yan kaba kanal"}, {OpKind::FaceGrooveFinish, "Yan finish kanal"}});
+        cards(QStringLiteral("İç"), {{OpKind::RoughID, "İç kaba"}, {OpKind::FinishID, "İç bitirme"}, {OpKind::GrooveID, "İç kanal"}, {OpKind::ThreadID, "İç diş"}});
+        cards(QStringLiteral("Delik"), {{OpKind::CenterDrill, "Punta"}, {OpKind::Drill, "Delme"}});
+        cards(QStringLiteral("C ekseni"),
+              {{OpKind::CDrillAxial, "Alından delik"}, {OpKind::CDrillRadial, "Yandan delik"}, {OpKind::CMillFace, "Alından freze"}, {OpKind::CMillSide, "Yandan freze"}});
+        RibbonGroup *g = pg->addTab(QStringLiteral("Araçlar"));
+        g->addLarge(aStore, QStringLiteral("Takım\ndeposu"));
+        g->addLarge(aTurret, QStringLiteral("Programdaki\ntakımlar"));
+        g->addLarge(aPost, QStringLiteral("Tezgah\nayarı"));
+        g->addLarge(a3d, QStringLiteral("2D / 3D\ngörünüm"));
+        pg->addSide(aFind, QStringLiteral("Unsur bul"));
+        pg->addSide(aCalc, QStringLiteral("Tümünü hesapla"));
+    }
+
+    // ================= SİMÜLASYON =================
+    {
+        RibbonPage *pg = m_ribbon->addPage(QStringLiteral("Simülasyon"));
+        RibbonGroup *g = pg->addGroup(QStringLiteral("Simülasyon"));
+        g->addLarge(aSim, QStringLiteral("Simüle\net"));
+        g->addLarge(act(cmdIcon(Cmd::ShowModel), QStringLiteral("Simülasyonu Kapat"), QStringLiteral("Simülasyonu kapat, parçaya dön"), [this] { m_lathe->closeSimulation(); }),
+                    QStringLiteral("Parçaya\ndön"));
+        RibbonGroup *k = pg->addGroup(QStringLiteral("Görünüm"));
+        k->addLarge(a3d, QStringLiteral("2D / 3D\ngörünüm"));
+        k->addLarge(aCalc, QStringLiteral("Tümünü\nhesapla"));
     }
 
     // ================= NC KOD =================
     {
-        RibbonPage *pg = m_ribbon->addPage(QStringLiteral("NC KOD"));
+        RibbonPage *pg = m_ribbon->addPage(QStringLiteral("NC Kod"));
         {
             RibbonGroup *g = pg->addGroup(QStringLiteral("Eylemler"));
             g->addLarge(act(cmdIcon(Cmd::FeatTurn), QStringLiteral("Takımları Düzenle"), QStringLiteral("Bu programa eklenen takımlar"), [this] { m_lathe->editTools(); }),
@@ -461,6 +454,7 @@ void TornaWindow::applyTheme(int index) {
     const Theme &t = list[size_t(index)];
     applyAppTheme(t);
     m_ribbon->setColors(t.ribbon);
+    m_lathe->setViewColors(t.view1, t.view2);
     QSettings().setValue(QStringLiteral("ui/theme"), index);
     for (QWidget *w : findChildren<QWidget *>())
         if (!w->styleSheet().isEmpty()) w->setStyleSheet(w->styleSheet());
@@ -761,18 +755,6 @@ void TornaWindow::latheDemo(double simFraction, int tab) {
         qputenv("FURCAM_LATHE_POSTSHOT", file.toLocal8Bit());
         m_lathe->postSettingsDialog();
         QApplication::quit();
-        return;
-    } else if (dlg[0] == QLatin1String("menu")) {
-        m_cycleMenu->popup(mapToGlobal(QPoint(400, 120)));
-        QTimer::singleShot(1200, this, [this, file] {
-            QPixmap shot = grab();
-            QPainter pp(&shot);
-            const QPoint at = mapFromGlobal(m_cycleMenu->pos());
-            pp.drawPixmap(at, m_cycleMenu->grab());
-            pp.end();
-            shot.save(file);
-            QApplication::quit();
-        });
         return;
     } else if (dlg[0] == QLatin1String("newop")) {
         op = lathe::makeOperation(lathe::OpKind(i), m_lathe->job());

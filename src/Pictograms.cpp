@@ -1,4 +1,5 @@
 #include "Pictograms.h"
+#include "Art.h"
 
 #include <QBrush>
 #include <QLinearGradient>
@@ -212,7 +213,47 @@ QPixmap pictoRotate(int w, int h) {
     return pm;
 }
 
+namespace {
+// 3B strateji resmi (resources/resim)
+QString pictureName(Pic k) {
+    switch (k) {
+    case Pic::Facing: return QStringLiteral("yuzey");
+    case Pic::Contour: return QStringLiteral("kontur");
+    case Pic::Pocket: return QStringLiteral("cep");
+    case Pic::Drill: return QStringLiteral("delik");
+    case Pic::GunDrill: return QStringLiteral("derin");
+    case Pic::Thread: return QStringLiteral("dis");
+    case Pic::ZRough: return QStringLiteral("kaba");
+    case Pic::Adaptive: return QStringLiteral("kaba");
+    case Pic::PlungeRough: return QStringLiteral("curut");
+    case Pic::RestRough: return QStringLiteral("artik");
+    case Pic::ZConst: return QStringLiteral("zsev");
+    case Pic::Floor: return QStringLiteral("taban");
+    case Pic::Parallel: return QStringLiteral("paralel");
+    case Pic::Scallop: return QStringLiteral("sabit");
+    case Pic::Corner: return QStringLiteral("kose");
+    case Pic::Spring: return QStringLiteral("sonpaso");
+    case Pic::Chamfer: return QStringLiteral("pah");
+    case Pic::Slot: return QStringLiteral("kanal");
+    case Pic::Engrave: return QStringLiteral("gravur");
+    case Pic::Text: return QStringLiteral("yazi");
+    case Pic::ProjCurve: return QStringLiteral("yansit");
+    case Pic::ProjBoundary: return QStringLiteral("yansit");
+    case Pic::ProjFlow: return QStringLiteral("yansit");
+    case Pic::ProjCircular: return QStringLiteral("yansit");
+    case Pic::IsoLines: return QStringLiteral("form");
+    case Pic::RotRough: return QStringLiteral("dkaba");
+    case Pic::RotFinish: return QStringLiteral("dbitir");
+    case Pic::RotIndex: return QStringLiteral("cokyuz");
+    case Pic::RotWrap: return QStringLiteral("sar");
+    case Pic::Trochoidal: return QStringLiteral("troko");
+    default: return {};
+    }
+}
+}  // namespace
+
 QIcon strategyIcon(Pic kind, int size) {
+    if (const QIcon pic = art::picture(pictureName(kind)); !pic.isNull()) return pic;
     QPixmap pm(size, size);
     pm.fill(Qt::transparent);
     QPainter p(&pm);
@@ -244,6 +285,7 @@ QIcon strategyIcon(Pic kind, int size) {
         p.drawPolyline(pg);
     };
     switch (kind) {
+    case Pic::Trochoidal: break;  // 3B resmi var
     case Pic::Facing:
         rect(5, 8, 22, 16);
         pline({{7, 11}, {25, 11}, {25, 16}, {7, 16}, {7, 21}, {25, 21}});

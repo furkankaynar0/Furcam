@@ -1,4 +1,5 @@
 #include "OpPictures.h"
+#include "Art.h"
 
 #include <QLinearGradient>
 #include <QPainter>
@@ -56,61 +57,14 @@ void drawCutter(QPainter &p, double x, double yTip, double d, double len) {
 
 }  // namespace
 
-QIcon stripIcon(Strip s, int size) {
-    QPixmap pm(size, size);
-    pm.fill(Qt::transparent);
-    QPainter p(&pm);
-    begin(p);
-    const double u = size / 30.0;
-    p.scale(u, u);
-    const QColor ink(40, 40, 40);
+QIcon stripIcon(Strip s, int) {
     switch (s) {
-    case Strip::Operation: {
-        // Üst üste yüzey levhaları
-        for (int k = 0; k < 3; ++k) {
-            QPolygonF q;
-            q << QPointF(5 + k * 2, 9 + k * 5) << QPointF(19 + k * 2, 5 + k * 5) << QPointF(25 - k, 10 + k * 5) << QPointF(11 - k, 14 + k * 5);
-            p.setBrush(k == 1 ? QColor(255, 255, 255) : QColor(70, 70, 70));
-            p.setPen(QPen(ink, 1));
-            p.drawPolygon(q);
-        }
-        break;
+    case Strip::Operation: return art::line(QStringLiteral("sliders-horizontal"));
+    case Strip::Tool: return art::line(QStringLiteral("drill"));
+    case Strip::Boundary: return art::line(QStringLiteral("box-select"));
+    case Strip::Start: return art::line(QStringLiteral("map-pin"));
+    default: return art::line(QStringLiteral("info"));
     }
-    case Strip::Tool:
-        p.setBrush(kGold);
-        p.setPen(QPen(kGoldDark, 1));
-        p.drawRect(QRectF(11, 10, 8, 16));
-        p.setPen(QPen(kGoldDark.darker(130), 1));
-        for (double y = 12; y < 26; y += 4) p.drawLine(QPointF(11, y + 2), QPointF(19, y - 1));
-        p.setBrush(kSteel);
-        p.setPen(QPen(kSteelDark, 1));
-        p.drawRect(QRectF(11.5, 3, 7, 7));
-        break;
-    case Strip::Boundary:
-        p.setBrush(QColor(200, 200, 200));
-        p.setPen(QPen(ink, 1));
-        p.drawRect(QRectF(6, 8, 18, 12));
-        p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(QColor(255, 255, 255), 1.6, Qt::DashLine));
-        p.drawRect(QRectF(3, 5, 24, 18));
-        break;
-    case Strip::Start:
-        p.setPen(QPen(QColor(230, 230, 230), 1.6));
-        p.setBrush(Qt::NoBrush);
-        p.drawEllipse(QPointF(15, 15), 7, 7);
-        p.drawLine(QPointF(15, 4), QPointF(15, 26));
-        p.drawLine(QPointF(4, 15), QPointF(26, 15));
-        break;
-    case Strip::Info:
-        p.setBrush(QColor(230, 230, 230));
-        p.setPen(Qt::NoPen);
-        p.drawEllipse(QPointF(15, 15), 11, 11);
-        p.setPen(QPen(QColor(40, 40, 40), 3, Qt::SolidLine, Qt::RoundCap));
-        p.drawLine(QPointF(15, 13), QPointF(15, 21));
-        p.drawPoint(QPointF(15, 9));
-        break;
-    }
-    return QIcon(pm);
 }
 
 QPixmap general(int strategy, int w, int h) {

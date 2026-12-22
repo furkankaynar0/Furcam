@@ -2,6 +2,7 @@
 #include "MainWindow.h"
 #include "Ribbon.h"
 #include "RibbonIcons.h"
+#include "Art.h"
 #include "Pictograms.h"
 #include "OpDialogBase.h"
 #include <QCoreApplication>
@@ -36,30 +37,6 @@
 namespace {
 constexpr size_t kUndoLimit = 60;
 
-// Geri al / yinele simgeleri: kıvrık ok
-QIcon arrowIcon(bool redo) {
-    QPixmap pm(32, 32);
-    pm.fill(Qt::transparent);
-    QPainter p(&pm);
-    p.setRenderHint(QPainter::Antialiasing);
-    if (redo) {
-        p.translate(32, 0);
-        p.scale(-1, 1);
-    }
-    QPen pen(QColor(40, 110, 200), 3.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-    p.setPen(pen);
-    QPainterPath path;
-    path.moveTo(9, 12);
-    path.lineTo(19, 12);
-    path.cubicTo(30, 12, 30, 27, 19, 27);
-    path.lineTo(12, 27);
-    p.drawPath(path);
-    p.setBrush(QColor(40, 110, 200));
-    p.setPen(Qt::NoPen);
-    p.drawPolygon(QPolygonF({QPointF(3, 12), QPointF(11, 5), QPointF(11, 19)}));
-    p.end();
-    return QIcon(pm);
-}
 }  // namespace
 
 // ============================================================================================
@@ -634,11 +611,11 @@ QAction *MainWindow::bindKey(QAction *a, const QString &key, const QString &grou
 
 void MainWindow::buildEditActions() {
     const QString gEdit = QStringLiteral("Düzen");
-    m_aUndo = new QAction(arrowIcon(false), QStringLiteral("Geri Al"), this);
+    m_aUndo = new QAction(art::line(QStringLiteral("undo-2")), QStringLiteral("Geri Al"), this);
     m_aUndo->setToolTip(QStringLiteral("Son değişikliği geri al: işlem ekleme, düzenleme, silme, taşıma, takım değişikliği"));
     connect(m_aUndo, &QAction::triggered, this, &MainWindow::undo);
     bindKey(m_aUndo, QStringLiteral("Ctrl+Z"), gEdit);
-    m_aRedo = new QAction(arrowIcon(true), QStringLiteral("Yinele"), this);
+    m_aRedo = new QAction(art::line(QStringLiteral("redo-2")), QStringLiteral("Yinele"), this);
     m_aRedo->setToolTip(QStringLiteral("Geri alınanı yeniden yap"));
     m_aRedo->setShortcuts({QKeySequence(QStringLiteral("Ctrl+Y")), QKeySequence(QStringLiteral("Ctrl+Shift+Z"))});
     connect(m_aRedo, &QAction::triggered, this, &MainWindow::redo);
@@ -682,14 +659,16 @@ void MainWindow::buildEditActions() {
     });
 
     // Şerit sekmeleri
-    const QStringList pages = {QStringLiteral("DOSYA"), QStringLiteral("AYAR"), QStringLiteral("UNSURLAR"), QStringLiteral("İŞLEME"), QStringLiteral("NC KOD")};
-    for (int i = 0; i < pages.size(); ++i)
-        mk(pages[i] + QStringLiteral(" sekmesi"), QStringLiteral("%1 sekmesine ve soldaki paneline geç").arg(pages[i]),
-           QStringLiteral("Alt+%1").arg(i + 1), QStringLiteral("Sekmeler"), [this, i] { showRibbonPage(i); });
+    for (int i = 0; i < m_ribbon->pageCount(); ++i) {
+        static const char *names[] = {"Dosya", "Parça", "Unsurlar", "İşleme", "Simülasyon", "NC Kod"};
+        const QString n = QString::fromUtf8(names[std::min(i, 5)]);
+        mk(n + QStringLiteral(" adımı"), QStringLiteral("%1 komutlarına ve soldaki paneline geç").arg(n), QStringLiteral("Alt+%1").arg(i + 1), QStringLiteral("Adımlar"),
+           [this, i] { showRibbonPage(i); });
+    }
 
     // Hızlı erişim çubuğunda geri al / yinele
     QToolBar *qa = m_ribbon->quickAccess();
-    QAction *first = qa->actions().size() > 1 ? qa->actions().at(1) : nullptr;
+    QAction *first = qa->actions().value(0);
     qa->insertAction(first, m_aUndo);
     qa->insertAction(first, m_aRedo);
     updateUndoActions();
@@ -741,12 +720,11 @@ void MainWindow::buildShortcutPanel() {
     m_keysDock->setObjectName(QStringLiteral("keysDock"));
     m_keysDock->setWidget(w);
     m_keysDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
-    m_keysDock->setStyleSheet(QStringLiteral("QDockWidget { font-size: 15px; } QDockWidget::title { padding: 4px 6px; background: palette(window); }"));
     addDockWidget(Qt::LeftDockWidgetArea, m_keysDock);
     tabifyDockWidget(m_ncDock, m_keysDock);
     // Açıklamalar okunsun: Kısayollar sekmesi öndeyken sol panel genişler, başka sekmeye geçince eski genişliğe döner
     connect(m_keysDock, &QDockWidget::visibilityChanged, this, [this](bool vis) {
-        static int prev = 380;
+        static int prev = 330;
         if (!isVisible() || !m_setupDock || !m_keysDock) return;  // kapanırken çağrılabilir
         if (vis) {
             prev = std::max(300, m_setupDock->width());
@@ -763,7 +741,6 @@ void MainWindow::buildShortcutPanel() {
         m_keysDock->raise();
     });
     bindKey(aKeys, QStringLiteral("F1"), QStringLiteral("Yardım"));
-    m_ribbon->quickAccess()->addAction(aKeys);
 
     fillShortcutPanel(QString());
     m_setupDock->raise();
@@ -775,7 +752,7 @@ void MainWindow::fillShortcutPanel(const QString &filter) {
     // Grupları ilk görüldükleri sırayla, ama "Dosya" önce gelecek şekilde sırala
     const QStringList order = {QStringLiteral("Dosya"), QStringLiteral("Düzen"), QStringLiteral("İşleme"), QStringLiteral("Unsurlar"),
                                QStringLiteral("Ayar"), QStringLiteral("NC Kod"), QStringLiteral("Simülasyon"), QStringLiteral("Görünüm"),
-                               QStringLiteral("Sekmeler"), QStringLiteral("Fare (3D ekran)"), QStringLiteral("Takım Deposu"),
+                               QStringLiteral("Adımlar"), QStringLiteral("Fare (3D ekran)"), QStringLiteral("Takım Deposu"),
                                QStringLiteral("Pencereler"), QStringLiteral("Yardım")};
     QStringList groups = order;
     for (const KeyInfo &k : m_keys)
