@@ -34,7 +34,7 @@ private slots:
 
 private:
     OpType currentType() const;
-    void openLibrary();
+    static constexpr int kBoundaryPage = 1;  // sayfalar: işlem, sınır, başlangıç, bilgi
     void fillToolCombo(QComboBox *c, int selectNumber);
 
     Operation m_op;
@@ -126,8 +126,6 @@ private:
     QCheckBox *m_plungeAtFeed = nullptr;
 
     // Takım sayfası
-    QComboBox *m_tool = nullptr;
-    QLabel *m_toolInfo = nullptr;
     QCheckBox *m_coolant = nullptr;
 
     // Sınır sayfası

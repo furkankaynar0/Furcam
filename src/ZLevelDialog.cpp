@@ -63,11 +63,6 @@ ZLevelDialog::ZLevelDialog(const Operation &op, const MachiningContext &ctx, Mat
     m_minR = num(p.minRadius, 0, 100, 3, QStringLiteral(" "));
     m_minR->setToolTip(QStringLiteral("Kontur köşeleri bu yarıçapla yuvarlatılır. Boş: keskin köşe."));
     field(g, 0, QStringLiteral("Minimum Yarıçap"), m_minR);
-    m_toolNo = new QSpinBox;
-    m_toolNo->setRange(0, 999);
-    m_toolNo->setValue(p.toolNumber);
-    m_toolNo->setToolTip(QStringLiteral("Takım sayfasındaki takımla eşlenir."));
-    field(g, 1, QStringLiteral("Takım No"), m_toolNo);
     next(g);
     m_comp = combo({QStringLiteral("Yok"), QStringLiteral("Sol (G41)"), QStringLiteral("Sağ (G42)")}, std::clamp(p.radiusComp, 0, 2));
     m_comp->setToolTip(QStringLiteral("Yol takım merkezidir; seçilirse G-koda G41 / G42 D<takım no> yazılır, makinedeki D değeri aşınma düzeltmesi olarak eklenir.\n"
@@ -384,18 +379,6 @@ ZLevelDialog::ZLevelDialog(const Operation &op, const MachiningContext &ctx, Mat
     connect(m_short, &QButtonGroup::idClicked, this, &ZLevelDialog::refresh);
 
     finish(true, QStringLiteral("Çizgi (model tipi Çizgi iken işleme sınırı olan kapalı çizimler)"));
-    // Takım No <-> Takım sayfası
-    if (QComboBox *tc = toolCombo()) {
-        m_toolNo->setValue(tc->currentData().toInt());
-        connect(m_toolNo, &QSpinBox::valueChanged, this, [tc](int n) {
-            const int i = tc->findData(n);
-            if (i >= 0 && i != tc->currentIndex()) tc->setCurrentIndex(i);
-        });
-        connect(tc, &QComboBox::currentIndexChanged, this, [this, tc] {
-            const QSignalBlocker bl(m_toolNo);
-            m_toolNo->setValue(tc->currentData().toInt());
-        });
-    }
     updateTips();
     refresh();
 }

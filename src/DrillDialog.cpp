@@ -199,12 +199,6 @@ DrillDialog::DrillDialog(const Operation &op, const MachiningContext &ctx, Mater
     m_hFloor = check(h, 0, QStringLiteral("Tabanı İşle"), p.helixFloor);
     m_hFloor->setToolTip(QStringLiteral("Dipte içe doğru halkalarla taban temizlenir."));
     next(h);
-    m_toolNo = new QSpinBox;
-    m_toolNo->setRange(0, 999);
-    m_toolNo->setValue(p.toolNumber);
-    m_toolNo->setToolTip(QStringLiteral("Takım sayfasıyla eşli."));
-    field(h, 0, QStringLiteral("Takım No"), m_toolNo);
-    next(h);
     m_hAng = num(p.helixChamferAngle, 10, 170, 1);
     m_hAng->setToolTip(QStringLiteral("Pahın dahil (tepe) açısı. 90: 45° pah."));
     field(h, 0, QStringLiteral("Pah Açısı Dahil"), m_hAng);
@@ -295,17 +289,6 @@ DrillDialog::DrillDialog(const Operation &op, const MachiningContext &ctx, Mater
     m_picGun->hide();  // EdgeCAM'de bu sekmede resim yok
 
     finish(true, QStringLiteral("Delikler (model tipi Çizgi iken çizimdeki daireler)"));
-    if (QComboBox *tc = toolCombo()) {
-        m_toolNo->setValue(tc->currentData().toInt());
-        connect(m_toolNo, &QSpinBox::valueChanged, this, [tc](int n) {
-            const int i = tc->findData(n);
-            if (i >= 0 && i != tc->currentIndex()) tc->setCurrentIndex(i);
-        });
-        connect(tc, &QComboBox::currentIndexChanged, this, [this, tc] {
-            const QSignalBlocker bl(m_toolNo);
-            m_toolNo->setValue(tc->currentData().toInt());
-        });
-    }
     refresh();
 }
 

@@ -54,20 +54,7 @@ RotaryDialog::RotaryDialog(const Operation &op, const MachiningContext &ctx, Mat
 
     auto *gTool = new QGroupBox(QStringLiteral("Takım ve kesme"));
     auto *ft = new QFormLayout(gTool);
-    m_tool = new QComboBox;
-    fillTools(op.p.toolNumber);
-    auto *store = new QPushButton(QStringLiteral("Takım Deposu…"));
-    store->setToolTip(QStringLiteral("Depodan takım seç, T numarasını ver ve bu işlemde kullan."));
-    connect(store, &QPushButton::clicked, this, [this] {
-        const int n = m_pickTool ? m_pickTool(this, ToolCategory::Milling) : 0;
-        if (n <= 0) return;
-        fillTools(n);
-        applyCutting();
-    });
-    auto *rowTool = new QHBoxLayout;
-    rowTool->addWidget(m_tool, 1);
-    rowTool->addWidget(store);
-    ft->addRow(QStringLiteral("Takım"), rowTool);
+    ft->addRow(QStringLiteral("Takım"), new QLabel(opToolTitle(ctx, op.p.toolNumber)));
     m_rpm = new QSpinBox;
     m_rpm->setRange(100, std::max(100, maxRpm));
     m_rpm->setValue(std::clamp(op.p.rpm, 100, std::max(100, maxRpm)));
@@ -160,24 +147,13 @@ RotaryDialog::RotaryDialog(const Operation &op, const MachiningContext &ctx, Mat
     connect(bb, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(bb, &QDialogButtonBox::rejected, this, &QDialog::reject);
     lay->addWidget(bb);
-    connect(m_tool, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { applyCutting(); });
     // Yeni işlemde kesme değerleri takıma göre
     if (op.p.rpm == OpParams{}.rpm && std::abs(op.p.feed - OpParams{}.feed) < 1e-9) applyCutting();
 }
 
-void RotaryDialog::fillTools(int selectNumber) {
-    const QSignalBlocker b(m_tool);
-    m_tool->clear();
-    if (!m_ctx.tools) return;
-    for (const Tool &t : m_ctx.tools->tools) {
-        m_tool->addItem(QStringLiteral("T%1  %2").arg(t.number).arg(t.name), t.number);
-        if (t.number == selectNumber) m_tool->setCurrentIndex(m_tool->count() - 1);
-    }
-}
-
 void RotaryDialog::applyCutting() {
     if (!m_ctx.tools) return;
-    const int num = m_tool->currentData().toInt();
+    const int num = m_op.p.toolNumber;
     for (const Tool &t : m_ctx.tools->tools)
         if (t.number == num) {
             const CuttingData cd = suggestCutting(t, m_material, m_maxRpm);
@@ -190,7 +166,6 @@ void RotaryDialog::applyCutting() {
 Operation RotaryDialog::result() const {
     Operation o = m_op;
     const bool rough = o.type == OpType::RotaryRough;
-    o.p.toolNumber = m_tool->count() ? m_tool->currentData().toInt() : o.p.toolNumber;
     o.p.rpm = m_rpm->value();
     o.p.feed = m_feed->value();
     o.p.plungeFeed = m_plunge->value();
