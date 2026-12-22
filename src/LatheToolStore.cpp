@@ -1,6 +1,9 @@
 // Torna takım deposu penceresi (EdgeCAM düzeni)
 #include "LatheDialogs.h"
+#include "Art.h"
+#include "Theme.h"
 
+#include <QFrame>
 #include <QCheckBox>
 #include <QPageLayout>
 #include <QPageSize>
@@ -94,14 +97,29 @@ int tabOf(ToolKind k) {
 
 LatheToolStoreDialog::LatheToolStoreDialog(QWidget *parent, bool selectMode) : QDialog(parent), m_lib(loadLatheLibrary()) {
     setWindowTitle(QStringLiteral("Takım Deposu"));
-    // FurCam Freze takım deposu düzeni: solda sekmeler + liste + tip simgeleri / birim, sağda Araçlar, Görsel, Filtre;
-    // altta Seçenekler, Yazdır ... Seç, İptal, Yardım
+    // Freze deposuyla aynı düzen: solda tip süzgeci, ortada sekmeli liste, sağda seçili takım, altta seçenekler
     auto *lay = new QVBoxLayout(this);
+    lay->setContentsMargins(0, 0, 0, 0);
+    lay->setSpacing(0);
     auto *h = new QHBoxLayout;
+    h->setContentsMargins(14, 10, 14, 12);
+    h->setSpacing(12);
     lay->addLayout(h, 1);
+    auto *typeBox = new QWidget;
+    typeBox->setFixedWidth(196);
+    auto *fb = new QVBoxLayout(typeBox);
+    fb->setContentsMargins(0, 8, 0, 0);
+    fb->setSpacing(4);
+    auto *typeHead = new QLabel(QStringLiteral("Tipe göre süz"));
+    typeHead->setStyleSheet(QStringLiteral("color: palette(dark);"));
+    fb->addWidget(typeHead);
+    h->addWidget(typeBox);
     auto *left = new QVBoxLayout;
+    left->setSpacing(8);
     h->addLayout(left, 1);
     m_tabs = new QTabWidget;
+    m_tabs->setDocumentMode(true);
+    m_tabs->setUsesScrollButtons(false);
     m_tabs->setIconSize(QSize(20, 20));
     left->addWidget(m_tabs, 1);
     const QStringList tabNames = {QStringLiteral("Torna"), QStringLiteral("Delik"), QStringLiteral("Tahrikli"), QStringLiteral("Sık Kullanılanlar")};
@@ -115,9 +133,9 @@ LatheToolStoreDialog::LatheToolStoreDialog(QWidget *parent, bool selectMode) : Q
     for (int i : {3, 0, 1, 2}) {  // Sık Kullanılanlar en başta
         auto *t = new QTreeWidget;
         t->setRootIsDecorated(false);
-        t->setAlternatingRowColors(true);
         t->setSortingEnabled(true);
-        t->setIconSize(QSize(22, 22));
+        t->setIconSize(QSize(26, 26));
+        t->setStyleSheet(QStringLiteral("QTreeView::item { min-height: 30px; }"));
         t->setSelectionMode(QAbstractItemView::SingleSelection);
         m_trees[i] = t;
         m_tabs->addTab(t, i == 3 ? favoriteIcon(20) : tabIcon(i == 0 ? ToolKind::ODTurn : i == 1 ? ToolKind::Drill : ToolKind::LiveAxial), tabNames[i]);
@@ -141,9 +159,7 @@ LatheToolStoreDialog::LatheToolStoreDialog(QWidget *parent, bool selectMode) : Q
     m_tabs->addTab(probe, QStringLiteral("Prob"));
     m_tabs->setTabEnabled(4, false);
     m_tabs->setTabToolTip(4, QStringLiteral("SL2500BM'de torna probu yok"));
-    // alt: takım tipi filtre simgeleri
-    auto *fb = new QHBoxLayout;
-    fb->setSpacing(2);
+    // takım tipi süzgeci
     const std::vector<std::pair<ToolKind, QString>> kinds = {
         {ToolKind::ODTurn, QStringLiteral("Dış tornalama")}, {ToolKind::IDTurn, QStringLiteral("İç tornalama (bara)")},
         {ToolKind::ODGroove, QStringLiteral("Dış kanal / yan kanal")}, {ToolKind::IDGroove, QStringLiteral("İç kanal")},
@@ -158,9 +174,12 @@ LatheToolStoreDialog::LatheToolStoreDialog(QWidget *parent, bool selectMode) : Q
         if (k.first == ToolKind::ODGroove || k.first == ToolKind::IDGroove || k.first == ToolKind::Parting) { sample.width = 3; sample.depthMax = 8; }
         auto *b = new QToolButton;
         b->setCheckable(true);  // Freze gibi: hiçbiri basılı değil = hepsi görünür
-        b->setFixedSize(36, 36);
+        b->setFixedHeight(36);
+        b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        b->setText(QStringLiteral(" ") + k.second);
         b->setIcon(latheToolIcon(sample, 24));
-        b->setIconSize(QSize(28, 28));
+        b->setIconSize(QSize(26, 26));
         b->setToolTip(QStringLiteral("%1: yalnız bu tipteki takımları göster (birden fazla seçilebilir)").arg(k.second));
         b->setProperty("kind", int(k.first));
         b->setAutoRaise(false);
@@ -171,41 +190,53 @@ LatheToolStoreDialog::LatheToolStoreDialog(QWidget *parent, bool selectMode) : Q
         m_filters.push_back(b);
     }
     fb->addStretch(1);
-    m_inch = new QPushButton(QStringLiteral("İnç"));
-    auto *mm = new QPushButton(QStringLiteral("Milimetre"));
-    for (QPushButton *b : {m_inch, mm}) { b->setCheckable(true); b->setMinimumWidth(64); fb->addWidget(b); }
+    // Sekmelerin sağında arama
+    auto *search = new QLineEdit;
+    search->setPlaceholderText(QStringLiteral("Takım ara: ad, tutucu, uç kodu…"));
+    search->setClearButtonEnabled(true);
+    search->addAction(art::line(QStringLiteral("search")), QLineEdit::LeadingPosition);
+    search->setFixedWidth(210);
+    // Köşe parçası sekme çubuğundan taşmasın diye kenar boşluğu olan bir kutuda
+    auto *searchBox = new QWidget;
+    auto *sb = new QHBoxLayout(searchBox);
+    sb->setContentsMargins(0, 0, 2, 4);
+    sb->addWidget(search);
+    m_tabs->setCornerWidget(searchBox, Qt::TopRightCorner);
+
+    // Listenin altı: depo işleri
+    auto btn = [](const char *icon, const QString &t) {
+        auto *b = new QPushButton(art::line(QString::fromUtf8(icon)), t);
+        b->setAutoDefault(false);
+        return b;
+    };
+    auto *under = new QHBoxLayout;
+    auto *bNew = btn("plus", QStringLiteral("Yeni takım"));
+    auto *bCopy = btn("copy", QStringLiteral("Kopyala"));
+    auto *bDel = btn("trash-2", QStringLiteral("Sil"));
+    auto *bView = btn("panel-left", QStringLiteral("Sütunlar…"));
+    bView->setToolTip(QStringLiteral("Listede görünen sütunları seç"));
+    under->addWidget(bNew);
+    under->addWidget(bCopy);
+    under->addWidget(bDel);
+    under->addStretch(1);
+    under->addWidget(bView);
+    under->addSpacing(8);
+    m_inch = new QPushButton(QStringLiteral("inç"));
+    auto *mm = new QPushButton(QStringLiteral("mm"));
+    for (QPushButton *b : {mm, m_inch}) { b->setCheckable(true); b->setAutoDefault(false); b->setMinimumWidth(58); under->addWidget(b); }
     auto *ugr = new QButtonGroup(this);
     ugr->addButton(m_inch);
     ugr->addButton(mm);
     mm->setChecked(true);
-    left->addSpacing(6);
-    left->addLayout(fb);
+    left->addLayout(under);
 
-    // sağ: Araçlar, Görsel, Filtre
-    auto *right = new QVBoxLayout;
-    h->addSpacing(6);
-    h->addLayout(right);
-    auto *tg = new QGroupBox(QStringLiteral("Araçlar"));
-    auto *tgl = new QVBoxLayout(tg);
-    auto btn = [&](const QString &t) {
-        auto *b = new QPushButton(t);
-        b->setMinimumWidth(180);
-        tgl->addWidget(b);
-        return b;
-    };
-    auto *bView = btn(QStringLiteral("Görünüm…"));
-    bView->setToolTip(QStringLiteral("Listede görünen sütunları seç"));
-    auto *bNew = btn(QStringLiteral("Oluştur…"));
-    auto *bEdit = btn(QStringLiteral("Düzenle…"));
-    auto *bDel = btn(QStringLiteral("Sil"));
-    auto *bCopy = btn(QStringLiteral("Kopyala…"));
-    m_fav = btn(QStringLiteral("Sık Kullanılanlara Ekle"));
-    m_fav->setIcon(favoriteIcon(16));
-    m_fav->setToolTip(QStringLiteral("Seçili takımı Sık Kullanılanlar sekmesine ekle ya da oradan çıkar (takım depoda kalır)"));
-    connect(m_fav, &QPushButton::clicked, this, [this] { toggleFavorite(); });
-    right->addWidget(tg);
-    auto *pg = new QGroupBox(QStringLiteral("Görsel"));
-    auto *pgl = new QVBoxLayout(pg);
+    // Sağda seçili takım
+    auto *card = new QFrame;
+    card->setObjectName(QStringLiteral("toolCard"));
+    card->setStyleSheet(QStringLiteral("#toolCard { background: palette(button); border: 1px solid palette(mid); border-radius: 10px; }"));
+    auto *pgl = new QVBoxLayout(card);
+    pgl->setContentsMargins(14, 14, 14, 14);
+    h->addWidget(card);
     m_preview = new LatheToolPreview;
     m_preview->setFixedSize(230, 270);
     m_prevInfo = new QLabel;
@@ -213,50 +244,52 @@ LatheToolStoreDialog::LatheToolStoreDialog(QWidget *parent, bool selectMode) : Q
     m_prevInfo->setFixedWidth(230);
     m_prevInfo->setMinimumHeight(6 * fontMetrics().lineSpacing());  // takım seçilince pencere büyüyüp kaymasın
     m_prevInfo->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    auto *bEdit = btn("pencil", QStringLiteral("Düzenle"));
+    m_fav = new QPushButton(favoriteIcon(16), QStringLiteral("Sık Kullanılanlara Ekle"));
+    m_fav->setAutoDefault(false);
+    m_fav->setToolTip(QStringLiteral("Seçili takımı Sık Kullanılanlar sekmesine ekle ya da oradan çıkar (takım depoda kalır)"));
+    connect(m_fav, &QPushButton::clicked, this, [this] { toggleFavorite(); });
+    auto *bSel = new QPushButton(QStringLiteral("Bu takımı kullan"));
+    bSel->setObjectName(QStringLiteral("ok"));
+    bSel->setMinimumHeight(36);
+    bSel->setDefault(true);
+    bSel->setEnabled(selectMode);
+    bSel->setVisible(selectMode);
     pgl->addWidget(m_preview);
     pgl->addWidget(m_prevInfo);
-    right->addWidget(pg);
-    right->addStretch(1);
-    auto *fg = new QGroupBox(QStringLiteral("Filtre"));
-    auto *fgl = new QVBoxLayout(fg);
-    auto *bFilt = new QPushButton(QStringLiteral("Takımlar…"));
-    bFilt->setToolTip(QStringLiteral("Ad, tutucu veya uç kodunda geçen metne göre süz"));
-    auto *useFilter = new QPushButton(QStringLiteral("Filtre Kullan"));
-    useFilter->setCheckable(true);
-    fgl->addWidget(bFilt);
-    fgl->addWidget(useFilter);
-    right->addWidget(fg);
-    auto *search = new QLineEdit(this);
-    search->hide();
+    pgl->addStretch(1);
+    pgl->addWidget(bEdit);
+    pgl->addWidget(m_fav);
+    pgl->addWidget(bSel);
 
-    // alt sıra
+    // Alt çubuk
+    auto *foot = new QFrame;
+    foot->setObjectName(QStringLiteral("fcBottom"));
+    foot->setStyleSheet(dialogFootStyle());
     auto *options = new QToolButton;
-    options->setText(QStringLiteral("Seçenekler"));
+    options->setText(QStringLiteral("Seçenekler "));
     options->setPopupMode(QToolButton::InstantPopup);
-    options->setMinimumWidth(110);
     auto *om = new QMenu(options);
     QAction *aReset = om->addAction(QStringLiteral("Standart kataloğa döndür"));
     QAction *aAdd = om->addAction(QStringLiteral("Standart takımları ekle (eksik olanlar)"));
     options->setMenu(om);
-    auto *bPrint = new QPushButton(QStringLiteral("Yazdır"));
+    auto *bPrint = btn("printer", QStringLiteral("Yazdır"));
     bPrint->setToolTip(QStringLiteral("Görünen takım listesini PDF olarak kaydet"));
-    auto *bSel = new QPushButton(QStringLiteral("Seç"));
-    bSel->setDefault(true);
-    bSel->setEnabled(selectMode);
     auto *bCancel = new QPushButton(selectMode ? QStringLiteral("İptal") : QStringLiteral("Kapat"));
-    auto *bHelp = new QPushButton(QStringLiteral("Yardım"));
-    for (QPushButton *b : {bPrint, bSel, bCancel, bHelp}) b->setMinimumWidth(80);
-    auto *bottom = new QHBoxLayout;
+    bCancel->setAutoDefault(false);
+    auto *bHelp = new QPushButton(QStringLiteral("?"));
+    bHelp->setAutoDefault(false);
+    bHelp->setObjectName(QStringLiteral("help"));
+    auto *bottom = new QHBoxLayout(foot);
+    bottom->setContentsMargins(12, 7, 12, 7);
+    bottom->addWidget(bHelp);
     bottom->addWidget(options);
     bottom->addWidget(bPrint);
     bottom->addStretch(1);
-    bottom->addWidget(bSel);
     bottom->addWidget(bCancel);
-    bottom->addWidget(bHelp);
-    lay->addSpacing(4);
-    lay->addLayout(bottom);
+    lay->addWidget(foot);
 
-    auto filterNow = [this, search, useFilter] {
+    auto filterNow = [this, search] {
         const QString q = search->text().trimmed();
         bool anyKind = false;
         for (QToolButton *b : m_filters) anyKind = anyKind || b->isChecked();
@@ -272,7 +305,7 @@ LatheToolStoreDialog::LatheToolStoreDialog(QWidget *parent, bool selectMode) : Q
                         for (QToolButton *b : m_filters)
                             if (b->isChecked() && b->property("kind").toInt() == int(tl.kind)) show = true;
                     }
-                    if (useFilter->isChecked() && !q.isEmpty()) {
+                    if (!q.isEmpty()) {
                         const QString hay = tl.name + QLatin1Char(' ') + tl.holder + QLatin1Char(' ') + tl.insert + QLatin1Char(' ') + toolKindName(tl.kind);
                         show = show && hay.contains(q, Qt::CaseInsensitive);
                     }
@@ -284,17 +317,8 @@ LatheToolStoreDialog::LatheToolStoreDialog(QWidget *parent, bool selectMode) : Q
         updatePreview();
     };
     connect(search, &QLineEdit::textChanged, this, filterNow);
-    connect(useFilter, &QPushButton::toggled, this, filterNow);
     connect(m_inch, &QPushButton::toggled, this, [this] { refresh(); });
     connect(m_tabs, &QTabWidget::currentChanged, this, [this] { updateKindButtons(); });
-    connect(bFilt, &QPushButton::clicked, this, [this, search, useFilter] {
-        bool ok = false;
-        const QString t = QInputDialog::getText(this, QStringLiteral("Takım filtresi"), QStringLiteral("Ad, tutucu veya uç kodunda geçen metin:"),
-                                                QLineEdit::Normal, search->text(), &ok);
-        if (!ok) return;
-        search->setText(t.trimmed());
-        useFilter->setChecked(true);
-    });
     connect(bView, &QPushButton::clicked, this, [this, bView] {
         QTreeWidget *t = currentTree();
         if (!t) return;

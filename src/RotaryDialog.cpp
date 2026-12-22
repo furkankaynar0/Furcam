@@ -1,4 +1,5 @@
 #include "RotaryDialog.h"
+#include "OpForm.h"
 #include "OpShell.h"
 #include "Theme.h"
 
@@ -45,8 +46,7 @@ RotaryDialog::RotaryDialog(const Operation &op, const MachiningContext &ctx, Mat
         auto *w = new QWidget;
         auto *v = new QVBoxLayout(w);
         for (QWidget *part : parts) v->addWidget(part);
-        v->addStretch(1);
-        tabs->addTab(w, name);
+        tabs->addTab(OpForm::page(OpForm::take(w), tabs->count() == 0), name);
     };
     auto *txt = new QLabel(rough ? QStringLiteral("<b>Döner kaba</b><br>Parça A ekseninde döner, takım üstten yarıçap katmanlarıyla kütüğü forma indirir.<br>"
                                                   "Yalnız malzeme olan yerler kesilir, pasolar arası kalkmadan döner.")
@@ -146,8 +146,7 @@ RotaryDialog::RotaryDialog(const Operation &op, const MachiningContext &ctx, Mat
     if (ctx.aAxis)
         m_info->setText(QStringLiteral("A ekseni: Y %1, Z %2 (model). G54 Y/Z eksen merkezinde olmalı.").arg(ctx.aY, 0, 'f', 3).arg(ctx.aZ, 0, 'f', 3));
 
-    page(QStringLiteral("Genel"), {txt, closed, gCut});
-    page(QStringLiteral("Kesme değerleri"), {gTool});
+    page(QStringLiteral("Kesme"), {txt, closed, gCut, gTool});
     page(QStringLiteral("Alan"), {gArea, m_info});
     auto *foot = new QFrame;
     foot->setObjectName(QStringLiteral("fcBottom"));
@@ -159,6 +158,7 @@ RotaryDialog::RotaryDialog(const Operation &op, const MachiningContext &ctx, Mat
     ok->setObjectName(QStringLiteral("ok"));
     ok->setDefault(true);
     auto *cancel = new QPushButton(QStringLiteral("İptal"));
+    cancel->setObjectName(QStringLiteral("cancel"));
     connect(ok, &QPushButton::clicked, this, &QDialog::accept);
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
     fh->addWidget(ok);
@@ -166,7 +166,7 @@ RotaryDialog::RotaryDialog(const Operation &op, const MachiningContext &ctx, Mat
     auto *shell = new OpShell(opTypePicture(int(op.type)), windowTitle(), opToolTitle(ctx, op.p.toolNumber), tabs, nullptr, foot, this);
     shell->build({});
     lay->addWidget(shell);
-    resize(760, 520);
+    resize(760, 540);
     // Yeni işlemde kesme değerleri takıma göre
     if (op.p.rpm == OpParams{}.rpm && std::abs(op.p.feed - OpParams{}.feed) < 1e-9) applyCutting();
 }

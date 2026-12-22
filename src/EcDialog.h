@@ -103,9 +103,8 @@ private:
     QDoubleSpinBox *m_cEntryX = nullptr, *m_cEntryY = nullptr, *m_cExitX = nullptr, *m_cExitY = nullptr;
 
     QStackedWidget *m_stack = nullptr;
-    std::vector<std::pair<QString, QWidget *>> m_extra;  // Genel'den ayrılan bölümler (Kütük, Kesme değerleri)
+    std::vector<std::pair<QString, QWidget *>> m_extra;  // ilk sayfadan ayrılan bölümler (Kütük)
     int m_helpTabs = 0;
-    void addPage(QWidget *form, const QString &name);
     QDoubleSpinBox *m_feed = nullptr, *m_plunge = nullptr;
     QSpinBox *m_rpm = nullptr;
     QList<QComboBox *> m_techs;

@@ -5,14 +5,14 @@
 #include <functional>
 
 class QBoxLayout;
-class QGridLayout;
 class QStackedWidget;
 class QTabWidget;
 class QToolButton;
 class QVBoxLayout;
 
 // Strateji pencerelerinin ortak düzeni: üstte resim, ad ve takım; solda bölümler (Genel, Kesme değerleri, Derinlik, Sınır...),
-// sağda seçili bölümün ayarları, altta TAMAM / İptal çubuğu. Başlıktaki düğme pencereyi yalnız başlık kalacak kadar küçültür.
+// sağda seçili bölümün ayarları, altta Vazgeç / Tamam, hesapla çubuğu. Koyu başlık pencerenin kendi başlığıdır:
+// sürüklenir, ayar aranır, pencere küçültülür ve kapatılır; arkada kalan pencerenin başlığı soluklaşır.
 class OpShell : public QWidget {
     Q_OBJECT
 public:
@@ -24,6 +24,10 @@ public:
     void setTitle(const QString &title);
     bool isCollapsed() const { return m_collapsed; }
 
+protected:
+    bool eventFilter(QObject *o, QEvent *e) override;
+    void resizeEvent(QResizeEvent *e) override;
+
 private:
     struct Section {
         QString name;
@@ -32,7 +36,15 @@ private:
     };
     void sync();
     void setCollapsed(bool on);
+    void paintHead(bool front);
+    void setupSearch();
+    void jumpTo(QWidget *field);
+    void placeWindow();
 
+    class QFrame *m_head;
+    class QLineEdit *m_search;
+    class QSizeGrip *m_grip;
+    bool m_placed = false;
     QTabWidget *m_tabs;
     QStackedWidget *m_stack;
     QWidget *m_body, *m_footer;
@@ -43,6 +55,3 @@ private:
     bool m_collapsed = false;
     QSize m_full;
 };
-
-// Formdaki bir ara başlığın (section başlığı, "fcSection" özelliği) altındaki satırları ayrı bir sayfaya taşır; başlık yoksa nullptr
-QWidget *takeFormSection(QGridLayout *g, const QString &title);

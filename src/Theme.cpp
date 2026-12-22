@@ -222,6 +222,9 @@ QCheckBox::indicator:hover, QRadioButton::indicator:hover { border-color: @accen
 QCheckBox::indicator:checked, QGroupBox::indicator:checked { background: @accent; border-color: @accent; image: url(:/ikon/onay.png); }
 QRadioButton::indicator:checked { border: 5px solid @accent; width: 7px; height: 7px; }
 QCheckBox::indicator:disabled, QRadioButton::indicator:disabled { background: @bg; border-color: @border; }
+QCheckBox[fcSwitch="true"]::indicator { width: 38px; height: 22px; border: none; border-radius: 11px; background: @tick; image: url(:/ikon/anahtar-kapali.png); }
+QCheckBox[fcSwitch="true"]::indicator:checked { background: @accent; image: url(:/ikon/anahtar-acik.png); }
+QCheckBox[fcSwitch="true"]::indicator:disabled { background: @border; }
 
 QGroupBox { border: 1px solid @border; border-radius: 9px; margin-top: 12px; padding: 12px 8px 8px 8px; }
 QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top left; left: 10px; padding: 0 5px; color: @text; font-family: '@cond'; font-weight: bold; }

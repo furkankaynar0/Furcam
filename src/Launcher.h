@@ -22,7 +22,11 @@ public:
     static QString exePath(int mode);
     static int modeForFile(const QString &path);  // -1: belirsiz
 
+protected:
+    bool eventFilter(QObject *o, QEvent *e) override;
+
 private:
+    void applyStyle();
     void refresh();
     void queueThumbnail(const QString &path);
     void nextThumbnail();

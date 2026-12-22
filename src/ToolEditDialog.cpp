@@ -36,6 +36,8 @@ constexpr int kPrevW = 220, kPrevH = 380;
 QFrame *hline() {
     auto *f = new QFrame;
     f->setFrameShape(QFrame::HLine);
+    f->setFixedHeight(1);
+    f->setStyleSheet(QStringLiteral("background: palette(mid); border: none;"));
     f->setFrameShadow(QFrame::Sunken);
     return f;
 }
@@ -104,14 +106,12 @@ ToolEditDialog::ToolEditDialog(const Tool &tool, const ToolLibrary *lib, QWidget
     resize(800, 520);
 
     m_title = new QLabel(windowTitle());
-    QFont tf = m_title->font();
-    tf.setPointSizeF(tf.pointSizeF() * 1.6);
-    m_title->setFont(tf);
+    m_title->setStyleSheet(QStringLiteral("font-family: '%1'; font-weight: bold; font-size: 20px;").arg(art::condensed()));
 
     m_tabs = new QTabWidget;
     QWidget *pages[6];
     const QStringList names = {QStringLiteral("Genel"),       QStringLiteral("Diğer"),   QStringLiteral("Yükleme"),
-                               QStringLiteral("TakımDeposu"), QStringLiteral("Spindle"), QStringLiteral("Açılı Kafa")};
+                               QStringLiteral("Takım deposu"), QStringLiteral("Spindle"), QStringLiteral("Açılı Kafa")};
     for (int i = 0; i < 6; ++i) {
         pages[i] = new QWidget;
         m_tabs->addTab(pages[i], names[i]);
@@ -154,7 +154,8 @@ ToolEditDialog::ToolEditDialog(const Tool &tool, const ToolLibrary *lib, QWidget
     top->addWidget(m_title);
     // Sağda kalıcı önizleme: takım tutucuda, her değişiklikte anında güncellenir
     auto *pv = new QFrame;
-    pv->setFrameShape(QFrame::StyledPanel);
+    pv->setObjectName(QStringLiteral("toolCard"));
+    pv->setStyleSheet(QStringLiteral("#toolCard { background: palette(button); border: 1px solid palette(mid); border-radius: 10px; }"));
     auto *pvl = new QVBoxLayout(pv);
     pvl->setContentsMargins(6, 6, 6, 6);
     auto *pvt = new QLabel(QStringLiteral("<b>Takım ve tutucu</b>"));
@@ -231,6 +232,7 @@ void ToolEditDialog::buildGeneral(QWidget *w) {
     find->setToolTip(QStringLiteral("Kütüphanedeki bir takımın ölçülerini bu takıma kopyala."));
     connect(find, &QPushButton::clicked, this, &ToolEditDialog::findInLibrary);
     m_mount = new QLineEdit;
+    m_mount->setMinimumWidth(110);
     m_mount->setToolTip(QStringLiteral("Bağlama tanımı: takımın hangi tutucuya bağlandığı (ör. BT40 ER32)."));
     m_fromModel = new QCheckBox;
     m_fromModel->setEnabled(false);
@@ -248,7 +250,7 @@ void ToolEditDialog::buildGeneral(QWidget *w) {
     for (QWidget *x : {static_cast<QWidget *>(m_number), static_cast<QWidget *>(m_offset)}) x->installEventFilter(this);
 
     int r = 0;
-    g->addWidget(rlabel(QStringLiteral("TakımDeposu")), r, 0);
+    g->addWidget(rlabel(QStringLiteral("Takım adı")), r, 0);
     g->addWidget(m_name, r, 1, 1, 3);
     g->addWidget(find, r, 4);
     ++r;
@@ -260,17 +262,27 @@ void ToolEditDialog::buildGeneral(QWidget *w) {
     g->addWidget(rlabel(QStringLiteral("Açıklama")), r, 0);
     g->addWidget(m_desc, r, 1, 1, 4);
     ++r;
-    m_numberLabel = rlabel(QStringLiteral("Takım No"));
-    g->addWidget(m_numberLabel, r, 0);
-    g->addWidget(m_number, r, 1);
+    // Takım numarası: programda en önemli alan, renkli kutuda
+    m_numberBox = new QFrame;
+    m_numberBox->setObjectName(QStringLiteral("tBox"));
+    m_numberBox->setStyleSheet(QStringLiteral("#tBox { background: palette(highlight); border: none; border-radius: 10px; }"));
+    auto *nb = new QGridLayout(m_numberBox);
+    nb->setContentsMargins(12, 9, 12, 9);
+    m_numberLabel = new QLabel(QStringLiteral("Takım No  T"));
+    m_numberLabel->setStyleSheet(QStringLiteral("font-weight: bold;"));
+    m_number->setStyleSheet(QStringLiteral("QSpinBox { font-size: 20px; font-weight: bold; color: palette(link); min-height: 30px; }"));
+    m_number->setFixedWidth(92);
     m_offsetLabel = rlabel(QStringLiteral("Ofset"));
-    g->addWidget(m_offsetLabel, r, 2);
-    g->addWidget(m_offset, r, 3);
-    ++r;
     m_numberNote = new QLabel;
     m_numberNote->setWordWrap(true);
     m_numberNote->hide();
-    g->addWidget(m_numberNote, r, 1, 1, 4);
+    nb->addWidget(m_numberLabel, 0, 0);
+    nb->addWidget(m_number, 0, 1);
+    nb->addWidget(m_offsetLabel, 0, 2);
+    nb->addWidget(m_offset, 0, 3);
+    nb->addWidget(m_numberNote, 1, 0, 1, 5);
+    nb->setColumnStretch(4, 1);
+    g->addWidget(m_numberBox, r, 0, 1, 5);
     ++r;
     g->addWidget(rlabel(QStringLiteral("Grup Kodu")), r, 0);
     g->addWidget(m_group, r, 1);

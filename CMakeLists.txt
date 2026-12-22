@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.69.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.70.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -162,6 +162,8 @@ add_library(furcamui STATIC
   src/OpListDelegate.h
   src/ViewCard.cpp
   src/OpShell.cpp
+  src/OpForm.cpp
+  src/OpForm.h
   src/OpShell.h
   src/ViewCard.h
   src/Ribbon.cpp

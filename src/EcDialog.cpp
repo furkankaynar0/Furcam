@@ -2,6 +2,7 @@
 #include "Art.h"
 #include "Theme.h"
 #include "OpPictures.h"
+#include "OpForm.h"
 #include "OpShell.h"
 #include "ToolLibraryDialog.h"
 #include "ToolPictures.h"
@@ -71,17 +72,6 @@ void EcDialog::field(Form &f, int col, const QString &label, QWidget *w) {
 
 void EcDialog::section(Form &f, const QString &title) {
     auto *w = new QWidget;
-    auto *h = new QHBoxLayout(w);
-    h->setContentsMargins(0, 8, 0, 0);
-    auto *line0 = new QFrame;
-    line0->setFrameShape(QFrame::HLine);
-    line0->setFixedWidth(12);
-    auto *t = new QLabel(title);
-    auto *line = new QFrame;
-    line->setFrameShape(QFrame::HLine);
-    h->addWidget(line0);
-    h->addWidget(t);
-    h->addWidget(line, 1);
     w->setProperty("fcSection", title);
     f.g->addWidget(w, f.row++, 0, 1, 4);
 }
@@ -168,47 +158,33 @@ void EcDialog::feedSection(Form &f) {
     next(f);
 }
 
-void EcDialog::addPage(QWidget *form, const QString &name) {
-    auto *w = new QWidget;
-    auto *v = new QVBoxLayout(w);
-    v->addWidget(form);
-    v->addStretch();
-    auto *sc = new QScrollArea;
-    sc->setWidget(w);
-    sc->setWidgetResizable(true);
-    sc->setFrameShape(QFrame::NoFrame);
-    m_tabs->addTab(sc, name);
-}
-
 QLabel *EcDialog::addTab(const QString &name, Form &f, int picRows) {
     auto *pic = new QLabel;
     pic->setFixedSize(230, 165);
     pic->setAlignment(Qt::AlignCenter);
     pic->setStyleSheet(QStringLiteral("QLabel{background:white;border:1px solid palette(mid);border-radius:8px;}"));
     auto *help = new QPushButton(QStringLiteral("?"));
-    help->setFixedSize(28, 28);
+    help->setFixedSize(24, 24);
     help->setToolTip(QStringLiteral("Bu sekmedeki ayarların açıklaması"));
     help->setStyleSheet(QStringLiteral("QPushButton{padding:0;border:none;border-radius:14px;background:palette(button);color:palette(text);font-weight:bold;font-size:15px;}"));
     connect(help, &QPushButton::clicked, this, &EcDialog::showHelp);
-    auto *box = new QWidget;
-    auto *h = new QHBoxLayout(box);
-    h->setContentsMargins(0, 0, 0, 0);
-    h->addStretch();
-    h->addWidget(help, 0, Qt::AlignTop);
-    h->addWidget(pic, 0, Qt::AlignTop);
-    f.g->addWidget(box, 0, 2, picRows, 2, Qt::AlignRight | Qt::AlignTop);
-    // Uzun sayfa bölünür: kütük ve kesme değerleri kendi bölümünde
-    if (QWidget *stock = takeFormSection(f.g, QStringLiteral("Kütük"))) m_extra.push_back({QStringLiteral("Kütük"), stock});
-    if (QWidget *feed = takeFormSection(f.g, QStringLiteral("İlerleme"))) m_extra.push_back({QStringLiteral("Kesme değerleri"), feed});
-    f.g->setRowStretch(f.row, 1);
-    addPage(f.w, name);
+    pic->setProperty("fcPic", true);
+    help->setProperty("fcHelp", true);
+    f.g->addWidget(pic, 0, 2, picRows, 1);
+    f.g->addWidget(help, 0, 3, picRows, 1);
+    const bool main = m_tabs->count() == 0;
+    OpForm::Parts parts = OpForm::take(f.w);
+    // Kütük ayarları kendi bölümünde
+    OpForm::Parts stock = OpForm::split(parts, QStringLiteral("Kütük"));
+    if (!stock.items.empty()) m_extra.push_back({QStringLiteral("Kütük"), OpForm::page(std::move(stock), false)});
+    m_tabs->addTab(OpForm::page(std::move(parts), main), main ? QStringLiteral("Kesme") : name);
     return pic;
 }
 
 void EcDialog::finish(bool profileList, const QString &profileTitle) {
     const OpParams &p = m_op.p;
     m_helpTabs = m_tabs->count();
-    for (const auto &[name, page] : m_extra) addPage(page, name);
+    for (const auto &[name, page] : m_extra) m_tabs->addTab(page, name);
     // ---- Sınır sayfası: çizim listesi, tanınan unsurlar, giriş / çıkış noktası ve 3B seçici ----
     auto *bndPage = new QWidget;
     {
@@ -358,8 +334,14 @@ void EcDialog::finish(bool profileList, const QString &profileTitle) {
     }
     m_stack = new QStackedWidget;
     m_stack->addWidget(m_tabs);
-    m_stack->addWidget(bndPage);
-    m_stack->addWidget(infoPage);
+    // Sınır sayfasındaki 3B görünüm, açılmadıkça pencerenin en küçük boyunu büyütmesin
+    for (QWidget *w : {bndPage, infoPage}) {
+        auto *sc = new QScrollArea;
+        sc->setWidget(w);
+        sc->setWidgetResizable(true);
+        sc->setFrameShape(QFrame::NoFrame);
+        m_stack->addWidget(sc);
+    }
 
     connect(m_stack, &QStackedWidget::currentChanged, this, [this](int id) {
         if (id != kBoundaryPage) m_activeTarget = -1;  // başka sayfaya geçildi: nokta seçimi iptal
@@ -401,7 +383,7 @@ void EcDialog::finish(bool profileList, const QString &profileTitle) {
     auto *shell = new OpShell(opTypePicture(int(m_op.type)), m_op.typeName(), opToolTitle(m_ctx, m_op.p.toolNumber), m_tabs, m_stack, bottom, this);
     shell->build({QStringLiteral("Sınır"), QStringLiteral("Bilgi")}, !m_op.warnings.isEmpty());
     lay->addWidget(shell);
-    resize(860, 640);
+    resize(800, 740);
     if (m_op.name.isEmpty()) suggest();
 }
 
@@ -421,7 +403,7 @@ void EcDialog::suggest() {
 void EcDialog::showHelp() {
     QString text;
     const int page = m_stack ? m_stack->currentIndex() : 0;
-    if (page == 0) text = helpText(m_tabs->currentIndex() < m_helpTabs ? m_tabs->currentIndex() : 0);  // bölünen sayfaların açıklaması Genel'de
+    if (page == 0) text = helpText(m_tabs->currentIndex() < m_helpTabs ? m_tabs->currentIndex() : 0);  // Kütük'ün açıklaması ilk sayfada
     else if (page == kBoundaryPage) text = QStringLiteral("<b>Sınır</b><br>Kütük tipi Profil iken işlenecek alan buradaki seçili kapalı çizimlerdir.");
     else text = QStringLiteral("<b>Bilgi</b><br>Son hesabın özeti ve uyarıları.");
     QMessageBox::information(this, QStringLiteral("Yardım"), text);
@@ -492,7 +474,8 @@ QWidget *EcDialog::withPick(QWidget *w, QPushButton *b) {
 
 QPushButton *EcDialog::pickButton(QDoubleSpinBox *x, QDoubleSpinBox *y, const QString &what, QColor color, std::function<void()> after,
                                   std::function<bool()> shown) {
-    auto *b = new QPushButton(QStringLiteral("Parçadan seç"));
+    auto *b = new QPushButton(art::line(QStringLiteral("crosshair")), QString());
+    b->setFixedWidth(34);
     b->setToolTip(QStringLiteral("Sınır sayfasındaki 3B görünümde parçaya tıklayarak %1 seçin (nesne yakalama: uç, orta, merkez).").arg(what));
     const int idx = static_cast<int>(m_targets.size());
     m_targets.push_back({x, y, what, color, std::move(after), std::move(shown)});

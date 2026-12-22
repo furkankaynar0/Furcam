@@ -1,4 +1,9 @@
 #include "ToolLibraryDialog.h"
+#include "Art.h"
+#include "Theme.h"
+#include <QFrame>
+#include <QLineEdit>
+#include <QScrollArea>
 #include <QInputDialog>
 #include <QKeySequence>
 
@@ -67,8 +72,8 @@ bool hasAngle(ToolType t) {
 
 ToolLibraryDialog::ToolLibraryDialog(const ToolLibrary &lib, QWidget *parent, Mode mode, ToolCategory cat, int preselect)
     : QDialog(parent), m_lib(lib), m_mode(mode), m_selected(preselect) {
-    setWindowTitle(QStringLiteral("FurCAM - Takım Deposu"));
-    resize(1120, 600);
+    setWindowTitle(QStringLiteral("Takım deposu"));
+    resize(1180, 680);
     m_hidden.assign(CCount, false);
     QSettings st;
     const QStringList hid = st.value(QStringLiteral("toolLibrary/hiddenColumns")).toStringList();
@@ -89,9 +94,9 @@ ToolLibraryDialog::ToolLibraryDialog(const ToolLibrary &lib, QWidget *parent, Mo
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setSelectionMode(QAbstractItemView::SingleSelection);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    m_table->setIconSize(QSize(16, 16));
+    m_table->setIconSize(QSize(24, 24));
     m_table->verticalHeader()->hide();
-    m_table->verticalHeader()->setDefaultSectionSize(18);
+    m_table->verticalHeader()->setDefaultSectionSize(30);
     m_table->setAlternatingRowColors(false);
     m_table->setShowGrid(false);
     m_table->setSortingEnabled(true);
@@ -99,104 +104,146 @@ ToolLibraryDialog::ToolLibraryDialog(const ToolLibrary &lib, QWidget *parent, Mo
     m_table->horizontalHeader()->setHighlightSections(false);
     
 
-    // Altta takım tipi filtre düğmeleri
-    m_filterRow = new QHBoxLayout;
-    m_filterRow->setSpacing(2);
+    // Solda takım tipi süzgeci
+    m_filterRow = new QVBoxLayout;
+    m_filterRow->setContentsMargins(0, 0, 4, 0);
+    m_filterRow->setSpacing(4);
     m_typeButtons = new QButtonGroup(this);
     m_typeButtons->setExclusive(false);
-    m_inchBtn = new QPushButton(QStringLiteral("İnç"));
-    m_mmBtn = new QPushButton(QStringLiteral("Milimetre"));
-    for (QPushButton *b : {m_inchBtn, m_mmBtn}) {
+    auto *typeBox = new QWidget;
+    auto *tb = new QVBoxLayout(typeBox);
+    tb->setContentsMargins(0, 0, 0, 0);
+    auto *typeHead = new QLabel(QStringLiteral("Tipe göre süz"));
+    typeHead->setStyleSheet(QStringLiteral("color: palette(dark);"));
+    tb->addWidget(typeHead);
+    tb->addLayout(m_filterRow);
+    tb->addStretch(1);
+    auto *typeScroll = new QScrollArea;
+    typeScroll->setWidget(typeBox);
+    typeScroll->setWidgetResizable(true);
+    typeScroll->setFrameShape(QFrame::NoFrame);
+    typeScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    typeScroll->setFixedWidth(196);
+
+    m_inchBtn = new QPushButton(QStringLiteral("inç"));
+    m_mmBtn = new QPushButton(QStringLiteral("mm"));
+    for (QPushButton *b : {m_mmBtn, m_inchBtn}) {
         b->setCheckable(true);
-        b->setMinimumWidth(64);
+        b->setMinimumWidth(58);
     }
     auto *unitGroup = new QButtonGroup(this);
     unitGroup->addButton(m_inchBtn);
     unitGroup->addButton(m_mmBtn);
     (m_inch ? m_inchBtn : m_mmBtn)->setChecked(true);
 
-    auto *bottomTools = new QHBoxLayout;
-    bottomTools->addLayout(m_filterRow);
-    bottomTools->addStretch();
-    bottomTools->addWidget(m_inchBtn);
-    bottomTools->addWidget(m_mmBtn);
+    // Üst sıra: sekmeler ve arama
+    m_search = new QLineEdit;
+    m_search->setPlaceholderText(QStringLiteral("Takım ara: Ø10, küre, M8…"));
+    m_search->setClearButtonEnabled(true);
+    m_search->addAction(art::line(QStringLiteral("search")), QLineEdit::LeadingPosition);
+    m_search->setFixedWidth(240);
+    auto *topRow = new QHBoxLayout;
+    topRow->addWidget(m_tabs, 1);
+    topRow->addWidget(m_search);
 
-    auto *left = new QVBoxLayout;
-    left->setSpacing(0);
-    left->addWidget(m_tabs);
-    left->addWidget(m_table, 1);
-    left->addSpacing(8);
-    left->addLayout(bottomTools);
-
-    // Sağ: Araçlar ve Filtre
-    auto *tools = new QGroupBox(QStringLiteral("Araçlar"));
-    auto *tl = new QVBoxLayout(tools);
-    m_view = new QPushButton(QStringLiteral("Görünüm…"));
-    m_create = new QPushButton(QStringLiteral("Oluştur…"));
-    m_edit = new QPushButton(QStringLiteral("Düzenle…"));
-    m_delete = new QPushButton(QStringLiteral("Sil"));
-    m_copy = new QPushButton(QStringLiteral("Kopyala…"));
-    m_fav = new QPushButton(favoriteIcon(16), QStringLiteral("Sık Kullanılanlara Ekle"));
-    m_fav->setToolTip(QStringLiteral("Seçili takımı Sık Kullanılanlar sekmesine ekle ya da oradan çıkar (takım depoda kalır)."));
-    for (QPushButton *b : {m_view, m_create, m_edit, m_delete, m_copy, m_fav}) tl->addWidget(b);
-    auto *filt = new QGroupBox(QStringLiteral("Filtre"));
-    auto *fl = new QVBoxLayout(filt);
-    m_filterSet = new QPushButton(QStringLiteral("Takımlar…"));
-    m_filterUse = new QPushButton(QStringLiteral("Filtre Kullan"));
+    // Listenin altı: depo işleri
+    m_create = new QPushButton(art::line(QStringLiteral("plus")), QStringLiteral("Yeni takım"));
+    m_copy = new QPushButton(art::line(QStringLiteral("copy")), QStringLiteral("Kopyala"));
+    m_delete = new QPushButton(art::line(QStringLiteral("trash-2")), QStringLiteral("Sil"));
+    m_filterSet = new QPushButton(art::line(QStringLiteral("funnel")), QStringLiteral("Çap süzgeci…"));
+    m_filterSet->setToolTip(QStringLiteral("Çap aralığına ve metne göre süzgeç ayarla"));
+    m_filterUse = new QPushButton(QStringLiteral("Süzgeç açık"));
+    m_filterUse->setToolTip(QStringLiteral("Ayarlanan süzgeci uygula ya da kapat"));
     m_filterUse->setCheckable(true);
-    fl->addWidget(m_filterSet);
-    fl->addWidget(m_filterUse);
-    auto *prevBox = new QGroupBox(QStringLiteral("Görsel"));
-    auto *pl = new QVBoxLayout(prevBox);
+    m_view = new QPushButton(QStringLiteral("Sütunlar…"));
+    m_view->setToolTip(QStringLiteral("Listede görünen sütunları seç"));
+    auto *under = new QHBoxLayout;
+    under->addWidget(m_create);
+    under->addWidget(m_copy);
+    under->addWidget(m_delete);
+    under->addStretch(1);
+    under->addWidget(m_filterSet);
+    under->addWidget(m_filterUse);
+    under->addWidget(m_view);
+    under->addSpacing(8);
+    under->addWidget(m_mmBtn);
+    under->addWidget(m_inchBtn);
+    auto *center = new QVBoxLayout;
+    center->setSpacing(8);
+    center->addWidget(m_table, 1);
+    center->addLayout(under);
+
+    // Sağda seçili takım: resim, ölçüler, düzenle, kullan
+    auto *card = new QFrame;
+    card->setObjectName(QStringLiteral("toolCard"));
+    card->setStyleSheet(QStringLiteral("#toolCard { background: palette(button); border: 1px solid palette(mid); border-radius: 10px; }"));
+    card->setFixedWidth(232);
+    auto *pl = new QVBoxLayout(card);
+    pl->setContentsMargins(14, 14, 14, 14);
     m_prev = new QLabel;
-    m_prev->setFixedSize(190, 300);
+    m_prev->setFixedSize(202, 300);
     m_prev->setAlignment(Qt::AlignCenter);
     m_prevInfo = new QLabel;
     m_prevInfo->setWordWrap(true);
-    m_prevInfo->setFixedWidth(190);
+    m_edit = new QPushButton(art::line(QStringLiteral("pencil")), QStringLiteral("Düzenle"));
+    m_fav = new QPushButton(favoriteIcon(16), QStringLiteral("Sık Kullanılanlara Ekle"));
+    m_fav->setToolTip(QStringLiteral("Seçili takımı Sık Kullanılanlar sekmesine ekle ya da oradan çıkar (takım depoda kalır)."));
+    m_select = new QPushButton(QStringLiteral("Bu takımı kullan"));
+    m_select->setObjectName(QStringLiteral("ok"));
+    m_select->setMinimumHeight(36);
+    m_select->setVisible(mode == Mode::Select);
     pl->addWidget(m_prev);
     pl->addWidget(m_prevInfo);
-    auto *right = new QVBoxLayout;
-    right->addWidget(tools);
-    right->addWidget(prevBox);
-    right->addStretch();
-    right->addWidget(filt);
+    pl->addStretch(1);
+    pl->addWidget(m_edit);
+    pl->addWidget(m_fav);
+    pl->addWidget(m_select);
 
     auto *mid = new QHBoxLayout;
-    mid->addLayout(left, 1);
-    mid->addSpacing(6);
-    mid->addLayout(right);
+    mid->setSpacing(12);
+    mid->addWidget(typeScroll);
+    mid->addLayout(center, 1);
+    mid->addWidget(card);
 
-    // En alt: Seçenekler, Yazdır ... Seç, İptal, Yardım
+    // Alt çubuk
+    auto *foot = new QFrame;
+    foot->setObjectName(QStringLiteral("fcBottom"));
+    foot->setStyleSheet(dialogFootStyle());
     auto *options = new QToolButton;
-    options->setText(QStringLiteral("Seçenekler"));
+    options->setText(QStringLiteral("Seçenekler "));
     options->setPopupMode(QToolButton::InstantPopup);
     options->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    options->setMinimumWidth(110);
     auto *om = new QMenu(options);
     om->addAction(QStringLiteral("Dosyadan yükle…"), this, &ToolLibraryDialog::loadFile);
     om->addAction(QStringLiteral("Dosyaya kaydet…"), this, &ToolLibraryDialog::saveFile);
     om->addSeparator();
     om->addAction(QStringLiteral("Standart takımları ekle (eksik olanlar)"), this, &ToolLibraryDialog::addDefaults);
     options->setMenu(om);
-    auto *print = new QPushButton(QStringLiteral("Yazdır"));
+    auto *print = new QPushButton(art::line(QStringLiteral("printer")), QStringLiteral("Yazdır"));
     print->setToolTip(QStringLiteral("Görünen takım listesini PDF olarak kaydet."));
-    m_select = new QPushButton(QStringLiteral("Seç"));
     m_cancel = new QPushButton(mode == Mode::Select ? QStringLiteral("İptal") : QStringLiteral("Kapat"));
-    auto *helpB = new QPushButton(QStringLiteral("Yardım"));
-    for (QPushButton *b : {print, m_select, m_cancel, helpB}) b->setMinimumWidth(80);
-    auto *bottom = new QHBoxLayout;
+    auto *helpB = new QPushButton(QStringLiteral("?"));
+    helpB->setObjectName(QStringLiteral("help"));
+    auto *bottom = new QHBoxLayout(foot);
+    bottom->setContentsMargins(12, 7, 12, 7);
+    bottom->addWidget(helpB);
     bottom->addWidget(options);
     bottom->addWidget(print);
     bottom->addStretch();
-    bottom->addWidget(m_select);
     bottom->addWidget(m_cancel);
-    bottom->addWidget(helpB);
+    for (QPushButton *b : {m_create, m_copy, m_delete, m_filterSet, m_filterUse, m_view, m_edit, m_fav, m_mmBtn, m_inchBtn, print, helpB, m_cancel}) b->setAutoDefault(false);
 
     auto *lay = new QVBoxLayout(this);
-    lay->addLayout(mid, 1);
-    lay->addSpacing(4);
-    lay->addLayout(bottom);
+    lay->setContentsMargins(0, 0, 0, 0);
+    lay->setSpacing(0);
+    auto *body = new QVBoxLayout;
+    body->setContentsMargins(14, 10, 14, 12);
+    body->setSpacing(8);
+    body->addLayout(topRow);
+    body->addLayout(mid, 1);
+    lay->addLayout(body, 1);
+    lay->addWidget(foot);
+    connect(m_search, &QLineEdit::textChanged, this, &ToolLibraryDialog::refresh);
 
     connect(m_tabs, &QTabBar::currentChanged, this, [this] {
         // Önceki sekmede seçili takım bu sekmede yoksa seçim kalkar (yoksa selectNumber eski sekmeye geri atlar)
@@ -263,7 +310,7 @@ void ToolLibraryDialog::setMachine(MaterialGroup material, int maxRpm, int atcSi
 
 void ToolLibraryDialog::setStoragePath(const QString &p) {
     m_path = p;
-    setWindowTitle(QStringLiteral("FurCAM - Takım Deposu (%1)").arg(QDir::toNativeSeparators(p)));
+    setWindowTitle(QStringLiteral("Takım deposu (%1)").arg(QDir::toNativeSeparators(p)));
 }
 
 ToolCategory ToolLibraryDialog::category() const { return static_cast<ToolCategory>(std::max(0, m_tabs->currentIndex() - 1)); }
@@ -328,10 +375,12 @@ void ToolLibraryDialog::rebuildFilterButtons() {
     for (ToolType t : types) {
         auto *b = new QToolButton;
         b->setIcon(toolTypeIcon(t, 30));
-        b->setIconSize(QSize(30, 30));
+        b->setIconSize(QSize(26, 26));
+        b->setText(QStringLiteral(" ") + toolTypeName(t));
+        b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         b->setCheckable(true);
-        b->setAutoRaise(false);
-        b->setFixedSize(36, 36);
+        b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        b->setFixedHeight(36);
         b->setToolTip(QStringLiteral("%1: yalnız bu tipteki takımları göster (birden fazla seçilebilir)").arg(toolTypeName(t)));
         m_typeButtons->addButton(b, static_cast<int>(t));
         m_filterRow->addWidget(b);
@@ -348,6 +397,15 @@ bool ToolLibraryDialog::passesFilter(const Tool &t) const {
             if (m_typeButtons->id(b) == static_cast<int>(t.type)) hit = true;
         }
     if (any && !hit) return false;
+    // Arama kutusu: her sözcük adda, açıklamada, tipte ya da tutucuda geçmeli (Ø10 = D10)
+    for (QString w : m_search->text().split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+        const QString hay = t.name + QLatin1Char(' ') + t.description + QLatin1Char(' ') + toolTypeName(t.type) + QLatin1Char(' ') + t.mountName + QLatin1Char(' ') + t.holder.name;
+        if (w.startsWith(QChar(0x00D8)) || w.startsWith(QChar(0x00F8))) {
+            bool num = false;
+            const double d = w.mid(1).replace(QLatin1Char(','), QLatin1Char('.')).toDouble(&num);
+            if (num ? std::abs(t.diameter - d) > 1e-6 : w.size() > 1) return false;
+        } else if (!hay.contains(w, Qt::CaseInsensitive)) return false;
+    }
     if (m_filterUse->isChecked()) {
         if (!m_fText.isEmpty() && !t.name.contains(m_fText, Qt::CaseInsensitive) && !t.description.contains(m_fText, Qt::CaseInsensitive))
             return false;
@@ -383,7 +441,7 @@ void ToolLibraryDialog::refresh() {
             QTableWidgetItem *it = nullptr;
             switch (cols[static_cast<size_t>(ci)]) {
             case CName:
-                it = new QTableWidgetItem(toolTypeIcon(t.type, 16), t.favorite && !favTab() ? t.name + QStringLiteral("  ★") : t.name);
+                it = new QTableWidgetItem(toolTypeIcon(t.type, 24), t.favorite && !favTab() ? t.name + QStringLiteral("  ★") : t.name);
                 it->setData(kRoleIndex, rows[static_cast<size_t>(r)]);
                 it->setToolTip(QStringLiteral("%1 — %2").arg(toolTypeName(t.type), t.description));
                 break;
@@ -472,7 +530,7 @@ void ToolLibraryDialog::updateButtons() {
     if (m_prev) {
         if (idx >= 0) {
             const Tool &t = m_lib.tools[static_cast<size_t>(idx)];
-            m_prev->setPixmap(toolProfilePicture(t, ToolDim::None, 190, 300, true));
+            m_prev->setPixmap(toolProfilePicture(t, ToolDim::None, 202, 300, true));
             m_prevInfo->setText(QStringLiteral("<b>%1</b><br>Ø%2 mm · taşma %3 mm<br>%4").arg(t.name.toHtmlEscaped()).arg(t.diameter, 0, 'g', 4).arg(t.stickout, 0, 'g', 4).arg(t.holder.name.toHtmlEscaped()));
         } else {
             m_prev->clear();
@@ -496,7 +554,7 @@ void ToolLibraryDialog::createTool() {
     t.number = m_lib.nextFreeNumber();
     const auto types = toolTypesIn(category());
     t.type = types.front();
-    // Altta tek bir tip seçiliyse o tiple başla
+    // Solda tek bir tip seçiliyse o tiple başla
     for (QAbstractButton *b : m_typeButtons->buttons())
         if (b->isChecked()) {
             t.type = static_cast<ToolType>(m_typeButtons->id(b));

@@ -344,7 +344,17 @@ QIcon toolTypeIcon(ToolType type, int size) {
     default: break;
     }
     if (pic)
-        if (const QIcon i = art::picture(QLatin1String(pic)); !i.isNull()) return i;
+        if (const QIcon i = art::picture(QLatin1String(pic)); !i.isNull()) {
+            // kareye ortalanır: listede yazılar aynı hizada başlasın
+            const int px = size * 2;
+            QPixmap sq(px, px);
+            sq.fill(Qt::transparent);
+            QPainter sp(&sq);
+            const QPixmap src = i.pixmap(QSize(px, px), 1.0);
+            sp.drawPixmap((px - src.width()) / 2, (px - src.height()) / 2, src);
+            sp.end();
+            return QIcon(sq);
+        }
     QPixmap pm(size, size);
     pm.fill(Qt::transparent);
     QPainter pa(&pm);

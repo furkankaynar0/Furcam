@@ -1,5 +1,6 @@
 // Torna işlem ve takım pencereleri, strateji simgeleri
 #include "LatheDialogs.h"
+#include "OpForm.h"
 #include "OpShell.h"
 #include "Theme.h"
 #include "Art.h"
@@ -581,6 +582,7 @@ QWidget *sectionLine(const QString &title) {
     h->addWidget(d);
     h->addWidget(l);
     h->addWidget(line, 1);
+    w->setProperty("fcSection", title);
     return w;
 }
 
@@ -1041,20 +1043,21 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
         auto *help = new QToolButton;
         help->setText(QStringLiteral("?"));
         help->setStyleSheet(QStringLiteral("QToolButton { font-size:16px; font-weight:bold; color:palette(text); border:none; border-radius:16px; background:palette(button); }"));
-        help->setFixedSize(34, 34);
+        help->setFixedSize(26, 26);
+        help->setProperty("fcHelp", true);
         help->setToolTip(helpFor(k));
         hh->addWidget(help);
         hh->addStretch(1);
         right->addLayout(hh);
         auto *pic = new QLabel;
-        pic->setPixmap(latheOpIcon(k, 96).pixmap(190, 190));
-        pic->setFixedSize(220, 200);
+        pic->setPixmap(latheOpIcon(k, 96).pixmap(180, 160));
+        pic->setProperty("fcPic", true);
+        pic->setFixedSize(220, 170);
         pic->setAlignment(Qt::AlignCenter);
         pic->setStyleSheet(QStringLiteral("QLabel { background:white; border:1px solid palette(mid);border-radius:8px; }"));
         right->addWidget(pic);
         auto *helpText = new QLabel(helpFor(k));
         helpText->setWordWrap(true);
-        helpText->setMaximumWidth(220);
         helpText->setStyleSheet(QStringLiteral("color: palette(dark); font-size:11px;"));
         helpText->setVisible(false);
         right->addWidget(helpText);
@@ -1062,10 +1065,8 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
         right->addStretch(1);
     }
     auto *desc = new QLineEdit(p.comment);
-    desc->setMinimumWidth(220);
     auto *name = new QLineEdit(m_work.name);
     name->setPlaceholderText(opKindName(k));
-    name->setMinimumWidth(220);
     {
         auto *df = newForm();
         df->addRow(QStringLiteral("İşlem Adı"), name);
@@ -1110,12 +1111,7 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
         fr->addRow(QString(), vcL);
         B->apply.push_back([rpm, refD, &p] { p.vc = std::round(3.14159265358979 * refD * rpm->value() / 1000.0); });
     }
-    gv->addStretch(1);
-    auto *genScroll = new QScrollArea;
-    genScroll->setWidget(gen);
-    genScroll->setWidgetResizable(true);
-    genScroll->setFrameShape(QFrame::NoFrame);
-    tabs->addTab(genScroll, QStringLiteral("Genel"));
+    tabs->addTab(OpForm::page(OpForm::take(gen), true), QStringLiteral("Kesme"));
 
     // ================= Yaklaşma / Bağlantı =================
     auto *ap = new QWidget;
@@ -1147,6 +1143,7 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
     if (isProfileTurn(k)) sameAsDoc = B->checkL(af, QStringLiteral("Yaklaşma Yarıçapı Kesme\nDerinliği ile Aynı"), p.leadRadiusAsDoc);
     {
         auto *pic = new ApproachPicture(internal);
+        pic->setProperty("fcPic", true);
         auto *pv = new QVBoxLayout;
         pv->addWidget(pic);
         pv->addStretch(1);
@@ -1218,12 +1215,7 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
         }
         B->dbl(g.second, QStringLiteral("Güvenlik Mesafesi"), p.clearance, 0.2, 50, 2, QStringLiteral("mm"));
     }
-    av->addStretch(1);
-    auto *apScroll = new QScrollArea;
-    apScroll->setWidget(ap);
-    apScroll->setWidgetResizable(true);
-    apScroll->setFrameShape(QFrame::NoFrame);
-    tabs->addTab(apScroll, QStringLiteral("Yaklaşma"));
+    tabs->addTab(OpForm::page(OpForm::take(ap), false), QStringLiteral("Yaklaşma"));
 
     // ================= Kontrol =================
     auto *ct = new QWidget;
@@ -1263,11 +1255,13 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
     if (cf->rowCount() == 0) cf->addRow(new QLabel(QStringLiteral("Bu işlemde ek kontrol ayarı yok.")));
     {
         auto *pv = new QVBoxLayout;
-        pv->addWidget(new DirectionPicture);
+        auto *pic = new DirectionPicture;
+        pic->setProperty("fcPic", true);
+        pv->addWidget(pic);
         pv->addStretch(1);
         ch->addLayout(pv);
     }
-    tabs->addTab(ct, QStringLiteral("Kontrol"));
+    tabs->addTab(OpForm::page(OpForm::take(ct), false), QStringLiteral("Kontrol"));
 
     // ================= Çubuk Çekme (Kesme) =================
     if (k == OpKind::Part) {
@@ -1352,7 +1346,7 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
         accept();
     });
     connect(this, &QObject::destroyed, [B] { delete B; });
-    resize(880, 800);
+    resize(800, 700);
 }
 
 // ============================================================================
@@ -1407,7 +1401,7 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, bool libraryMode, 
     {
         auto *h = new QHBoxLayout;
         h->addWidget(libName, 1);
-        f1->addRow(QStringLiteral("TakımDeposu"), h);
+        f1->addRow(QStringLiteral("Takım deposu"), h);
         f2->addRow(QString(), find);
     }
     auto *clamp = new QLineEdit(m_work.clampDesc);
@@ -1608,7 +1602,7 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, bool libraryMode, 
     auto *saveLib = new QPushButton(QStringLiteral("Takım Deposuna Kaydet"));
     lv->addWidget(saveLib, 0, Qt::AlignLeft);
     lv->addStretch(1);
-    tabs->addTab(libTab, QStringLiteral("TakımDeposu"));
+    tabs->addTab(libTab, QStringLiteral("Takım deposu"));
 
     // ---------------- Spindle ----------------
     auto *sp = new QWidget;
