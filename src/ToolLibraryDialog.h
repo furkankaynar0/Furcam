@@ -33,9 +33,9 @@ public:
     void setMachine(MaterialGroup material, int maxRpm, int atcSize);
     void setStoragePath(const QString &p);
     void selectNumber(int number);
-    // Programa takım seçme: Seç'ten sonra T numarası penceresi açılır (used: programdaki takımlar, T -> ad)
+    // Programa takım seçme: Seç'ten sonra takım penceresi açılır, T orada yazılır (used: programdaki takımlar, T -> ad)
     void setProgramTools(const std::map<int, QString> &used) { m_assign = true; m_used = used; }
-    int assignedNumber() const { return m_assigned; }
+    const Tool &programTool() const { return m_program; }  // T numarası verilmiş, programa özel ayarlı kopya
 
     // Sütunlar
     enum Col { CName, CMaxCut, CDia, CAngle, CFlute, CSmall, CCornerR, CThreadAngle, CPitch, CFlutes, CNumber, CPocket, CMount, CDesc, CCount };
@@ -67,7 +67,7 @@ private:
 
     bool m_assign = false;
     std::map<int, QString> m_used;
-    int m_assigned = 0;
+    Tool m_program;
     ToolLibrary m_lib;
     class QLabel *m_prev = nullptr, *m_prevInfo = nullptr;  // seçili takımın tutucuyla resmi
     Mode m_mode;

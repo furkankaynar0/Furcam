@@ -1116,13 +1116,11 @@ void MainWindow::pickToolFromStore() {
     ToolLibraryDialog dlg(m_tools, this, ToolLibraryDialog::Mode::Select);
     dlg.setMachine(m_material, m_maxRpm, kAtcPockets);
     dlg.setProgramTools(used);
-    if (dlg.exec() != QDialog::Accepted || dlg.assignedNumber() <= 0) return;
-    const Tool *src = m_tools.find(dlg.selectedNumber());
-    if (!src) return;
-    Tool t = *src;
-    t.number = dlg.assignedNumber();
-    t.offset = 0;
-    t.pocket = 0;
+    dlg.setStoragePath(toolLibraryPath());
+    const bool ok = dlg.exec() == QDialog::Accepted;
+    if (dlg.modified()) m_tools = dlg.library();
+    if (!ok) return;
+    const Tool t = dlg.programTool();
     auto &v = m_tools.tools;
     v.erase(std::remove_if(v.begin(), v.end(), [&](const Tool &o) { return o.number == t.number; }), v.end());
     v.push_back(t);

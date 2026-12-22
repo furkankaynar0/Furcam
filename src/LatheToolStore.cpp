@@ -1,6 +1,5 @@
 // Torna takım deposu penceresi (EdgeCAM düzeni)
 #include "LatheDialogs.h"
-#include "ToolNumberDialog.h"
 
 #include <QCheckBox>
 #include <QPageLayout>
@@ -407,18 +406,20 @@ LatheToolStoreDialog::LatheToolStoreDialog(QWidget *parent, bool selectMode) : Q
 void LatheToolStoreDialog::chooseCurrent() {
     m_selected = currentIndex();
     if (m_selected < 0) return;
-    if (m_assign) {  // ikinci adım: T numarası
-        const Tool &t = m_lib[size_t(m_selected)];
-        LatheToolPreview pic;
-        pic.setFixedSize(200, 260);
-        pic.setTool(&t);
-        ToolNumberDialog d(pic.grab(), t.name, QStringLiteral("%1<br>Tutucu: %2").arg(toolKindName(t.kind), t.holder.toHtmlEscaped()), m_used, 12,
-                           QStringLiteral("Tarette"), this);
+    if (m_assign) {  // ikinci adım: takım penceresi; T burada yazılır, ayarlar yalnız bu programda geçerli
+        Tool t = m_lib[size_t(m_selected)];
+        t.library = t.name;
+        std::vector<Tool> turret;
+        for (const auto &kv : m_used) {
+            turret.emplace_back();
+            turret.back().station = kv.first;
+        }
+        LatheToolDialog d(t, this, &turret, false, &m_used);
         if (d.exec() != QDialog::Accepted) {
             m_selected = -1;
             return;
         }
-        m_assigned = d.number();
+        m_program = t;
     }
     accept();
 }
@@ -436,6 +437,7 @@ int LatheToolStoreDialog::currentIndex() const {
 }
 
 Tool LatheToolStoreDialog::selectedTool() const {
+    if (m_assign) return m_program;
     return m_selected >= 0 && m_selected < int(m_lib.size()) ? m_lib[m_selected] : Tool();
 }
 

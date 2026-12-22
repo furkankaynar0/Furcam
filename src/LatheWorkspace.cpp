@@ -1132,11 +1132,8 @@ void LatheWorkspace::addFromLibrary() {
         if (const Tool *u = m_job.tool(o.p.station)) used[u->station] = u->name;
     if (const Tool *u = m_activeTool > 0 ? m_job.tool(m_activeTool) : nullptr) used[u->station] = u->name;
     store.setProgramTools(used);
-    if (store.exec() != QDialog::Accepted || !store.hasSelection() || store.assignedNumber() <= 0) return;
-    Tool t = store.selectedTool();
-    t.library = t.name;
-    t.station = store.assignedNumber();
-    t.offset = 0;
+    if (store.exec() != QDialog::Accepted || !store.hasSelection()) return;
+    const Tool t = store.selectedTool();
     auto &v = m_job.tools;
     v.erase(std::remove_if(v.begin(), v.end(), [&](const Tool &o) { return o.station == t.station; }), v.end());
     m_job.tools.push_back(t);

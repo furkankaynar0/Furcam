@@ -42,7 +42,8 @@ class LatheToolDialog : public QDialog {
     Q_OBJECT
 public:
     // turret: taretteki takımlar (resimde dolu istasyonlar). libraryMode: depo takımı (Takım No / Ofset yok)
-    LatheToolDialog(lathe::Tool &tool, QWidget *parent = nullptr, const std::vector<lathe::Tool> *turret = nullptr, bool libraryMode = false);
+    LatheToolDialog(lathe::Tool &tool, QWidget *parent = nullptr, const std::vector<lathe::Tool> *turret = nullptr, bool libraryMode = false,
+                    const std::map<int, QString> *program = nullptr);  // program: programa takım alma, Takım No boş açılır (T -> ad)
 
 private:
     lathe::Tool &m_tool;
@@ -61,15 +62,14 @@ public:
     explicit LatheToolStoreDialog(QWidget *parent = nullptr, bool selectMode = true);
     bool hasSelection() const { return m_selected >= 0; }
     lathe::Tool selectedTool() const;
-    // Programa takım seçme: Seç'ten sonra T numarası penceresi açılır (used: programdaki takımlar, T -> ad)
+    // Programa takım seçme: Seç'ten sonra takım penceresi açılır, T orada yazılır (used: programdaki takımlar, T -> ad)
     void setProgramTools(const std::map<int, QString> &used) { m_assign = true; m_used = used; }
-    int assignedNumber() const { return m_assigned; }
 
 private:
     void chooseCurrent();
     bool m_assign = false;
     std::map<int, QString> m_used;
-    int m_assigned = 0;
+    lathe::Tool m_program;
     void refresh();
     void updatePreview();
     int currentIndex() const;

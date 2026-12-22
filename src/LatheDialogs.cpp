@@ -15,6 +15,8 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMessageBox>
+#include <QTimer>
 #include <QLineEdit>
 #include <QPainter>
 #include <QPainterPath>
@@ -1468,7 +1470,7 @@ private:
 };
 }  // namespace
 
-LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, const std::vector<Tool> *turret, bool libraryMode)
+LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, const std::vector<Tool> *turret, bool libraryMode, const std::map<int, QString> *program)
     : QDialog(parent), m_tool(tool), m_work(tool) {
     setWindowTitle(libraryMode ? QStringLiteral("Torna Takımı (Takım Deposu)") : QStringLiteral("Torna Takımı"));
     setStyleSheet(QStringLiteral("QDialog { background:#f4f6f9; }"));
@@ -1524,7 +1526,29 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, const std::vector<
     of->setMinimumWidth(150);
     f1->addRow(QStringLiteral("Takım No"), st);
     f2->addRow(QStringLiteral("Ofset"), of);
-    if (libraryMode) { st->setEnabled(false); of->setEnabled(false); }
+    if (libraryMode) {  // depo takımının T numarası yoktur
+        f1->setRowVisible(st, false);
+        f2->setRowVisible(of, false);
+    }
+    auto *stNote = new QLabel;
+    stNote->setWordWrap(true);
+    stNote->setMinimumWidth(190);
+    if (program) {  // Takım No boş açılır, kullanıcı yazar
+        m_work.station = 0;
+        m_work.offset = 0;
+        st->setRange(0, 99);
+        st->setSpecialValueText(QStringLiteral(" "));
+        st->setValue(0);
+        of->setValue(0);
+        f1->addRow(QString(), stNote);
+        f2->addRow(QString(), new QLabel(QStringLiteral(" ")));
+        QTimer::singleShot(0, st, [st] { st->setFocus(Qt::OtherFocusReason); st->selectAll(); });
+    } else {
+        stNote->hide();
+        stNote->setParent(this);
+    }
+    const std::map<int, QString> usedT = program ? *program : std::map<int, QString>();
+    const bool programMode = program != nullptr;
     auto *grp = new QLineEdit(m_work.groupCode);
     auto *code = new QLineEdit(m_work.codeNo);
     f1->addRow(QStringLiteral("Grup Kodu"), grp);
@@ -1537,6 +1561,7 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, const std::vector<
     connect(this, &QObject::destroyed, [stationShown] { delete stationShown; });
     auto *turretPic = new TurretPicture(turret, stationShown);
     top->addWidget(turretPic, 0, Qt::AlignTop);
+    turretPic->setVisible(!libraryMode);
 
     gv->addWidget(sectionLine(QStringLiteral("Tanım Gir")));
     auto *mid = new QHBoxLayout;
@@ -1761,6 +1786,15 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, const std::vector<
         loadInfo->setText(QStringLiteral("%1  (istasyon %2, ofset %3)%4").arg(m_work.tCode()).arg(m_work.station).arg(m_work.offsetNo())
                               .arg(m_work.orient == 1 && m_work.kind == ToolKind::ODGroove ? QStringLiteral("\nEksenel kanal takımı: Yan Kaba / Finish Kanal için") : QString()));
         *stationShown = m_work.station;
+        if (programMode) {
+            const int n = m_work.station;
+            const auto it = usedT.find(n);
+            QString list;
+            for (const auto &kv : usedT) list += (list.isEmpty() ? QString() : QStringLiteral(", ")) + QStringLiteral("T%1").arg(kv.first);
+            stNote->setText(n <= 0 ? QStringLiteral("<span style='color:#b04a00'>Takım No yazın.</span>") + (list.isEmpty() ? QString() : QStringLiteral(" Kullanılan: %1").arg(list))
+                            : it != usedT.end() ? QStringLiteral("<span style='color:#b04a00'><b>T%1 kullanılıyor:</b> %2</span>").arg(n).arg(it->second.toHtmlEscaped())
+                                                : QStringLiteral("<span style='color:#1d7a3a'>T%1 bu programda boş.</span>").arg(n));
+        }
         turretPic->update();
         pic->update();
     };
@@ -1845,10 +1879,24 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, const std::vector<
     fh->addWidget(cancel);
     v->addWidget(foot);
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
-    connect(ok, &QPushButton::clicked, this, [this, sync] {
+    connect(ok, &QPushButton::clicked, this, [this, sync, programMode, usedT, st] {
         sync();
+        if (programMode) {
+            const auto it = usedT.find(m_work.station);
+            if (m_work.station <= 0) QMessageBox::information(this, QStringLiteral("Takım No"), QStringLiteral("Takım No yazın: bu takımın programdaki T numarası."));
+            if (m_work.station <= 0 ||
+                (it != usedT.end() && QMessageBox::question(this, QStringLiteral("Takım No"),
+                                                            QStringLiteral("T%1 bu programda \"%2\" takımında.\nOnun yerine bu takım konsun mu?").arg(m_work.station).arg(it->second)) != QMessageBox::Yes)) {
+                st->setFocus();
+                st->selectAll();
+                return;
+            }
+        }
         m_tool = m_work;
         accept();
     });
+    // Enter her zaman TAMAM: "Bul…" gibi düğmeler varsayılan olmasın
+    for (QPushButton *b : findChildren<QPushButton *>()) b->setAutoDefault(b == ok);
+    ok->setDefault(true);
     resize(980, 640);
 }

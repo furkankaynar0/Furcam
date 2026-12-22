@@ -3,7 +3,6 @@
 #include <QKeySequence>
 
 #include "ToolEditDialog.h"
-#include "ToolNumberDialog.h"
 #include "ToolPictures.h"
 
 #include <QButtonGroup>
@@ -435,7 +434,8 @@ bool ToolLibraryDialog::runEditor(Tool &t, bool isNew) {
                     e << QStringLiteral("Takım No %1 başka bir takımda kullanılıyor (%2).").arg(c.number).arg(o.name);
         return e;
     });
-    dlg.focusNumber();  // Genel sekmesi, Takım No seçili: numarayı hemen yazın
+    if (m_assign) dlg.setDepotMode();
+    else dlg.focusNumber();  // Genel sekmesi, Takım No seçili: numarayı hemen yazın
     if (dlg.exec() != QDialog::Accepted) return false;
     Tool r = dlg.tool();
     if (!isNew && r.number != oldNumber) {
@@ -519,7 +519,7 @@ void ToolLibraryDialog::removeTool() {
     const int idx = currentIndex();
     if (idx < 0) return;
     const Tool &t = m_lib.tools[static_cast<size_t>(idx)];
-    if (QMessageBox::question(this, QStringLiteral("Takımı sil"), QStringLiteral("T%1 %2 silinsin mi?").arg(t.number).arg(t.name)) != QMessageBox::Yes)
+    if (QMessageBox::question(this, QStringLiteral("Takımı sil"), QStringLiteral("%1 silinsin mi?").arg(t.name)) != QMessageBox::Yes)
         return;
     m_lib.tools.erase(m_lib.tools.begin() + idx);
     markModified();
@@ -680,12 +680,11 @@ void ToolLibraryDialog::choose() {
     if (idx < 0) return;
     const Tool &t = m_lib.tools[static_cast<size_t>(idx)];
     m_selected = t.number;
-    if (m_assign) {  // ikinci adım: T numarası
-        ToolNumberDialog d(toolProfilePicture(t, ToolDim::None, 150, 260, true), t.name,
-                           QStringLiteral("%1 · Ø%2 mm · taşma %3 mm<br>%4").arg(toolTypeName(t.type)).arg(t.diameter, 0, 'g', 4).arg(t.stickout, 0, 'g', 4).arg(t.holder.name.toHtmlEscaped()),
-                           m_used, m_atcSize, QStringLiteral("Magazinde"), this);
+    if (m_assign) {  // ikinci adım: takım penceresi; T burada yazılır, ayarlar yalnız bu programda geçerli
+        ToolEditDialog d(t, &m_lib, this, m_material, m_maxRpm, m_atcSize);
+        d.setProgramMode(m_used);
         if (d.exec() != QDialog::Accepted) return;
-        m_assigned = d.number();
+        m_program = d.tool();
     }
     accept();
 }
