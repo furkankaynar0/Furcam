@@ -23,6 +23,7 @@ ToolNumberDialog::ToolNumberDialog(const std::vector<Tool> &tools, const std::ma
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table->setSelectionMode(QAbstractItemView::NoSelection);
     table->setFocusPolicy(Qt::NoFocus);
+    table->setTabKeyNavigation(false);  // Sekme tuşu sonraki takımın numarasına geçer
     table->setIconSize(QSize(22, 22));
     for (size_t i = 0; i < tools.size(); ++i) {
         const Tool &t = tools[i];
@@ -35,6 +36,7 @@ ToolNumberDialog::ToolNumberDialog(const std::vector<Tool> &tools, const std::ma
         s->setSpecialValueText(QStringLiteral(" "));  // boş görünür: numarayı kullanıcı verir
         connect(s, &QSpinBox::valueChanged, this, &ToolNumberDialog::updateNote);
         table->setCellWidget(r, 2, s);
+        if (!m_spins.empty()) setTabOrder(m_spins.back(), s);
         m_spins.push_back(s);
     }
     table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);

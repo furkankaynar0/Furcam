@@ -1739,6 +1739,7 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, bool libraryMode, 
             for (const auto &kv : usedT) list += (list.isEmpty() ? QString() : QStringLiteral(", ")) + QStringLiteral("T%1").arg(kv.first);
             stNote->setText(n <= 0 ? QStringLiteral("<span style='color:#b04a00'>Takım No yazın.</span>") + (list.isEmpty() ? QString() : QStringLiteral(" Kullanılan: %1").arg(list))
                             : it != usedT.end() ? QStringLiteral("<span style='color:#b04a00'><b>T%1 kullanılıyor:</b> %2</span>").arg(n).arg(it->second.toHtmlEscaped())
+                            : n == current      ? QStringLiteral("Takımın şu anki numarası.")
                                                 : QStringLiteral("<span style='color:#1d7a3a'>T%1 bu programda boş.</span>").arg(n));
         }
         pic->update();

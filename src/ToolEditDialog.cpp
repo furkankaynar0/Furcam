@@ -943,6 +943,8 @@ void ToolEditDialog::updateNumberNote() {
                               (list.isEmpty() ? QString() : QStringLiteral(" Programda kullanılan: %1").arg(list)));
     else if (it != m_used.end())
         m_numberNote->setText(QStringLiteral("<span style='color:#b04a00'><b>T%1 kullanılıyor:</b> %2</span>").arg(n).arg(it->second.toHtmlEscaped()));
+    else if (n == m_currentNumber)
+        m_numberNote->setText(QStringLiteral("Takımın şu anki numarası."));
     else
         m_numberNote->setText(QStringLiteral("<span style='color:#1d7a3a'>T%1 bu programda boş.</span>").arg(n));
 }

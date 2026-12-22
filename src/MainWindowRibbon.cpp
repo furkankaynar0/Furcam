@@ -1019,7 +1019,14 @@ void MainWindow::onTreeSelection() {
         if (it->data(0, kRoleOp).isValid()) idx = it->data(0, kRoleOp).toInt();
         else if (it->data(0, kRoleTool).isValid()) {
             const int t = it->data(0, kRoleTool).toInt();
-            QTimer::singleShot(0, this, [this, t] { setActiveTool(t); });  // ağaç sinyal içindeyken yenilenmesin
+            if (t == m_activeTool) continue;
+            m_activeTool = t;
+            // Ağaç hemen yenilenirse çift tık (takımı düzenle) kaybolur: yenileme çift tık süresi kadar bekler
+            QTimer::singleShot(QApplication::doubleClickInterval() + 50, this, [this, t] {
+                if (m_activeTool != t) return;
+                m_activeTool = 0;
+                setActiveTool(t);
+            });
         }
     }
     if (idx == m_selectedOp) return;

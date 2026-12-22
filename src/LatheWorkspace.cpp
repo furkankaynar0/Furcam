@@ -624,7 +624,13 @@ QWidget *LatheWorkspace::buildOpsTab() {
         if (tv.isValid()) {
             // takım düğümü: bu takımı seçer, yeni işlemler altına eklenir
             const int st = tv.toInt();
-            if (st != m_activeTool) QTimer::singleShot(0, this, [this, st] { setActiveTool(st); });
+            if (st != m_activeTool) {
+                m_activeTool = st;
+                // Ağaç hemen yenilenirse çift tık (takımı düzenle) kaybolur: yenileme çift tık süresi kadar bekler
+                QTimer::singleShot(QApplication::doubleClickInterval() + 50, this, [this, st] {
+                    if (m_activeTool == st) setActiveTool(st);
+                });
+            }
             return;
         }
         const QVariant ov = it ? it->data(0, kRoleOp) : QVariant();
@@ -1156,8 +1162,11 @@ void LatheWorkspace::editProgramTool(int station) {
 }
 
 void LatheWorkspace::changeProgramTool(int station, const Tool &t) {
-    const std::vector<Tool> before = m_job.tools;
+    Tool old = *m_job.tool(station);
     const int to = t.station;
+    old.station = to;
+    old.offset = t.offset;
+    const bool geometry = old.toJson() != t.toJson();  // yalnız T değiştiyse yollar geçerli kalır
     const bool swap = to != station && usedTools().count(to) > 0;
     if (to != station) {
         if (swap) {  // iki takımın numaraları takas edilir
@@ -1171,14 +1180,16 @@ void LatheWorkspace::changeProgramTool(int station, const Tool &t) {
         for (Operation &o : m_job.ops) {
             if (o.p.station == station) o.p.station = to;
             else if (swap && o.p.station == to) o.p.station = station;
-            else continue;
-            o.dirty = true;
         }
         if (m_activeTool == station) m_activeTool = to;
         else if (swap && m_activeTool == to) m_activeTool = station;
     }
     putTool(t);
-    toolsUpdated(before);
+    if (geometry)
+        for (Operation &o : m_job.ops)
+            if (o.p.station == to) o.dirty = true;
+    m_simCache.reset();
+    toolsUpdated(m_job.tools);
 }
 
 bool LatheWorkspace::ensureToolFor(OpKind k, bool ask) {

@@ -60,6 +60,7 @@
 #include <QVBoxLayout>
 #include <algorithm>
 #include <atomic>
+#include <limits>
 #include <cmath>
 
 namespace {
@@ -331,6 +332,7 @@ QProgressDialog &MainWindow::progressDialog() {
         m_progressDlg->setWindowModality(Qt::WindowModal);
         m_progressDlg->setAutoReset(false);
         m_progressDlg->setAutoClose(false);
+        m_progressDlg->reset();  // kurulurken başlayan 4 sn'lik kendiliğinden açılma zamanlayıcısı durur
         connect(m_progressDlg, &QProgressDialog::canceled, this, [this] {
             if (m_cancelFlag) {
                 m_cancelFlag->store(true);
@@ -376,7 +378,12 @@ bool MainWindow::computeOp(Operation &op) {
     QProgressDialog &dlg = progressDialog();
     dlg.setLabelText(QStringLiteral("%1 hesaplanıyor...").arg(op.name));
     dlg.setRange(0, 0);
-    dlg.setMinimumDuration(400);
+    // Pencereyi 0,4 sn sonra kendimiz açarız: QProgressDialog'un kendi zamanlayıcısı kısa hesapta
+    // iş bittikten sonra çalışıp ilerleme penceresini ekranda bırakıyordu
+    dlg.setMinimumDuration(std::numeric_limits<int>::max());
+    QTimer showTimer;
+    showTimer.setSingleShot(true);
+    connect(&showTimer, &QTimer::timeout, &dlg, [&dlg] { dlg.show(); });
     m_cancelFlag = &cancel;
     QTimer timer;
     connect(&timer, &QTimer::timeout, &dlg, [&] {
@@ -391,10 +398,12 @@ bool MainWindow::computeOp(Operation &op) {
     QApplication::setOverrideCursor(Qt::BusyCursor);
     worker->start();
     timer.start(100);
+    showTimer.start(400);
     if (!worker->isFinished()) loop.exec();
     worker->wait();
     delete worker;
     timer.stop();
+    showTimer.stop();
     const bool wasCancelled = cancel.load();
     m_cancelFlag = nullptr;
     dlg.hide();
