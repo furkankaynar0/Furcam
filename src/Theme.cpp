@@ -1,3 +1,4 @@
+#include <QSettings>
 #include "Theme.h"
 #include "Art.h"
 
@@ -178,8 +179,8 @@ QToolButton[sectionHead="true"]:hover { background: @accentSoft; }
 QPushButton { background: @field; color: @text; border: 1px solid @control; border-radius: 7px; padding: 4px 14px; min-height: 20px; }
 QPushButton:hover { border-color: @accentBright; }
 QPushButton:pressed, QPushButton:checked { background: @accentSoft; border-color: @accentBright; }
-QPushButton:default { background: @accent; border-color: @accent; color: @onAccent; font-weight: bold; }
-QPushButton:default:hover { background: @accentBright; border-color: @accentBright; }
+QPushButton#ok, QDialogButtonBox QPushButton#ok, QDialogButtonBox QPushButton:default { background: @accent; border-color: @accent; color: @onAccent; font-weight: bold; }
+QPushButton#ok:hover, QDialogButtonBox QPushButton:default:hover { background: @accentBright; border-color: @accentBright; }
 QPushButton:disabled { background: @bg; color: @disabled; border-color: @border; }
 QToolButton { border: 1px solid transparent; border-radius: 6px; padding: 3px; color: @text; }
 QToolButton:hover { background: @bg; }
@@ -282,6 +283,31 @@ const std::vector<Theme> &themes() {
 }
 
 const Theme &currentTheme() { return themes()[size_t(g_current)]; }
+
+QString dialogStripStyle() {
+    const RibbonColors &c = currentTheme().ribbon;
+    return QStringLiteral("#fcStrip{background:%1;border-bottom:1px solid %2;}"
+                          "#fcStrip QToolButton{background:transparent;border:none;border-radius:8px;margin:5px 0 5px 4px;}"
+                          "#fcStrip QToolButton:hover{background:%3;}"
+                          "#fcStrip QToolButton:checked{background:%4;border:1px solid %5;}")
+        .arg(c.page.name(), c.border.name(), c.bg.name(), c.accentSoft.name(), c.accentBright.name());
+}
+
+QString dialogFootStyle() {
+    const RibbonColors &c = currentTheme().ribbon;
+    return QStringLiteral("#fcBottom{background:%1;border-top:1px solid %2;}"
+                          "#fcBottom QPushButton{min-width:104px;min-height:24px;}"
+                          "#fcBottom QPushButton#ok{background:%3;border:1px solid %3;color:%4;font-weight:bold;}"
+                          "#fcBottom QPushButton#ok:hover{background:%5;}"
+                          "#fcBottom #help{min-width:28px;max-width:28px;min-height:28px;max-height:28px;padding:0;border-radius:14px;"
+                          "background:%6;border:none;color:%7;font-weight:bold;font-size:15px;}")
+        .arg(c.page.name(), c.border.name(), c.accent.name(), c.accentOn.name(), c.accentBright.name(), c.bg.name(), c.text.name());
+}
+
+const Theme &savedTheme() {
+    const int i = QSettings().value(QStringLiteral("ui/theme"), 0).toInt();
+    return themes()[i >= 0 && i < int(themes().size()) ? size_t(i) : 0];
+}
 
 QIcon themeSwatch(const Theme &t) {
     QPixmap pm(32, 32);

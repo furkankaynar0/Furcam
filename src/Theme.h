@@ -23,7 +23,10 @@ struct Theme {
 };
 
 const std::vector<Theme> &themes();
-const Theme &currentTheme();        // son uygulanan tema
+const Theme &currentTheme();
+QString dialogStripStyle();  // pencere üstündeki bölüm düğmeleri
+QString dialogFootStyle();   // pencere altı: TAMAM (#ok), İptal, yardım
+const Theme &savedTheme();  // QSettings ui/theme        // son uygulanan tema
 QIcon themeSwatch(const Theme &t);  // Menüde gösterilen küçük renk örneği
 // Temayı uygular (palet, yazı tipi, bütün pencerelerin stili); üst çubuk renklerini ayrıca Ribbon::setColors ile verin
 void applyAppTheme(const Theme &t);

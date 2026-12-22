@@ -97,7 +97,7 @@ ToolLibraryDialog::ToolLibraryDialog(const ToolLibrary &lib, QWidget *parent, Mo
     m_table->setSortingEnabled(true);
     m_table->horizontalHeader()->setSectionsMovable(true);
     m_table->horizontalHeader()->setHighlightSections(false);
-    m_table->setStyleSheet(QStringLiteral("QTableWidget{border:1px solid #c8cdd5;} QTableWidget::item:selected{background:#cde4fa;color:black;}"));
+    
 
     // Altta takım tipi filtre düğmeleri
     m_filterRow = new QHBoxLayout;

@@ -1,4 +1,6 @@
 #include "EcDialog.h"
+#include "Art.h"
+#include "Theme.h"
 #include "OpPictures.h"
 #include "ToolLibraryDialog.h"
 #include "ToolPictures.h"
@@ -166,11 +168,11 @@ QLabel *EcDialog::addTab(const QString &name, Form &f, int picRows) {
     auto *pic = new QLabel;
     pic->setFixedSize(230, 165);
     pic->setAlignment(Qt::AlignCenter);
-    pic->setStyleSheet(QStringLiteral("QLabel{background:white;border:1px solid #c8c8c8;}"));
+    pic->setStyleSheet(QStringLiteral("QLabel{background:white;border:1px solid palette(mid);border-radius:8px;}"));
     auto *help = new QPushButton(QStringLiteral("?"));
     help->setFixedSize(28, 28);
     help->setToolTip(QStringLiteral("Bu sekmedeki ayarların açıklaması"));
-    help->setStyleSheet(QStringLiteral("QPushButton{border-radius:14px;background:#1f5fa8;color:white;font-weight:bold;font-size:15px;}"));
+    help->setStyleSheet(QStringLiteral("QPushButton{padding:0;border:none;border-radius:14px;background:palette(button);color:palette(text);font-weight:bold;font-size:15px;}"));
     connect(help, &QPushButton::clicked, this, &EcDialog::showHelp);
     auto *box = new QWidget;
     auto *h = new QHBoxLayout(box);
@@ -377,10 +379,7 @@ void EcDialog::finish(bool profileList, const QString &profileTitle) {
     // ---- Şerit ----
     auto *strip = new QWidget;
     strip->setObjectName(QStringLiteral("fcStrip"));
-    strip->setStyleSheet(QStringLiteral("#fcStrip{background:#000;}"
-                                        "QToolButton{background:#2a2a2a;border:none;margin:0 1px 0 0;}"
-                                        "QToolButton:hover{background:#3d3d3d;}"
-                                        "QToolButton:checked{background:#d4a90c;border-bottom:3px solid white;}"));
+    strip->setStyleSheet(dialogStripStyle());
     auto *sl = new QHBoxLayout(strip);
     sl->setContentsMargins(0, 0, 0, 0);
     sl->setSpacing(0);
@@ -395,9 +394,9 @@ void EcDialog::finish(bool profileList, const QString &profileTitle) {
     for (int k = 0; k < 4; ++k) {
         auto *b = new QToolButton;
         b->setCheckable(true);
-        b->setIcon(oppic::stripIcon(defs[k].s, 30));
-        b->setIconSize(QSize(30, 30));
-        b->setFixedSize(64, 44);
+        b->setIcon(oppic::stripIcon(defs[k].s, 24));
+        b->setIconSize(QSize(24, 24));
+        b->setFixedSize(52, 46);
         b->setToolTip(QString::fromUtf8(defs[k].tip));
         m_pages->addButton(b, k);
         sl->addWidget(b);
@@ -413,14 +412,11 @@ void EcDialog::finish(bool profileList, const QString &profileTitle) {
     // ---- Alt çubuk ----
     auto *bottom = new QWidget;
     bottom->setObjectName(QStringLiteral("fcBottom"));
-    bottom->setStyleSheet(QStringLiteral("#fcBottom{background:#000;}"
-                                         "QPushButton#ok{background:#0a63d8;color:white;border:1px solid white;min-width:110px;min-height:28px;}"
-                                         "QPushButton#cancel{background:#000;color:white;border:1px solid white;min-width:110px;min-height:28px;}"));
+    bottom->setStyleSheet(dialogFootStyle());
     auto *bl = new QHBoxLayout(bottom);
     bl->setContentsMargins(10, 6, 10, 6);
     auto *helpB = new QPushButton(QStringLiteral("?"));
-    helpB->setFixedSize(28, 28);
-    helpB->setStyleSheet(QStringLiteral("QPushButton{border-radius:14px;background:#1f5fa8;color:white;font-weight:bold;font-size:15px;border:1px solid white;}"));
+    helpB->setObjectName(QStringLiteral("help"));
     connect(helpB, &QPushButton::clicked, this, &EcDialog::showHelp);
     auto *okB = new QPushButton(QStringLiteral("TAMAM"));
     okB->setObjectName(QStringLiteral("ok"));

@@ -70,11 +70,7 @@ int pageForPanel(int panel) {
 
 TornaWindow::TornaWindow(QWidget *parent) : QMainWindow(parent) {
     setAppModule(AppModule::Lathe);
-    {   // tema, parçalar kurulmadan önce: yazı tipi hepsine ulaşsın
-        const auto &list = themes();
-        const int i = QSettings().value(QStringLiteral("ui/theme"), 0).toInt();
-        applyAppTheme(list[size_t(i >= 0 && i < int(list.size()) ? i : 0)]);
-    }
+    applyAppTheme(savedTheme());  // parçalar kurulmadan önce: yazı tipi ve renkler hepsine ulaşsın
     resize(1500, 950);
     // FurCam Freze düzeni: şerit üstte, solda sekmeli paneller (Ayar / Unsurlar / İşlem / Takımlar / NC Kod), ortada görünüm
     m_ribbon = new Ribbon(this);

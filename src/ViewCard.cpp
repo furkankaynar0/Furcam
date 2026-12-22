@@ -23,7 +23,7 @@ ViewCard::ViewCard(QWidget *view) : QFrame(view) {
     m_values->setTextFormat(Qt::RichText);
     h->addWidget(m_values);
     m_primary = new QPushButton;
-    m_primary->setDefault(true);
+    m_primary->setObjectName(QStringLiteral("ok"));  // vurgu rengi
     m_primary->setFocusPolicy(Qt::NoFocus);
     m_secondary = new QPushButton;
     m_secondary->setAutoDefault(false);

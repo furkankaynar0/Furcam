@@ -73,6 +73,7 @@ constexpr int kRoleTool = Qt::UserRole + 3;  // Takım düğümü: T numarası
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     setAppModule(AppModule::Mill);
+    applyAppTheme(savedTheme());  // parçalar kurulmadan önce: yazı tipi ve renkler hepsine ulaşsın
     setWindowTitle(QStringLiteral("FurCam Freze %1").arg(QApplication::applicationVersion()));
     resize(1400, 860);
 
@@ -1369,6 +1370,7 @@ void MainWindow::runFullSimulation(bool uptoSelected) {
     m_viewer->setMesh(r.mesh);
     m_viewer->setStockVisible(false);
     m_showingSim = true;
+    updateViewCard();
     statusBar()->showMessage(QStringLiteral("Simülasyon tamamlandı (%1 sn, ızgara %2 mm). Simülasyon > Modeli göster ile geri dönün.")
                                  .arg(t.elapsed() / 1000.0, 0, 'f', 1)
                                  .arg(res, 0, 'f', 2));
@@ -1428,6 +1430,7 @@ void MainWindow::onShowModel() {
     m_viewer->setStockVisible(m_showStock->isChecked());
     m_showingSim = false;
     refreshOverlay();
+    updateViewCard();
 }
 
 void MainWindow::onAbout() {

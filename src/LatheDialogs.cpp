@@ -1,5 +1,6 @@
 // Torna işlem ve takım pencereleri, strateji simgeleri
 #include "LatheDialogs.h"
+#include "Theme.h"
 #include "Art.h"
 
 #include <QButtonGroup>
@@ -530,14 +531,6 @@ struct Binder {
     void run() { for (auto &a : apply) a(); }
 };
 
-QWidget *page(QFormLayout *&f) {
-    auto *w = new QWidget;
-    f = new QFormLayout(w);
-    f->setLabelAlignment(Qt::AlignRight);
-    f->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
-    return w;
-}
-
 QString helpFor(OpKind k) {
     switch (k) {
     case OpKind::Face: return QStringLiteral("Kütük alnını Z pasolarıyla sıfıra (Z payına) kadar tornalar. Takım dışarıdan merkeze iner.");
@@ -576,14 +569,14 @@ QWidget *sectionLine(const QString &title) {
     auto *h = new QHBoxLayout(w);
     h->setContentsMargins(0, 8, 0, 2);
     auto *l = new QLabel(title);
-    l->setStyleSheet(QStringLiteral("color:#3c4656;"));
+    l->setStyleSheet(QStringLiteral("color: palette(dark);"));
     auto *line = new QFrame;
     line->setFrameShape(QFrame::HLine);
-    line->setStyleSheet(QStringLiteral("color:#b8c2d0;"));
+    line->setStyleSheet(QStringLiteral("color: palette(mid);"));
     auto *d = new QFrame;
     d->setFrameShape(QFrame::HLine);
     d->setFixedWidth(12);
-    d->setStyleSheet(QStringLiteral("color:#b8c2d0;"));
+    d->setStyleSheet(QStringLiteral("color: palette(mid);"));
     h->addWidget(d);
     h->addWidget(l);
     h->addWidget(line, 1);
@@ -799,20 +792,19 @@ QPushButton *editButton() {
 LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent, ToolPicker pickTool) : QDialog(parent), m_op(op), m_work(op) {
     setWindowTitle(opKindName(op.kind));
     setWindowIcon(latheOpIcon(op.kind));
-    setStyleSheet(QStringLiteral("QDialog { background:#f4f6f9; }"));
     auto *v = new QVBoxLayout(this);
     v->setContentsMargins(0, 0, 0, 0);
     v->setSpacing(0);
     auto *titleL = new QLabel(opKindName(op.kind));
-    titleL->setStyleSheet(QStringLiteral("font-size:22px; color:#202833; padding:8px 12px 6px 12px;"));
+    titleL->setStyleSheet(QStringLiteral("font-size: 20px; font-weight: bold; padding: 8px 12px 6px 12px;"));
     v->addWidget(titleL);
-    // koyu şerit: sekme kısayolları (EdgeCAM düzeni)
+    // bölüm düğmeleri: sekme kısayolları
     auto *band = new QFrame;
-    band->setStyleSheet(QStringLiteral("QFrame { background:#111; } QToolButton { background:#2a2a2a; border:none; border-bottom:3px solid #2a2a2a; color:white; padding:6px; }"
-                                       "QToolButton:checked { background:#f2b705; border-bottom:3px solid #fff3c4; color:#111; }"));
+    band->setObjectName(QStringLiteral("fcStrip"));
+    band->setStyleSheet(dialogStripStyle());
     auto *bh = new QHBoxLayout(band);
-    bh->setContentsMargins(10, 6, 10, 6);
-    bh->setSpacing(2);
+    bh->setContentsMargins(6, 0, 6, 0);
+    bh->setSpacing(0);
     auto *tabs = new QTabWidget;
     tabs->setDocumentMode(true);
     QStringList bandNames = {QStringLiteral("Genel"), QStringLiteral("Yaklaşma"), QStringLiteral("Kontrol")};
@@ -822,10 +814,10 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent, Too
         auto *b = new QToolButton;
         b->setCheckable(true);
         b->setChecked(i == 0);
-        b->setIcon(i == 3 ? style()->standardIcon(QStyle::SP_BrowserReload) : i == 0 ? latheOpIcon(op.kind, 32) : i == 1 ? style()->standardIcon(QStyle::SP_ArrowRight) : style()->standardIcon(QStyle::SP_FileDialogDetailedView));
-        b->setIconSize(QSize(36, 36));
+        b->setIcon(i == 0 ? latheOpIcon(op.kind, 32) : art::line(i == 3 ? QStringLiteral("refresh-cw") : i == 1 ? QStringLiteral("spline") : QStringLiteral("list-checks")));
+        b->setIconSize(i == 0 ? QSize(34, 34) : QSize(24, 24));
         b->setToolTip(bandNames[i]);
-        b->setFixedSize(64, 52);
+        b->setFixedSize(52, 46);
         bh->addWidget(b);
         bandBtns << b;
         connect(b, &QToolButton::clicked, this, [tabs, i] { tabs->setCurrentIndex(i); });
@@ -1083,7 +1075,7 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent, Too
         auto *hh = new QHBoxLayout;
         auto *help = new QToolButton;
         help->setText(QStringLiteral("?"));
-        help->setStyleSheet(QStringLiteral("QToolButton { font-size:20px; font-weight:bold; color:#1f5fb0; border:2px solid #9cc3ee; border-radius:16px; background:white; }"));
+        help->setStyleSheet(QStringLiteral("QToolButton { font-size:16px; font-weight:bold; color:palette(text); border:none; border-radius:16px; background:palette(button); }"));
         help->setFixedSize(34, 34);
         help->setToolTip(helpFor(k));
         hh->addWidget(help);
@@ -1093,12 +1085,12 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent, Too
         pic->setPixmap(latheOpIcon(k, 96).pixmap(190, 190));
         pic->setFixedSize(220, 200);
         pic->setAlignment(Qt::AlignCenter);
-        pic->setStyleSheet(QStringLiteral("QLabel { background:white; border:1px solid #c9d3e0; }"));
+        pic->setStyleSheet(QStringLiteral("QLabel { background:white; border:1px solid palette(mid);border-radius:8px; }"));
         right->addWidget(pic);
         auto *helpText = new QLabel(helpFor(k));
         helpText->setWordWrap(true);
         helpText->setMaximumWidth(220);
-        helpText->setStyleSheet(QStringLiteral("color:#4a5566; font-size:11px;"));
+        helpText->setStyleSheet(QStringLiteral("color: palette(dark); font-size:11px;"));
         helpText->setVisible(false);
         right->addWidget(helpText);
         connect(help, &QToolButton::clicked, this, [helpText] { helpText->setVisible(!helpText->isVisible()); });
@@ -1189,7 +1181,7 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent, Too
         rpm->setToolTip(QStringLiteral("NC: G97 S%1 (G50 / G96 kullanılmaz). Tezgah ayarındaki iş mili en yüksek devri aşılmaz.\n"
                                        "Ø%2 mm için %3 m/dk kesme hızı").arg(p.rpm).arg(refD, 0, 'f', 1).arg(p.vc, 0, 'f', 0));
         auto *vcL = new QLabel;
-        vcL->setStyleSheet(QStringLiteral("color:#5a6575;"));
+        vcL->setStyleSheet(QStringLiteral("color: palette(dark);"));
         auto showVc = [vcL, refD](int n) { vcL->setText(QStringLiteral("≈ %1 m/dk (Ø%2)").arg(3.14159265358979 * refD * n / 1000.0, 0, 'f', 0).arg(refD, 0, 'f', 1)); };
         showVc(p.rpm);
         connect(rpm, qOverload<int>(&QSpinBox::valueChanged), this, showVc);
@@ -1394,7 +1386,7 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent, Too
         auto *nt = new QLabel(QStringLiteral("Beklemeyi yalnız tezgah M05 / ayna kodu bitmeden alt satıra geçmiyorsa 0 yapın: ayna açılmadan çekmek kateri kırar, "
                                              "sıkmadan devir vermek çubuğu fırlatır.\nAyna aç / kapa kodları (M11 / M10) Tezgah / Post Ayarları'ndadır. Kesme programın son işlemi olmalı."));
         nt->setWordWrap(true);
-        nt->setStyleSheet(QStringLiteral("color:#4a5566;"));
+        nt->setStyleSheet(QStringLiteral("color: palette(dark);"));
         bv->addWidget(nt);
         bv->addStretch(1);
         box->setEnabled(p.barPull);
@@ -1406,14 +1398,13 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent, Too
 
     // ---- alt şerit ----
     auto *foot = new QFrame;
-    foot->setStyleSheet(QStringLiteral("QFrame { background:#111; } QPushButton#ok { background:#1446e0; color:white; border:2px solid #9db4ff; min-width:150px; min-height:30px; font-size:14px; }"
-                                       "QPushButton#cancel { background:#111; color:white; border:2px solid white; min-width:150px; min-height:30px; font-size:14px; }"
-                                       "QToolButton { color:#3d8bfd; background:white; border-radius:14px; font-weight:bold; font-size:18px; }"));
+    foot->setObjectName(QStringLiteral("fcBottom"));
+    foot->setStyleSheet(dialogFootStyle());
     auto *fh = new QHBoxLayout(foot);
     fh->setContentsMargins(12, 8, 12, 8);
     auto *q = new QToolButton;
     q->setText(QStringLiteral("?"));
-    q->setFixedSize(28, 28);
+    q->setObjectName(QStringLiteral("help"));
     q->setToolTip(helpFor(k));
     fh->addWidget(q);
     fh->addStretch(1);
@@ -1454,12 +1445,11 @@ public:
 LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, bool libraryMode, const std::map<int, QString> *program, int current)
     : QDialog(parent), m_tool(tool), m_work(tool) {
     setWindowTitle(libraryMode ? QStringLiteral("Torna Takımı (Takım Deposu)") : QStringLiteral("Torna Takımı"));
-    setStyleSheet(QStringLiteral("QDialog { background:#f4f6f9; }"));
     auto *v = new QVBoxLayout(this);
     v->setContentsMargins(0, 0, 0, 0);
     v->setSpacing(0);
     auto *titleL = new QLabel(QStringLiteral("Torna Takımı"));
-    titleL->setStyleSheet(QStringLiteral("font-size:22px; color:#202833; padding:8px 12px 6px 12px;"));
+    titleL->setStyleSheet(QStringLiteral("font-size: 20px; font-weight: bold; padding: 8px 12px 6px 12px;"));
     v->addWidget(titleL);
     auto *tabs = new QTabWidget;
     tabs->setDocumentMode(true);
@@ -1839,8 +1829,8 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, bool libraryMode, 
 
     // ---- alt şerit ----
     auto *foot = new QFrame;
-    foot->setStyleSheet(QStringLiteral("QFrame { background:#111; } QPushButton#ok { background:#1446e0; color:white; border:2px solid #9db4ff; min-width:150px; min-height:30px; font-size:14px; }"
-                                       "QPushButton#cancel { background:#111; color:white; border:2px solid white; min-width:150px; min-height:30px; font-size:14px; }"));
+    foot->setObjectName(QStringLiteral("fcBottom"));
+    foot->setStyleSheet(dialogFootStyle());
     auto *fh = new QHBoxLayout(foot);
     fh->setContentsMargins(12, 8, 12, 8);
     fh->addStretch(1);

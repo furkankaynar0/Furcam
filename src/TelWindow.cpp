@@ -87,6 +87,7 @@ Polyline2D circlePl(double cx, double cy, double d) {
 // ============================================================================
 TelWindow::TelWindow(QWidget *parent) : QMainWindow(parent) {
     setAppModule(AppModule::Wire);
+    applyAppTheme(savedTheme());  // parçalar kurulmadan önce: yazı tipi ve renkler hepsine ulaşsın
     resize(1500, 950);
     m_ribbon = new Ribbon(this);
     setMenuWidget(m_ribbon);
