@@ -162,6 +162,8 @@ void EcDialog::feedSection(Form &f) {
     field(f, 0, QStringLiteral("Devir (RPM)"), m_rpm);
     field(f, 1, QStringLiteral("Teknoloji"), techCombo());
     next(f);
+    m_coolant = check(f, 0, QStringLiteral("Soğutma sıvısı (M08)"), p.coolant);
+    next(f);
 }
 
 QLabel *EcDialog::addTab(const QString &name, Form &f, int picRows) {
@@ -196,33 +198,6 @@ QLabel *EcDialog::addTab(const QString &name, Form &f, int picRows) {
 
 void EcDialog::finish(bool profileList, const QString &profileTitle) {
     const OpParams &p = m_op.p;
-    // ---- Takım sayfası ----
-    auto *toolPage = new QWidget;
-    {
-        auto *g = new QGridLayout(toolPage);
-        m_tool = new QComboBox;
-        m_tool->setIconSize(QSize(20, 20));
-        fillToolCombo(p.toolNumber);
-        auto *libBtn = new QPushButton(QStringLiteral("Takım Deposu…"));
-        libBtn->setToolTip(QStringLiteral("Depodan takım seç, T numarasını ver ve bu işlemde kullan."));
-        connect(libBtn, &QPushButton::clicked, this, &EcDialog::openLibrary);
-        g->addWidget(rlabel(QStringLiteral("Takım")), 0, 0);
-        g->addWidget(m_tool, 0, 1);
-        g->addWidget(libBtn, 0, 2);
-        m_toolInfo = new QLabel;
-        m_toolInfo->setWordWrap(true);
-        g->addWidget(m_toolInfo, 1, 0, 1, 3);
-        auto *sug = new QPushButton(QStringLiteral("Malzemeye göre devir / ilerleme öner"));
-        connect(sug, &QPushButton::clicked, this, &EcDialog::suggest);
-        g->addWidget(sug, 2, 0, 1, 3);
-        m_coolant = new QCheckBox(QStringLiteral("Soğutma sıvısı (M08)"));
-        m_coolant->setChecked(p.coolant);
-        g->addWidget(m_coolant, 3, 0, 1, 3);
-        g->setRowStretch(4, 1);
-        g->setColumnStretch(1, 1);
-        connect(m_tool, &QComboBox::currentIndexChanged, this, &EcDialog::updateToolInfo);
-        connect(m_tool, &QComboBox::currentIndexChanged, this, &EcDialog::suggest);
-    }
     // ---- Sınır sayfası: çizim listesi, tanınan unsurlar, giriş / çıkış noktası ve 3B seçici ----
     auto *bndPage = new QWidget;
     {
@@ -372,7 +347,6 @@ void EcDialog::finish(bool profileList, const QString &profileTitle) {
     }
     m_stack = new QStackedWidget;
     m_stack->addWidget(m_tabs);
-    m_stack->addWidget(toolPage);
     m_stack->addWidget(bndPage);
     m_stack->addWidget(infoPage);
 
@@ -388,10 +362,9 @@ void EcDialog::finish(bool profileList, const QString &profileTitle) {
         oppic::Strip s;
         const char *tip;
     } defs[] = {{oppic::Strip::Operation, "İşlem parametreleri"},
-                {oppic::Strip::Tool, "Takım"},
                 {oppic::Strip::Boundary, "Sınır / profil"},
                 {oppic::Strip::Info, "Bilgi ve uyarılar"}};
-    for (int k = 0; k < 4; ++k) {
+    for (int k = 0; k < 3; ++k) {
         auto *b = new QToolButton;
         b->setCheckable(true);
         b->setIcon(oppic::stripIcon(defs[k].s, 24));
@@ -402,11 +375,16 @@ void EcDialog::finish(bool profileList, const QString &profileTitle) {
         sl->addWidget(b);
     }
     sl->addStretch();
+    auto *toolL = new QLabel(opToolTitle(m_ctx, m_op.p.toolNumber));
+    toolL->setStyleSheet(QStringLiteral("color:palette(dark);font-weight:bold;padding-right:8px;"));
+    toolL->setToolTip(QStringLiteral("İşlemin takımı. Değiştirmek için soldaki listede işleme sağ tıklayın."));
+    sl->addWidget(toolL);
+    sl->addSpacing(12);
     m_pages->button(0)->setChecked(true);
     connect(m_pages, &QButtonGroup::idClicked, this, [this](int id) {
-        if (id != 2) m_activeTarget = -1;  // başka sayfaya geçildi: nokta seçimi iptal
+        if (id != kBoundaryPage) m_activeTarget = -1;  // başka sayfaya geçildi: nokta seçimi iptal
         m_stack->setCurrentIndex(id);
-        if (id == 2) buildPicker();
+        if (id == kBoundaryPage) buildPicker();
     });
 
     // ---- Alt çubuk ----
@@ -426,7 +404,13 @@ void EcDialog::finish(bool profileList, const QString &profileTitle) {
     cancelB->setObjectName(QStringLiteral("cancel"));
     connect(okB, &QPushButton::clicked, this, &QDialog::accept);
     connect(cancelB, &QPushButton::clicked, this, &QDialog::reject);
+    auto *sug = new QPushButton(QStringLiteral("Malzemeye göre öner"));
+    sug->setToolTip(QStringLiteral("Devir ve ilerlemeyi takıma ve malzemeye göre doldurur."));
+    sug->setIcon(art::line(QStringLiteral("wand-sparkles")));
+    sug->setAutoDefault(false);
+    connect(sug, &QPushButton::clicked, this, &EcDialog::suggest);
     bl->addWidget(helpB);
+    bl->addWidget(sug);
     bl->addStretch();
     bl->addWidget(okB);
     bl->addWidget(cancelB);
@@ -442,55 +426,12 @@ void EcDialog::finish(bool profileList, const QString &profileTitle) {
     lay->addWidget(mid, 1);
     lay->addWidget(bottom);
     resize(720, 700);
-    updateToolInfo();
     if (m_op.name.isEmpty()) suggest();
 }
 
-void EcDialog::fillToolCombo(int selectNumber) {
-    const QSignalBlocker b(m_tool);
-    m_tool->clear();
-    int sel = 0;
-    if (m_ctx.tools) {
-        std::vector<const Tool *> list;
-        for (const Tool &tl : m_ctx.tools->tools) list.push_back(&tl);
-        std::sort(list.begin(), list.end(), [](const Tool *a, const Tool *c) { return a->number < c->number; });
-        for (const Tool *tl : list) {
-            if (tl->number == selectNumber) sel = m_tool->count();
-            m_tool->addItem(toolTypeIcon(tl->type, 20), QStringLiteral("T%1  %2").arg(tl->number).arg(tl->name), tl->number);
-        }
-    }
-    m_tool->setCurrentIndex(sel);
-}
-
-void EcDialog::updateToolInfo() {
-    if (!m_ctx.tools || !m_toolInfo) return;
-    const int num = m_tool->currentData().toInt();
-    for (const Tool &tl : m_ctx.tools->tools)
-        if (tl.number == num)
-            m_toolInfo->setText(QStringLiteral("%1\nÇap %2 mm, köşe R%3, kesme boyu %4 mm, taşma %5 mm, %6 ağız")
-                                    .arg(toolTypeName(tl.type))
-                                    .arg(tl.diameter)
-                                    .arg(tl.cornerRadius)
-                                    .arg(tl.fluteLength)
-                                    .arg(tl.stickout)
-                                    .arg(tl.flutes));
-}
-
-void EcDialog::openLibrary() {
-    if (!m_ctx.tools || !m_pickTool) return;
-    const Tool *cur = m_ctx.tools->find(m_tool->currentData().toInt());
-    const bool hole = m_op.type == OpType::Drilling || m_op.type == OpType::GunDrill;
-    const int n = m_pickTool(this, cur ? cur->category() : hole ? ToolCategory::Hole : ToolCategory::Milling);
-    if (n <= 0) return;
-    fillToolCombo(n);
-    toolsChanged();
-    updateToolInfo();
-    suggest();
-}
-
 void EcDialog::suggest() {
-    if (!m_ctx.tools || !m_tool || !m_feed) return;
-    const int num = m_tool->currentData().toInt();
+    if (!m_ctx.tools || !m_feed) return;
+    const int num = m_op.p.toolNumber;
     for (const Tool &tl : m_ctx.tools->tools)
         if (tl.number == num) {
             const CuttingData c = suggestCutting(tl, m_material, m_maxRpm);
@@ -505,8 +446,7 @@ void EcDialog::showHelp() {
     QString text;
     const int page = m_stack ? m_stack->currentIndex() : 0;
     if (page == 0) text = helpText(m_tabs->currentIndex());
-    else if (page == 1) text = QStringLiteral("<b>Takım</b><br>İşlemin takımı. Devir ve ilerleme Genel sekmesindedir; öner düğmesi malzemeye göre doldurur.");
-    else if (page == 2) text = QStringLiteral("<b>Sınır</b><br>Kütük tipi Profil iken işlenecek alan buradaki seçili kapalı çizimlerdir.");
+    else if (page == kBoundaryPage) text = QStringLiteral("<b>Sınır</b><br>Kütük tipi Profil iken işlenecek alan buradaki seçili kapalı çizimlerdir.");
     else text = QStringLiteral("<b>Bilgi</b><br>Son hesabın özeti ve uyarıları.");
     QMessageBox::information(this, QStringLiteral("Yardım"), text);
 }
@@ -517,7 +457,7 @@ void EcDialog::showPage(int page, int tab) {
     if (page >= 0 && page < m_stack->count()) {
         m_stack->setCurrentIndex(page);
         m_pages->button(page)->setChecked(true);
-        if (page == 2) buildPicker();
+        if (page == kBoundaryPage) buildPicker();
     }
     if (tab >= 0 && tab < m_tabs->count()) m_tabs->setCurrentIndex(tab);
 }
@@ -526,7 +466,6 @@ Operation EcDialog::result() const {
     Operation op = m_op;
     if (op.name.isEmpty()) op.name = op.typeName();
     OpParams &p = op.p;
-    p.toolNumber = m_tool->currentData().toInt();
     if (m_feed) p.feed = m_feed->value();
     if (m_plunge) p.plungeFeed = m_plunge->value();
     if (m_rpm) p.rpm = m_rpm->value();
@@ -586,7 +525,7 @@ QPushButton *EcDialog::pickButton(QDoubleSpinBox *x, QDoubleSpinBox *y, const QS
     connect(b, &QPushButton::clicked, this, [this, idx] {
         m_returnPage = m_stack->currentIndex();
         m_activeTarget = idx;
-        showPage(2);
+        showPage(kBoundaryPage);
         setClickHint();
     });
     connect(x, &QDoubleSpinBox::valueChanged, this, [this] { refreshPicker(); });
@@ -681,7 +620,7 @@ void EcDialog::onPicked(QVector3D p, bool) {
         m_activeTarget = -1;
         setClickHint();
         refreshPicker();
-        if (m_returnPage != 2) showPage(m_returnPage);
+        if (m_returnPage != kBoundaryPage) showPage(m_returnPage);
         return;
     }
     if (!m_featList || !m_ctx.features) return;

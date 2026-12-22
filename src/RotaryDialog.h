@@ -18,12 +18,11 @@ public:
 
 private:
     void applyCutting();
-    void fillTools(int selectNumber);
     Operation m_op;
     MachiningContext m_ctx;
     MaterialGroup m_material;
     int m_maxRpm;
-    QComboBox *m_tool = nullptr, *m_style = nullptr, *m_quality = nullptr;
+    QComboBox *m_style = nullptr, *m_quality = nullptr;
     QSpinBox *m_rpm = nullptr;
     QDoubleSpinBox *m_feed = nullptr, *m_plunge = nullptr, *m_stepDown = nullptr, *m_stepOver = nullptr, *m_allow = nullptr;
     QDoubleSpinBox *m_stockDia = nullptr, *m_x0 = nullptr, *m_x1 = nullptr, *m_a0 = nullptr, *m_a1 = nullptr;

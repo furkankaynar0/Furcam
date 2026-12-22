@@ -281,6 +281,9 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
         if (i == 1) suggest();
     });
     gg.pair(QStringLiteral("Devir (RPM)"), m_rpm, QStringLiteral("Teknoloji"), m_tech);
+    m_coolant = new QCheckBox(QStringLiteral("Soğutma sıvısı (M08)"));
+    m_coolant->setChecked(p.coolant);
+    gg.wide(m_coolant);
 
     // Stratejiye özel alanlar
     bool special = false;
@@ -536,29 +539,6 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     m_tabs->addTab(scrolled(conForm), QStringLiteral("Kontrol"));
     m_tabs->addTab(scrolled(appForm), QStringLiteral("Yaklaşma"));
 
-    // =================== TAKIM SAYFASI ===================
-    auto *toolPage = new QWidget;
-    {
-        Grid gt(toolPage);
-        m_tool = new QComboBox;
-        m_tool->setIconSize(QSize(20, 20));
-        fillToolCombo(m_tool, p.toolNumber);
-        auto *libBtn = new QPushButton(QStringLiteral("Takım Deposu…"));
-        libBtn->setToolTip(QStringLiteral("Depodan takım seç, T numarasını ver ve bu işlemde kullan."));
-        connect(libBtn, &QPushButton::clicked, this, &OperationDialog::openLibrary);
-        gt.pair(QStringLiteral("Takım"), m_tool, QString(), libBtn);
-        m_toolInfo = new QLabel;
-        m_toolInfo->setWordWrap(true);
-        gt.wide(m_toolInfo);
-        auto *sug = new QPushButton(QStringLiteral("Malzemeye göre devir / ilerleme öner"));
-        connect(sug, &QPushButton::clicked, this, &OperationDialog::suggest);
-        gt.wide(sug);
-        m_coolant = new QCheckBox(QStringLiteral("Soğutma sıvısı (M08)"));
-        m_coolant->setChecked(p.coolant);
-        gt.wide(m_coolant);
-        gt.g->setRowStretch(gt.row, 1);
-    }
-
     // =================== SINIR SAYFASI ===================
     auto *bndPage = new QWidget;
     auto *bndRow = new QHBoxLayout(bndPage);
@@ -699,7 +679,6 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     // =================== ŞERİT + SAYFALAR ===================
     m_stack = new QStackedWidget;
     m_stack->addWidget(m_tabs);
-    m_stack->addWidget(toolPage);
     m_stack->addWidget(bndPage);
     m_stack->addWidget(startPage);
     m_stack->addWidget(infoPage);
@@ -714,11 +693,10 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
         oppic::Strip s;
         const char *tip;
     } stripDefs[] = {{oppic::Strip::Operation, "İşlem parametreleri"},
-                     {oppic::Strip::Tool, "Takım"},
                      {oppic::Strip::Boundary, "Sınır / unsurlar"},
                      {oppic::Strip::Start, "Başlangıç noktası"},
                      {oppic::Strip::Info, "Bilgi ve uyarılar"}};
-    for (int k = 0; k < 5; ++k) {
+    for (int k = 0; k < 4; ++k) {
         auto *b = new QToolButton;
         b->setCheckable(true);
         b->setIcon(oppic::stripIcon(stripDefs[k].s, 24));
@@ -729,11 +707,16 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
         sl->addWidget(b);
     }
     sl->addStretch();
+    auto *toolL = new QLabel(opToolTitle(m_ctx, m_op.p.toolNumber));
+    toolL->setStyleSheet(QStringLiteral("color:palette(dark);font-weight:bold;padding-right:8px;"));
+    toolL->setToolTip(QStringLiteral("İşlemin takımı. Değiştirmek için soldaki listede işleme sağ tıklayın."));
+    sl->addWidget(toolL);
+    sl->addSpacing(12);
     m_pages->button(0)->setChecked(true);
     connect(m_pages, &QButtonGroup::idClicked, this, [this](int id) {
-        if (id != 2) m_pickTarget = 0;
+        if (id != kBoundaryPage) m_pickTarget = 0;
         m_stack->setCurrentIndex(id);
-        if (id == 2) buildPicker();
+        if (id == kBoundaryPage) buildPicker();
     });
     connect(m_picker, &Viewer::pointPicked, this, [this](QVector3D pt, bool) {
         if (m_pickTarget == 1 || m_pickTarget == 2) {
@@ -773,7 +756,13 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     cancelB->setObjectName(QStringLiteral("cancel"));
     connect(okB, &QPushButton::clicked, this, &QDialog::accept);
     connect(cancelB, &QPushButton::clicked, this, &QDialog::reject);
+    auto *sug = new QPushButton(QStringLiteral("Malzemeye göre öner"));
+    sug->setToolTip(QStringLiteral("Devir ve ilerlemeyi takıma ve malzemeye göre doldurur."));
+    sug->setIcon(art::line(QStringLiteral("wand-sparkles")));
+    sug->setAutoDefault(false);
+    connect(sug, &QPushButton::clicked, this, &OperationDialog::suggest);
     bl->addWidget(helpB);
+    bl->addWidget(sug);
     bl->addStretch();
     bl->addWidget(okB);
     bl->addWidget(cancelB);
@@ -831,8 +820,6 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
     connect(m_stepOver, &QDoubleSpinBox::valueChanged, this, [this] {
         if (currentType() == OpType::AdaptiveRough || m_op.type == OpType::TrochoidalSlot) suggest();
     });
-    connect(m_tool, &QComboBox::currentIndexChanged, this, &OperationDialog::suggest);
-    connect(m_tool, &QComboBox::currentIndexChanged, this, &OperationDialog::updateState);
 
     // Yeni işlemde devir/ilerleme öner
     if (op.name.isEmpty()) {
@@ -864,26 +851,13 @@ void OperationDialog::fillToolCombo(QComboBox *c, int selectNumber) {
     c->setCurrentIndex(sel);
 }
 
-void OperationDialog::openLibrary() {
-    if (!m_ctx.tools || !m_pickTool) return;
-    const bool hole = m_op.type == OpType::Drilling || m_op.type == OpType::GunDrill;
-    const Tool *cur = m_ctx.tools->find(m_tool->currentData().toInt());
-    const int n = m_pickTool(this, cur ? cur->category() : hole ? ToolCategory::Hole : ToolCategory::Milling);
-    if (n <= 0) return;
-    const int ref = m_refTool ? m_refTool->currentData().toInt() : 0;
-    fillToolCombo(m_tool, n);
-    if (m_refTool) fillToolCombo(m_refTool, ref);
-    suggest();
-    updateState();
-}
-
 int OperationDialog::pageCount() const { return m_stack->count(); }
 int OperationDialog::tabCount() const { return m_tabs->count(); }
 void OperationDialog::showPage(int page, int tab) {
     if (page >= 0 && page < m_stack->count()) {
         m_stack->setCurrentIndex(page);
         m_pages->button(page)->setChecked(true);
-        if (page == 2) buildPicker();
+        if (page == kBoundaryPage) buildPicker();
     }
     if (tab >= 0 && tab < m_tabs->count()) m_tabs->setCurrentIndex(tab);
 }
@@ -903,21 +877,6 @@ void OperationDialog::updateState() {
     if (auto *mdl = qobject_cast<QStandardItemModel *>(m_stockType->model()))
         if (QStandardItem *it = mdl->item(1)) it->setEnabled(!ad);
     setWindowTitle(opTypeNames().value(static_cast<int>(t)));
-
-    // Takım bilgisi
-    if (m_ctx.tools) {
-        const int num = m_tool->currentData().toInt();
-        for (const Tool &tl : m_ctx.tools->tools)
-            if (tl.number == num) {
-                m_toolInfo->setText(QStringLiteral("%1\nÇap %2 mm, köşe R%3, kesme boyu %4 mm, taşma %5 mm, %6 ağız")
-                                        .arg(toolTypeName(tl.type))
-                                        .arg(tl.diameter)
-                                        .arg(tl.cornerRadius)
-                                        .arg(tl.fluteLength)
-                                        .arg(tl.stickout)
-                                        .arg(tl.flutes));
-            }
-    }
 
     // Resimler
     const int picStrat = ad ? 2 : zl ? strat : (t == OpType::ParallelFinish ? 1 : t == OpType::Scallop || t == OpType::Pocket2D ? 0 : 3);
@@ -966,16 +925,15 @@ void OperationDialog::showHelp() {
     const int page = m_stack->currentIndex();
     QString text;
     if (page == 0) text = QString::fromUtf8(help[std::clamp(m_tabs->currentIndex(), 0, 3)]);
-    else if (page == 1) text = QStringLiteral("<b>Takım</b><br>İşlemin takımı. Devir ve ilerleme Genel sekmesindedir; öner düğmesi malzemeye göre doldurur.");
-    else if (page == 2) text = QStringLiteral("<b>Sınır</b><br>İşlem yalnız seçili unsurlarda / çizimlerde çalışır. Takımın sınıra göre konumu Kontrol sekmesindedir.");
-    else if (page == 3) text = QStringLiteral("<b>Başlangıç noktası</b><br>Otomatik değilse kaba işleme bu noktaya en yakın yerden başlar.");
+    else if (page == kBoundaryPage) text = QStringLiteral("<b>Sınır</b><br>İşlem yalnız seçili unsurlarda / çizimlerde çalışır. Takımın sınıra göre konumu Kontrol sekmesindedir.");
+    else if (page == 2) text = QStringLiteral("<b>Başlangıç noktası</b><br>Otomatik değilse kaba işleme bu noktaya en yakın yerden başlar.");
     else text = QStringLiteral("<b>Bilgi</b><br>Son hesabın özeti ve uyarıları.");
     QMessageBox::information(this, QStringLiteral("Yardım"), text);
 }
 
 void OperationDialog::suggest() {
     if (!m_ctx.tools) return;
-    const int num = m_tool->currentData().toInt();
+    const int num = m_op.p.toolNumber;
     const OpType t = currentType();
     for (const Tool &tl : m_ctx.tools->tools)
         if (tl.number == num) {
@@ -1005,7 +963,6 @@ Operation OperationDialog::result() const {
     }
     OpParams &p = op.p;
     op.name = m_name->text().trimmed().isEmpty() ? op.typeName() : m_name->text().trimmed();
-    p.toolNumber = m_tool->currentData().toInt();
     p.rpm = m_rpm->value();
     p.feed = m_feed->value();
     p.plungeFeed = m_plunge->value();
@@ -1114,7 +1071,7 @@ Operation OperationDialog::result() const {
 void OperationDialog::startPick(int target) {
     m_returnPage = m_stack->currentIndex();
     m_pickTarget = target;
-    showPage(2);
+    showPage(kBoundaryPage);
     m_picker->setHint(target == 1 ? QStringLiteral("Parçaya tıklayarak başlangıç noktasını seçin (yeşil işaret: yakalama)")
                                   : QStringLiteral("Parçaya tıklayarak çıkış noktasını seçin (yeşil işaret: yakalama)"));
 }

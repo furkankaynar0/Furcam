@@ -242,6 +242,8 @@ public:
         int selectedOp = -1;
         QString label;
     };
+    // İşlemi başka program takımına geçirir, devir / ilerlemeyi önerir ve yeniden hesaplar. before: depodan seçimden önceki durum
+    void setOpTool(int index, int number, UndoState *before = nullptr);
     UndoState snapshot(const QString &label) const;
     void commitUndo(UndoState s);                       // değişiklikten önce alınan durumu geçmişe ekler
     void pushUndo(const QString &label) { commitUndo(snapshot(label)); }

@@ -181,7 +181,7 @@ private:
     void editProgramTool(int station);
     void changeProgramTool(int station, const lathe::Tool &t);  // T değiştiyse işlemler de yeni numarayı alır
     bool ensureToolFor(lathe::OpKind k, bool ask);
-    bool runOpDialog(lathe::Operation &op);
+    void setOpTool(int index, int station);  // işlemi başka program takımına geçirir
     lathe::SimResult m_sim;
     bool m_simOn = false;
 

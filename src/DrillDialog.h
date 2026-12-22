@@ -46,7 +46,6 @@ private:
     QDoubleSpinBox *m_fMin = nullptr, *m_fMax = nullptr, *m_fTol = nullptr;
     // Helisel
     QCheckBox *m_hFloor = nullptr;
-    QSpinBox *m_toolNo = nullptr;
     QDoubleSpinBox *m_hAng = nullptr, *m_hDia = nullptr, *m_hAppAng = nullptr, *m_hAppW = nullptr, *m_hCPitch = nullptr, *m_hPitch = nullptr, *m_hXY = nullptr;
     QComboBox *m_hRet = nullptr, *m_hDir = nullptr, *m_hComp = nullptr;
     // Derin delik

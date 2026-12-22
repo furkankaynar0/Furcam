@@ -1,8 +1,6 @@
 #pragma once
 #include "EcDialog.h"
 
-#include <QComboBox>
-
 class QButtonGroup;
 class QCheckBox;
 class QComboBox;
@@ -23,7 +21,6 @@ protected:
     void applyParams(OpParams &p) const override;
     QString helpText(int tab) const override;
     void refresh() override;
-    void toolsChanged() override { fillRefTools(m_refTool->currentData().toInt()); }
 
 private:
     void fillRefTools(int selectNumber);

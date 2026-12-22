@@ -285,6 +285,7 @@ QIcon strategyIcon(Pic kind, int size) {
         p.drawPolyline(pg);
     };
     switch (kind) {
+    case Pic::Trochoidal: break;  // 3B resmi var
     case Pic::Facing:
         rect(5, 8, 22, 16);
         pline({{7, 11}, {25, 11}, {25, 16}, {7, 16}, {7, 21}, {25, 21}});
