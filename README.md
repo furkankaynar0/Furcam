@@ -109,6 +109,14 @@ Gereksinim: Windows 10/11 64 bit, OpenGL 3.3 destekli ekran kartı sürücüsü.
 
 ## FurCam Torna (v0.34, ayrı program v0.37, v0.38, v0.39)
 
+### v0.65: kesme kateriyle çubuk çekme (seri)
+
+- **Kesme > Çubuk Çekme:** kater parçanın arkasına girer (varsayılan 2,5 mm), ayna durur ve açılır (M11), kater çubuğu Z0.5'e çeker, ayna kapanır (M10), devir verilir ve kesme biter. Program `WHILE[#101LE#100]DO1` ile adet kadar döner. Kesme programın son işlemi olmalı.
+- Beklemeler (M05, ayna aç, ayna kapa, devir) ayrı ayrı ayarlanır; 0 ise G04 yazılmaz. Son parçada çekme seçilebilir.
+- Tezgah ekranındaki sayaç: `#3901` biten parça, `#3902` istenen adet. M30 da sayıyorsa (parametre 6700 bit 0 = 0) son parçayı M30 sayar.
+- **Ölçü Köşesi (Z):** kesme kateri sol ya da sağ köşeden sıfırlanabilir, NC'deki Z buna göre yazılır.
+- Simülasyon çekme hareketini göstermez. Tezgahta denenmedi: ilk parça tek blok.
+
 ### v0.39: C ekseni freze (alından G12.1, yandan C bölüntülü / G07.1)
 
 - **Unsur Bul** STEP modelden alın ve yan freze unsurlarını bulur: alın konturu (altıgen, anahtar ağzı), alın cebi, yan cep / kama kanalı. Cep içinden geçen profil kesiti artık "eksen deliği" sayılmaz; yarım silindir cep uçları delik sayılmaz.
