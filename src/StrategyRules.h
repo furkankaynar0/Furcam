@@ -122,4 +122,7 @@ QString featureTypeName(Feature::Type t);
 Plan planFeatures(const std::vector<Feature> &features, const std::vector<int> &selection, const ToolLibrary &tools,
                   const RuleSet &rules, double stockTop, double modelTop);
 
+// Aşama, sonra (seçenek açıksa) T numarası sırası; T numaraları sonradan verilince yeniden çağrılır
+void sortPlan(Plan &plan, const RuleSet &rules);
+
 } // namespace strat

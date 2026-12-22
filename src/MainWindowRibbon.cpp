@@ -108,7 +108,7 @@ QString toolLabel(const ToolLibrary &lib, int number) {
                 .arg(t.number)
                 .arg(t.diameter, 0, 'g', 4)
                 .arg(toolTypeName(t.type), t.name.isEmpty() ? QString() : QStringLiteral(" · ") + t.name);
-    return QStringLiteral("T%1 (kütüphanede yok)").arg(number);
+    return QStringLiteral("T%1 (programda yok)").arg(number);
 }
 
 // NC kod renklendirme: açıklama gri, G mavi, M kırmızı, T/S/F turuncu, koordinatlar yeşil
@@ -821,6 +821,7 @@ void MainWindow::buildSetupPanel() {
         connect(m_tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *it) {
             const QVariant v = it->data(0, kRoleOp);
             if (v.isValid()) onEditOperation(v.toInt());
+            else if (it->data(0, kRoleTool).isValid()) editProgramTool(it->data(0, kRoleTool).toInt());
         });
         v->addWidget(m_tree, 3);
         m_info = new QLabel;
@@ -893,7 +894,7 @@ static QString toolInstruction(const ToolLibrary &lib, int number) {
             const QString d = QStringLiteral("%1 MM ÇAP %2").arg(t.diameter, 0, 'f', 1).arg(toolTypeName(t.type).toUpper());
             return QStringLiteral("T%1 %2 : %3").arg(t.number).arg(cat, d);
         }
-    return QStringLiteral("T%1 (kütüphanede yok)").arg(number);
+    return QStringLiteral("T%1 (programda yok)").arg(number);
 }
 
 void MainWindow::refreshTree() {
@@ -926,7 +927,7 @@ void MainWindow::refreshTree() {
             for (const Tool &tl : m_tools.tools)
                 if (tl.number == number) g->setIcon(0, toolTypeIcon(tl.type, 20));
             g->setData(0, kRoleTool, number);
-            g->setToolTip(0, toolLabel(m_tools, number) + QStringLiteral("\nTıklayın: bu takımı seçer; yeni stratejiler bunun altına eklenir"));
+            g->setToolTip(0, toolLabel(m_tools, number) + QStringLiteral("\nTıklayın: bu takımı seçer; yeni stratejiler bunun altına eklenir\nÇift tık: takımı düzenle, T numarasını değiştir"));
             if (number == m_activeTool) {
                 QFont f = g->font(0);
                 f.setBold(true);
@@ -1104,30 +1105,6 @@ void MainWindow::setActiveTool(int number) {
         statusBar()->showMessage(QStringLiteral("Seçili takım: %1. Eklenen stratejiler bu takımın altına gelir.").arg(toolLabel(m_tools, number)), 8000);
     else
         statusBar()->showMessage(QStringLiteral("Takım seçimi otomatik: her strateji için uygun takım önerilir."), 6000);
-}
-
-void MainWindow::pickToolFromStore() {
-    std::map<int, QString> used;
-    auto use = [&](int n) {
-        if (const Tool *t = m_tools.find(n)) used[n] = t->name;
-    };
-    for (const Operation &o : m_ops) use(o.p.toolNumber);
-    if (m_activeTool > 0) use(m_activeTool);
-    ToolLibraryDialog dlg(m_tools, this, ToolLibraryDialog::Mode::Select);
-    dlg.setMachine(m_material, m_maxRpm, kAtcPockets);
-    dlg.setProgramTools(used);
-    dlg.setStoragePath(toolLibraryPath());
-    const bool ok = dlg.exec() == QDialog::Accepted;
-    if (dlg.modified()) m_tools = dlg.library();
-    if (!ok) return;
-    const Tool t = dlg.programTool();
-    auto &v = m_tools.tools;
-    v.erase(std::remove_if(v.begin(), v.end(), [&](const Tool &o) { return o.number == t.number; }), v.end());
-    v.push_back(t);
-    for (Operation &o : m_ops)
-        if (o.p.toolNumber == t.number) o.dirty = true;
-    m_activeTool = 0;
-    setActiveTool(t.number);
 }
 
 // ---- NC KOD ----

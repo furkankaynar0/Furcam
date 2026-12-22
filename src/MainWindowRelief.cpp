@@ -17,15 +17,16 @@ void MainWindow::onPhotoRelief() { openPhotoRelief(QString(), true); }
 
 bool MainWindow::openPhotoRelief(const QString &imagePath, bool showDialog) {
     PhotoReliefSetup s;
+    const ToolLibrary avail = planningTools();
     if (!showDialog && !imagePath.isEmpty()) {
         // Komut satırı / sınama: varsayılan ayarlarla, pencere göstermeden
-        s = defaultPhotoReliefSetup(m_tools, PhotoReliefSetup::Relief);
+        s = defaultPhotoReliefSetup(avail, PhotoReliefSetup::Relief);
         s.image = QImage(imagePath);
         s.path = imagePath;
         if (s.image.isNull()) return false;
         s.rp.heightMm = s.rp.widthMm * s.image.height() / std::max(1, s.image.width());
     } else {
-        PhotoReliefDialog dlg(m_tools, imagePath, this);
+        PhotoReliefDialog dlg(avail, imagePath, this);
         // Belge için ekran görüntüsü: FURCAM_RELIEFSHOT=dosya.png
         const QString shot = qEnvironmentVariable("FURCAM_RELIEFSHOT");
         if (!shot.isEmpty())
@@ -35,6 +36,15 @@ bool MainWindow::openPhotoRelief(const QString &imagePath, bool showDialog) {
             });
         if (dlg.exec() != QDialog::Accepted) return false;
         s = dlg.setup();
+    }
+    if (s.mode != PhotoReliefSetup::ModelOnly) {  // depodan gelen takımların T numaralarını kullanıcı verir
+        std::vector<int> numbers;
+        if (s.addRough && s.mode == PhotoReliefSetup::Relief) numbers.push_back(s.roughTool);
+        numbers.push_back(s.finishTool);
+        std::map<int, int> given;
+        if (!assignToolNumbers(avail, numbers, showDialog && !qEnvironmentVariableIsSet("FURCAM_RELIEFSHOT"), given)) return false;
+        for (int *n : {&s.roughTool, &s.finishTool})
+            if (const auto it = given.find(*n); it != given.end()) *n = it->second;
     }
     return applyPhotoRelief(s);
 }

@@ -635,12 +635,19 @@ QWidget *LatheWorkspace::buildOpsTab() {
     });
     connect(m_opsTree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *it) {
         if (!it) return;
-        if (it->data(0, kRoleTool).isValid()) { editTools(); return; }
+        if (it->data(0, kRoleTool).isValid()) { editProgramTool(it->data(0, kRoleTool).toInt()); return; }
         const QVariant ov = it->data(0, kRoleOp);
         if (ov.isValid()) editOperation(ov.toInt());
     });
     connect(m_opsTree, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
         QMenu m;
+        if (auto *it = m_opsTree->itemAt(pos); it && it->data(0, kRoleTool).isValid()) {
+            const int st = it->data(0, kRoleTool).toInt();
+            m.addAction(QStringLiteral("Takımı düzenle / T numarasını değiştir…"), this, [this, st] { editProgramTool(st); });
+            m.addAction(QStringLiteral("Sil"), this, [this] { deleteOp(); });
+            m.exec(m_opsTree->viewport()->mapToGlobal(pos));
+            return;
+        }
         m.addAction(QStringLiteral("Düzenle…"), this, [this] { if (m_sel >= 0) editOperation(m_sel); });
         m.addAction(QStringLiteral("Kopyala"), this, [this] {
             if (m_sel < 0) return;
@@ -664,34 +671,35 @@ QWidget *LatheWorkspace::buildToolsTab() {
     auto *tb = new QToolBar;
     tb->addAction(QStringLiteral("Yeni"), this, [this] {
         Tool t;
-        int st = 1;
-        for (const Tool &o : m_job.tools) st = std::max(st, o.station + 1);
-        t.station = st;
         t.name = QStringLiteral("Yeni takım");
-        LatheToolDialog d(t, this);
+        const std::map<int, QString> used = usedTools();
+        LatheToolDialog d(t, this, false, &used);
         if (d.exec() != QDialog::Accepted) return;
-        m_job.tools.push_back(t);
-        refreshTools();
+        const std::vector<Tool> before = m_job.tools;
+        putTool(t);
+        toolsUpdated(before);
     });
     tb->addAction(QStringLiteral("Takım Deposu..."), this, [this] { addFromLibrary(); });
-    tb->addAction(QStringLiteral("Düzenle"), this, [this] {
+    auto current = [this] {
         auto *it = m_toolsTree->currentItem();
-        if (!it) return;
-        const int i = it->data(0, kRoleOp).toInt();
-        if (i < 0 || i >= int(m_job.tools.size())) return;
-        LatheToolDialog d(m_job.tools[i], this);
-        if (d.exec() == QDialog::Accepted) {
-            for (Operation &o : m_job.ops) o.dirty = true;
-            refreshTools();
-            refreshOps();
-        }
-    });
-    tb->addAction(QStringLiteral("Sil"), this, [this] {
-        auto *it = m_toolsTree->currentItem();
-        if (!it) return;
-        const int i = it->data(0, kRoleOp).toInt();
-        if (i >= 0 && i < int(m_job.tools.size())) m_job.tools.erase(m_job.tools.begin() + i);
+        const int i = it ? it->data(0, kRoleOp).toInt() : -1;
+        return i >= 0 && i < int(m_job.tools.size()) ? m_job.tools[size_t(i)].station : 0;
+    };
+    tb->addAction(QStringLiteral("Düzenle"), this, [this, current] { editProgramTool(current()); });
+    tb->addAction(QStringLiteral("Sil"), this, [this, current] {
+        const int st = current();
+        const Tool *t = m_job.tool(st);
+        if (!t) return;
+        for (const Operation &o : m_job.ops)
+            if (o.p.station == st) {
+                QMessageBox::information(this, QStringLiteral("Takım"), QStringLiteral("%1 %2 işlemlerde kullanılıyor. Önce o işlemleri silin.").arg(t->tCode(), t->name));
+                return;
+            }
+        m_job.tools.erase(m_job.tools.begin() + (t - m_job.tools.data()));
+        if (m_activeTool == st) m_activeTool = 0;
         refreshTools();
+        refreshOps();
+        emit changed();
     });
     v->addWidget(tb);
     m_toolsTree = new QTreeWidget;
@@ -699,16 +707,7 @@ QWidget *LatheWorkspace::buildToolsTab() {
     m_toolsTree->setIconSize(QSize(28, 28));
     m_toolsTree->setRootIsDecorated(false);
     v->addWidget(m_toolsTree, 1);
-    connect(m_toolsTree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *it) {
-        const int i = it->data(0, kRoleOp).toInt();
-        if (i < 0 || i >= int(m_job.tools.size())) return;
-        LatheToolDialog d(m_job.tools[i], this);
-        if (d.exec() == QDialog::Accepted) {
-            for (Operation &o : m_job.ops) o.dirty = true;
-            refreshTools();
-            refreshOps();
-        }
-    });
+    connect(m_toolsTree, &QTreeWidget::itemDoubleClicked, this, [this, current] { editProgramTool(current()); });
     return w;
 }
 
@@ -1042,14 +1041,10 @@ void LatheWorkspace::addOperation(OpKind k, bool showDialog) {
     // Açıkça iç işlem (İç Kaba, İç Bitirme ...) seçildiyse dış takım yüzünden dışa çevrilmez
     if (const Tool *t = m_activeTool > 0 ? m_job.tool(m_activeTool) : nullptr)
         if (opIsOutside(k, nullptr) && !toolFits(k, t->kind) && toolFits(sideVariant(k, t->isInternal()), t->kind)) k = sideVariant(k, t->isInternal());
+    if (!ensureToolFor(k, showDialog)) return;
     Operation op = makeOperation(k, m_job);
     applyActiveTool(op);
-    if (!m_job.tool(op.p.station) || !toolFits(op.kind, m_job.tool(op.p.station)->kind))
-        emit message(QStringLiteral("%1 için uygun takım yok: Takım Deposu'ndan %2 ekleyin").arg(opKindName(op.kind), toolKindName(defaultToolKind(op.kind))));
-    if (showDialog) {
-        LatheOpDialog d(op, m_job, this);
-        if (d.exec() != QDialog::Accepted) return;
-    }
+    if (showDialog && !runOpDialog(op)) return;
     const int at = insertIndexFor(op.p.station);
     m_job.ops.insert(m_job.ops.begin() + at, op);
     m_sel = at;
@@ -1061,8 +1056,7 @@ void LatheWorkspace::addOperation(OpKind k, bool showDialog) {
 
 void LatheWorkspace::editOperation(int i) {
     if (i < 0 || i >= int(m_job.ops.size())) return;
-    LatheOpDialog d(m_job.ops[i], m_job, this);
-    if (d.exec() != QDialog::Accepted) return;
+    if (!runOpDialog(m_job.ops[size_t(i)])) return;
     compute(m_job.ops[i], m_job, i);
     // sonraki işlemler bunun sonucuna bağlı olabilir (ön delik)
     for (int j = i + 1; j < int(m_job.ops.size()); ++j) m_job.ops[j].dirty = true;
@@ -1112,28 +1106,117 @@ void LatheWorkspace::setActiveTool(int station) {
         emit message(QStringLiteral("Takım otomatik: işleme göre uygun takım seçilir"));
 }
 
-void LatheWorkspace::addFromLibrary() {
-    LatheToolStoreDialog store(this, true);
+std::map<int, QString> LatheWorkspace::usedTools() const {
     std::map<int, QString> used;
     for (const Operation &o : m_job.ops)
         if (const Tool *u = m_job.tool(o.p.station)) used[u->station] = u->name;
     if (const Tool *u = m_activeTool > 0 ? m_job.tool(m_activeTool) : nullptr) used[u->station] = u->name;
-    store.setProgramTools(used);
-    if (store.exec() != QDialog::Accepted || !store.hasSelection()) return;
-    const Tool t = store.selectedTool();
+    return used;
+}
+
+void LatheWorkspace::putTool(const Tool &t) {
     auto &v = m_job.tools;
     v.erase(std::remove_if(v.begin(), v.end(), [&](const Tool &o) { return o.station == t.station; }), v.end());
-    m_job.tools.push_back(t);
-    std::sort(m_job.tools.begin(), m_job.tools.end(), [](const Tool &a, const Tool &b) { return a.station < b.station; });
-    for (Operation &o : m_job.ops)
-        if (o.p.station == t.station) o.dirty = true;
+    v.push_back(t);
+    std::sort(v.begin(), v.end(), [](const Tool &a, const Tool &b) { return a.station < b.station; });
+}
+
+int LatheWorkspace::pickDepotTool(QWidget *parent) {
+    LatheToolStoreDialog store(parent, true);
+    store.setProgramTools(usedTools());
+    if (store.exec() != QDialog::Accepted || !store.hasSelection()) return 0;
+    putTool(store.selectedTool());
+    return store.selectedTool().station;
+}
+
+void LatheWorkspace::toolsUpdated(const std::vector<Tool> &before) {
+    auto find = [](const std::vector<Tool> &v, int st) -> const Tool * {
+        for (const Tool &t : v)
+            if (t.station == st) return &t;
+        return nullptr;
+    };
+    for (Operation &o : m_job.ops) {
+        const Tool *a = find(before, o.p.station), *b = m_job.tool(o.p.station);
+        if (a && b && a->toJson() != b->toJson()) o.dirty = true;
+    }
     refreshTools();
     refreshOps();
     emit changed();
-    m_activeTool = t.station;
-    refreshOps();
+}
+
+void LatheWorkspace::editProgramTool(int station) {
+    const Tool *cur = m_job.tool(station);
+    if (!cur) return;
+    Tool t = *cur;
+    std::map<int, QString> used = usedTools();
+    used.erase(station);
+    LatheToolDialog d(t, this, false, &used, station);
+    if (d.exec() != QDialog::Accepted) return;
+    changeProgramTool(station, t);
+}
+
+void LatheWorkspace::changeProgramTool(int station, const Tool &t) {
+    const std::vector<Tool> before = m_job.tools;
+    const int to = t.station;
+    const bool swap = to != station && usedTools().count(to) > 0;
+    if (to != station) {
+        if (swap) {  // iki takımın numaraları takas edilir
+            Tool other = *m_job.tool(to);
+            other.station = station;
+            putTool(other);
+        } else {
+            auto &v = m_job.tools;
+            v.erase(std::remove_if(v.begin(), v.end(), [&](const Tool &o) { return o.station == station; }), v.end());
+        }
+        for (Operation &o : m_job.ops) {
+            if (o.p.station == station) o.p.station = to;
+            else if (swap && o.p.station == to) o.p.station = station;
+            else continue;
+            o.dirty = true;
+        }
+        if (m_activeTool == station) m_activeTool = to;
+        else if (swap && m_activeTool == to) m_activeTool = station;
+    }
+    putTool(t);
+    toolsUpdated(before);
+}
+
+bool LatheWorkspace::ensureToolFor(OpKind k, bool ask) {
+    auto fitting = [&] {
+        for (const Tool &t : m_job.tools)
+            if (toolFits(k, t.kind)) return true;
+        return false;
+    };
+    if (fitting()) return true;
+    const QString text = QStringLiteral("%1 için uygun takım yok: Takım Deposu'ndan %2 ekleyin").arg(opKindName(k), toolKindName(defaultToolKind(k)));
+    emit message(text);
+    if (!ask) return true;  // komut satırı / sınama: işlem uyarıyla eklenir
+    addFromLibrary();       // depodan seçtir, T numarasını orada kullanıcı verir
+    if (fitting()) return true;
+    QMessageBox::information(this, QStringLiteral("Takım"), text + QStringLiteral("."));
+    return false;
+}
+
+bool LatheWorkspace::runOpDialog(Operation &op) {
+    const std::vector<Tool> before = m_job.tools;
+    LatheOpDialog d(op, m_job, this, [this](QWidget *w) { return pickDepotTool(w); });
+    if (d.exec() != QDialog::Accepted) {
+        m_job.tools = before;  // pencerede depodan alınan takım da geri döner
+        return false;
+    }
+    toolsUpdated(before);
+    return true;
+}
+
+void LatheWorkspace::addFromLibrary() {
+    const std::vector<Tool> before = m_job.tools;
+    const int st = pickDepotTool(this);
+    if (st <= 0) return;
+    m_activeTool = st;
+    toolsUpdated(before);
     showTab(PanelOps);
-    emit message(QStringLiteral("%1 %2 programa eklendi ve seçildi: yeni işlemler bu takımın altına gelir").arg(t.tCode(), t.name));
+    const Tool *t = m_job.tool(st);
+    emit message(QStringLiteral("%1 %2 programa eklendi ve seçildi: yeni işlemler bu takımın altına gelir").arg(t->tCode(), t->name));
 }
 
 void LatheWorkspace::deleteOp() {
@@ -2230,15 +2313,13 @@ void LatheWorkspace::addOperationForFeature(int fi, OpKind k, bool showDialog) {
         const std::vector<OpKind> ks = featureOps(f);
         if (std::find(ks.begin(), ks.end(), kk) != ks.end()) k = kk;
     }
+    if (!ensureToolFor(k, showDialog)) return;
     Operation op = makeOperation(k, m_job);
     applyActiveTool(op);
     applyFeature(op, f, m_job);
     if (m_featOpt.profileIncludesGrooves && f.type == LatheFeature::OuterProfile) op.p.ignoreUndercuts = false;
     if (m_featOpt.innerIncludesGrooves && f.type == LatheFeature::InnerProfile) op.p.ignoreUndercuts = false;
-    if (showDialog) {
-        LatheOpDialog d(op, m_job, this);
-        if (d.exec() != QDialog::Accepted) return;
-    }
+    if (showDialog && !runOpDialog(op)) return;
     const int at = insertIndexFor(op.p.station);
     m_job.ops.insert(m_job.ops.begin() + at, op);
     m_sel = at;

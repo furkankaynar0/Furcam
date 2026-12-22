@@ -599,17 +599,21 @@ Plan planFeatures(const std::vector<Feature> &features, const std::vector<int> &
         if (features[size_t(fi)].type == Feature::Hole) pl.hole(fi);
         else if (features[size_t(fi)].type != Feature::Flat) pl.millFeature(fi);
     }
-    std::stable_sort(pl.plan.ops.begin(), pl.plan.ops.end(), [&](const PlannedOp &a, const PlannedOp &b) {
+    sortPlan(pl.plan, rules);
+    for (PlannedOp &p : pl.plan.ops) {
+        if (!p.features.empty()) p.name += QStringLiteral(" × %1").arg(p.features.size());
+        if (const Tool *t = tools.find(p.toolNumber))
+            p.toolText = QStringLiteral("%1Ø%2  %3").arg(toolNumberPrefix(t->number), num(t->diameter), t->name.isEmpty() ? toolTypeName(t->type) : t->name);
+    }
+    return pl.plan;
+}
+
+void sortPlan(Plan &plan, const RuleSet &rules) {
+    std::stable_sort(plan.ops.begin(), plan.ops.end(), [&](const PlannedOp &a, const PlannedOp &b) {
         if (a.stage != b.stage) return a.stage < b.stage;
         if (rules.opt.orderByTool && a.toolNumber != b.toolNumber) return a.toolNumber < b.toolNumber;
         return false;
     });
-    for (PlannedOp &p : pl.plan.ops) {
-        if (!p.features.empty()) p.name += QStringLiteral(" × %1").arg(p.features.size());
-        if (const Tool *t = tools.find(p.toolNumber))
-            p.toolText = QStringLiteral("T%1  Ø%2  %3").arg(t->number).arg(num(t->diameter), t->name.isEmpty() ? toolTypeName(t->type) : t->name);
-    }
-    return pl.plan;
 }
 
 } // namespace strat

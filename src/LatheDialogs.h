@@ -31,7 +31,9 @@ QIcon latheCycleIcon(int which, int size = 32);
 class LatheOpDialog : public QDialog {
     Q_OBJECT
 public:
-    LatheOpDialog(lathe::Operation &op, const lathe::Job &job, QWidget *parent = nullptr);
+    // pickTool: "Takım Deposu…" düğmesi; depodan seçilen takımı programa ekler ve verilen T'yi döner (vazgeçilirse 0)
+    using ToolPicker = std::function<int(QWidget *)>;
+    LatheOpDialog(lathe::Operation &op, const lathe::Job &job, QWidget *parent = nullptr, ToolPicker pickTool = {});
 
 private:
     lathe::Operation &m_op;
@@ -43,7 +45,8 @@ class LatheToolDialog : public QDialog {
 public:
     // libraryMode: depo takımı (Takım No / Ofset yok)
     LatheToolDialog(lathe::Tool &tool, QWidget *parent = nullptr, bool libraryMode = false,
-                    const std::map<int, QString> *program = nullptr);  // program: programa takım alma, Takım No boş açılır (T -> ad)
+                    const std::map<int, QString> *program = nullptr, int current = 0);
+    // program: programdaki diğer takımlar (T -> ad). current 0: Takım No boş açılır; >0: programdaki takım düzenleniyor, çakışmada takas
 
 private:
     lathe::Tool &m_tool;

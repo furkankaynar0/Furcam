@@ -890,7 +890,9 @@ void ToolEditDialog::tryAccept() {
         }
         if (const auto it = m_used.find(t.number); it != m_used.end())
             if (QMessageBox::question(this, QStringLiteral("Takım No"),
-                                      QStringLiteral("T%1 bu programda \"%2\" takımında.\nOnun yerine bu takım konsun mu?").arg(t.number).arg(it->second)) != QMessageBox::Yes) {
+                                      m_currentNumber > 0
+                                          ? QStringLiteral("T%1 bu programda \"%2\" takımında.\nİki takımın numaraları takas edilsin mi? (\"%2\" T%3 olur)").arg(t.number).arg(it->second).arg(m_currentNumber)
+                                          : QStringLiteral("T%1 bu programda \"%2\" takımında.\nOnun yerine bu takım konsun mu?").arg(t.number).arg(it->second)) != QMessageBox::Yes) {
                 focusNumber();
                 return;
             }
@@ -915,13 +917,14 @@ void ToolEditDialog::setDepotMode() {
     updatePictures();
 }
 
-void ToolEditDialog::setProgramMode(const std::map<int, QString> &used) {
+void ToolEditDialog::setProgramMode(const std::map<int, QString> &used, int current) {
+    m_currentNumber = current;
     m_programMode = true;
     m_used = used;
     m_number->setRange(0, 999);
     m_number->setSpecialValueText(QStringLiteral(" "));  // boş görünür: numarayı kullanıcı verir
-    m_number->setValue(0);
-    m_offset->setValue(0);
+    m_number->setValue(current);
+    if (current <= 0) m_offset->setValue(0);
     m_pocket->setValue(0);
     m_numberNote->show();
     updateNumberNote();

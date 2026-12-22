@@ -201,8 +201,8 @@ void EcDialog::finish(bool profileList, const QString &profileTitle) {
         m_tool = new QComboBox;
         m_tool->setIconSize(QSize(20, 20));
         fillToolCombo(p.toolNumber);
-        auto *libBtn = new QPushButton(QStringLiteral("Kütüphane…"));
-        libBtn->setToolTip(QStringLiteral("Takım deposunu aç: takım seç, yeni takım oluştur veya düzenle."));
+        auto *libBtn = new QPushButton(QStringLiteral("Takım Deposu…"));
+        libBtn->setToolTip(QStringLiteral("Depodan takım seç, T numarasını ver ve bu işlemde kullan."));
         connect(libBtn, &QPushButton::clicked, this, &EcDialog::openLibrary);
         g->addWidget(rlabel(QStringLiteral("Takım")), 0, 0);
         g->addWidget(m_tool, 0, 1);
@@ -481,24 +481,13 @@ void EcDialog::updateToolInfo() {
 }
 
 void EcDialog::openLibrary() {
-    if (!m_ctx.tools) return;
-    const int cur = m_tool->currentData().toInt();
-    ToolCategory cat = ToolCategory::Milling;
-    if (const Tool *t = m_ctx.tools->find(cur)) cat = t->category();
-    ToolLibraryDialog dlg(*m_ctx.tools, this, ToolLibraryDialog::Mode::Select, cat, cur);
-    dlg.setMachine(m_material, m_maxRpm, 24);
-    if (!m_editLib) dlg.setReadOnly(true);
-    const bool ok = dlg.exec() == QDialog::Accepted;
-    if (m_editLib && dlg.modified()) {
-        *m_editLib = dlg.library();
-        m_ctx.tools = m_editLib;
-        m_libChanged = true;
-        fillToolCombo(cur);
-    }
-    if (ok && dlg.selectedNumber() > 0) {
-        const int i = m_tool->findData(dlg.selectedNumber());
-        if (i >= 0) m_tool->setCurrentIndex(i);
-    }
+    if (!m_ctx.tools || !m_pickTool) return;
+    const Tool *cur = m_ctx.tools->find(m_tool->currentData().toInt());
+    const bool hole = m_op.type == OpType::Drilling || m_op.type == OpType::GunDrill;
+    const int n = m_pickTool(this, cur ? cur->category() : hole ? ToolCategory::Hole : ToolCategory::Milling);
+    if (n <= 0) return;
+    fillToolCombo(n);
+    toolsChanged();
     updateToolInfo();
     suggest();
 }

@@ -34,7 +34,8 @@ public:
     // Depo takımı: T numarası yoktur (Takım No, Ofset ve magazin sekmesi gizlenir)
     void setDepotMode();
     // Programa takım alma: Takım No boş açılır, kullanıcı yazar. used: programdaki takımlar (T -> ad)
-    void setProgramMode(const std::map<int, QString> &used);
+    // current > 0: programdaki takım düzenleniyor (numarası dolu gelir, çakışmada takas); 0: numara boş açılır
+    void setProgramMode(const std::map<int, QString> &used, int current = 0);
     void focusNumber();  // açılınca Genel sekmesi, Takım No alanı seçili
 
 protected:
@@ -77,6 +78,7 @@ private:
 
     bool m_depotMode = false, m_programMode = false;
     std::map<int, QString> m_used;
+    int m_currentNumber = 0;
     QLabel *m_numberLabel = nullptr, *m_offsetLabel = nullptr, *m_numberNote = nullptr;
     QLabel *m_title = nullptr;
     QTabWidget *m_tabs = nullptr;

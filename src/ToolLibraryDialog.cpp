@@ -481,39 +481,13 @@ void ToolLibraryDialog::updateButtons() {
     }
 }
 
-bool ToolLibraryDialog::runEditor(Tool &t, bool isNew) {
+bool ToolLibraryDialog::runEditor(Tool &t) {
     ToolEditDialog dlg(t, &m_lib, this, m_material, m_maxRpm, m_atcSize);
-    const int oldNumber = isNew ? -1 : t.number;
-    dlg.setExtraCheck([this, oldNumber](const Tool &c) {
-        QStringList e;
-        if (oldNumber < 0)  // yeni takım: numara boş olmalı (var olan takımda numara takas edilebilir)
-            for (const Tool &o : m_lib.tools)
-                if (o.number == c.number)
-                    e << QStringLiteral("Takım No %1 başka bir takımda kullanılıyor (%2).").arg(c.number).arg(o.name);
-        return e;
-    });
-    if (m_assign) dlg.setDepotMode();
-    else dlg.focusNumber();  // Genel sekmesi, Takım No seçili: numarayı hemen yazın
+    dlg.setDepotMode();  // depo takımının T numarası yoktur; içerideki numara yalnız kayıt sırasıdır
     if (dlg.exec() != QDialog::Accepted) return false;
-    Tool r = dlg.tool();
-    if (!isNew && r.number != oldNumber) {
-        Tool *other = nullptr;
-        for (Tool &o : m_lib.tools)
-            if (o.number == r.number && o.number != oldNumber) other = &o;
-        if (other) {
-            if (QMessageBox::question(this, QStringLiteral("Takım numarası"),
-                                      QStringLiteral("T%1 şu anda \"%2\" takımında.\nİki takımın numaraları takas edilsin mi? (\"%2\" T%3 olur)")
-                                          .arg(r.number).arg(other->name).arg(oldNumber)) != QMessageBox::Yes)
-                r.number = oldNumber;  // takas istenmedi: eski numara kalır, diğer değişiklikler kaydedilir
-            else {
-                other->number = oldNumber;
-                noteRenumber({{oldNumber, r.number}, {r.number, oldNumber}});
-            }
-        } else {
-            noteRenumber({{oldNumber, r.number}});
-        }
-    }
-    t = r;
+    const int id = t.number;
+    t = dlg.tool();
+    t.number = id;
     return true;
 }
 
@@ -540,7 +514,7 @@ void ToolLibraryDialog::createTool() {
     t.favorite = favTab();
     t.mountName = t.holder.name;
     t.name = QStringLiteral("Yeni %1").arg(toolTypeName(t.type).toLower());
-    if (!runEditor(t, true)) return;
+    if (!runEditor(t)) return;
     m_lib.tools.push_back(t);
     markModified();
     m_selected = t.number;
@@ -551,7 +525,7 @@ void ToolLibraryDialog::editTool() {
     const int idx = currentIndex();
     if (idx < 0) return;
     Tool t = m_lib.tools[static_cast<size_t>(idx)];
-    if (!runEditor(t, false)) return;
+    if (!runEditor(t)) return;
     m_lib.tools[static_cast<size_t>(idx)] = t;
     markModified();
     m_selected = t.number;
@@ -568,7 +542,7 @@ void ToolLibraryDialog::copyTool() {
     t.pocket = 0;
     t.favorite = favTab();
     t.name += QStringLiteral(" (kopya)");
-    if (!runEditor(t, true)) return;
+    if (!runEditor(t)) return;
     m_lib.tools.push_back(t);
     markModified();
     m_selected = t.number;
@@ -748,19 +722,4 @@ void ToolLibraryDialog::choose() {
         m_program.favorite = false;
     }
     accept();
-}
-
-void ToolLibraryDialog::noteRenumber(const std::map<int, int> &step) {
-    // Önceki eşlemelerle birleştir: eski -> yeni (zincir: 3->12, 12->5 ise 3->5)
-    std::map<int, int> next;
-    std::map<int, int> inv;  // şu anki numara -> ilk numara
-    for (const auto &kv : m_renumber) inv[kv.second] = kv.first;
-    for (const auto &kv : m_renumber) next[kv.first] = kv.second;
-    for (const auto &kv : step) {
-        const int origin = inv.count(kv.first) ? inv[kv.first] : kv.first;
-        next[origin] = kv.second;
-    }
-    m_renumber.clear();
-    for (const auto &kv : next)
-        if (kv.first != kv.second) m_renumber[kv.first] = kv.second;
 }

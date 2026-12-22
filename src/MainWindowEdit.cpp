@@ -89,15 +89,11 @@ void MainWindow::clearUndo() {
 }
 
 void MainWindow::restoreState(UndoState &s) {
-    const bool toolsChanged = !(s.tools.tools.size() == m_tools.tools.size() &&
-                                std::equal(s.tools.tools.begin(), s.tools.tools.end(), m_tools.tools.begin(),
-                                           [](const Tool &a, const Tool &b) { return a.number == b.number && a.name == b.name && a.diameter == b.diameter; }));
     std::swap(m_ops, s.ops);
     std::swap(m_tools, s.tools);
     std::swap(m_activeTool, s.activeTool);
     std::swap(m_selectedOp, s.selectedOp);
     if (m_selectedOp >= static_cast<int>(m_ops.size())) m_selectedOp = -1;
-    if (toolsChanged) m_tools.save(toolLibraryPath());  // takım deposu dosyası da geri döner
     refreshTree();
     refreshOverlay();
     updateInfo();
@@ -811,6 +807,7 @@ void MainWindow::fillShortcutPanel(const QString &filter) {
 void MainWindow::rotaryDemo(int style) {
     if (!m_rotary) return;
     m_quiet = true;
+    if (m_tools.tools.empty()) m_tools = m_depot;  // tanıtım: takımlar depodaki sırayla
     m_rotary->setChecked(true);
     const MachiningContext ctx = context();
     const QString dir = qEnvironmentVariable("FURCAM_ROTDLGSHOT");

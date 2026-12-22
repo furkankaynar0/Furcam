@@ -112,6 +112,11 @@ struct Tool {
     static Tool fromJson(const QJsonObject &o);
 };
 
+// Otomatik planlamada depo takımlarının geçici numaraları buradan başlar; T numarası sonra kullanıcıdan alınır
+constexpr int kDepotNumberBase = 100000;
+// "T9  " ya da T'si henüz verilmemiş depo takımı için boş metin
+inline QString toolNumberPrefix(int number) { return number >= kDepotNumberBase ? QString() : QStringLiteral("T%1  ").arg(number); }
+
 class ToolLibrary {
 public:
     std::vector<Tool> tools;

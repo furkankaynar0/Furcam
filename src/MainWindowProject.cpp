@@ -45,12 +45,8 @@ bool MainWindow::saveProjectTo(const QString &path) {
     d.material = static_cast<int>(m_material);
     d.maxRpm = m_maxRpm;
     d.ops = m_ops;
-    // Yalnız işlemlerde kullanılan takımlar + etkin takım (dosya küçük kalsın, açınca takım numaraları aynı kalsın)
-    std::set<int> used;
-    for (const Operation &op : m_ops) used.insert(op.p.toolNumber);
-    used.insert(m_activeTool);
-    for (const Tool &t : m_tools.tools)
-        if (used.count(t.number)) d.tools.tools.push_back(t);
+    // Programdaki takımlar T numaralarıyla dosyada kalır; depo dosyaya karışmaz
+    d.tools = m_tools;
     d.settings[QStringLiteral("activeTool")] = m_activeTool;
     if (!m_cadSnaps.empty()) {
         // STEP/IGES tam yakalama noktaları: x y z tür, float dizisi (base64)
@@ -160,15 +156,13 @@ bool MainWindow::openProject(const QString &path) {
     m_featOpts = d.featOpts;
     m_material = static_cast<MaterialGroup>(d.material);
     m_maxRpm = d.maxRpm;
-    // Takımlar: projedeki takımlar bu oturumda geçerli (numaralar işlemlerle eşleşir); kütüphanenin diğerleri korunur.
-    // Kütüphane dosyası değiştirilmez.
-    ToolLibrary lib = d.tools;
-    std::set<int> have;
-    for (const Tool &t : lib.tools) have.insert(t.number);
-    for (const Tool &t : m_tools.tools)
-        if (!have.count(t.number)) lib.tools.push_back(t);
-    std::sort(lib.tools.begin(), lib.tools.end(), [](const Tool &a, const Tool &b) { return a.number < b.number; });
-    m_tools = std::move(lib);
+    // Takımlar: yalnız bu dosyadakiler. T numaraları her programın kendisinindir, depo ya da önceki iş karışmaz
+    m_tools = std::move(d.tools);
+    // Eski dosyalarda önceki takım (artık kaba) saklanmıyordu; o zamanki numara depodaki numaraydı
+    for (const Operation &op : d.ops)
+        for (int n : {op.p.toolNumber, op.type == OpType::RestRough ? op.p.refToolNumber : 0})
+            if (n > 0 && !m_tools.find(n))
+                if (const Tool *t = m_depot.find(n)) m_tools.tools.push_back(*t);
     m_ops = std::move(d.ops);
     clearUndo();  // yeni proje: geçmiş sıfırlanır
     m_activeTool = d.settings.value(QStringLiteral("activeTool")).toInt();

@@ -541,8 +541,8 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
         m_tool = new QComboBox;
         m_tool->setIconSize(QSize(20, 20));
         fillToolCombo(m_tool, p.toolNumber);
-        auto *libBtn = new QPushButton(QStringLiteral("Kütüphane…"));
-        libBtn->setToolTip(QStringLiteral("Takım deposunu aç: takım seç, yeni takım oluştur veya düzenle."));
+        auto *libBtn = new QPushButton(QStringLiteral("Takım Deposu…"));
+        libBtn->setToolTip(QStringLiteral("Depodan takım seç, T numarasını ver ve bu işlemde kullan."));
         connect(libBtn, &QPushButton::clicked, this, &OperationDialog::openLibrary);
         gt.pair(QStringLiteral("Takım"), m_tool, QString(), libBtn);
         m_toolInfo = new QLabel;
@@ -869,32 +869,15 @@ void OperationDialog::fillToolCombo(QComboBox *c, int selectNumber) {
 }
 
 void OperationDialog::openLibrary() {
-    if (!m_ctx.tools) return;
+    if (!m_ctx.tools || !m_pickTool) return;
     const bool hole = m_op.type == OpType::Drilling || m_op.type == OpType::GunDrill;
-    int cur = m_tool->currentData().toInt();
-    ToolCategory cat = hole ? ToolCategory::Hole : ToolCategory::Milling;
-    if (const Tool *t = m_ctx.tools->find(cur)) cat = t->category();
-    ToolLibraryDialog dlg(*m_ctx.tools, this, ToolLibraryDialog::Mode::Select, cat, cur);
-    dlg.setMachine(m_material, m_maxRpm, 24);
-    if (!m_editLib) dlg.setReadOnly(true);
-    const bool ok = dlg.exec() == QDialog::Accepted;
-    if (m_editLib && dlg.modified()) {
-        *m_editLib = dlg.library();
-        m_ctx.tools = m_editLib;
-        m_libChanged = true;
-        const int ref = m_refTool ? m_refTool->currentData().toInt() : 0;
-        fillToolCombo(m_tool, cur);
-        if (m_refTool) fillToolCombo(m_refTool, ref);
-    }
-    if (ok && dlg.selectedNumber() > 0) {
-        const int i = m_tool->findData(dlg.selectedNumber());
-        if (i >= 0) {
-            if (i == m_tool->currentIndex()) suggest();
-            m_tool->setCurrentIndex(i);
-        }
-    } else if (m_libChanged) {
-        suggest();
-    }
+    const Tool *cur = m_ctx.tools->find(m_tool->currentData().toInt());
+    const int n = m_pickTool(this, cur ? cur->category() : hole ? ToolCategory::Hole : ToolCategory::Milling);
+    if (n <= 0) return;
+    const int ref = m_refTool ? m_refTool->currentData().toInt() : 0;
+    fillToolCombo(m_tool, n);
+    if (m_refTool) fillToolCombo(m_refTool, ref);
+    suggest();
     updateState();
 }
 

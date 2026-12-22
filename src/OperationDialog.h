@@ -21,9 +21,6 @@ class OperationDialog : public OpDialogBase {
 public:
     OperationDialog(const Operation &op, const MachiningContext &ctx, MaterialGroup material, int maxRpm, QWidget *parent = nullptr);
     Operation result() const override;
-    // "Kütüphane…" düğmesi için düzenlenebilir kütüphane (MainWindow'un m_tools'u). Verilmezse yalnız seçim yapılır.
-    void setToolLibrary(ToolLibrary *lib) override { m_editLib = lib; }
-    bool libraryChanged() const override { return m_libChanged; }
 
     // Sınama için: sayfa / sekme sayısı
     int pageCount() const override;
@@ -42,8 +39,6 @@ private:
 
     Operation m_op;
     MachiningContext m_ctx;  // kopya: çağıranın geçici nesnesine bağlı kalmaz
-    ToolLibrary *m_editLib = nullptr;
-    bool m_libChanged = false;
     MaterialGroup m_material;
     int m_maxRpm;
 

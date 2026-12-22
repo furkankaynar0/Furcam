@@ -768,7 +768,7 @@ QPushButton *editButton() {
 
 }  // namespace
 
-LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : QDialog(parent), m_op(op), m_work(op) {
+LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent, ToolPicker pickTool) : QDialog(parent), m_op(op), m_work(op) {
     setWindowTitle(opKindName(op.kind));
     setWindowIcon(latheOpIcon(op.kind));
     setStyleSheet(QStringLiteral("QDialog { background:#f4f6f9; }"));
@@ -1108,16 +1108,37 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
     B->check(fl, QStringLiteral("Soğutma (M08)"), p.coolant);
     // takım
     auto *tool = new QComboBox;
-    int ti = -1;
-    for (const Tool &t : job.tools) {
-        if (!toolFits(k, t.kind) && !toolFits(sideVariant(k, !opIsOutside(k, &t)), t.kind)) continue;
-        tool->addItem(latheToolIcon(t, 16), QStringLiteral("%1  %2").arg(t.tCode(), t.name), t.station);
-        if (t.station == p.station) ti = tool->count() - 1;
-    }
-    if (tool->count() == 0) tool->addItem(QStringLiteral("Uygun takım yok: Takım Deposu'ndan ekleyin"), p.station);
-    tool->setCurrentIndex(std::max(0, ti));
+    auto fits = [k](const Tool &t) { return toolFits(k, t.kind) || toolFits(sideVariant(k, !opIsOutside(k, &t)), t.kind); };
+    auto fillTools = [tool, &job, fits](int station) {
+        tool->clear();
+        int ti = -1;
+        for (const Tool &t : job.tools) {
+            if (!fits(t)) continue;
+            tool->addItem(latheToolIcon(t, 16), QStringLiteral("%1  %2").arg(t.tCode(), t.name), t.station);
+            if (t.station == station) ti = tool->count() - 1;
+        }
+        if (tool->count() == 0) tool->addItem(QStringLiteral("Uygun takım yok: Takım Deposu'ndan ekleyin"), station);
+        tool->setCurrentIndex(std::max(0, ti));
+    };
+    fillTools(p.station);
     tool->setMinimumWidth(200);
     fr->addRow(QStringLiteral("Takım No"), tool);
+    if (pickTool) {
+        auto *store = new QPushButton(QStringLiteral("Takım Deposu…"));
+        store->setAutoDefault(false);
+        store->setToolTip(QStringLiteral("Depodan takım seç, T numarasını ver ve bu işlemde kullan"));
+        fr->addRow(QString(), store);
+        connect(store, &QPushButton::clicked, this, [this, pickTool, tool, &job, fits, fillTools] {
+            const int cur = tool->currentData().toInt();
+            const int n = pickTool(this);
+            if (n <= 0) return;
+            const Tool *t = job.tool(n);
+            const bool ok = t && fits(*t);
+            fillTools(ok ? n : cur);
+            if (t && !ok)
+                QMessageBox::information(this, QStringLiteral("Takım"), QStringLiteral("%1 %2 bu işleme uymuyor. Programa eklendi, işlemin takımı değişmedi.").arg(t->tCode(), t->name));
+        });
+    }
     connect(tool, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, tool, &job, titleL] {
         const Tool *t = job.tool(tool->currentData().toInt());
         if (!t) return;
@@ -1402,7 +1423,7 @@ public:
 }  // namespace
 
 
-LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, bool libraryMode, const std::map<int, QString> *program)
+LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, bool libraryMode, const std::map<int, QString> *program, int current)
     : QDialog(parent), m_tool(tool), m_work(tool) {
     setWindowTitle(libraryMode ? QStringLiteral("Torna Takımı (Takım Deposu)") : QStringLiteral("Torna Takımı"));
     setStyleSheet(QStringLiteral("QDialog { background:#f4f6f9; }"));
@@ -1466,12 +1487,12 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, bool libraryMode, 
     stNote->setWordWrap(true);
     stNote->setMinimumWidth(190);
     if (program) {  // Takım No boş açılır, kullanıcı yazar
-        m_work.station = 0;
-        m_work.offset = 0;
+        m_work.station = current;
+        if (current <= 0) m_work.offset = 0;
         st->setRange(0, 99);
         st->setSpecialValueText(QStringLiteral(" "));
-        st->setValue(0);
-        of->setValue(0);
+        st->setValue(current);
+        of->setValue(m_work.offset);
         f1->addRow(QString(), stNote);
         f2->addRow(QString(), new QLabel(QStringLiteral(" ")));
         QTimer::singleShot(0, st, [st] { st->setFocus(Qt::OtherFocusReason); st->selectAll(); });
@@ -1803,14 +1824,16 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, bool libraryMode, 
     fh->addWidget(cancel);
     v->addWidget(foot);
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
-    connect(ok, &QPushButton::clicked, this, [this, sync, programMode, usedT, st] {
+    connect(ok, &QPushButton::clicked, this, [this, sync, programMode, usedT, st, current] {
         sync();
         if (programMode) {
             const auto it = usedT.find(m_work.station);
             if (m_work.station <= 0) QMessageBox::information(this, QStringLiteral("Takım No"), QStringLiteral("Takım No yazın: bu takımın programdaki T numarası."));
             if (m_work.station <= 0 ||
                 (it != usedT.end() && QMessageBox::question(this, QStringLiteral("Takım No"),
-                                                            QStringLiteral("T%1 bu programda \"%2\" takımında.\nOnun yerine bu takım konsun mu?").arg(m_work.station).arg(it->second)) != QMessageBox::Yes)) {
+                                                            current > 0
+                                                                ? QStringLiteral("T%1 bu programda \"%2\" takımında.\nİki takımın numaraları takas edilsin mi? (\"%2\" T%3 olur)").arg(m_work.station).arg(it->second).arg(current)
+                                                                : QStringLiteral("T%1 bu programda \"%2\" takımında.\nOnun yerine bu takım konsun mu?").arg(m_work.station).arg(it->second)) != QMessageBox::Yes)) {
                 st->setFocus();
                 st->selectAll();
                 return;

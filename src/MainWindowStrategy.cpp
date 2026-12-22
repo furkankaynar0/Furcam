@@ -45,7 +45,8 @@ void MainWindow::onAutoDrillHoles() {
     const MachiningContext ctx = context();
     const double stockTop = ctx.stock.valid ? ctx.stock.max.z() : 0.0;
     const double modelTop = ctx.model.valid ? ctx.model.max.z() : stockTop;
-    const strat::Plan plan = strat::planFeatures(m_features, selectedFeatures(), m_tools, rules, stockTop, modelTop);
+    const ToolLibrary avail = planningTools();
+    strat::Plan plan = strat::planFeatures(m_features, selectedFeatures(), avail, rules, stockTop, modelTop);
     if (plan.ops.empty()) {
         QString msg = QStringLiteral("Hiç işlem oluşturulmadı.");
         if (!plan.missing.isEmpty()) msg += QStringLiteral("\nTakım deposunda eksik: %1").arg(plan.missing.join(QStringLiteral(", ")));
@@ -55,6 +56,15 @@ void MainWindow::onAutoDrillHoles() {
         return;
     }
     UndoState before = snapshot(QStringLiteral("Unsur İşle"));
+    {  // depodan gelen takımların T numaralarını kullanıcı verir
+        std::vector<int> numbers;
+        for (const strat::PlannedOp &po : plan.ops) numbers.push_back(po.toolNumber);
+        std::map<int, int> given;
+        if (!assignToolNumbers(avail, numbers, !quiet, given)) return;
+        for (strat::PlannedOp &po : plan.ops)
+            if (const auto it = given.find(po.toolNumber); it != given.end()) po.toolNumber = it->second;
+        strat::sortPlan(plan, rules);
+    }
     QStringList made;
     for (const strat::PlannedOp &po : plan.ops) {
         const Tool *tool = m_tools.find(po.toolNumber);
@@ -131,7 +141,7 @@ void MainWindow::strategyManager() {
     const double modelTop = ctx.model.valid ? ctx.model.max.z() : stockTop;
     const std::vector<int> sel = selectedFeatures();
     StrategyDialog dlg(loadRules(), [this, sel, stockTop, modelTop](const strat::RuleSet &r) {
-        return strat::planFeatures(m_features, sel, m_tools, r, stockTop, modelTop);
+        return strat::planFeatures(m_features, sel, planningTools(), r, stockTop, modelTop);
     }, this);
     if (qEnvironmentVariableIsSet("FURCAM_STRATSHOT")) {  // ekran görüntüsü: FURCAM_STRATTAB sekmesi
         dlg.showTab(qEnvironmentVariableIntValue("FURCAM_STRATTAB"));
