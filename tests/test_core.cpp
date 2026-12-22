@@ -4202,6 +4202,14 @@ static void testLathe() {
         PostSettings pc = ps;
         pc.catcherInM = "M73";
         CHECK(postFanuc(jp, pc, nullptr).contains("N90 M73"));
+        // G28 yan yana
+        PostSettings po = ps;
+        po.g28OneLine = true;
+        const QString no = postFanuc(jp, po, nullptr), na = postFanuc(jp, ps, nullptr);
+        CHECK(no.count("G28 U0. W0.\n") == na.count("G28 U0.\nG28 W0.\n") && no.contains("G28 U0. W0.\n") && !no.contains("G28 W0.") && !na.contains("U0. W0."));
+        PostSettings po2;
+        po2.fromJson(po.toJson());
+        CHECK(po2.g28OneLine && !PostSettings().g28OneLine);
         // Kesme son işlem değilse ya da derinlik parçayı koparıyorsa yazılmaz, uyarı verir
         Job jx = job;
         jx.ops[jx.ops.size() - 2].p.barPull = true;

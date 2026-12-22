@@ -1339,7 +1339,9 @@ void LatheWorkspace::postSettingsDialog() {
     auto *shop = new QLineEdit(m_post.shopName);
     auto *rpm = new QSpinBox; rpm->setRange(100, 10000); rpm->setValue(m_post.maxRpm); rpm->setSuffix(QStringLiteral(" dev/dk"));
     auto *dir = new QComboBox; dir->addItems({QStringLiteral("M03"), QStringLiteral("M04")}); dir->setCurrentIndex(m_post.spindleCCW ? 1 : 0);
-    auto *home = new QComboBox; home->addItems({QStringLiteral("G28 U0. / G28 W0. (referans)"), QStringLiteral("G00 sabit nokta")}); home->setCurrentIndex(m_post.g28Home ? 0 : 1);
+    auto *home = new QComboBox; home->addItems({QStringLiteral("G28 U0. / G28 W0. (alt alta: önce X, sonra Z)"), QStringLiteral("G28 U0. W0. (yan yana: X ve Z birlikte)"), QStringLiteral("G00 sabit nokta")});
+    home->setCurrentIndex(!m_post.g28Home ? 2 : m_post.g28OneLine ? 1 : 0);
+    home->setToolTip(QStringLiteral("Yan yana yazılınca takım çapraz gider. Punta ya da uzun parça varken alt alta daha güvenlidir."));
     auto *tcx = new QDoubleSpinBox; tcx->setRange(-1000, 2000); tcx->setValue(m_post.toolChangeX); tcx->setPrefix(QStringLiteral("X "));
     auto *tcz = new QDoubleSpinBox; tcz->setRange(-1000, 2000); tcz->setValue(m_post.toolChangeZ); tcz->setPrefix(QStringLiteral("Z "));
     auto *m01 = new QCheckBox(QStringLiteral("İşlemler arası M01")); m01->setChecked(m_post.optionalStop);
@@ -1413,7 +1415,8 @@ void LatheWorkspace::postSettingsDialog() {
     m_post.shopName = shop->text();
     m_post.maxRpm = rpm->value();
     m_post.spindleCCW = dir->currentIndex() == 1;
-    m_post.g28Home = home->currentIndex() == 0;
+    m_post.g28Home = home->currentIndex() != 2;
+    m_post.g28OneLine = home->currentIndex() == 1;
     m_post.toolChangeX = tcx->value();
     m_post.toolChangeZ = tcz->value();
     m_post.optionalStop = m01->isChecked();

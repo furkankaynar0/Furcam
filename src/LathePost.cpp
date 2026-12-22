@@ -300,7 +300,7 @@ double cycleMinutes(const Job &job, double rapidMmMin) {
 QJsonObject PostSettings::toJson() const {
     QJsonObject o;
     o["programNumber"] = programNumber; o["programName"] = programName; o["shopName"] = shopName;
-    o["maxRpm"] = maxRpm; o["spindleCCW"] = spindleCCW; o["g28Home"] = g28Home; o["toolChangeX"] = toolChangeX;
+    o["maxRpm"] = maxRpm; o["spindleCCW"] = spindleCCW; o["g28Home"] = g28Home; o["g28OneLine"] = g28OneLine; o["toolChangeX"] = toolChangeX;
     o["toolChangeZ"] = toolChangeZ; o["optionalStop"] = optionalStop; o["chipConveyor"] = chipConveyor;
     o["arcs"] = arcs; o["tolerance"] = tolerance; o["cAxisOn"] = cAxisOn; o["cAxisOff"] = cAxisOff; o["liveDir"] = liveDir; o["workOffset"] = workOffset; o["polarRapidFeed"] = polarRapidFeed;
     o["barFeed"] = barFeed; o["barStopStation"] = barStopStation; o["barStopZ"] = barStopZ; o["barDwell"] = barDwell;
@@ -315,6 +315,7 @@ void PostSettings::fromJson(const QJsonObject &o) {
     maxRpm = o.value("maxRpm").toInt(maxRpm);
     spindleCCW = o.value("spindleCCW").toBool(spindleCCW);
     g28Home = o.value("g28Home").toBool(g28Home);
+    g28OneLine = o.value("g28OneLine").toBool(g28OneLine);
     toolChangeX = o.value("toolChangeX").toDouble(toolChangeX);
     toolChangeZ = o.value("toolChangeZ").toDouble(toolChangeZ);
     optionalStop = o.value("optionalStop").toBool(optionalStop);
@@ -451,7 +452,9 @@ std::vector<Piece> fitChain(const std::vector<QPointF> &pts, double tol, bool ar
 }
 
 void toolChange(Emitter &e, const PostSettings &s) {
-    if (s.g28Home) {
+    if (s.g28Home && s.g28OneLine) {
+        e.add(QStringLiteral("G28 U0. W0."));
+    } else if (s.g28Home) {
         e.add(QStringLiteral("G28 U0."));
         e.add(QStringLiteral("G28 W0."));
     } else {

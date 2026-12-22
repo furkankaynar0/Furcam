@@ -458,6 +458,7 @@ struct PostSettings {
     int maxRpm = 4000;           // Makine iş mili sınırı
     bool spindleCCW = false;     // true: M04
     bool g28Home = true;         // Takım değişiminde G28 U0. / G28 W0.
+    bool g28OneLine = false;     // true: G28 U0. W0. tek satırda (iki eksen birlikte), false: alt alta (önce X, sonra Z)
     double toolChangeX = 200, toolChangeZ = 150;  // g28Home false ise G00 bu noktaya (çap, Z)
     bool optionalStop = true;    // İşlemler arası M01
     bool chipConveyor = false;   // M33 / M34

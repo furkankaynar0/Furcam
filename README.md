@@ -115,6 +115,7 @@ Gereksinim: Windows 10/11 64 bit, OpenGL 3.3 destekli ekran kartı sürücüsü.
 - Beklemeler (M05, ayna aç, ayna kapa, devir) ayrı ayrı ayarlanır; 0 ise G04 yazılmaz. Son parçada çekme seçilebilir.
 - Tezgah ekranındaki sayaç: `#3901` biten parça, `#3902` istenen adet. M30 da sayıyorsa (parametre 6700 bit 0 = 0) son parçayı M30 sayar.
 - **Ölçü Köşesi (Z):** kesme kateri sol ya da sağ köşeden sıfırlanabilir, NC'deki Z buna göre yazılır.
+- **Takım değişimi:** Tezgah ayarlarında `G28 U0.` / `G28 W0.` alt alta ya da `G28 U0. W0.` yan yana seçilir.
 - Simülasyon çekme hareketini göstermez. Tezgahta denenmedi: ilk parça tek blok.
 
 ### v0.39: C ekseni freze (alından G12.1, yandan C bölüntülü / G07.1)
