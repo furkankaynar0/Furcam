@@ -70,6 +70,10 @@ int main(int argc, char *argv[]) {
     else if (args.size() >= 2 && !args[1].startsWith(QLatin1String("--")))
         w.openModel(args[1]);
 
+    // --save dosya.fcam: açılan / tanıtım işini projeye kaydet (sınama ve örnek dosya için)
+    const int save = args.indexOf(QStringLiteral("--save"));
+    if (save >= 0 && save + 1 < args.size()) w.saveProjectTo(args[save + 1]);
+
     // Ekran görüntüsü (belgeler ve CI için): --shot dosya.png <sekme> [sonraki argümanlar yukarıdaki gibi]
     const int shot = args.indexOf(QStringLiteral("--shot"));
     if (shot >= 0 && shot + 2 < args.size()) {

@@ -3,6 +3,10 @@
     <file>furcam-icon.png</file>
     <file>furcam-logo.png</file>
     <file>furcam-torna-icon.png</file>
+    <file>baslat-freze.png</file>
+    <file>baslat-torna.png</file>
+    <file>baslat-tel.png</file>
+    <file>baslat-ac.png</file>
     <file>tel-kosul-aktar.ps1</file>
   </qresource>
 </RCC>
