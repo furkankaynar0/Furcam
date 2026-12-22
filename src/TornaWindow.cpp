@@ -782,6 +782,7 @@ void TornaWindow::latheDemo(double simFraction, int tab) {
         return;
     } else if (dlg[0] == QLatin1String("newop")) {
         op = lathe::makeOperation(lathe::OpKind(i), m_lathe->job());
+        if (qEnvironmentVariableIsSet("FURCAM_LATHE_PULL")) op.p.barPull = true;  // Kesme: çubuk çekme açık
         lathe::compute(op, m_lathe->job(), int(m_lathe->job().ops.size()));
         d = new LatheOpDialog(op, m_lathe->job(), this);
         if (dlg.size() >= 4)

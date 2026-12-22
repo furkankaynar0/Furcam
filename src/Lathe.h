@@ -244,6 +244,19 @@ struct OpParams {
     double partDia = -1;     // Kesme bitiş çapı (-1 = merkez)
     double slowDist = 2;     // Kesme: son mm'lerde ilerleme yüzdesi
     double slowPct = 50;
+    int partCorner = 0;      // Kesme: NC'deki Z hangi köşeden: 0 takımdaki ayar, 1 sol (ayna tarafı), 2 sağ
+    // Kesme: çubuğu kater ile çekip seri işleme (WHILE). Kater kanala girer, ayna açılır, çubuk pullZ'ye çekilir, kesme biter
+    bool barPull = false;
+    int pullCount = 10;          // Toplam adet
+    double pullDepth = 2.5;      // Çekmeden önce giriş derinliği (parçanın arka çapından, yarıçapta)
+    double pullZ = 0.5;          // Çekilince yeni çubuk alnının Z'si (parça alnına göre)
+    bool pullLast = false;       // Son parçada da çek (çubuk yeni partiye hazır kalır)
+    bool pullCounter = true;     // Tezgah ekranındaki parça sayacı: #3901 biten parça, #3902 istenen adet
+    bool pullM30Counts = true;   // M30 da sayacı artırıyor (parametre 6700#0 = 0): son parçayı M30 sayar
+    double pullDwellStop = 2;    // M05'ten sonra bekleme (sn). 0: G04 yazılmaz
+    double pullDwellOpen = 1.5;  // Ayna açtıktan sonra
+    double pullDwellClose = 1.5; // Ayna kapattıktan sonra
+    double pullDwellStart = 1;   // Devir verdikten sonra
 
     // Diş
     double pitch = 1.5;
@@ -460,7 +473,7 @@ struct PostSettings {
     int barStopStation = 0;      // Dayama takımı istasyonu (0 = yok)
     double barStopZ = 0;         // Dayamanın Z'si (bir sonraki parçanın kütük ön yüzü; alın payı kadar önde)
     double barDwell = 1.0;       // Ayna aç / kapa sonrası bekleme (sn)
-    QString barOpenM, barCloseM; // Ayna aç / kapa (ör. M10 / M11; tezgahta denetleyin)
+    QString barOpenM = QStringLiteral("M11"), barCloseM = QStringLiteral("M10"); // Ayna aç / kapa (Furkan'ın tezgahı)
     QString barPushM;            // Çubuk sürücüye "sür" kodu (boş: yazılmaz)
     QString partCountM;          // Parça sayacı (boş: yazılmaz)
     bool barLoop = true;         // Sonda M99 ile başa dön (yoksa M30)

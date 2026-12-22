@@ -1157,6 +1157,7 @@ QJsonObject OpParams::toJson() const {
     J(rampAngle) J(docMinPct) J(profileShiftX) J(profileShiftZ) J(threadDia2) J(threadStarts) J(flankInfeed)
     J(grooveFinishAllow) J(grooveFinishPass) J(grooveOrder) J(fgInnerDia) J(fgOuterDia) J(fgDepth) J(fgFaceZ) J(drillCycle) J(rpmDirect)
     J(millDoc) J(millStepPct) J(millSideAllow) J(millFloorAllow) J(millPlungePct) J(millSideMode)
+    J(partCorner) J(barPull) J(pullCount) J(pullDepth) J(pullZ) J(pullLast) J(pullCounter) J(pullM30Counts) J(pullDwellStop) J(pullDwellOpen) J(pullDwellClose) J(pullDwellStart)
 #undef J
     return o;
 }
@@ -1180,6 +1181,7 @@ void OpParams::fromJson(const QJsonObject &o) {
     JD(rampAngle) JD(docMinPct) JD(profileShiftX) JD(profileShiftZ) JD(threadDia2) JI(threadStarts) JB(flankInfeed)
     JD(grooveFinishAllow) JB(grooveFinishPass) JI(grooveOrder) JD(fgInnerDia) JD(fgOuterDia) JD(fgDepth) JD(fgFaceZ) JI(drillCycle) JB(rpmDirect)
     JD(millDoc) JD(millStepPct) JD(millSideAllow) JD(millFloorAllow) JD(millPlungePct) JI(millSideMode)
+    JI(partCorner) JB(barPull) JI(pullCount) JD(pullDepth) JD(pullZ) JB(pullLast) JB(pullCounter) JB(pullM30Counts) JD(pullDwellStop) JD(pullDwellOpen) JD(pullDwellClose) JD(pullDwellStart)
     // v0.38: "İlerleme Yüzdesi" kaldırıldı (ilerleme tek yerde): eski yüzde ilerlemeye katılır
     if (std::abs(feedPct - 100) > 1e-6) {
         feed *= std::clamp(feedPct, 1.0, 1000.0) / 100.0;
