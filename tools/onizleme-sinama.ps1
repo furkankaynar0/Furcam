@@ -25,30 +25,32 @@ foreach ($l in $pts) { $dxf += "0`nLINE`n8`n0`n10`n$($l[0])`n20`n$($l[1])`n11`n$
 Set-Content -Path "$work\plaka.dxf" -Value ($dxf + "0`nENDSEC`n0`nEOF") -Encoding ascii
 Copy-Item "$PSScriptRoot\..\tests\data\onizleme.step" "$work\parça.STEP"
 
-Add-Type -ReferencedAssemblies System.Drawing.Common, System.Drawing.Primitives, System.Runtime.InteropServices -TypeDefinition @'
-using System; using System.Drawing; using System.Drawing.Imaging; using System.Runtime.InteropServices;
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
 public static class Thumb {
   [ComImport, Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
   interface IShellItemImageFactory { [PreserveSig] int GetImage(long size, int flags, out IntPtr hbm); }
   [DllImport("shell32", CharSet = CharSet.Unicode, PreserveSig = false)]
   static extern void SHCreateItemFromParsingName(string path, IntPtr bc, [In] ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory item);
-  [DllImport("gdi32")] static extern bool DeleteObject(IntPtr h);
   // SIIGBF_THUMBNAILONLY (8): önizleme yoksa simgeye düşmez, hata verir
-  public static int Save(string path, string png, int size) {
+  public static int Get(string path, int size, out IntPtr h) {
     var iid = new Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b");
     SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out var f);
-    int hr = f.GetImage(((long)size << 32) | (uint)size, 8, out var h);
-    if (hr != 0) return hr;
-    using (var b = Image.FromHbitmap(h)) b.Save(png, ImageFormat.Png);
-    DeleteObject(h);
-    return 0;
+    return f.GetImage(((long)size << 32) | (uint)size, 8, out h);
   }
 }
 '@
+Add-Type -AssemblyName System.Drawing
 $fail = 0
 foreach ($name in 'kalıp.fcam', 'mil.tcam', 'plaka.dxf', 'parça.STEP') {
     $file = Join-Path $work $name
-    $hr = if (Test-Path $file) { [Thumb]::Save($file, (Join-Path $OutDir "$([IO.Path]::GetExtension($name).TrimStart('.')).png"), 256) } else { -1 }
+    $h = [IntPtr]::Zero
+    $hr = if (Test-Path $file) { [Thumb]::Get($file, 256, [ref]$h) } else { -1 }
+    if ($hr -eq 0) {
+        $img = [System.Drawing.Image]::FromHbitmap($h)
+        $img.Save((Join-Path $OutDir "$([IO.Path]::GetExtension($name).TrimStart('.')).png"), [System.Drawing.Imaging.ImageFormat]::Png)
+        $img.Dispose()
+    }
     Write-Host ("{0}: 0x{1:X8}" -f $name, $hr)
     if ($hr -ne 0) { $fail++ }
 }
