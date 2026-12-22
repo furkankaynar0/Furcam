@@ -83,7 +83,6 @@ public:
     // Freze İşlem düzeni: önce takım seçilir, eklenen işlemler o takımın altına gelir (0 = otomatik)
     int activeTool() const { return m_activeTool; }
     void setActiveTool(int station);
-    void fillToolMenu(class QMenu *menu);
     void addFromLibrary();                    // takım deposundan seç, Takım No / Ofset ver, tarete ekle
     void computeAll();
     void generateNc();

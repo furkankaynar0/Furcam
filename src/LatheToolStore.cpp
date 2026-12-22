@@ -1,5 +1,6 @@
 // Torna takım deposu penceresi (EdgeCAM düzeni)
 #include "LatheDialogs.h"
+#include "ToolNumberDialog.h"
 
 #include <QCheckBox>
 #include <QPageLayout>
@@ -123,8 +124,7 @@ LatheToolStoreDialog::LatheToolStoreDialog(QWidget *parent, bool selectMode) : Q
         connect(t, &QTreeWidget::currentItemChanged, this, [this] { updatePreview(); });
         connect(t, &QTreeWidget::itemDoubleClicked, this, [this, selectMode] {
             if (selectMode) {
-                m_selected = currentIndex();
-                if (m_selected >= 0) accept();
+                chooseCurrent();
             }
         });
     }
@@ -394,7 +394,7 @@ LatheToolStoreDialog::LatheToolStoreDialog(QWidget *parent, bool selectMode) : Q
             QMessageBox::information(this, QStringLiteral("Takım Deposu"), QStringLiteral("Listeden bir takım seçin."));
             return;
         }
-        accept();
+        chooseCurrent();
     });
     connect(bCancel, &QPushButton::clicked, this, &QDialog::reject);
     refresh();
@@ -402,6 +402,25 @@ LatheToolStoreDialog::LatheToolStoreDialog(QWidget *parent, bool selectMode) : Q
     if (m_trees[0]->topLevelItemCount() > 0 && !currentTree()->currentItem()) m_trees[0]->setCurrentItem(m_trees[0]->topLevelItem(0));
     updatePreview();
     resize(1250, 700);
+}
+
+void LatheToolStoreDialog::chooseCurrent() {
+    m_selected = currentIndex();
+    if (m_selected < 0) return;
+    if (m_assign) {  // ikinci adım: T numarası
+        const Tool &t = m_lib[size_t(m_selected)];
+        LatheToolPreview pic;
+        pic.setFixedSize(200, 260);
+        pic.setTool(&t);
+        ToolNumberDialog d(pic.grab(), t.name, QStringLiteral("%1<br>Tutucu: %2").arg(toolKindName(t.kind), t.holder.toHtmlEscaped()), m_used, 12,
+                           QStringLiteral("Tarette"), this);
+        if (d.exec() != QDialog::Accepted) {
+            m_selected = -1;
+            return;
+        }
+        m_assigned = d.number();
+    }
+    accept();
 }
 
 QTreeWidget *LatheToolStoreDialog::currentTree() const {

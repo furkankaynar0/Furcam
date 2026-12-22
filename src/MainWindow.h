@@ -93,7 +93,7 @@ private:
     void onFeatureTreeSelection();
     void onRibbonPage(int page);
     void setActiveTool(int number);             // 0 = otomatik takım seçimi
-    void fillToolMenu(QMenu *menu);
+    void pickToolFromStore();  // takım deposundan seç, T numarasını ver, etkin takım yap
     // G kodu üretir (dosyaya yazmadan); işlem yoksa false
     bool generateGcode(QString &code, QStringList &warnings, const QString &programName);
     void onGcodePreview();

@@ -350,12 +350,6 @@ void TornaWindow::buildLathePage() {
         RibbonPage *pg = m_ribbon->addPage(QStringLiteral("İŞLEME"));
         {
             RibbonGroup *g = pg->addGroup(QStringLiteral("Takım"));
-            auto *toolMenu = new QMenu(this);
-            connect(toolMenu, &QMenu::aboutToShow, this, [this, toolMenu] { m_lathe->fillToolMenu(toolMenu); });
-            QAction *aTool = new QAction(cmdIcon(Cmd::FeatTurn), QStringLiteral("Takım"), this);
-            aTool->setToolTip(QStringLiteral("Önce takımı seçin: eklenen işlemler (alın, kaba tornalama ...) bu takımın altına sırayla gelir. "
-                                             "Sonra yeni takım çağırıp devam edin."));
-            g->addLarge(aTool, QStringLiteral("Takım\nSeç"), toolMenu);
             g->addLarge(act(cmdIcon(Cmd::ToolLib), QStringLiteral("Takım Deposu"), aStore->toolTip(), [this] { m_lathe->addFromLibrary(); }),
                         QStringLiteral("Takım\nDeposu"));
         }

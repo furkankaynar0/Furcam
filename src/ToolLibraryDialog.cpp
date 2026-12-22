@@ -3,6 +3,7 @@
 #include <QKeySequence>
 
 #include "ToolEditDialog.h"
+#include "ToolNumberDialog.h"
 #include "ToolPictures.h"
 
 #include <QButtonGroup>
@@ -256,10 +257,10 @@ ToolCategory ToolLibraryDialog::category() const { return static_cast<ToolCatego
 std::vector<ToolLibraryDialog::Col> ToolLibraryDialog::columnsFor(ToolCategory c) const {
     switch (c) {
     case ToolCategory::Milling:
-        return {CName, CMaxCut, CDia, CAngle, CFlute, CSmall, CCornerR, CThreadAngle, CFlutes, CPocket, CMount, CDesc};
-    case ToolCategory::Hole: return {CName, CMaxCut, CDia, CAngle, CFlute, CSmall, CPitch, CThreadAngle, CFlutes, CPocket, CMount, CDesc};
-    case ToolCategory::Probe: return {CName, CMaxCut, CDia, CFlute, CPocket, CMount, CDesc};
-    case ToolCategory::Additive: return {CName, CMaxCut, CDia, CSmall, CPocket, CDesc};
+        return {CName, CMaxCut, CDia, CAngle, CFlute, CSmall, CCornerR, CThreadAngle, CFlutes, CMount, CDesc};
+    case ToolCategory::Hole: return {CName, CMaxCut, CDia, CAngle, CFlute, CSmall, CPitch, CThreadAngle, CFlutes, CMount, CDesc};
+    case ToolCategory::Probe: return {CName, CMaxCut, CDia, CFlute, CMount, CDesc};
+    case ToolCategory::Additive: return {CName, CMaxCut, CDia, CSmall, CDesc};
     }
     return {};
 }
@@ -415,7 +416,7 @@ void ToolLibraryDialog::updateButtons() {
         if (idx >= 0) {
             const Tool &t = m_lib.tools[static_cast<size_t>(idx)];
             m_prev->setPixmap(toolProfilePicture(t, ToolDim::None, 190, 300, true));
-            m_prevInfo->setText(QStringLiteral("<b>T%1</b> %2<br>Ø%3 mm · taşma %4 mm<br>%5").arg(t.number).arg(t.name.toHtmlEscaped()).arg(t.diameter, 0, 'g', 4).arg(t.stickout, 0, 'g', 4).arg(t.holder.name.toHtmlEscaped()));
+            m_prevInfo->setText(QStringLiteral("<b>%1</b><br>Ø%2 mm · taşma %3 mm<br>%4").arg(t.name.toHtmlEscaped()).arg(t.diameter, 0, 'g', 4).arg(t.stickout, 0, 'g', 4).arg(t.holder.name.toHtmlEscaped()));
         } else {
             m_prev->clear();
             m_prevInfo->setText(QStringLiteral("Takım seçin"));
@@ -677,7 +678,15 @@ void ToolLibraryDialog::help() {
 void ToolLibraryDialog::choose() {
     const int idx = currentIndex();
     if (idx < 0) return;
-    m_selected = m_lib.tools[static_cast<size_t>(idx)].number;
+    const Tool &t = m_lib.tools[static_cast<size_t>(idx)];
+    m_selected = t.number;
+    if (m_assign) {  // ikinci adım: T numarası
+        ToolNumberDialog d(toolProfilePicture(t, ToolDim::None, 150, 260, true), t.name,
+                           QStringLiteral("%1 · Ø%2 mm · taşma %3 mm<br>%4").arg(toolTypeName(t.type)).arg(t.diameter, 0, 'g', 4).arg(t.stickout, 0, 'g', 4).arg(t.holder.name.toHtmlEscaped()),
+                           m_used, m_atcSize, QStringLiteral("Magazinde"), this);
+        if (d.exec() != QDialog::Accepted) return;
+        m_assigned = d.number();
+    }
     accept();
 }
 

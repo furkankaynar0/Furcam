@@ -1,4 +1,5 @@
 #pragma once
+#include <map>
 // Torna işlem penceresi (sekmeli), torna takım penceresi ve torna strateji simgeleri
 #include "Lathe.h"
 
@@ -60,8 +61,15 @@ public:
     explicit LatheToolStoreDialog(QWidget *parent = nullptr, bool selectMode = true);
     bool hasSelection() const { return m_selected >= 0; }
     lathe::Tool selectedTool() const;
+    // Programa takım seçme: Seç'ten sonra T numarası penceresi açılır (used: programdaki takımlar, T -> ad)
+    void setProgramTools(const std::map<int, QString> &used) { m_assign = true; m_used = used; }
+    int assignedNumber() const { return m_assigned; }
 
 private:
+    void chooseCurrent();
+    bool m_assign = false;
+    std::map<int, QString> m_used;
+    int m_assigned = 0;
     void refresh();
     void updatePreview();
     int currentIndex() const;

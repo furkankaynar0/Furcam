@@ -163,6 +163,8 @@ add_library(furcamui STATIC
   src/Pictograms.h
   src/Viewer.cpp
   src/ToolLibraryDialog.cpp
+  src/ToolNumberDialog.cpp
+  src/ToolNumberDialog.h
   src/ToolEditDialog.cpp
   src/ToolEditDialog.h
   src/ToolPictures.cpp

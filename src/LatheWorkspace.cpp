@@ -585,15 +585,12 @@ QWidget *LatheWorkspace::buildOpsTab() {
     auto *addMenu = new QMenu(this);
     for (int k = 0; k < int(OpKind::Count); ++k)
         addMenu->addAction(latheOpIcon(OpKind(k), 20), opKindName(OpKind(k)), this, [this, k] { addOperation(OpKind(k)); });
-    auto *toolMenu = new QMenu(this);
-    connect(toolMenu, &QMenu::aboutToShow, this, [this, toolMenu] { fillToolMenu(toolMenu); });
     auto *toolBtn = new QToolButton;
     toolBtn->setText(QStringLiteral("Takım"));
-    toolBtn->setToolTip(QStringLiteral("Önce takımı seçin: eklenen işlemler bu takımın altına sırayla gelir"));
+    toolBtn->setToolTip(QStringLiteral("Takım deposundan takım seç ve T numarasını ver"));
     toolBtn->setIcon(cmdIcon(Cmd::FeatTurn));
     toolBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    toolBtn->setPopupMode(QToolButton::InstantPopup);
-    toolBtn->setMenu(toolMenu);
+    connect(toolBtn, &QToolButton::clicked, this, [this] { addFromLibrary(); });
     tb->addWidget(toolBtn);
     auto *addBtn = new QToolButton;
     addBtn->setText(QStringLiteral("Strateji"));
@@ -1013,7 +1010,7 @@ void LatheWorkspace::refreshOps() {
     for (const Operation &o : m_job.ops) activeUsed = activeUsed || o.p.station == m_activeTool;
     if (m_activeTool > 0 && !activeUsed) toolNode(m_activeTool, true);
     if (m_job.ops.empty() && m_activeTool <= 0) {
-        auto *hint = new QTreeWidgetItem(root, {QStringLiteral("Önce Takım Seç, sonra işlem ekleyin (alın, kaba tornalama ...)")});
+        auto *hint = new QTreeWidgetItem(root, {QStringLiteral("Takım Deposu'ndan takım seçip T numarasını verin, sonra işlem ekleyin")});
         hint->setForeground(0, QColor(120, 128, 140));
     }
     root->setExpanded(true);
@@ -1128,48 +1125,20 @@ void LatheWorkspace::setActiveTool(int station) {
         emit message(QStringLiteral("Takım otomatik: işleme göre uygun takım seçilir"));
 }
 
-void LatheWorkspace::fillToolMenu(QMenu *menu) {
-    menu->clear();
-    QAction *autoA = menu->addAction(QStringLiteral("Otomatik (işleme göre önerilir)"), this, [this] { setActiveTool(0); });
-    autoA->setCheckable(true);
-    autoA->setChecked(m_activeTool <= 0);
-    menu->addSeparator();
-    for (const Tool &t : m_job.tools) {
-        QAction *a = menu->addAction(latheToolIcon(t, 20), QStringLiteral("%1  %2  (%3)").arg(t.tCode(), t.name, toolKindName(t.kind)), this,
-                                     [this, st = t.station] { setActiveTool(st); });
-        a->setCheckable(true);
-        a->setChecked(t.station == m_activeTool);
-    }
-    menu->addSeparator();
-    menu->addAction(cmdIcon(Cmd::ToolLib), QStringLiteral("Takım deposundan çağır…"), this, [this] { addFromLibrary(); });
-}
-
 void LatheWorkspace::addFromLibrary() {
-    showTab(PanelTools);
     LatheToolStoreDialog store(this, true);
-    if (store.exec() != QDialog::Accepted || !store.hasSelection()) return;
+    std::map<int, QString> used;
+    for (const Operation &o : m_job.ops)
+        if (const Tool *u = m_job.tool(o.p.station)) used[u->station] = u->name;
+    if (const Tool *u = m_activeTool > 0 ? m_job.tool(m_activeTool) : nullptr) used[u->station] = u->name;
+    store.setProgramTools(used);
+    if (store.exec() != QDialog::Accepted || !store.hasSelection() || store.assignedNumber() <= 0) return;
     Tool t = store.selectedTool();
     t.library = t.name;
-    // ilk boş istasyon (12 istasyonlu taret)
-    int st = 0;
-    for (int s = 1; s <= 12 && !st; ++s)
-        if (!m_job.tool(s)) st = s;
-    if (!st) {
-        st = 1;
-        for (const Tool &o : m_job.tools) st = std::max(st, o.station + 1);
-    }
-    t.station = st;
+    t.station = store.assignedNumber();
     t.offset = 0;
-    LatheToolDialog d(t, this, &m_job.tools);
-    if (d.exec() != QDialog::Accepted) return;
-    for (int i = 0; i < int(m_job.tools.size()); ++i)
-        if (m_job.tools[i].station == t.station) {
-            if (QMessageBox::question(this, QStringLiteral("Takım No"),
-                                      QStringLiteral("T%1 istasyonunda %2 var. Değiştirilsin mi?").arg(t.station).arg(m_job.tools[i].name)) != QMessageBox::Yes)
-                return;
-            m_job.tools.erase(m_job.tools.begin() + i);
-            break;
-        }
+    auto &v = m_job.tools;
+    v.erase(std::remove_if(v.begin(), v.end(), [&](const Tool &o) { return o.station == t.station; }), v.end());
     m_job.tools.push_back(t);
     std::sort(m_job.tools.begin(), m_job.tools.end(), [](const Tool &a, const Tool &b) { return a.station < b.station; });
     for (Operation &o : m_job.ops)
