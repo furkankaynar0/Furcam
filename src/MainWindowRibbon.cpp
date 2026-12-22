@@ -2,6 +2,7 @@
 // Ayar, Unsurlar (araç çubuklu unsur ağacı), İşlem (takım > strateji ağacı), NC Kod (önizleme).
 #include "Checks.h"
 #include "MainWindow.h"
+#include "ToolLibraryDialog.h"
 #include "CadImport.h"
 #include <QPainter>
 #include <QSettings>
@@ -107,7 +108,7 @@ QString toolLabel(const ToolLibrary &lib, int number) {
                 .arg(t.number)
                 .arg(t.diameter, 0, 'g', 4)
                 .arg(toolTypeName(t.type), t.name.isEmpty() ? QString() : QStringLiteral(" · ") + t.name);
-    return QStringLiteral("T%1 (kütüphanede yok)").arg(number);
+    return QStringLiteral("T%1 (programda yok)").arg(number);
 }
 
 // NC kod renklendirme: açıklama gri, G mavi, M kırmızı, T/S/F turuncu, koordinatlar yeşil
@@ -575,12 +576,10 @@ void MainWindow::buildMenus() {
     {
         RibbonPage *pg = m_ribbon->addPage(QStringLiteral("İŞLEME"));
         RibbonGroup *t = pg->addGroup(QStringLiteral("Takım"));
-        auto *toolMenu = new QMenu(this);
-        connect(toolMenu, &QMenu::aboutToShow, this, [this, toolMenu] { fillToolMenu(toolMenu); });
-        QAction *aTool = new QAction(cmdIcon(Cmd::ToolLib), QStringLiteral("Takım"), this);
-        aTool->setToolTip(QStringLiteral("Önce takımı seçin: eklenen stratejiler bu takımın altına gelir. Sonra yeni takım çağırıp devam edin."));
-        t->addLarge(aTool, QStringLiteral("Takım\nSeç"), toolMenu);
-        t->addLarge(aToolLib, QStringLiteral("Takım\nDeposu"));
+        QAction *aTool = new QAction(cmdIcon(Cmd::ToolLib), QStringLiteral("Takım Deposu"), this);
+        aTool->setToolTip(QStringLiteral("Depodan takımı seçin, T numarasını yazın: eklenen stratejiler bu takımın altına gelir."));
+        connect(aTool, &QAction::triggered, this, &MainWindow::pickToolFromStore);
+        t->addLarge(aTool, QStringLiteral("Takım\nDeposu"));
         RibbonGroup *o = pg->addGroup(QStringLiteral("Otomatik İşleme"));
         o->addLarge(aAutoDrill, QStringLiteral("Unsur\nİşle"));
         o->addLarge(aStratMgr, QStringLiteral("Strateji\nYöneticisi"));
@@ -791,12 +790,9 @@ void MainWindow::buildSetupPanel() {
         auto *toolBtn = new QToolButton;
         toolBtn->setIcon(cmdIcon(Cmd::ToolLib));
         toolBtn->setText(QStringLiteral("Takım"));
-        toolBtn->setToolTip(QStringLiteral("Takım seç: sonraki işlemler bu takımın altına eklenir"));
+        toolBtn->setToolTip(QStringLiteral("Takım deposundan takım seç ve T numarasını ver"));
         toolBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-        toolBtn->setPopupMode(QToolButton::InstantPopup);
-        auto *menu = new QMenu(toolBtn);
-        connect(menu, &QMenu::aboutToShow, this, [this, menu] { fillToolMenu(menu); });
-        toolBtn->setMenu(menu);
+        connect(toolBtn, &QToolButton::clicked, this, &MainWindow::pickToolFromStore);
         tb->addWidget(toolBtn);
         auto *addBtn = new QToolButton;
         addBtn->setIcon(strategyIcon(Pic::Adaptive, 32));
@@ -825,6 +821,7 @@ void MainWindow::buildSetupPanel() {
         connect(m_tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *it) {
             const QVariant v = it->data(0, kRoleOp);
             if (v.isValid()) onEditOperation(v.toInt());
+            else if (it->data(0, kRoleTool).isValid()) editProgramTool(it->data(0, kRoleTool).toInt());
         });
         v->addWidget(m_tree, 3);
         m_info = new QLabel;
@@ -897,7 +894,7 @@ static QString toolInstruction(const ToolLibrary &lib, int number) {
             const QString d = QStringLiteral("%1 MM ÇAP %2").arg(t.diameter, 0, 'f', 1).arg(toolTypeName(t.type).toUpper());
             return QStringLiteral("T%1 %2 : %3").arg(t.number).arg(cat, d);
         }
-    return QStringLiteral("T%1 (kütüphanede yok)").arg(number);
+    return QStringLiteral("T%1 (programda yok)").arg(number);
 }
 
 void MainWindow::refreshTree() {
@@ -930,7 +927,7 @@ void MainWindow::refreshTree() {
             for (const Tool &tl : m_tools.tools)
                 if (tl.number == number) g->setIcon(0, toolTypeIcon(tl.type, 20));
             g->setData(0, kRoleTool, number);
-            g->setToolTip(0, toolLabel(m_tools, number) + QStringLiteral("\nTıklayın: bu takımı seçer; yeni stratejiler bunun altına eklenir"));
+            g->setToolTip(0, toolLabel(m_tools, number) + QStringLiteral("\nTıklayın: bu takımı seçer; yeni stratejiler bunun altına eklenir\nÇift tık: takımı düzenle, T numarasını değiştir"));
             if (number == m_activeTool) {
                 QFont f = g->font(0);
                 f.setBold(true);
@@ -971,7 +968,7 @@ void MainWindow::refreshTree() {
         for (const auto &o : m_ops) activeUsed = activeUsed || o.p.toolNumber == m_activeTool;
         if (m_activeTool > 0 && !activeUsed) toolNode(m_activeTool, true);
         if (m_ops.empty() && m_activeTool <= 0) {
-            auto *hint = new QTreeWidgetItem(root, {QStringLiteral("İŞLEME sekmesinde önce Takım Seç, sonra strateji ekleyin")});
+            auto *hint = new QTreeWidgetItem(root, {QStringLiteral("Takım Deposu'ndan takım seçip T numarasını verin, sonra strateji ekleyin")});
             hint->setForeground(0, QColor(120, 128, 140));
         }
         root->setExpanded(true);  // işlemler kapalı: ok ile açılır
@@ -1022,7 +1019,14 @@ void MainWindow::onTreeSelection() {
         if (it->data(0, kRoleOp).isValid()) idx = it->data(0, kRoleOp).toInt();
         else if (it->data(0, kRoleTool).isValid()) {
             const int t = it->data(0, kRoleTool).toInt();
-            QTimer::singleShot(0, this, [this, t] { setActiveTool(t); });  // ağaç sinyal içindeyken yenilenmesin
+            if (t == m_activeTool) continue;
+            m_activeTool = t;
+            // Ağaç hemen yenilenirse çift tık (takımı düzenle) kaybolur: yenileme çift tık süresi kadar bekler
+            QTimer::singleShot(QApplication::doubleClickInterval() + 50, this, [this, t] {
+                if (m_activeTool != t) return;
+                m_activeTool = 0;
+                setActiveTool(t);
+            });
         }
     }
     if (idx == m_selectedOp) return;
@@ -1108,21 +1112,6 @@ void MainWindow::setActiveTool(int number) {
         statusBar()->showMessage(QStringLiteral("Seçili takım: %1. Eklenen stratejiler bu takımın altına gelir.").arg(toolLabel(m_tools, number)), 8000);
     else
         statusBar()->showMessage(QStringLiteral("Takım seçimi otomatik: her strateji için uygun takım önerilir."), 6000);
-}
-
-void MainWindow::fillToolMenu(QMenu *menu) {
-    menu->clear();
-    QAction *autoA = menu->addAction(QStringLiteral("Otomatik (stratejiye göre önerilir)"), this, [this] { setActiveTool(0); });
-    autoA->setCheckable(true);
-    autoA->setChecked(m_activeTool <= 0);
-    menu->addSeparator();
-    for (const Tool &t : m_tools.tools) {
-        QAction *a = menu->addAction(toolTypeIcon(t.type, 20), toolLabel(m_tools, t.number), this, [this, n = t.number] { setActiveTool(n); });
-        a->setCheckable(true);
-        a->setChecked(t.number == m_activeTool);
-    }
-    menu->addSeparator();
-    menu->addAction(cmdIcon(Cmd::StockDb), QStringLiteral("Takım deposu…"), this, &MainWindow::onToolLibrary);
 }
 
 // ---- NC KOD ----

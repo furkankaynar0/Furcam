@@ -8,6 +8,7 @@
 #include <QWidget>
 
 #include <algorithm>
+#include <map>
 
 class QComboBox;
 class QDoubleSpinBox;
@@ -83,7 +84,6 @@ public:
     // Freze İşlem düzeni: önce takım seçilir, eklenen işlemler o takımın altına gelir (0 = otomatik)
     int activeTool() const { return m_activeTool; }
     void setActiveTool(int station);
-    void fillToolMenu(class QMenu *menu);
     void addFromLibrary();                    // takım deposundan seç, Takım No / Ofset ver, tarete ekle
     void computeAll();
     void generateNc();
@@ -167,6 +167,15 @@ private:
     int m_activeTool = 0;
     int insertIndexFor(int station) const;
     void applyActiveTool(lathe::Operation &op) const;
+    // Programdaki takımlar: yalnız bu işe ait, T numarasını kullanıcı verir, .tcam ile saklanır
+    std::map<int, QString> usedTools() const;  // işlemlerde kullanılan + seçili takım: T -> ad
+    void putTool(const lathe::Tool &t);        // aynı T varsa yerine geçer
+    int pickDepotTool(QWidget *parent);        // depodan programa alır; verilen T, vazgeçilirse 0
+    void toolsUpdated(const std::vector<lathe::Tool> &before);
+    void editProgramTool(int station);
+    void changeProgramTool(int station, const lathe::Tool &t);  // T değiştiyse işlemler de yeni numarayı alır
+    bool ensureToolFor(lathe::OpKind k, bool ask);
+    bool runOpDialog(lathe::Operation &op);
     lathe::SimResult m_sim;
     bool m_simOn = false;
 

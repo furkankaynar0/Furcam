@@ -26,13 +26,15 @@ public:
                       int preselect = 0);
     ToolLibrary library() const { return m_lib; }
     bool modified() const { return m_modified; }
-    // Numarası değişen takımlar: eski T -> yeni T (işlemleri güncellemek için)
-    const std::map<int, int> &renumbered() const { return m_renumber; }
     int selectedNumber() const { return m_selected; }
     void setReadOnly(bool ro);
     void setMachine(MaterialGroup material, int maxRpm, int atcSize);
     void setStoragePath(const QString &p);
     void selectNumber(int number);
+    // Programa takım seçme: Seç'ten sonra takım penceresi açılır, T orada yazılır (used: programdaki takımlar, T -> ad)
+    void setProgramTools(const std::map<int, QString> &used);
+    void showFavorites();
+    const Tool &programTool() const { return m_program; }  // T numarası verilmiş, programa özel ayarlı kopya
 
     // Sütunlar
     enum Col { CName, CMaxCut, CDia, CAngle, CFlute, CSmall, CCornerR, CThreadAngle, CPitch, CFlutes, CNumber, CPocket, CMount, CDesc, CCount };
@@ -42,12 +44,16 @@ private:
     void markModified();  // değişikliği hemen dosyaya yazar (yol verilmişse)
     void rebuildFilterButtons();
     std::vector<Col> columnsFor(ToolCategory c) const;
+    std::vector<Col> shownColumns() const;  // açık sekmenin sütunları
     bool passesFilter(const Tool &t) const;
     int currentIndex() const;  // m_lib.tools içindeki indeks, yoksa -1
     void updateButtons();
     void createTool();
     void editTool();
     void removeTool();
+    void toggleFavorite();
+    bool favTab() const;                  // en baştaki "Sık Kullanılanlar" sekmesi açık mı
+    void showCategory(ToolCategory c);
     void copyTool();
     void chooseColumns();
     void filterDialog();
@@ -57,11 +63,12 @@ private:
     void printList();
     void help();
     void choose();
-    bool runEditor(Tool &t, bool isNew);
-    void noteRenumber(const std::map<int, int> &step);
-    std::map<int, int> m_renumber;
+    bool runEditor(Tool &t);
     ToolCategory category() const;
 
+    bool m_assign = false;
+    std::map<int, QString> m_used;
+    Tool m_program;
     ToolLibrary m_lib;
     class QLabel *m_prev = nullptr, *m_prevInfo = nullptr;  // seçili takımın tutucuyla resmi
     Mode m_mode;
@@ -81,7 +88,7 @@ private:
     QTableWidget *m_table = nullptr;
     QHBoxLayout *m_filterRow = nullptr;
     QButtonGroup *m_typeButtons = nullptr;
-    QPushButton *m_view = nullptr, *m_create = nullptr, *m_edit = nullptr, *m_delete = nullptr, *m_copy = nullptr;
+    QPushButton *m_view = nullptr, *m_create = nullptr, *m_edit = nullptr, *m_delete = nullptr, *m_copy = nullptr, *m_fav = nullptr;
     QPushButton *m_filterSet = nullptr, *m_filterUse = nullptr;
     QPushButton *m_inchBtn = nullptr, *m_mmBtn = nullptr;
     QPushButton *m_select = nullptr, *m_cancel = nullptr;

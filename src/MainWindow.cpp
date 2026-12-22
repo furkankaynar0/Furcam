@@ -60,10 +60,12 @@
 #include <QVBoxLayout>
 #include <algorithm>
 #include <atomic>
+#include <limits>
 #include <cmath>
 
 namespace {
 constexpr int kRoleOp = Qt::UserRole + 1;    // İşlem indeksi
+constexpr int kRoleTool = Qt::UserRole + 3;  // Takım düğümü: T numarası
 }
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
@@ -92,25 +94,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         refreshOverlay();
     });
 
-    // Takım kütüphanesini kullanıcı klasöründen yükle, yoksa varsayılanları kullan
-    if (!m_tools.load(toolLibraryPath())) m_tools = ToolLibrary::standard();
-    // Standart takım kataloğu bir kez eklenir (kullanıcının kendi takımları korunur, eksikler sona)
-    {
-        QSettings st;
-        if (st.value(QStringLiteral("tools/standardCatalog"), 0).toInt() < 1) {
-            int added = 0;
-            for (Tool t : ToolLibrary::standard().tools) {
-                bool exists = false;
-                for (const Tool &o : m_tools.tools) exists = exists || o.name == t.name;
-                if (exists) continue;
-                if (m_tools.find(t.number)) t.number = m_tools.nextFreeNumber();
-                m_tools.tools.push_back(t);
-                ++added;
-            }
-            if (added) m_tools.save(toolLibraryPath());
-            st.setValue(QStringLiteral("tools/standardCatalog"), 1);
-        }
-    }
+    loadDepot();
 
     buildSetupPanel();
     buildMenus();
@@ -262,6 +246,7 @@ void MainWindow::loadTestPart(int index) {
 }
 
 void MainWindow::addDemoOperations() {
+    if (m_tools.tools.empty()) m_tools = m_depot;  // tanıtım: takımlar depodaki sırayla
     const MachiningContext ctx = context();
     Operation r;
     r.type = OpType::AdaptiveRough;
@@ -347,6 +332,7 @@ QProgressDialog &MainWindow::progressDialog() {
         m_progressDlg->setWindowModality(Qt::WindowModal);
         m_progressDlg->setAutoReset(false);
         m_progressDlg->setAutoClose(false);
+        m_progressDlg->reset();  // kurulurken başlayan 4 sn'lik kendiliğinden açılma zamanlayıcısı durur
         connect(m_progressDlg, &QProgressDialog::canceled, this, [this] {
             if (m_cancelFlag) {
                 m_cancelFlag->store(true);
@@ -392,7 +378,12 @@ bool MainWindow::computeOp(Operation &op) {
     QProgressDialog &dlg = progressDialog();
     dlg.setLabelText(QStringLiteral("%1 hesaplanıyor...").arg(op.name));
     dlg.setRange(0, 0);
-    dlg.setMinimumDuration(400);
+    // Pencereyi 0,4 sn sonra kendimiz açarız: QProgressDialog'un kendi zamanlayıcısı kısa hesapta
+    // iş bittikten sonra çalışıp ilerleme penceresini ekranda bırakıyordu
+    dlg.setMinimumDuration(std::numeric_limits<int>::max());
+    QTimer showTimer;
+    showTimer.setSingleShot(true);
+    connect(&showTimer, &QTimer::timeout, &dlg, [&dlg] { dlg.show(); });
     m_cancelFlag = &cancel;
     QTimer timer;
     connect(&timer, &QTimer::timeout, &dlg, [&] {
@@ -407,10 +398,12 @@ bool MainWindow::computeOp(Operation &op) {
     QApplication::setOverrideCursor(Qt::BusyCursor);
     worker->start();
     timer.start(100);
+    showTimer.start(400);
     if (!worker->isFinished()) loop.exec();
     worker->wait();
     delete worker;
     timer.stop();
+    showTimer.stop();
     const bool wasCancelled = cancel.load();
     m_cancelFlag = nullptr;
     dlg.hide();
@@ -476,12 +469,16 @@ void MainWindow::onAddOperation(OpType type) {
     op.p = defaultParams(type, ctx);
     // Uygun bir varsayılan takım seç
     auto pick = [&](std::initializer_list<ToolType> prefs) {
-        if (m_activeTool > 0) return m_activeTool;  // İŞLEME'de takım seçildiyse işlem o takımın altına eklenir
+        if (m_activeTool > 0 && m_tools.find(m_activeTool)) return m_activeTool;  // İŞLEME'de takım seçildiyse işlem o takımın altına eklenir
         for (ToolType tt : prefs)
             for (const Tool &t : m_tools.tools)
                 if (t.type == tt) return t.number;
-        return m_tools.tools.empty() ? 1 : m_tools.tools.front().number;
+        // Programda uygun takım yok: depodan seçtir, T numarasını orada kullanıcı verir
+        const int n = pickDepotTool(this, prefs.size() > 0 ? toolCategory(*prefs.begin()) : ToolCategory::Milling);
+        if (n > 0) m_activeTool = n;
+        return n;
     };
+    const UndoState start = snapshot(QString());
     switch (type) {
     case OpType::Facing: op.p.toolNumber = pick({ToolType::FaceMill, ToolType::BullNose, ToolType::FlatEndMill}); break;
     case OpType::Drilling:
@@ -536,12 +533,14 @@ void MainWindow::onAddOperation(OpType type) {
             op.p.refAllowance = prevAllow;
             op.p.allowance = prevAllow;
             double best = 0;
+            op.p.toolNumber = 0;
             for (const Tool &t : m_tools.tools)
                 if ((t.type == ToolType::FlatEndMill || t.type == ToolType::BullNose || t.type == ToolType::BallEndMill) &&
                     t.diameter < prev->diameter - 1e-6 && t.diameter > best) {
                     best = t.diameter;
                     op.p.toolNumber = t.number;
                 }
+            if (op.p.toolNumber <= 0) op.p.toolNumber = pick({});
         } else {
             op.p.toolNumber = pick({ToolType::FlatEndMill});
         }
@@ -549,7 +548,10 @@ void MainWindow::onAddOperation(OpType type) {
     }
     default: op.p.toolNumber = pick({ToolType::FlatEndMill}); break;
     }
+    if (op.p.toolNumber <= 0) return;  // depoda vazgeçildi
     if (m_activeTool > 0) op.p.toolNumber = m_activeTool;
+    markToolChanges(start.tools);
+    refreshTree();
     // Seçili unsurlar varsa işlem yalnız onlarda çalışır
     op.p.features = selectedFeatures();
     if (m_activeTool <= 0 && (type == OpType::Drilling || type == OpType::GunDrill) && !op.p.features.empty()) {
@@ -566,10 +568,12 @@ void MainWindow::onAddOperation(OpType type) {
     }
     UndoState before = snapshot(QString());
     std::unique_ptr<OpDialogBase> dlg(createOpDialog(op, ctx, m_material, m_maxRpm, this));
-    dlg->setToolLibrary(&m_tools);
-    const bool accepted = dlg->exec() == QDialog::Accepted;
-    if (dlg->libraryChanged()) toolLibraryChanged();
-    if (!accepted) return;
+    dlg->setToolPicker([this](QWidget *w, ToolCategory c) { return pickDepotTool(w, c); });
+    if (dlg->exec() != QDialog::Accepted) {
+        m_tools = before.tools;  // pencerede depodan alınan takım da geri döner
+        return;
+    }
+    markToolChanges(before.tools);
     Operation res = dlg->result();
     computeOp(res);
     // Seçili takımın son işleminin arkasına ekle (ağaçta o takımın altına düşer); yoksa sona
@@ -593,10 +597,12 @@ void MainWindow::onEditOperation(int index) {
     if (index < 0 || index >= static_cast<int>(m_ops.size())) return;
     UndoState before = snapshot(QStringLiteral("\"%1\" düzenlendi").arg(m_ops[static_cast<size_t>(index)].name));
     std::unique_ptr<OpDialogBase> dlg(createOpDialog(m_ops[static_cast<size_t>(index)], context(), m_material, m_maxRpm, this));
-    dlg->setToolLibrary(&m_tools);
-    const bool accepted = dlg->exec() == QDialog::Accepted;
-    if (dlg->libraryChanged()) toolLibraryChanged();
-    if (!accepted) return;
+    dlg->setToolPicker([this](QWidget *w, ToolCategory c) { return pickDepotTool(w, c); });
+    if (dlg->exec() != QDialog::Accepted) {
+        m_tools = before.tools;  // pencerede depodan alınan takım da geri döner
+        return;
+    }
+    markToolChanges(before.tools);
     Operation res = dlg->result();
     computeOp(res);
     commitUndo(std::move(before));
@@ -619,6 +625,13 @@ void MainWindow::onRecomputeAll() {
 
 void MainWindow::onTreeContextMenu(const QPoint &pos) {
     QTreeWidgetItem *it = m_tree->itemAt(pos);
+    if (it && it->data(0, kRoleTool).isValid()) {
+        const int number = it->data(0, kRoleTool).toInt();
+        QMenu menu(this);
+        menu.addAction(QStringLiteral("Takımı düzenle / T numarasını değiştir…"), this, [this, number] { editProgramTool(number); });
+        menu.exec(m_tree->viewport()->mapToGlobal(pos));
+        return;
+    }
     if (!it || !it->data(0, kRoleOp).isValid()) return;
     const int idx = it->data(0, kRoleOp).toInt();
     QMenu menu(this);
@@ -715,6 +728,7 @@ void MainWindow::onPointPicked(QVector3D p, bool additive) {
 
 int MainWindow::selfTest() {
     m_quiet = true;
+    m_tools = m_depot;  // sınama işlemleri T1, T2, T3 kullanır
     int failures = 0;
     auto step = [&](const QString &what) { CrashGuard::breadcrumb(QStringLiteral("SELFTEST ") + what); };
     for (int part : {0, 3, 1}) {
@@ -790,11 +804,11 @@ int MainWindow::selfTest() {
     // Takım pencereleri: her sekme ve her takım tipi resmiyle açılıp kapanır
     {
         step(QStringLiteral("takım deposu penceresi"));
-        ToolLibraryDialog lib(m_tools, this);
+        ToolLibraryDialog lib(m_depot, this);
         lib.setMachine(m_material, m_maxRpm, kAtcPockets);
         lib.show();
         const QString toolShot = qEnvironmentVariable("FURCAM_DLGSHOT");
-        for (int c = 0; c < 4; ++c) {
+        for (int c = 0; c < 5; ++c) {
             lib.findChild<QTabBar *>()->setCurrentIndex(c);
             QCoreApplication::processEvents();
             if (!toolShot.isEmpty()) lib.grab().save(QStringLiteral("%1/takimdeposu-%2.png").arg(toolShot).arg(c + 1));
@@ -816,10 +830,10 @@ int MainWindow::selfTest() {
         lib.close();
         for (int ty = 0; ty < static_cast<int>(ToolType::Count); ++ty) {
             step(QStringLiteral("takım penceresi, tip %1").arg(ty));
-            Tool t = m_tools.tools.empty() ? Tool() : m_tools.tools.front();
+            Tool t = m_depot.tools.empty() ? Tool() : m_depot.tools.front();
             t.type = static_cast<ToolType>(ty);
             if (t.type == ToolType::BallEndMill || t.type == ToolType::Lollipop) t.cornerRadius = t.diameter / 2;
-            ToolEditDialog ed(t, &m_tools, this, m_material, m_maxRpm, kAtcPockets);
+            ToolEditDialog ed(t, &m_depot, this, m_material, m_maxRpm, kAtcPockets);
             ed.show();
             auto *tabs = ed.findChild<QTabWidget *>();
             for (int i = 0; tabs && i < tabs->count(); ++i) {
@@ -866,6 +880,65 @@ int MainWindow::selfTest() {
         if (m_mesh.triangles.empty()) ++failures;
         QFile::remove(prj);
         m_projectPath.clear();
+        updateWindowTitle();
+    }
+    // Programdaki takımlar: her .fcam kendi T'lerini taşır, depo karışmaz; T değişince işlemler de değişir
+    {
+        step(QStringLiteral("programdaki takımlar"));
+        auto fail = [&](const char *why) {
+            ++failures;
+            fprintf(stderr, "SELFTEST takımlar: %s\n", why);
+        };
+        const std::vector<Tool> depot = m_depot.tools;
+        const QString prj[2] = {QDir::temp().filePath(QStringLiteral("furcam_t9a.fcam")), QDir::temp().filePath(QStringLiteral("furcam_t9b.fcam"))};
+        const double dia[2] = {10, 12};
+        for (int i = 0; i < 2; ++i) {
+            Tool t = depot.front();
+            t.number = 9;
+            t.diameter = dia[i];
+            Tool t4 = t;
+            t4.number = 4;
+            t4.diameter = 6;
+            m_tools.tools = {t4, t};
+            m_ops.clear();
+            for (int n : {9, 4}) {
+                Operation o;
+                o.name = QStringLiteral("T%1").arg(n);
+                o.p.toolNumber = n;
+                m_ops.push_back(o);
+            }
+            m_activeTool = 9;
+            if (!saveProjectTo(prj[i])) fail("kaydedilemedi");
+        }
+        for (int i : {0, 1, 0}) {
+            if (!openProject(prj[i])) fail("açılamadı");
+            const Tool *t = m_tools.find(9);
+            if (m_tools.tools.size() != 2 || !t || std::abs(t->diameter - dia[i]) > 1e-9) fail("T9 karıştı");
+        }
+        if (m_depot.tools.size() != depot.size()) fail("depo değişti");
+        Tool t = *m_tools.find(9);
+        t.number = 4;
+        changeProgramTool(9, t);  // T9 <-> T4 takas
+        if (m_ops[0].p.toolNumber != 4 || m_ops[1].p.toolNumber != 9 || m_tools.find(4)->diameter != 10 || m_tools.find(9)->diameter != 6 || m_activeTool != 4) fail("takas");
+        t = *m_tools.find(4);
+        t.number = 21;
+        changeProgramTool(4, t);
+        if (m_ops[0].p.toolNumber != 21 || m_tools.find(4) || m_tools.tools.size() != 2) fail("T değiştirme");
+        undo();
+        if (m_ops[0].p.toolNumber != 4 || !m_tools.find(4)) fail("T geri al");
+        std::map<int, int> given;
+        const ToolLibrary plan = planningTools();
+        if (plan.tools.size() != depot.size() + 2) fail("plan takımları");
+        if (!assignToolNumbers(plan, {4, kDepotNumberBase, kDepotNumberBase + 1, kDepotNumberBase}, false, given) || given.size() != 2 || !m_tools.find(given[kDepotNumberBase])) fail("T verme");
+        for (const QString &p : prj) QFile::remove(p);
+        m_ops.clear();
+        clearUndo();
+        m_activeTool = 0;
+        m_tools = m_depot;
+        m_projectPath.clear();
+        loadTestPart(3);
+        addFeatureDemo();
+        m_quiet = true;
         updateWindowTitle();
     }
     // STEP proje: aç, taşı, kaydet, aç: gerçek yüzeyler ve konum korunmalı (FURCAM_STEPTEST=dosya.step)
@@ -955,6 +1028,7 @@ int MainWindow::selfTest() {
 
 void MainWindow::addFeatureDemo() {
     m_quiet = true;
+    if (m_tools.tools.empty()) m_tools = m_depot;  // tanıtım: takımlar depodaki sırayla
     if (qEnvironmentVariableIsSet("FURCAM_STOCKCYL") && m_stockShape) m_stockShape->setCurrentIndex(1);  // silindir kütük ekran görüntüsü
     if (qEnvironmentVariableIsSet("FURCAM_STOCKTUBE") && m_stockInner) m_stockInner->setValue(qEnvironmentVariable("FURCAM_STOCKTUBE").toDouble());  // boru
     const MachiningContext ctx = context();
@@ -1301,35 +1375,6 @@ void MainWindow::onShowModel() {
     m_viewer->setStockVisible(m_showStock->isChecked());
     m_showingSim = false;
     refreshOverlay();
-}
-
-void MainWindow::onToolLibrary() {
-    UndoState before = snapshot(QStringLiteral("Takım deposu değişti"));
-    ToolLibraryDialog dlg(m_tools, this);
-    dlg.setStoragePath(toolLibraryPath());  // her değişiklik hemen dosyaya yazılır
-    dlg.setMachine(m_material, m_maxRpm, kAtcPockets);
-    dlg.exec();
-    if (!dlg.modified()) return;
-    commitUndo(std::move(before));
-    m_tools = dlg.library();
-    // Numarası değişen takımları kullanan işlemler yeni numarayı alır
-    for (const auto &kv : dlg.renumbered()) {
-        for (auto &op : m_ops)
-            if (op.p.toolNumber == kv.first) op.p.toolNumber = -kv.second;  // geçici: takaslarda çakışmasın
-        if (m_activeTool == kv.first) m_activeTool = -kv.second;
-    }
-    for (auto &op : m_ops)
-        if (op.p.toolNumber < 0) op.p.toolNumber = -op.p.toolNumber;
-    if (m_activeTool < 0) m_activeTool = -m_activeTool;
-    for (auto &op : m_ops) op.dirty = true;
-    refreshTree();
-}
-
-void MainWindow::toolLibraryChanged() {
-    QString err;
-    if (!m_tools.save(toolLibraryPath(), &err)) QMessageBox::warning(this, QStringLiteral("Hata"), err);
-    for (auto &op : m_ops) op.dirty = true;
-    refreshTree();
 }
 
 void MainWindow::onAbout() {

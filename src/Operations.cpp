@@ -1497,7 +1497,7 @@ static bool computeOperation3(Operation &op, const MachiningContext &ctx) {
     op.warnings.clear();
     const Tool *tool = findTool(ctx, op.p.toolNumber);
     if (!tool) {
-        op.warnings << QStringLiteral("T%1 takım kütüphanesinde yok.").arg(op.p.toolNumber);
+        op.warnings << QStringLiteral("T%1 programdaki takımlarda yok.").arg(op.p.toolNumber);
         return false;
     }
     if (!ctx.stock.valid) {
@@ -1829,7 +1829,7 @@ static bool computeOperation3(Operation &op, const MachiningContext &ctx) {
     case OpType::RestRough: {
         const Tool *ref = findTool(c2, op.p.refToolNumber);
         if (!ref) {
-            op.warnings << QStringLiteral("Önceki takım T%1 kütüphanede yok.").arg(op.p.refToolNumber);
+            op.warnings << QStringLiteral("Önceki takım T%1 programda yok.").arg(op.p.refToolNumber);
             break;
         }
         ok = computeZLevelRough(op, c2, *tool, ref);

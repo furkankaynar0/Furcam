@@ -27,8 +27,6 @@ class EcDialog : public OpDialogBase {
 public:
     EcDialog(const Operation &op, const MachiningContext &ctx, MaterialGroup material, int maxRpm, QWidget *parent);
     Operation result() const override;
-    void setToolLibrary(ToolLibrary *lib) override { m_editLib = lib; }
-    bool libraryChanged() const override { return m_libChanged; }
     int pageCount() const override;
     int tabCount() const override;
     void showPage(int page, int tab = -1) override;
@@ -85,6 +83,9 @@ private slots:
     void openLibrary();
     void updateToolInfo();
 
+protected:
+    virtual void toolsChanged() {}  // programa depodan takım eklendi (alt pencerenin kendi takım listesi varsa)
+
 private:
     void fillToolCombo(int selectNumber);
     void buildPicker();            // 3B seçici (ilk gösterimde; yakalama noktaları hesaplanır)
@@ -108,8 +109,6 @@ private:
     QCheckBox *m_cEntryOn = nullptr, *m_cExitOn = nullptr;
     QDoubleSpinBox *m_cEntryX = nullptr, *m_cEntryY = nullptr, *m_cExitX = nullptr, *m_cExitY = nullptr;
 
-    ToolLibrary *m_editLib = nullptr;
-    bool m_libChanged = false;
     QStackedWidget *m_stack = nullptr;
     QButtonGroup *m_pages = nullptr;
     QDoubleSpinBox *m_feed = nullptr, *m_plunge = nullptr;

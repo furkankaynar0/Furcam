@@ -118,6 +118,7 @@ ToolEditDialog::ToolEditDialog(const Tool &tool, const ToolLibrary *lib, QWidget
     buildOther(pages[1]);
     buildLoading(pages[2]);
     buildAtc(pages[3]);
+    m_tabs->setTabVisible(3, false);  // magazin dizilimi tutulmaz: takımları tezgahta kullanıcı yerleştirir
     buildSpindle(pages[4]);
     buildAngleHead(pages[5]);
 
@@ -174,6 +175,9 @@ ToolEditDialog::ToolEditDialog(const Tool &tool, const ToolLibrary *lib, QWidget
     lay->addLayout(top, 1);
     lay->addWidget(bar);
 
+    // Enter her zaman TAMAM: "Bul…" gibi düğmeler varsayılan olmasın
+    for (QPushButton *b : findChildren<QPushButton *>()) b->setAutoDefault(b == ok);
+    ok->setDefault(true);
     load(tool);
     connect(m_tabs, &QTabWidget::currentChanged, this, [this] { updatePictures(); });
 }
@@ -234,7 +238,7 @@ void ToolEditDialog::buildGeneral(QWidget *w) {
     m_desc = new QLineEdit;
     m_number = new QSpinBox;
     m_number->setRange(1, 999);
-    m_number->setToolTip(QStringLiteral("T numarası. Makinenin takım deposunda %1 cep var.").arg(m_atcSize));
+    m_number->setToolTip(QStringLiteral("Takımın bu programdaki T numarası."));
     m_offset = new QSpinBox;
     m_offset->setRange(0, 999);
     m_offset->setSpecialValueText(QStringLiteral("= Takım No"));
@@ -256,10 +260,17 @@ void ToolEditDialog::buildGeneral(QWidget *w) {
     g->addWidget(rlabel(QStringLiteral("Açıklama")), r, 0);
     g->addWidget(m_desc, r, 1, 1, 4);
     ++r;
-    g->addWidget(rlabel(QStringLiteral("Takım No")), r, 0);
+    m_numberLabel = rlabel(QStringLiteral("Takım No"));
+    g->addWidget(m_numberLabel, r, 0);
     g->addWidget(m_number, r, 1);
-    g->addWidget(rlabel(QStringLiteral("Ofset")), r, 2);
+    m_offsetLabel = rlabel(QStringLiteral("Ofset"));
+    g->addWidget(m_offsetLabel, r, 2);
     g->addWidget(m_offset, r, 3);
+    ++r;
+    m_numberNote = new QLabel;
+    m_numberNote->setWordWrap(true);
+    m_numberNote->hide();
+    g->addWidget(m_numberNote, r, 1, 1, 4);
     ++r;
     g->addWidget(rlabel(QStringLiteral("Grup Kodu")), r, 0);
     g->addWidget(m_group, r, 1);
@@ -393,6 +404,7 @@ void ToolEditDialog::buildGeneral(QWidget *w) {
         m_feed->setDecimals(i == 1 ? 3 : 0);
     });
     connect(m_number, &QSpinBox::valueChanged, this, [this] {
+        updateNumberNote();
         if (!m_loading) updatePictures();
     });
 }
@@ -784,10 +796,7 @@ void ToolEditDialog::updatePictures() {
                                    .arg(t.holder.name.toHtmlEscaped()));
     }
     if (tab == 0) {
-        if (m_focusAtc)
-            m_picGeneral->setPixmap(atcPicture(std::min(pocket, m_atcSize), m_atcSize, kPicW, kPicH));
-        else
-            m_picGeneral->setPixmap(toolProfilePicture(t, m_focusDim, kPicW, kPicH));
+        m_picGeneral->setPixmap(toolProfilePicture(t, m_focusDim, kPicW, kPicH));
     } else if (tab == 1) {
         m_picOther->setPixmap(toolProfilePicture(t, m_focusDim, kPicW, kPicH));
     } else if (tab == 2) {
@@ -797,7 +806,9 @@ void ToolEditDialog::updatePictures() {
         m_picAtc->setPixmap(atcPicture(std::min(pocket, m_atcSize), m_atcSize, kPicW, kPicH, QStringLiteral("#%1").arg(pocket)));
         for (int i = 0; i < m_atcSize; ++i) {
             QString who;
-            if (m_lib)
+            if (m_programMode) {
+                if (const auto it = m_used.find(i + 1); it != m_used.end()) who = QStringLiteral("T%1  %2").arg(it->first).arg(it->second);
+            } else if (m_lib)
                 for (const Tool &o : m_lib->tools)
                     if (o.atcPocket() == i + 1 && o.number != m_tool.number) who = QStringLiteral("T%1  %2").arg(o.number).arg(o.name);
             if (pocket == i + 1) who = QStringLiteral("► Bu takım") + (who.isEmpty() ? QString() : QStringLiteral("   (çakışma: %1)").arg(who));
@@ -865,13 +876,27 @@ void ToolEditDialog::help() {
         QStringLiteral("<b>Genel</b>: takımın adı, numarası (T), boy ofseti (H), tipi ve kesici ölçüleri. Bir alana tıklayınca sağdaki resimde o ölçü kırmızı gösterilir.<br>"
                        "<b>Diğer</b>: ağız sayısı, sap çapı, kesme boyları, diş adımı.<br>"
                        "<b>Yükleme</b>: tutucu (BT40 ER32) ve taşma; çarpışma kontrolü bunları kullanır.<br>"
-                       "<b>TakımDeposu</b>: magazin cebi (24 cep).<br>"
                        "<b>Spindle</b>: dönüş yönü, takıma özel devir/ilerleme ve soğutma. Boş bırakılırsa malzemeye göre önerilir.<br>"
                        "<b>Açılı Kafa</b>: yalnız bilgi amaçlı."));
 }
 
 void ToolEditDialog::tryAccept() {
     const Tool t = collect();
+    if (m_programMode) {
+        if (t.number <= 0) {
+            QMessageBox::information(this, QStringLiteral("Takım No"), QStringLiteral("Takım No yazın: bu takımın programdaki T numarası."));
+            focusNumber();
+            return;
+        }
+        if (const auto it = m_used.find(t.number); it != m_used.end())
+            if (QMessageBox::question(this, QStringLiteral("Takım No"),
+                                      m_currentNumber > 0
+                                          ? QStringLiteral("T%1 bu programda \"%2\" takımında.\nİki takımın numaraları takas edilsin mi? (\"%2\" T%3 olur)").arg(t.number).arg(it->second).arg(m_currentNumber)
+                                          : QStringLiteral("T%1 bu programda \"%2\" takımında.\nOnun yerine bu takım konsun mu?").arg(t.number).arg(it->second)) != QMessageBox::Yes) {
+                focusNumber();
+                return;
+            }
+    }
     QStringList errs = t.validate();
     if (m_extraCheck) errs << m_extraCheck(t);
     if (!errs.isEmpty()) {
@@ -884,6 +909,44 @@ void ToolEditDialog::tryAccept() {
         return;
     m_tool = t;
     accept();
+}
+
+void ToolEditDialog::setDepotMode() {
+    m_depotMode = true;
+    for (QWidget *x : {static_cast<QWidget *>(m_numberLabel), static_cast<QWidget *>(m_number), static_cast<QWidget *>(m_offsetLabel), static_cast<QWidget *>(m_offset)}) x->hide();
+    updatePictures();
+}
+
+void ToolEditDialog::setProgramMode(const std::map<int, QString> &used, int current) {
+    m_currentNumber = current;
+    m_programMode = true;
+    m_used = used;
+    m_number->setRange(0, 999);
+    m_number->setSpecialValueText(QStringLiteral(" "));  // boş görünür: numarayı kullanıcı verir
+    m_number->setValue(current);
+    if (current <= 0) m_offset->setValue(0);
+    m_pocket->setValue(0);
+    m_numberNote->show();
+    updateNumberNote();
+    updatePictures();
+    focusNumber();
+}
+
+void ToolEditDialog::updateNumberNote() {
+    if (!m_programMode) return;
+    const int n = m_number->value();
+    const auto it = m_used.find(n);
+    QString list;
+    for (const auto &kv : m_used) list += (list.isEmpty() ? QString() : QStringLiteral(", ")) + QStringLiteral("T%1").arg(kv.first);
+    if (n <= 0)
+        m_numberNote->setText(QStringLiteral("<span style='color:#b04a00'>Takım No yazın.</span>") +
+                              (list.isEmpty() ? QString() : QStringLiteral(" Programda kullanılan: %1").arg(list)));
+    else if (it != m_used.end())
+        m_numberNote->setText(QStringLiteral("<span style='color:#b04a00'><b>T%1 kullanılıyor:</b> %2</span>").arg(n).arg(it->second.toHtmlEscaped()));
+    else if (n == m_currentNumber)
+        m_numberNote->setText(QStringLiteral("Takımın şu anki numarası."));
+    else
+        m_numberNote->setText(QStringLiteral("<span style='color:#1d7a3a'>T%1 bu programda boş.</span>").arg(n));
 }
 
 void ToolEditDialog::focusNumber() {

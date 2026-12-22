@@ -5,6 +5,7 @@
 
 #include <QDialog>
 #include <functional>
+#include <map>
 #include <vector>
 
 class QButtonGroup;
@@ -30,6 +31,11 @@ public:
     Tool tool() const { return m_tool; }
     void setExtraCheck(std::function<QStringList(const Tool &)> f) { m_extraCheck = std::move(f); }
     void setTitle(const QString &t);
+    // Depo takımı: T numarası yoktur (Takım No, Ofset ve magazin sekmesi gizlenir)
+    void setDepotMode();
+    // Programa takım alma: Takım No boş açılır, kullanıcı yazar. used: programdaki takımlar (T -> ad)
+    // current > 0: programdaki takım düzenleniyor (numarası dolu gelir, çakışmada takas); 0: numara boş açılır
+    void setProgramMode(const std::map<int, QString> &used, int current = 0);
     void focusNumber();  // açılınca Genel sekmesi, Takım No alanı seçili
 
 protected:
@@ -52,6 +58,7 @@ private:
     void suggestCuts();
     void help();
     void tryAccept();
+    void updateNumberNote();
     QDoubleSpinBox *len(double lo, double hi);
     double mm(const QDoubleSpinBox *s) const;
     void setMm(QDoubleSpinBox *s, double v);
@@ -69,6 +76,10 @@ private:
     std::function<QStringList(const Tool &)> m_extraCheck;
     std::vector<QDoubleSpinBox *> m_lengths;  // birim değişince çevrilen uzunluk alanları
 
+    bool m_depotMode = false, m_programMode = false;
+    std::map<int, QString> m_used;
+    int m_currentNumber = 0;
+    QLabel *m_numberLabel = nullptr, *m_offsetLabel = nullptr, *m_numberNote = nullptr;
     QLabel *m_title = nullptr;
     QTabWidget *m_tabs = nullptr;
     // Genel

@@ -1394,7 +1394,7 @@ void apply(Operation &op, const MachiningContext &ctx, const Tool &tool, double 
         if (e.mesh && p.stockType == 1) {
             const Tool *ref = findToolIn(ctx, p.refToolNumber);
             if (!ref) {
-                op.warnings << QStringLiteral("Kaba işleme takımı T%1 kütüphanede yok; artık bölge süzmesi yapılmadı.").arg(p.refToolNumber);
+                op.warnings << QStringLiteral("Kaba işleme takımı T%1 programda yok; artık bölge süzmesi yapılmadı.").arg(p.refToolNumber);
             } else if (ref->diameter <= tool.diameter + 1e-6 && ref->cornerRadius <= tool.cornerRadius + 1e-6) {
                 op.warnings << QStringLiteral("Önceki takım (T%1) bu takımdan büyük değil; artık malzeme yok sayıldı, tüm yüzey işlenir.").arg(ref->number);
             } else {

@@ -699,3 +699,20 @@ QPixmap angleHeadPicture(double angleDeg, int w, int h) {
     pa.drawText(QRectF(0, h - 22, w, 20), Qt::AlignCenter, QStringLiteral("Açı %1°").arg(n(angleDeg)));
     return pm;
 }
+
+QIcon favoriteIcon(int size) {
+    QPixmap pm(size * 2, size * 2);
+    pm.setDevicePixelRatio(2);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing);
+    QPolygonF star;
+    for (int i = 0; i < 10; ++i) {
+        const double r = size * (i % 2 ? 0.20 : 0.46), a = -kPi / 2 + i * kPi / 5;
+        star << QPointF(size / 2.0 + r * std::cos(a), size * 0.53 + r * std::sin(a));
+    }
+    p.setPen(QPen(QColor(176, 122, 0), 1));
+    p.setBrush(QColor(247, 190, 38));
+    p.drawPolygon(star);
+    return QIcon(pm);
+}

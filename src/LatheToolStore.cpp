@@ -28,6 +28,7 @@
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
+QIcon favoriteIcon(int size);  // ToolPictures.cpp (başlığı freze Tool'u getirir, ad çakışır)
 using namespace lathe;
 
 void saveLatheLibrary(const std::vector<Tool> &lib);
@@ -103,7 +104,7 @@ LatheToolStoreDialog::LatheToolStoreDialog(QWidget *parent, bool selectMode) : Q
     m_tabs = new QTabWidget;
     m_tabs->setIconSize(QSize(20, 20));
     left->addWidget(m_tabs, 1);
-    const QStringList tabNames = {QStringLiteral("Torna"), QStringLiteral("Delik"), QStringLiteral("Tahrikli")};
+    const QStringList tabNames = {QStringLiteral("Torna"), QStringLiteral("Delik"), QStringLiteral("Tahrikli"), QStringLiteral("Sık Kullanılanlar")};
     auto tabIcon = [](ToolKind k) {
         Tool t;
         t.kind = k;
@@ -111,7 +112,7 @@ LatheToolStoreDialog::LatheToolStoreDialog(QWidget *parent, bool selectMode) : Q
         t.deriveHolder();
         return latheToolIcon(t, 20);
     };
-    for (int i = 0; i < 3; ++i) {
+    for (int i : {3, 0, 1, 2}) {  // Sık Kullanılanlar en başta
         auto *t = new QTreeWidget;
         t->setRootIsDecorated(false);
         t->setAlternatingRowColors(true);
@@ -119,19 +120,27 @@ LatheToolStoreDialog::LatheToolStoreDialog(QWidget *parent, bool selectMode) : Q
         t->setIconSize(QSize(22, 22));
         t->setSelectionMode(QAbstractItemView::SingleSelection);
         m_trees[i] = t;
-        m_tabs->addTab(t, tabIcon(i == 0 ? ToolKind::ODTurn : i == 1 ? ToolKind::Drill : ToolKind::LiveAxial), tabNames[i]);
+        m_tabs->addTab(t, i == 3 ? favoriteIcon(20) : tabIcon(i == 0 ? ToolKind::ODTurn : i == 1 ? ToolKind::Drill : ToolKind::LiveAxial), tabNames[i]);
         connect(t, &QTreeWidget::currentItemChanged, this, [this] { updatePreview(); });
+        t->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(t, &QTreeWidget::customContextMenuRequested, this, [this, t](const QPoint &p) {
+            const int i = currentIndex();
+            if (i < 0) return;
+            QMenu m(this);
+            m.addAction(favoriteIcon(16), m_lib[size_t(i)].favorite ? QStringLiteral("Sık Kullanılanlardan Çıkar") : QStringLiteral("Sık Kullanılanlara Ekle"), this,
+                        [this] { toggleFavorite(); });
+            m.exec(t->viewport()->mapToGlobal(p));
+        });
         connect(t, &QTreeWidget::itemDoubleClicked, this, [this, selectMode] {
             if (selectMode) {
-                m_selected = currentIndex();
-                if (m_selected >= 0) accept();
+                chooseCurrent();
             }
         });
     }
     auto *probe = new QWidget;
     m_tabs->addTab(probe, QStringLiteral("Prob"));
-    m_tabs->setTabEnabled(3, false);
-    m_tabs->setTabToolTip(3, QStringLiteral("SL2500BM'de torna probu yok"));
+    m_tabs->setTabEnabled(4, false);
+    m_tabs->setTabToolTip(4, QStringLiteral("SL2500BM'de torna probu yok"));
     // alt: takım tipi filtre simgeleri
     auto *fb = new QHBoxLayout;
     fb->setSpacing(2);
@@ -148,14 +157,16 @@ LatheToolStoreDialog::LatheToolStoreDialog(QWidget *parent, bool selectMode) : Q
         if (k.first == ToolKind::IDTurn) { sample.shape = 'C'; sample.noseR = 0.4; }
         if (k.first == ToolKind::ODGroove || k.first == ToolKind::IDGroove || k.first == ToolKind::Parting) { sample.width = 3; sample.depthMax = 8; }
         auto *b = new QToolButton;
-        b->setCheckable(true);
-        b->setChecked(true);
+        b->setCheckable(true);  // Freze gibi: hiçbiri basılı değil = hepsi görünür
+        b->setFixedSize(36, 36);
         b->setIcon(latheToolIcon(sample, 24));
-        b->setIconSize(QSize(26, 26));
-        b->setToolTip(k.second);
+        b->setIconSize(QSize(28, 28));
+        b->setToolTip(QStringLiteral("%1: yalnız bu tipteki takımları göster (birden fazla seçilebilir)").arg(k.second));
         b->setProperty("kind", int(k.first));
-        b->setAutoRaise(true);
-        connect(b, &QToolButton::toggled, this, [this] { refresh(); });
+        b->setAutoRaise(false);
+        connect(b, &QToolButton::toggled, this, [this] {
+            if (m_filterNow) m_filterNow();
+        });
         fb->addWidget(b);
         m_filters.push_back(b);
     }
@@ -188,6 +199,10 @@ LatheToolStoreDialog::LatheToolStoreDialog(QWidget *parent, bool selectMode) : Q
     auto *bEdit = btn(QStringLiteral("Düzenle…"));
     auto *bDel = btn(QStringLiteral("Sil"));
     auto *bCopy = btn(QStringLiteral("Kopyala…"));
+    m_fav = btn(QStringLiteral("Sık Kullanılanlara Ekle"));
+    m_fav->setIcon(favoriteIcon(16));
+    m_fav->setToolTip(QStringLiteral("Seçili takımı Sık Kullanılanlar sekmesine ekle ya da oradan çıkar (takım depoda kalır)"));
+    connect(m_fav, &QPushButton::clicked, this, [this] { toggleFavorite(); });
     right->addWidget(tg);
     auto *pg = new QGroupBox(QStringLiteral("Görsel"));
     auto *pgl = new QVBoxLayout(pg);
@@ -196,6 +211,8 @@ LatheToolStoreDialog::LatheToolStoreDialog(QWidget *parent, bool selectMode) : Q
     m_prevInfo = new QLabel;
     m_prevInfo->setWordWrap(true);
     m_prevInfo->setFixedWidth(230);
+    m_prevInfo->setMinimumHeight(6 * fontMetrics().lineSpacing());  // takım seçilince pencere büyüyüp kaymasın
+    m_prevInfo->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     pgl->addWidget(m_preview);
     pgl->addWidget(m_prevInfo);
     right->addWidget(pg);
@@ -206,7 +223,6 @@ LatheToolStoreDialog::LatheToolStoreDialog(QWidget *parent, bool selectMode) : Q
     bFilt->setToolTip(QStringLiteral("Ad, tutucu veya uç kodunda geçen metne göre süz"));
     auto *useFilter = new QPushButton(QStringLiteral("Filtre Kullan"));
     useFilter->setCheckable(true);
-    useFilter->setChecked(true);
     fgl->addWidget(bFilt);
     fgl->addWidget(useFilter);
     right->addWidget(fg);
@@ -242,27 +258,35 @@ LatheToolStoreDialog::LatheToolStoreDialog(QWidget *parent, bool selectMode) : Q
 
     auto filterNow = [this, search, useFilter] {
         const QString q = search->text().trimmed();
-        for (QTreeWidget *t : m_trees)
+        bool anyKind = false;
+        for (QToolButton *b : m_filters) anyKind = anyKind || b->isChecked();
+        for (QTreeWidget *t : m_trees) {
             for (int i = 0; i < t->topLevelItemCount(); ++i) {
                 QTreeWidgetItem *it = t->topLevelItem(i);
                 const int idx = it->data(0, kRoleIdx).toInt();
                 bool show = true;
-                if (useFilter->isChecked() && idx >= 0 && idx < int(m_lib.size())) {
+                if (idx >= 0 && idx < int(m_lib.size())) {
                     const Tool &tl = m_lib[idx];
-                    for (QToolButton *b : m_filters)
-                        if (b->property("kind").toInt() == int(tl.kind) && !b->isChecked()) show = false;
-                    if (!q.isEmpty()) {
+                    if (anyKind) {
+                        show = false;
+                        for (QToolButton *b : m_filters)
+                            if (b->isChecked() && b->property("kind").toInt() == int(tl.kind)) show = true;
+                    }
+                    if (useFilter->isChecked() && !q.isEmpty()) {
                         const QString hay = tl.name + QLatin1Char(' ') + tl.holder + QLatin1Char(' ') + tl.insert + QLatin1Char(' ') + toolKindName(tl.kind);
                         show = show && hay.contains(q, Qt::CaseInsensitive);
                     }
                 }
                 it->setHidden(!show);
             }
+            if (t->currentItem() && t->currentItem()->isHidden()) t->setCurrentItem(nullptr);  // görünmeyen takım seçili kalmasın
+        }
+        updatePreview();
     };
     connect(search, &QLineEdit::textChanged, this, filterNow);
     connect(useFilter, &QPushButton::toggled, this, filterNow);
     connect(m_inch, &QPushButton::toggled, this, [this] { refresh(); });
-    connect(m_tabs, &QTabWidget::currentChanged, this, [this] { updatePreview(); });
+    connect(m_tabs, &QTabWidget::currentChanged, this, [this] { updateKindButtons(); });
     connect(bFilt, &QPushButton::clicked, this, [this, search, useFilter] {
         bool ok = false;
         const QString t = QInputDialog::getText(this, QStringLiteral("Takım filtresi"), QStringLiteral("Ad, tutucu veya uç kodunda geçen metin:"),
@@ -318,7 +342,7 @@ LatheToolStoreDialog::LatheToolStoreDialog(QWidget *parent, bool selectMode) : Q
                                  QStringLiteral("<b>Sekmeler</b>: Torna, Delik, Tahrikli takımlar ayrı listelenir.<br>"
                                                 "<b>Görsel</b>: seçili takım gerçek ölçülü tutucusuyla (SL2500BM: dış kalemler 25x25 kare saplı, "
                                                 "iç kalemler yuvarlak saplı bara) çizilir; f, b, ØD ölçüleri gösterilir.<br>"
-                                                "<b>Alttaki simgeler</b>: yalnız seçili takım tiplerini gösterir.<br>"
+                                                "<b>Alttaki simgeler</b>: bir tipe basınca yalnız o tip görünür, hiçbiri basılı değilken hepsi görünür.<br>"
                                                 "<b>Oluştur / Düzenle / Kopyala</b>: takım penceresini açar (tutucu ölçüleri Diğer sekmesinde).<br>"
                                                 "<b>Filtre</b>: Takımlar… ile metin girin, Filtre Kullan ile açıp kapatın.<br>"
                                                 "<b>İnç / Milimetre</b>: yalnız gösterim birimi."));
@@ -338,12 +362,13 @@ LatheToolStoreDialog::LatheToolStoreDialog(QWidget *parent, bool selectMode) : Q
 
     connect(bNew, &QPushButton::clicked, this, [this] {
         Tool t;
-        const int tab = m_tabs->currentIndex();
+        const int tab = m_tabs->currentIndex() - 1;  // -1: Sık Kullanılanlar
+        t.favorite = tab < 0;
         t.kind = tab == 1 ? ToolKind::Drill : tab == 2 ? ToolKind::LiveAxial : ToolKind::ODTurn;
         t.applyIsoInsert(QStringLiteral("CNMG 120408"));
         t.name = QStringLiteral("Yeni takım");
         t.station = 0;
-        LatheToolDialog d(t, this, nullptr, true);
+        LatheToolDialog d(t, this, true);
         if (d.exec() != QDialog::Accepted) return;
         m_lib.push_back(t);
         saveLatheLibrary(m_lib);
@@ -353,7 +378,7 @@ LatheToolStoreDialog::LatheToolStoreDialog(QWidget *parent, bool selectMode) : Q
         const int i = currentIndex();
         if (i < 0) return;
         Tool t = m_lib[i];
-        LatheToolDialog d(t, this, nullptr, true);
+        LatheToolDialog d(t, this, true);
         if (d.exec() != QDialog::Accepted) return;
         m_lib[i] = t;
         saveLatheLibrary(m_lib);
@@ -374,8 +399,9 @@ LatheToolStoreDialog::LatheToolStoreDialog(QWidget *parent, bool selectMode) : Q
         const int i = currentIndex();
         if (i < 0) return;
         Tool t = m_lib[i];
+        t.favorite = m_tabs->currentIndex() == 0;
         t.name += QStringLiteral(" (kopya)");
-        LatheToolDialog d(t, this, nullptr, true);
+        LatheToolDialog d(t, this, true);
         if (d.exec() != QDialog::Accepted) return;
         m_lib.push_back(t);
         saveLatheLibrary(m_lib);
@@ -394,19 +420,37 @@ LatheToolStoreDialog::LatheToolStoreDialog(QWidget *parent, bool selectMode) : Q
             QMessageBox::information(this, QStringLiteral("Takım Deposu"), QStringLiteral("Listeden bir takım seçin."));
             return;
         }
-        accept();
+        chooseCurrent();
     });
     connect(bCancel, &QPushButton::clicked, this, &QDialog::reject);
+    m_tabs->setCurrentIndex(1);
     refresh();
-    filterNow();
+    updateKindButtons();
     if (m_trees[0]->topLevelItemCount() > 0 && !currentTree()->currentItem()) m_trees[0]->setCurrentItem(m_trees[0]->topLevelItem(0));
     updatePreview();
     resize(1250, 700);
 }
 
+void LatheToolStoreDialog::chooseCurrent() {
+    m_selected = currentIndex();
+    if (m_selected < 0) return;
+    if (m_assign) {  // ikinci adım: takım penceresi; T burada yazılır, ayarlar yalnız bu programda geçerli
+        Tool t = m_lib[size_t(m_selected)];
+        t.library = t.name;
+        LatheToolDialog d(t, this, false, &m_used);
+        if (d.exec() != QDialog::Accepted) {
+            m_selected = -1;
+            return;
+        }
+        m_program = t;
+        m_program.favorite = false;
+    }
+    accept();
+}
+
 QTreeWidget *LatheToolStoreDialog::currentTree() const {
     const int t = m_tabs->currentIndex();
-    return t >= 0 && t < 3 ? m_trees[t] : nullptr;
+    return t == 0 ? m_trees[3] : t > 0 && t < 4 ? m_trees[t - 1] : nullptr;
 }
 
 int LatheToolStoreDialog::currentIndex() const {
@@ -417,6 +461,7 @@ int LatheToolStoreDialog::currentIndex() const {
 }
 
 Tool LatheToolStoreDialog::selectedTool() const {
+    if (m_assign) return m_program;
     return m_selected >= 0 && m_selected < int(m_lib.size()) ? m_lib[m_selected] : Tool();
 }
 
@@ -430,6 +475,8 @@ void LatheToolStoreDialog::refresh() {
                                  QStringLiteral("Kenar Açısı"), QStringLiteral("Genişlik (%1)").arg(lu), QStringLiteral("ISO Uç"), QStringLiteral("Tip"),
                                  QStringLiteral("Tutucu"), QStringLiteral("Sap"), QStringLiteral("f (%1)").arg(lu), QStringLiteral("l1 (%1)").arg(lu),
                                  QStringLiteral("En Küçük Delik (%1)").arg(lu)});
+    m_trees[3]->setHeaderLabels({QStringLiteral("Takım Tanımı"), QStringLiteral("Tip"), QStringLiteral("Uç"), QStringLiteral("Uç Radyusu (%1)").arg(lu),
+                                 QStringLiteral("Çap (%1)").arg(lu), QStringLiteral("Genişlik (%1)").arg(lu), QStringLiteral("Tutucu"), QStringLiteral("Sap")});
     for (int i = 1; i < 3; ++i)
         m_trees[i]->setHeaderLabels({QStringLiteral("Takım Tanımı"), QStringLiteral("Tip"), QStringLiteral("Çap (%1)").arg(lu),
                                      QStringLiteral("Uç Açısı"), QStringLiteral("Tutucu"), QStringLiteral("Uç"), QStringLiteral("Tutucu Çapı (%1)").arg(lu)});
@@ -443,7 +490,7 @@ void LatheToolStoreDialog::refresh() {
         auto *it = new NumItem(m_trees[tab]);
         it->setData(0, kRoleIdx, i);
         it->setIcon(0, latheToolIcon(t, 22));
-        it->setText(0, t.name);
+        it->setText(0, t.favorite ? t.name + QStringLiteral("  ★") : t.name);
         it->setToolTip(0, QStringLiteral("%1\nTutucu: %2\nUç: %3").arg(t.name, t.holder, t.insert));
         auto setNum = [&](int c, double v, const QString &txt) {
             it->setText(c, txt);
@@ -474,6 +521,21 @@ void LatheToolStoreDialog::refresh() {
             it->setText(5, t.insert);
             setNum(6, t.shankB, num(t.shankB, 0));
         }
+        if (t.favorite) {
+            it = new NumItem(m_trees[3]);
+            it->setData(0, kRoleIdx, i);
+            it->setIcon(0, latheToolIcon(t, 22));
+            it->setText(0, t.name);
+            it->setText(1, toolKindName(t.kind));
+            it->setText(2, t.insert);
+            const bool groove = t.kind == ToolKind::ODGroove || t.kind == ToolKind::IDGroove || t.kind == ToolKind::Parting;
+            const bool hole = tab != 0;
+            setNum(3, hole ? 0 : t.noseR, hole ? QString() : num(t.noseR, 1));
+            setNum(4, hole || t.isInternal() ? t.dia : 0, hole || t.isInternal() ? num(t.dia, hole ? 2 : 0) : QString());
+            setNum(5, groove ? t.width : 0, groove ? num(t.width, 1) : QString());
+            it->setText(6, t.holder);
+            it->setText(7, t.shankText());
+        }
     }
     for (QTreeWidget *t : m_trees) {
         t->setSortingEnabled(true);
@@ -483,8 +545,46 @@ void LatheToolStoreDialog::refresh() {
     if (m_filterNow) m_filterNow();
 }
 
+// Açık sekmedeki takım tiplerinin düğmeleri görünür; sekme değişince filtre kalkar (Freze ile aynı)
+void LatheToolStoreDialog::updateKindButtons() {
+    const int tree = m_tabs->currentIndex() - 1;  // -1: Sık Kullanılanlar
+    for (QToolButton *b : m_filters) {
+        const ToolKind k = ToolKind(b->property("kind").toInt());
+        bool show = tabOf(k) == tree;
+        if (tree < 0) {
+            show = false;
+            for (const Tool &t : m_lib) show = show || (t.favorite && t.kind == k);
+        }
+        const QSignalBlocker block(b);
+        b->setChecked(false);
+        b->setVisible(show);
+    }
+    if (m_filterNow) m_filterNow();
+}
+
+void LatheToolStoreDialog::setProgramTools(const std::map<int, QString> &used) {
+    m_assign = true;
+    m_used = used;
+    if (m_trees[3]->topLevelItemCount() > 0) m_tabs->setCurrentIndex(0);  // sık kullanılan varsa depo oradan açılır
+}
+
+void LatheToolStoreDialog::toggleFavorite() {
+    const int i = currentIndex();
+    if (i < 0) return;
+    m_lib[size_t(i)].favorite = !m_lib[size_t(i)].favorite;
+    saveLatheLibrary(m_lib);
+    refresh();
+    if (m_tabs->currentIndex() == 0) updateKindButtons();
+    if (QTreeWidget *t = currentTree())  // aynı takım seçili kalsın
+        for (int k = 0; k < t->topLevelItemCount(); ++k)
+            if (t->topLevelItem(k)->data(0, kRoleIdx).toInt() == i) t->setCurrentItem(t->topLevelItem(k));
+    updatePreview();
+}
+
 void LatheToolStoreDialog::updatePreview() {
     const int i = currentIndex();
+    m_fav->setEnabled(i >= 0);
+    m_fav->setText(i >= 0 && m_lib[size_t(i)].favorite ? QStringLiteral("Sık Kullanılanlardan Çıkar") : QStringLiteral("Sık Kullanılanlara Ekle"));
     if (i < 0) {
         m_preview->setTool(nullptr);
         m_prevInfo->setText(QString());

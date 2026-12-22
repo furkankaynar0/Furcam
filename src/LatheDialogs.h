@@ -1,4 +1,5 @@
 #pragma once
+#include <map>
 // Torna işlem penceresi (sekmeli), torna takım penceresi ve torna strateji simgeleri
 #include "Lathe.h"
 
@@ -30,7 +31,9 @@ QIcon latheCycleIcon(int which, int size = 32);
 class LatheOpDialog : public QDialog {
     Q_OBJECT
 public:
-    LatheOpDialog(lathe::Operation &op, const lathe::Job &job, QWidget *parent = nullptr);
+    // pickTool: "Takım Deposu…" düğmesi; depodan seçilen takımı programa ekler ve verilen T'yi döner (vazgeçilirse 0)
+    using ToolPicker = std::function<int(QWidget *)>;
+    LatheOpDialog(lathe::Operation &op, const lathe::Job &job, QWidget *parent = nullptr, ToolPicker pickTool = {});
 
 private:
     lathe::Operation &m_op;
@@ -40,8 +43,10 @@ private:
 class LatheToolDialog : public QDialog {
     Q_OBJECT
 public:
-    // turret: taretteki takımlar (resimde dolu istasyonlar). libraryMode: depo takımı (Takım No / Ofset yok)
-    LatheToolDialog(lathe::Tool &tool, QWidget *parent = nullptr, const std::vector<lathe::Tool> *turret = nullptr, bool libraryMode = false);
+    // libraryMode: depo takımı (Takım No / Ofset yok)
+    LatheToolDialog(lathe::Tool &tool, QWidget *parent = nullptr, bool libraryMode = false,
+                    const std::map<int, QString> *program = nullptr, int current = 0);
+    // program: programdaki diğer takımlar (T -> ad). current 0: Takım No boş açılır; >0: programdaki takım düzenleniyor, çakışmada takas
 
 private:
     lathe::Tool &m_tool;
@@ -60,8 +65,14 @@ public:
     explicit LatheToolStoreDialog(QWidget *parent = nullptr, bool selectMode = true);
     bool hasSelection() const { return m_selected >= 0; }
     lathe::Tool selectedTool() const;
+    // Programa takım seçme: Seç'ten sonra takım penceresi açılır, T orada yazılır (used: programdaki takımlar, T -> ad)
+    void setProgramTools(const std::map<int, QString> &used);
 
 private:
+    void chooseCurrent();
+    bool m_assign = false;
+    std::map<int, QString> m_used;
+    lathe::Tool m_program;
     void refresh();
     void updatePreview();
     int currentIndex() const;
@@ -71,7 +82,10 @@ private:
     lathe::Tool m_prevTool;
     std::vector<lathe::Tool> m_lib;
     QTabWidget *m_tabs = nullptr;
-    QTreeWidget *m_trees[3] = {nullptr, nullptr, nullptr};
+    QTreeWidget *m_trees[4] = {nullptr, nullptr, nullptr, nullptr};  // Torna, Delik, Tahrikli, Sık Kullanılanlar (sekmede en başta)
+    class QPushButton *m_fav = nullptr;
+    void toggleFavorite();
+    void updateKindButtons();
     std::vector<QToolButton *> m_filters;
     class QPushButton *m_inch = nullptr;
     int m_selected = -1;

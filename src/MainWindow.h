@@ -13,6 +13,7 @@
 #include <QMainWindow>
 #include <atomic>
 #include <QVector3D>
+#include <map>
 #include <set>
 #include <vector>
 
@@ -66,7 +67,6 @@ private slots:
     void onPhotoRelief();
     void onStockChanged();
     void onToolLibrary();
-    void toolLibraryChanged();  // işlem penceresinden kütüphane değişince: kaydet, ağacı yenile
     void onAddOperation(OpType type);
     void onEditOperation(int index);
     void onRecomputeAll();
@@ -93,7 +93,17 @@ private:
     void onFeatureTreeSelection();
     void onRibbonPage(int page);
     void setActiveTool(int number);             // 0 = otomatik takım seçimi
-    void fillToolMenu(QMenu *menu);
+    void pickToolFromStore();  // takım deposundan seç, T numarasını ver, etkin takım yap
+    // --- Depo ve programdaki takımlar (MainWindowTools.cpp) ---
+    void loadDepot();
+    std::map<int, QString> usedTools() const;  // işlemlerde kullanılan + seçili takım: T -> ad
+    int pickDepotTool(QWidget *parent, ToolCategory category);  // depodan programa alır; verilen T, vazgeçilirse 0
+    void markToolChanges(const ToolLibrary &before);            // takımı değişen işlemler yeniden hesaplanır
+    void editProgramTool(int number);
+    void changeProgramTool(int number, Tool t);  // T değiştiyse işlemler de yeni numarayı alır
+    ToolLibrary planningTools() const;           // programdaki takımlar + geçici numaralı depo
+    // Planda kullanılan depo takımlarına T verip programa ekler. map: geçici numara -> T. Vazgeçilirse false
+    bool assignToolNumbers(const ToolLibrary &planned, const std::vector<int> &numbers, bool ask, std::map<int, int> &map);
     // G kodu üretir (dosyaya yazmadan); işlem yoksa false
     bool generateGcode(QString &code, QStringList &warnings, const QString &programName);
     void onGcodePreview();
@@ -128,7 +138,8 @@ private:
     Drawing2D m_drawing;
     Stock m_stock;
     MachineLimits m_machine;
-    ToolLibrary m_tools;
+    ToolLibrary m_tools;  // yalnız bu programın takımları (T numaralı); .fcam ile saklanır
+    ToolLibrary m_depot;  // takım deposu: tüm programlar için ortak, T numarası kullanılmaz
     std::vector<Operation> m_ops;
     std::vector<Feature> m_featuresAll;  // Modeldeki tüm unsurlar (süzülmemiş)
     FeatureSearchOptions m_featOpts;     // Unsur Bul seçenekleri

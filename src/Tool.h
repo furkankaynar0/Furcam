@@ -57,6 +57,7 @@ struct Tool {
     int number = 1;                  // Takım No (T)
     int offset = 0;                  // Ofset (H). 0 = takım numarasıyla aynı
     QString name;                    // TakımDeposu adı (takım tanımı)
+    bool favorite = false;           // Depoda "Sık Kullanılanlar" sekmesinde
     QString mountName;               // Bağlama tanımı
     QString description;             // Açıklama
     QString groupCode;               // Grup kodu
@@ -110,6 +111,11 @@ struct Tool {
     QJsonObject toJson() const;
     static Tool fromJson(const QJsonObject &o);
 };
+
+// Otomatik planlamada depo takımlarının geçici numaraları buradan başlar; T numarası sonra kullanıcıdan alınır
+constexpr int kDepotNumberBase = 100000;
+// "T9  " ya da T'si henüz verilmemiş depo takımı için boş metin
+inline QString toolNumberPrefix(int number) { return number >= kDepotNumberBase ? QString() : QStringLiteral("T%1  ").arg(number); }
 
 class ToolLibrary {
 public:

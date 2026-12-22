@@ -97,9 +97,7 @@ RoughDialog::RoughDialog(const Operation &op, const MachiningContext &ctx, Mater
     m_undercut = check(g, 0, QStringLiteral("Terskesim Bul"), p.findUndercut);
     m_undercut->setToolTip(QStringLiteral("Modeldeki alttan görünen (ters açılı) yüzeyler bulunur, uyarı ve G-kod yorumu olarak bildirilir."));
     m_refTool = new QComboBox;
-    if (ctx.tools)
-        for (const Tool &t : ctx.tools->tools) m_refTool->addItem(QStringLiteral("T%1  %2").arg(t.number).arg(t.name), t.number);
-    m_refTool->setCurrentIndex(std::max(0, m_refTool->findData(p.refToolNumber)));
+    fillRefTools(p.refToolNumber);
     m_refTool->setToolTip(QStringLiteral("Kütük tipi Önceki Takım: malzemeyi bırakan önceki kaba takım."));
     field(g, 1, QStringLiteral("Önceki Takım"), m_refTool);
     next(g);
@@ -498,6 +496,14 @@ void RoughDialog::refresh() {
     m_picDepth->setPixmap(oppic::depth(m_flats->isChecked() || m_prism->isChecked(), 230, 165));
     m_picCtrl->setPixmap(oppic::control(m_order->currentIndex(), m_regional->isChecked(), 230, 165));
     m_picApp->setPixmap(oppic::approach(m_appType->currentIndex(), 230, 165));
+}
+
+void RoughDialog::fillRefTools(int selectNumber) {
+    const QSignalBlocker b(m_refTool);
+    m_refTool->clear();
+    if (m_ctx.tools)
+        for (const Tool &t : m_ctx.tools->tools) m_refTool->addItem(QStringLiteral("T%1  %2").arg(t.number).arg(t.name), t.number);
+    m_refTool->setCurrentIndex(std::max(0, m_refTool->findData(selectNumber)));
 }
 
 Operation RoughDialog::result() const {

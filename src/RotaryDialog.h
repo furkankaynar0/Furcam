@@ -12,19 +12,17 @@ class RotaryDialog : public OpDialogBase {
 public:
     RotaryDialog(const Operation &op, const MachiningContext &ctx, MaterialGroup material, int maxRpm, QWidget *parent = nullptr);
     Operation result() const override;
-    void setToolLibrary(ToolLibrary *lib) override { m_lib = lib; }
-    bool libraryChanged() const override { return false; }
     int pageCount() const override { return 1; }
     int tabCount() const override { return 1; }
     void showPage(int, int) override {}
 
 private:
     void applyCutting();
+    void fillTools(int selectNumber);
     Operation m_op;
     MachiningContext m_ctx;
     MaterialGroup m_material;
     int m_maxRpm;
-    ToolLibrary *m_lib = nullptr;
     QComboBox *m_tool = nullptr, *m_style = nullptr, *m_quality = nullptr;
     QSpinBox *m_rpm = nullptr;
     QDoubleSpinBox *m_feed = nullptr, *m_plunge = nullptr, *m_stepDown = nullptr, *m_stepOver = nullptr, *m_allow = nullptr;

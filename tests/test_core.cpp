@@ -236,7 +236,7 @@ static void testTools(const QString &dir) {
     // ATC uyarısı
     Tool far = lib.tools[0];
     far.number = 30;
-    CHECK(!far.warnings(24, 12000).isEmpty());
+    CHECK(far.warnings(24, 12000).isEmpty());  // magazin dizilimi tutulmaz: büyük T numarası uyarı vermez
     // Takıma özel kesme verisi öneriyi geçer, devir sınırı uygulanır
     Tool own = lib.tools[1];
     own.defaultRpm = 15000;
@@ -5905,6 +5905,39 @@ static void testStrategyRules() {
     CHECK(!back.fromJson("{}"));
 }
 
+// İki ayrı işte aynı T9: her proje dosyası kendi takımını ve ayarını taşır, karışmaz
+static void testToolsPerProject(const QString &dir) {
+    for (const double dia : {10.0, 12.0}) {
+        ProjectData d;
+        Tool t;
+        t.number = 9;
+        t.diameter = dia;
+        t.stickout = dia + 30;
+        d.tools.tools = {t};
+        CHECK(saveProject(QStringLiteral("%1/t9-%2.fcam").arg(dir).arg(dia), d));
+        lathe::ProjectFile lf;
+        lathe::Tool lt;
+        lt.station = 9;
+        lt.dia = dia;
+        lathe::Job lj;
+        lj.tools = {lt};
+        lf.state = lj.toJson();
+        CHECK(lathe::saveProjectFile(QStringLiteral("%1/t9-%2.tcam").arg(dir).arg(dia), lf));
+    }
+    for (const double dia : {10.0, 12.0, 10.0}) {
+        ProjectData d;
+        CHECK(loadProject(QStringLiteral("%1/t9-%2.fcam").arg(dir).arg(dia), d));
+        const Tool *t = d.tools.find(9);
+        CHECK(d.tools.tools.size() == 1 && t && std::abs(t->diameter - dia) < 1e-9 && std::abs(t->stickout - dia - 30) < 1e-9);
+        lathe::ProjectFile lf;
+        CHECK(lathe::loadProjectFile(QStringLiteral("%1/t9-%2.tcam").arg(dir).arg(dia), lf));
+        lathe::Job lj;
+        lj.fromJson(lf.state);
+        const lathe::Tool *lt = lj.tool(9);
+        CHECK(lj.tools.size() == 1 && lt && std::abs(lt->dia - dia) < 1e-9);
+    }
+}
+
 int main() {
     testFastClMapExact();
 #ifndef _WIN32
@@ -5921,6 +5954,8 @@ int main() {
     if (qEnvironmentVariableIsSet("FURCAM_TEST_WIRE")) { testWireEdm(); testWireV059(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_ROUGH")) { testRoughV042(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LATHE")) { testLathe(); testLatheInternalExit(); testLatheFeatures(); testLatheCycles(); testLatheV038(); testLatheHolders(); testLatheCMill(); if (qEnvironmentVariableIsEmpty("FURCAM_TEST_LATHE_ONLY")) testCadImport(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_TOOLS")) { testToolsPerProject(tmp.path()); return g_fail ? 1 : 0; }
+    testToolsPerProject(tmp.path());
     testAsciiStl(tmp.path());
     testBinaryRoundTrip(tmp.path());
     testBadStl(tmp.path());

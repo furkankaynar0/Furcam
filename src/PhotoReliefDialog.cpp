@@ -282,7 +282,7 @@ void PhotoReliefDialog::fillTools() {
         for (const Tool &t : m_lib.tools)
             if (isCuttingMill(t.type) && std::find(list.begin(), list.end(), &t) == list.end()) list.push_back(&t);
         for (const Tool *t : list)
-            c->addItem(QStringLiteral("T%1  %2").arg(t->number).arg(t->name.isEmpty() ? toolTypeName(t->type) : t->name), t->number);
+            c->addItem(QStringLiteral("%1%2").arg(toolNumberPrefix(t->number), t->name.isEmpty() ? toolTypeName(t->type) : t->name), t->number);
         const int at = c->findData(current);
         c->setCurrentIndex(at >= 0 ? at : 0);
     };
