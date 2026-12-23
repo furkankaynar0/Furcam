@@ -1,6 +1,7 @@
 #include "Theme.h"
 #include "CrashGuard.h"
 #include "MainWindow.h"
+#include "Viewer.h"
 #include "ProjectGuard.h"
 
 #include <QMessageBox>
@@ -90,6 +91,9 @@ int main(int argc, char *argv[]) {
         if (qEnvironmentVariableIsSet("FURCAM_ROTDEMO")) w.rotaryDemo(qEnvironmentVariableIntValue("FURCAM_ROTDEMO"));
         if (qEnvironmentVariableIsSet("FURCAM_SETUP2")) w.setupDemo();  // ikinci bağlama örneği
         if (qEnvironmentVariableIsSet("FURCAM_SIMAT")) w.simulateDemo(qEnvironmentVariable("FURCAM_SIMAT").toDouble());
+        // FURCAM_ORBIT=<dx>,<dy>: görünüm fareyle bu kadar piksel sürüklenmiş gibi döner
+        if (const QStringList o = qEnvironmentVariable("FURCAM_ORBIT").split(','); o.size() == 2)
+            if (auto *v = w.findChild<Viewer *>()) v->orbit(o[0].toFloat(), o[1].toFloat());
         if (const QString nc = qEnvironmentVariable("FURCAM_NCCHECK"); !nc.isEmpty()) w.openNcCheck(nc == QLatin1String("1") ? QString() : nc);
         QTimer::singleShot(200, &w, [&w] { openForShot(&w); });
         QTimer::singleShot(qEnvironmentVariableIsSet("FURCAM_SNAPDEMO") ? 2500 : qEnvironmentVariableIsSet("FURCAM_NCCHECK") ? 7000 : 1500, &w, [&w, file] {

@@ -84,9 +84,19 @@ void OpListDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const Q
         const int state = ix.data(oplist::RoleState).toInt();
         r.adjust(12, 2, -2, -2);
         p->setPen(on ? QPen(c.accentBright, 2) : QPen(hover ? c.dim : c.border, 1));
-        p->setBrush(on ? c.accentSoft : c.bg);
-        p->drawRoundedRect(QRectF(r).adjusted(0.5, 0.5, -0.5, -0.5), 7, 7);
-        icon.paint(p, QRect(r.left() + 6, r.top() + 3, 36, r.height() - 6));
+        // Yüzeyden hafif kalkık kart: altta ince gölge
+        const QRectF card = QRectF(r).adjusted(0.5, 0.5, -0.5, -1.5);
+        const QPen edge = p->pen();
+        p->setPen(Qt::NoPen);
+        p->setBrush(QColor(12, 24, 34, currentTheme().dark ? 90 : 26));
+        p->drawRoundedRect(card.translated(0, 1.5), 7, 7);
+        p->setPen(edge);
+        QLinearGradient face(card.topLeft(), card.bottomLeft());
+        face.setColorAt(0, on ? c.accentSoft : c.field);
+        face.setColorAt(1, on ? c.accentSoft : c.bg);
+        p->setBrush(face);
+        p->drawRoundedRect(card, 7, 7);
+        icon.paint(p, QRect(r.left() + 5, r.top() + 2, 38, r.height() - 5));
         // Sağ: süre; hesaplanmadıysa ya da uyarı varsa rozet
         QFont small = opt.font;
         small.setPixelSize(13);
@@ -104,7 +114,7 @@ void OpListDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const Q
         f.setPixelSize(14);
         p->setFont(f);
         p->setPen(state == oplist::Dirty ? c.dim : c.text);
-        const QRect tr(r.left() + 48, r.top(), right - r.left() - 48, r.height());
+        const QRect tr(r.left() + 51, r.top(), right - r.left() - 51, r.height());
         p->drawText(tr, Qt::AlignVCenter, p->fontMetrics().elidedText(tag + QLatin1Char(' ') + text, Qt::ElideRight, tr.width()));
     }
     p->restore();

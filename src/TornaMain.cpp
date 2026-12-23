@@ -3,6 +3,7 @@
 #include "CrashGuard.h"
 #include "ProjectGuard.h"
 #include "TornaWindow.h"
+#include "Viewer.h"
 
 #include <QApplication>
 #include <QIcon>
@@ -66,6 +67,8 @@ int main(int argc, char *argv[]) {
     if (save >= 0 && save + 1 < args.size()) w.saveProjectTo(args[save + 1]);
 
     // Ekran görüntüsü: --shot dosya.png <şerit sekmesi: 0 DOSYA, 1 TORNA>
+    if (const QStringList o = qEnvironmentVariable("FURCAM_ORBIT").split(','); o.size() == 2)
+        if (auto *v = w.findChild<Viewer *>()) v->orbit(o[0].toFloat(), o[1].toFloat());
     const int shot = args.indexOf(QStringLiteral("--shot"));
     if (shot >= 0 && shot + 2 < args.size()) {
         const QString file = args[shot + 1];

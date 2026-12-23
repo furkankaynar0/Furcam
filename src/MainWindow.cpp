@@ -804,6 +804,32 @@ int MainWindow::selfTest() {
         QCoreApplication::processEvents();
         step(QStringLiteral("bitti: %1 işlem").arg(m_ops.size()));
     }
+    // Serbest dönüş: her yöne tam tur atılır; hiçbir adımda atlama olmaz ve tur sonunda aynı bakışa gelinir
+    {
+        step(QStringLiteral("serbest dönüş"));
+        auto apart = [](const QMatrix4x4 &a, const QMatrix4x4 &b) {  // iki bakış arasındaki açı (derece)
+            double tr = 0;
+            for (int i = 0; i < 3; ++i)
+                for (int k = 0; k < 3; ++k) tr += double(a(i, k)) * double(b(i, k));
+            return qRadiansToDegrees(std::acos(std::clamp((tr - 1) / 2, -1.0, 1.0)));
+        };
+        for (const QPointF d : {QPointF(5, 0), QPointF(0, 5), QPointF(0, -5), QPointF(-5, 0)}) {
+            m_viewer->setView(Viewer::View::Iso);
+            const QMatrix4x4 first = m_viewer->currentView();
+            QMatrix4x4 last = first;
+            double far = 0;
+            bool jump = false;
+            for (int i = 0; i < 180; ++i) {  // 180 × 5 piksel × 0,4° = 360°
+                m_viewer->orbit(float(d.x()), float(d.y()));
+                const QMatrix4x4 v = m_viewer->currentView();
+                jump |= std::abs(apart(last, v) - 2.0) > 0.1;
+                far = std::max(far, apart(first, v));
+                last = v;
+            }
+            if (jump || far < 178 || apart(first, last) > 0.5) ++failures, fprintf(stderr, "SELFTEST serbest dönüş bozuk (%g, %g)\n", d.x(), d.y());
+        }
+        m_viewer->setView(Viewer::View::Iso);
+    }
     // İşlem penceresi: her strateji için açılır, tüm sayfa / sekmeler gezilir, sonuç okunur
     {
         const MachiningContext ctx = context();
@@ -1141,6 +1167,22 @@ int MainWindow::selfTest() {
             undo();
             check(m_setups[1].ops[0].p.toolNumber == old, "öbür bağlamanın T'si geri gelmedi");
         }
+        {   // mengene aç / kapat: çizim ve çarpışma birlikte değişir, ölçüler kaybolmaz
+            machine::Fixture f = m_setups[size_t(m_setup)].fixture;
+            const Bounds sb = m_stock.box(modelBounds());
+            f.kind = machine::Fixture::Vise;
+            f.hidden = false;
+            const machine::MillMachine on = machine::buildMill(sb, f);
+            f.hidden = true;
+            const machine::MillMachine off = machine::buildMill(sb, f);
+            check(on.fixed.size() > 1 && off.fixed.size() == 1 && off.tableTop < sb.min.z() && !off.vise, "mengenesiz tezgah");
+            check(machine::Fixture::fromJson(f.toJson()) == f && f.hidden, "mengene kapalı bilgisi saklanmıyor");
+            const machine::Fixture was = m_setups[size_t(m_setup)].fixture;
+            setFixtureShown(false);
+            check(m_setups[size_t(m_setup)].fixture.hidden, "mengene kapatma");
+            setFixtureShown(true);
+            check(m_setups[size_t(m_setup)].fixture == was, "mengene açınca ölçüler değişti");
+        }
         removeSetup(1);
         check(m_setups.size() == 1 && m_ops.size() == n, "bağlama silme");
         {
@@ -1149,6 +1191,7 @@ int MainWindow::selfTest() {
                 machine::Fixture f;
                 f.kind = machine::Fixture::Kind(k);
                 f.count = 2;
+                f.hidden = k == 1;
                 FixtureDialog d(f, m_stock.box(mb), this);
                 d.show();
                 for (int q = 0; q < 5; ++q) QCoreApplication::processEvents();
@@ -1587,10 +1630,13 @@ void MainWindow::runFullSimulation(bool uptoSelected) {
     }
     {
         const QStringList mh = simMachineHits(list);
+        const bool noVise = m_setups[size_t(m_setup)].fixture.hidden;
         if (mh.isEmpty())
-            msg += QStringLiteral("<br><span style='color:#2a9a40'>Tezgah (Wellon VMC 1160, mengene, Akko BT40 tutucu): çarpışma ve strok aşımı yok.</span>");
+            msg += QStringLiteral("<br><span style='color:#2a9a40'>Tezgah (Wellon VMC 1160, %1, Akko BT40 tutucu): çarpışma ve strok aşımı yok.</span>")
+                       .arg(noVise ? QStringLiteral("tabla") : QStringLiteral("mengene"));
         else
             msg += QStringLiteral("<br><span style='color:#d03030'><b>Tezgah uyarıları:</b></span><br>• ") + mh.join(QStringLiteral("<br>• ")).toHtmlEscaped().replace(QStringLiteral("&lt;br&gt;"), QStringLiteral("<br>"));
+        if (noVise) msg += QStringLiteral("<br>Mengene kapalı: mengeneye çarpma kontrol edilmedi.");
     }
     msg += QStringLiteral("<br><br><i>Not: Simülasyon %1 mm ızgarayla yapılır; çok ince detaylar görünmeyebilir. Makinede yine de havada deneyin.</i>")
                .arg(res, 0, 'f', 2);
