@@ -678,6 +678,7 @@ void MainWindow::onTreeContextMenu(const QPoint &pos) {
         refreshOverlay();
         updateInfo();
     });
+    menu.addAction(QStringLiteral("Kesme değerlerini sakla (denendi)"), this, [this, idx] { rememberOpCut(idx); });
     m_selectedOp = idx;
     menu.addAction(QStringLiteral("Kopyala\tCtrl+D"), this, [this] { duplicateSelectedOp(); });
     menu.addAction(QStringLiteral("Taşı / Döndür / Aynala…"), this, [this] { transformSelectedOp(); });
@@ -1087,6 +1088,8 @@ int MainWindow::selfTest() {
             grab().save(shot + QStringLiteral("/kisayollar.png"));
         }
     }
+    step(QStringLiteral("şablon, kesme değerleri, kağıt"));
+    extrasSelfTest(failures);
     // Bağlamalar: parçayı çevir, işlem ekle, geç, kaydet / aç, tek programda G54 + M00 + G55
     {
         step(QStringLiteral("bağlamalar"));

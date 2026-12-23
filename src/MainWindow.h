@@ -7,6 +7,8 @@
 #include "Mesh.h"
 #include "CadImport.h"
 #include "MillMachine.h"
+#include "OpMemoryDialogs.h"
+#include "SetupSheet.h"
 #include "Operations.h"
 #include "Stock.h"
 #include "Tool.h"
@@ -126,6 +128,18 @@ private:
     void onGcodePreview();
     void onPostSettings();
     void onJobReport();
+    // --- Şablonlar, saklanan kesme değerleri, tezgah başı kağıdı (MainWindowExtras.cpp) ---
+    void rememberOpCut(int index);
+    void cutListDialog();
+    QMenu *makeTemplateMenu();
+    void saveTemplateDialog();
+    void applyTemplateDialog(const QString &name);
+    TemplateApplyDialog::Preview templatePreview(const QJsonObject &tpl) const;
+    // rows: şablondaki sıra, numbers: şablondaki T -> programdaki T. Eklenen işlem sayısı
+    int applyTemplate(const QJsonObject &tpl, const std::vector<int> &rows, const std::map<int, int> &numbers, bool recalc);
+    sheet::Sheet buildSheet();
+    void setupSheetDialog();
+    void extrasSelfTest(int &failures);
     void onCheckResults();
     void applyTheme(int index);                 // Theme.h listesindeki tema; seçim kalıcı
     QMenu *makeThemeMenu();

@@ -42,7 +42,7 @@ QRgb opColor(size_t i) {
     return c[i % (sizeof c / sizeof c[0])];
 }
 
-QImage render(const Scene &sc, int size) {
+QImage render(const Scene &sc, int size, const Bounds *include = nullptr, std::function<QPointF(const QVector3D &)> *map = nullptr) {
     if (sc.mesh.empty()) return {};
     const int N = size * kSuper;
     auto view = [&](const QVector3D &p) {
@@ -52,12 +52,19 @@ QImage render(const Scene &sc, int size) {
     Bounds b;
     for (const Triangle &t : sc.mesh.triangles)
         for (const QVector3D &v : t.v) b.expand(view(v));
+    if (include && include->valid)
+        for (int i = 0; i < 8; ++i)
+            b.expand(view({(i & 1) ? include->max.x() : include->min.x(), (i & 2) ? include->max.y() : include->min.y(), (i & 4) ? include->max.z() : include->min.z()}));
     const float span = std::max({b.size().x(), b.size().y(), 1e-3f});
     const float k = 0.90f * float(N) / span, cx = b.center().x(), cy = b.center().y();
     auto toPx = [&](const QVector3D &p) {
         const QVector3D v = view(p);
         return QVector3D((v.x() - cx) * k + N * 0.5f, N * 0.5f - (v.y() - cy) * k, v.z() * k);
     };
+    if (map)
+        *map = [right = sc.right, up = sc.up, k, cx, cy, N](const QVector3D &p) {
+            return QPointF((QVector3D::dotProduct(p, right) - cx) * k + N * 0.5f, N * 0.5f - (QVector3D::dotProduct(p, up) - cy) * k) / kSuper;
+        };
 
     QImage img(N, N, QImage::Format_ARGB32);
     img.fill(Qt::transparent);
@@ -65,6 +72,8 @@ QImage render(const Scene &sc, int size) {
     std::vector<QVector3D> normals(depth.size());
     auto *px = reinterpret_cast<QRgb *>(img.bits());
 
+    const bool byDepth = include && sc.toEye.z() > 0.99f;
+    const float zTop = b.max.z() * k, zSpan = std::max(1e-3f, b.size().z() * k);
     const QVector3D light = (sc.toEye * 0.75f + sc.up * 0.55f - sc.right * 0.35f).normalized();
     for (const Triangle &t : sc.mesh.triangles) {
         const QVector3D p0 = toPx(t.v[0]), p1 = toPx(t.v[1]), p2 = toPx(t.v[2]);
@@ -88,7 +97,12 @@ QImage render(const Scene &sc, int size) {
                 if (z <= depth[i]) continue;
                 depth[i] = z;
                 normals[i] = n;
-                px[i] = col;
+                if (byDepth) {  // üstten bakışta cep ve basamaklar derinliğe göre koyulaşır
+                    const float g = 1.f - 0.42f * std::clamp((zTop - z) / zSpan, 0.f, 1.f);
+                    px[i] = qRgb(int(qRed(col) * g), int(qGreen(col) * g), int(qBlue(col) * g));
+                } else {
+                    px[i] = col;
+                }
             }
     }
 
@@ -242,6 +256,15 @@ QImage thumb::forFile(const QString &path, int size, QString *error) {
     if (suf == QLatin1String("stl")) return s.mesh.loadStl(path, error) ? render(s, size) : QImage();
     if (cadimport::isCadFile(path)) return cadimport::load(path, s.mesh, 0.1, error) ? render(s, size) : QImage();
     return {};
+}
+
+thumb::Picture thumb::part(const Mesh &mesh, const Bounds &include, double azimuth, double elevation, int size) {
+    Picture p;
+    Scene s;
+    s.mesh = mesh;
+    setView(s, azimuth, elevation);
+    p.image = render(s, size, &include, &p.map);
+    return p;
 }
 
 int thumb::runCommand(const QString &in, const QString &out, int size) {

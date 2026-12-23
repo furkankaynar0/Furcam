@@ -5,6 +5,7 @@
 #include "MainWindow.h"
 #include "ToolLibraryDialog.h"
 #include "CadImport.h"
+#include <QCursor>
 #include <QPainter>
 #include <QSettings>
 #include "PhotoReliefDialog.h"
@@ -272,6 +273,7 @@ void MainWindow::buildMenus() {
         gm->addSeparator();
         gm->addAction(cmdIcon(Cmd::SaveGcode), QStringLiteral("NC kod seçenekleri…"), this, &MainWindow::onPostSettings);
         gm->addAction(cmdIcon(Cmd::Setup), QStringLiteral("Strateji Yöneticisi…"), this, &MainWindow::strategyManager);
+        gm->addAction(art::line(QStringLiteral("star")), QStringLiteral("Kesme değerlerim…"), this, [this] { cutListDialog(); });
         gm->addAction(cmdIcon(Cmd::Help), QStringLiteral("Kısayol tuşları"), this, [this] {
             m_keysDock->show();
             m_keysDock->raise();
@@ -587,6 +589,15 @@ void MainWindow::buildMenus() {
             g->addLarge(aTool, QStringLiteral("Depodan\ntakım ekle"));
             g->addLarge(aToolLib, QStringLiteral("Takım\ndeposu"));
             g->addLarge(aStratMgr, QStringLiteral("Strateji\nyöneticisi"));
+            QAction *aTpl = new QAction(art::line(QStringLiteral("layers")), QStringLiteral("İşlem Şablonları"), this);
+            aTpl->setToolTip(QStringLiteral("Beğendiğiniz işlemleri ayarlarıyla saklayın, başka parçaya uygulayın"));
+            QMenu *tplMenu = makeTemplateMenu();
+            connect(aTpl, &QAction::triggered, this, [tplMenu] { tplMenu->popup(QCursor::pos()); });
+            g->addLarge(aTpl, QStringLiteral("İşlem\nşablonları"), tplMenu);
+            QAction *aCuts = new QAction(art::line(QStringLiteral("star")), QStringLiteral("Kesme Değerlerim"), this);
+            aCuts->setToolTip(QStringLiteral("Tezgahta denediğiniz devir ve ilerlemeler: yeni işlemde kendiliğinden gelir"));
+            connect(aCuts, &QAction::triggered, this, [this] { cutListDialog(); });
+            g->addLarge(aCuts, QStringLiteral("Kesme\ndeğerlerim"));
             g->addLarge(aRelief, QStringLiteral("Fotoğraftan\nkabartma"));
             g->addLarge(act(Cmd::Move, QStringLiteral("Taşı / Döndür / Aynala"),
                             QStringLiteral("Seçili işlemin takım yolunu kopyalarla taşı, merkez etrafında döndür ya da aynala"), [this] { transformSelectedOp(); }),
@@ -627,6 +638,10 @@ void MainWindow::buildMenus() {
         e->addLarge(bindKey(act(Cmd::ProgramTime, QStringLiteral("Güncel İş Raporu"), QStringLiteral("Takım listesi, işlemler ve süreler"), &MainWindow::onJobReport),
                             QStringLiteral("Ctrl+P"), QStringLiteral("NC Kod")),
                     QStringLiteral("Güncel İş\nRaporu"));
+        QAction *aSheet = new QAction(art::line(QStringLiteral("printer")), QStringLiteral("Tezgah Başı Kağıdı"), this);
+        aSheet->setToolTip(QStringLiteral("Resim, sıfır yeri, bağlama, takımlar ve süre tek kağıtta: PDF olarak kaydet ya da yazdır"));
+        connect(aSheet, &QAction::triggered, this, [this] { setupSheetDialog(); });
+        e->addLarge(aSheet, QStringLiteral("Tezgah\nkağıdı"));
         RibbonGroup *k = pg->addGroup(QStringLiteral("Kontrol"));
         k->addLarge(bindKey(act(Cmd::SetupPanel, QStringLiteral("Seçenekler"), QStringLiteral("Post seçenekleri: tolerans, yay, yüksek hız, firma adı"),
                                 &MainWindow::onPostSettings),

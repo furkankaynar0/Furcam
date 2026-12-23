@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.75.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.76.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -83,6 +83,10 @@ add_library(furcamcore STATIC
   src/LatheMilled.cpp
   src/LatheFeatures.cpp
   src/LatheProject.cpp
+  src/OpMemory.cpp
+  src/OpMemory.h
+  src/OpMemoryMill.h
+  src/OpMemoryLathe.h
   src/Thumbnail.cpp
   src/Thumbnail.h
   src/LatheProject.h
@@ -140,6 +144,12 @@ add_library(furcamui STATIC
   src/MainWindowTools.cpp
   src/MainWindowFixture.cpp
   src/FixtureDialog.cpp
+  src/MainWindowExtras.cpp
+  src/LatheExtras.cpp
+  src/OpMemoryDialogs.cpp
+  src/OpMemoryDialogs.h
+  src/SetupSheet.cpp
+  src/SetupSheet.h
   src/ToolNumberDialog.cpp
   src/ToolNumberDialog.h
   src/SlotDialog.h

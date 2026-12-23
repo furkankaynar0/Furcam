@@ -1,5 +1,7 @@
 // Takım deposu ve programdaki takımlar. Depo (m_depot) tüm programlar için ortaktır ve T numarası taşımaz;
 // programdaki takımlar (m_tools) T numarasıyla yalnız bu işe aittir ve .fcam dosyasında saklanır.
+#include "OpMemoryDialogs.h"
+#include "OpMemoryMill.h"
 #include "MainWindow.h"
 #include "ToolEditDialog.h"
 #include "ToolLibraryDialog.h"
@@ -114,7 +116,7 @@ void MainWindow::setOpTool(int index, int number, UndoState *before) {
     UndoState start = before ? std::move(*before) : snapshot(QString());
     start.label = QStringLiteral("\"%1\" takımı değişti").arg(op.name);
     op.p.toolNumber = number;
-    const CuttingData c = suggestCutting(*t, m_material, m_maxRpm);
+    const CuttingData c = opmem::suggest(*t, m_material, m_maxRpm, op.type);
     op.p.rpm = c.rpm;
     op.p.feed = std::round(c.feed);
     op.p.plungeFeed = c.plungeFeed;
