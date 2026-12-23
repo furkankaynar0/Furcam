@@ -326,9 +326,9 @@ OpForm::Cell OpForm::makeCell(Item &it) {
     h->setContentsMargins(0, 0, 0, 0);
     h->setSpacing(8);
     const bool sw = qobject_cast<QCheckBox *>(f);
-    if (sw) f->setProperty("fcSwitch", true);
+    if (sw) makeSwitch(static_cast<QCheckBox *>(f));
     for (QCheckBox *k : f->findChildren<QCheckBox *>())
-        if (k->text().isEmpty()) k->setProperty("fcSwitch", true);
+        if (k->text().isEmpty()) makeSwitch(k);
     if (!text.isEmpty()) {
         auto *l = new QLabel(text);
         l->setWordWrap(true);

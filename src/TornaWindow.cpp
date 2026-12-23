@@ -1,4 +1,5 @@
 // FurCam Torna: ana pencere, şerit ve .tcam proje dosyası
+#include "DialogCheck.h"
 #include "TornaWindow.h"
 #include "RecentFiles.h"
 
@@ -839,6 +840,46 @@ int TornaWindow::selfTest() {
     }
     m_lathe->generateNc();
     check(m_lathe->ncText() == nc0, QStringLiteral("açıldıktan sonra üretilen NC kodu farklı"));
+    // Her işlem penceresi: kesik düğme / yazı var mı, "Düzenle" pencereleri dahil
+    for (int k = 0; k < 64; ++k) {
+        if (lathe::opKindName(lathe::OpKind(k)).isEmpty()) break;
+        lathe::Operation op = lathe::makeOperation(lathe::OpKind(k), m_lathe->job());
+        LatheOpDialog dlg(op, m_lathe->job(), this);
+        dlg.show();
+        auto *tw = dlg.findChild<QTabWidget *>();
+        for (int t = 0; tw && t < tw->count(); ++t) {
+            tw->setCurrentIndex(t);
+            for (int i = 0; i < 3; ++i) QCoreApplication::processEvents();
+            QStringList bad = dialogcheck::clipped(&dlg);
+            bad += dialogcheck::openSubDialogs(&dlg, qEnvironmentVariable("FURCAM_DLGSHOT"));
+            for (const QString &b : bad) {
+                check(false, QStringLiteral("kesik: ") + b);
+                fprintf(stderr, "SELFTEST kesik: %s\n", qPrintable(b));
+            }
+        }
+        dlg.hide();
+    }
+    {
+        std::vector<lathe::Tool> tools = m_lathe->job().tools;
+        lathe::LatheFeatureOptions fo;
+        std::vector<std::unique_ptr<QDialog>> list;
+        for (lathe::Tool &t : tools) list.push_back(std::make_unique<LatheToolDialog>(t, this));
+        list.push_back(std::make_unique<LatheFeatureDialog>(fo, this));
+        list.push_back(std::make_unique<LatheToolStoreDialog>(this, false));
+        for (auto &d : list) {
+            d->show();
+            auto *tw = d->findChild<QTabWidget *>();
+            for (int t = 0; t < (tw ? tw->count() : 1); ++t) {
+                if (tw) tw->setCurrentIndex(t);
+                for (int i = 0; i < 3; ++i) QCoreApplication::processEvents();
+                for (const QString &b : dialogcheck::clipped(d.get())) {
+                    check(false, QStringLiteral("kesik: ") + b);
+                    fprintf(stderr, "SELFTEST kesik: %s\n", qPrintable(b));
+                }
+            }
+            d->hide();
+        }
+    }
     // FURCAM_TORNA_STEP=<dosya>: STEP modelle kaydet / aç (STEP projeye gömülür, yüz numaraları ve unsurlar aynı)
     const QString stepFile = qEnvironmentVariable("FURCAM_TORNA_STEP");
     if (!stepFile.isEmpty()) {

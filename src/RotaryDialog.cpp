@@ -85,7 +85,7 @@ RotaryDialog::RotaryDialog(const Operation &op, const MachiningContext &ctx, Mat
         fc->addRow(QStringLiteral("Paso derinliği"), m_stepDown);
     } else {
         m_style = new QComboBox;
-        m_style->addItems({QStringLiteral("Helis (kesintisiz, önerilen)"), QStringLiteral("X boyunca zikzak")});
+        m_style->addItems({QStringLiteral("Helis (önerilen)"), QStringLiteral("X boyunca zikzak")});
         m_style->setCurrentIndex(std::clamp(op.p.rotStyle, 0, 1));
         fc->addRow(QStringLiteral("Yol"), m_style);
     }

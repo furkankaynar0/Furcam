@@ -773,8 +773,11 @@ void editSub(QWidget *parent, const QString &title, const std::function<void(QFo
     auto *v = new QVBoxLayout(&d);
     auto *f = newForm();
     Binder b;
+    f->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    f->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);  // kutular aynı genişlikte
     fill(f, &b);
     v->addLayout(f);
+    for (QLabel *l : d.findChildren<QLabel *>()) l->setText(sentenceCase(l->text()));
     auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     bb->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Tamam"));
     bb->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("İptal"));
@@ -880,11 +883,6 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
                     sf->addRow(QStringLiteral("Kesim Stratejisi"), csC);
                     sb->apply.push_back([csC, &p] { p.evenDoc = csC->currentIndex() == 1; });
                     QComboBox *st = sb->combo(sf, QStringLiteral("Strateji"), p.roughStrategy, {QStringLiteral("Standart"), QStringLiteral("Azalan Paso")});
-                    auto *zd = new QDoubleSpinBox;
-                    zd->setEnabled(false);
-                    zd->setSpecialValueText(QStringLiteral(" "));
-                    zd->setToolTip(QStringLiteral("Bu stratejide kullanılmaz"));
-                    sf->addRow(QStringLiteral("Z Mesafesi"), zd);
                     QDoubleSpinBox *dec = sb->dbl(sf, QStringLiteral("Azalma"), p.docDecrement, 0, 20, 3, QStringLiteral("mm"), QStringLiteral("Azalan pasoda her paso bir öncekinden bu kadar az"));
                     QDoubleSpinBox *mn = sb->dbl(sf, QStringLiteral("Minimum Paso Miktarı"), p.docMin, 0.01, 20, 3, QStringLiteral("mm"), QStringLiteral("Azalan pasoda paso bundan küçük olmaz"));
                     auto syncSt = [st, dec, mn] { const bool on = st->currentIndex() == 1; dec->setEnabled(on); mn->setEnabled(on); };
@@ -1667,7 +1665,7 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, bool libraryMode, 
         oAng->setEnabled(m_work.orient == 3);
         epsL->setText(turn ? QStringLiteral("%1°").arg(m_work.insertAngle(), 0, 'f', 0) : QStringLiteral("-"));
         descL->setText(turn ? QStringLiteral("%1°").arg(m_work.maxDescentDeg(), 0, 'f', 0) : QStringLiteral("-"));
-        loadInfo->setText(QStringLiteral("%1  (Takım No %2, ofset %3)%4").arg(m_work.tCode()).arg(m_work.station).arg(m_work.offsetNo())
+        loadInfo->setText(QStringLiteral("%1  (ofset %2)%3").arg(m_work.tCode()).arg(m_work.offsetNo())
                               .arg(m_work.orient == 1 && m_work.kind == ToolKind::ODGroove ? QStringLiteral("\nEksenel kanal takımı: Yan Kaba / Finish Kanal için") : QString()));
         if (programMode) {
             const int n = m_work.station;

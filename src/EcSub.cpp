@@ -27,10 +27,11 @@ SubDialog::SubDialog(QWidget *parent, const QString &title, const QString &info)
     if (!info.isEmpty()) {
         auto *l = new QLabel(info);
         l->setWordWrap(true);
-        l->setMaximumWidth(420);
+        l->setMinimumWidth(420);
         v->addWidget(l);
     }
     form = new QFormLayout;
+    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     v->addLayout(form);
     auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     bb->button(QDialogButtonBox::Ok)->setText(QStringLiteral("TAMAM"));

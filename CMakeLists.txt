@@ -166,6 +166,8 @@ add_library(furcamui STATIC
   src/OpForm.h
   src/OpShell.h
   src/ViewCard.h
+  src/DialogCheck.cpp
+  src/DialogCheck.h
   src/SimUi.cpp
   src/SimUi.h
   src/NcPanel.cpp

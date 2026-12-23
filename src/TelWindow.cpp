@@ -1,4 +1,6 @@
 #include "TelWindow.h"
+
+#include "DialogCheck.h"
 #include "CrashGuard.h"
 #include "DwgImport.h"
 #include "Mesh.h"
@@ -621,5 +623,16 @@ int TelWindow::selfTest() {
     check(m_wire && !m_wire->ncText().isEmpty(), QStringLiteral("NC üretilmedi"));
     setChecks(std::vector<bool>(m_drawing.items.size(), false));
     check(m_wire && m_wire->ncText().isEmpty(), QStringLiteral("seçim temizlenince NC boş olmalı"));
+    // Yazılar ve düğmeler sığıyor mu
+    show();
+    for (QTabWidget *tw : findChildren<QTabWidget *>())
+        for (int i = 0; i < tw->count(); ++i) {
+            tw->setCurrentIndex(i);
+            for (int k = 0; k < 3; ++k) QCoreApplication::processEvents();
+            for (const QString &b : dialogcheck::clipped(this)) {
+                check(false, QStringLiteral("kesik: ") + b);
+                fprintf(stderr, "SELFTEST kesik: %s\n", qPrintable(b));
+            }
+        }
     return fails == 0 ? 0 : 1;
 }
