@@ -307,6 +307,7 @@ void NcCheckDialog::setCode(const QString &code, const QString &name) {
     if (m_s.dialect == nc::Dialect::Wire) {  // sahnede parça yok: kesim yoluna sığdır
         Bounds b;
         for (const nc::Step &s : m_prog.steps) { b.expand(view(s, false)); b.expand(view(s, true)); }
+        if (b.valid) b.expand(b.min - QVector3D(0, 0, 1));  // ızgara kutunun altında çizilir: yolla çakışmasın
         if (b.valid) m_view->setFitBox(b);
     }
     m_view->fitAll();
@@ -361,7 +362,6 @@ QVector3D NcCheckDialog::view(const nc::Step &s, bool end, double frac) const {
         p.setY(float(m_s.aY + y * std::cos(k) - z * std::sin(k)));
         p.setZ(float(m_s.aZ + y * std::sin(k) + z * std::cos(k)));
     }
-    if (m_s.dialect == nc::Dialect::Wire) p.setZ(p.z() + 0.3f);  // ızgara çizgileriyle çakışmasın
     return p + m_s.origin;
 }
 
