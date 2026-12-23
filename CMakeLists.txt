@@ -1,12 +1,12 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.83.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.84.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets Network)
 
 # Clipper2: 2D poligon ofset ve kesişim (cep, kontur, kaba işleme)
 include(FetchContent)
@@ -65,6 +65,11 @@ add_library(furcamcore STATIC
   src/CadImport.cpp
   src/CadImport.h
   src/Snap.cpp
+  src/Measure.cpp
+  src/UpdateInfo.cpp
+  src/ToolLife.cpp
+  src/Costing.cpp
+  src/NcDiff.cpp
   src/Sketch.cpp
   src/Sketch.h
   src/SolidModel.cpp
@@ -182,6 +187,7 @@ add_library(furcamui STATIC
   src/ZLevelDialog.h
   src/RotaryDialog.cpp
   src/UndercutDialog.cpp
+  src/Updater.cpp
   src/PathEditDialog.cpp
   src/RotaryDialog.h
   src/RoughDialog.h
@@ -215,6 +221,9 @@ add_library(furcamui STATIC
   src/NcPanel.cpp
   src/NcPanel.h
   src/NcCheckDialog.cpp
+  src/NcCompareDialog.cpp
+  src/CostDialog.cpp
+  src/ToolLifeDialog.cpp
   src/NcCheckDialog.h
   src/FixtureDialog.h
   src/Ribbon.cpp
@@ -260,7 +269,7 @@ add_library(furcamui STATIC
   src/ToolLibraryDialog.h
   src/OperationDialog.h
 )
-target_link_libraries(furcamui PUBLIC furcamcore Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets)
+target_link_libraries(furcamui PUBLIC furcamcore Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Network)
 target_compile_definitions(furcamui PUBLIC FURCAM_VERSION="${PROJECT_VERSION}")
 
 # Programlar: tek kurulum hepsini kurar (installer/FurCAM.iss)

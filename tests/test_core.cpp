@@ -40,6 +40,11 @@
 #include "StockBody.h"
 #include "PartLayout.h"
 #include "PathEdit.h"
+#include "Measure.h"
+#include "UpdateInfo.h"
+#include "ToolLife.h"
+#include "Costing.h"
+#include "NcDiff.h"
 #include "Thumbnail.h"
 #include "Stock.h"
 #include "TestParts.h"
@@ -1115,6 +1120,149 @@ static void testFaz4() {
 
 // Kademeli delikler: havuzlu, havşalı, pahlı cıvata delikleri tek unsur, otomatik programda matkap + havuz + havşa
 // Tablada çoklu parça: G52 dizisi ve ayrı sıfırlar; NC okuyucuyla geri okunur
+// Yeni sürüm yanıtı: kurulum dosyası, doğrulama özeti; yabancı adres ve özetsiz dosya kabul edilmez
+void testUpdateInfo() {
+    using namespace updates;
+    const QByteArray good = R"({"tag_name":"v0.90.0","html_url":"https://github.com/furkankaynar0/Furcam/releases/tag/v0.90.0","body":"## What's Changed\r\n* Tel: STEP (v0.90) by @x in https://github.com/a/b/pull/1\r\n\r\n**Full**","assets":[{"name":"FurCAM-v0.90.0-windows-x64.zip","size":5,"digest":"sha256:00","browser_download_url":"https://github.com/furkankaynar0/Furcam/releases/download/v0.90.0/x.zip"},{"name":"FurCAM-Setup-v0.90.0.exe","size":97616529,"digest":"sha256:97BC98c1eca947b296ef6bc5084a28a2413a0e4e530712b7be6a6b055bb646ed","browser_download_url":"https://github.com/furkankaynar0/Furcam/releases/download/v0.90.0/FurCAM-Setup-v0.90.0.exe"}]})";
+    Release r;
+    CHECK(parseRelease(good, r) && r.version == "0.90.0" && r.size == 97616529 && r.sha256.startsWith("97bc98") && r.url.endsWith("Setup-v0.90.0.exe"));
+    CHECK(r.notes == QStringList{QStringLiteral("Tel: STEP (v0.90)")});
+    CHECK(!parseRelease(QByteArray(good).replace("https://github.com/furkankaynar0/Furcam/releases/download", "https://example.com/furkankaynar0/Furcam/releases/download"), r));
+    CHECK(!parseRelease(QByteArray(good).replace("sha256:97BC", "md5:97BC"), r));
+    CHECK(!parseRelease("{}", r) && !parseRelease("<html>", r));
+    CHECK(isNewer("0.90.0", "0.83.0") && isNewer("0.100.0", "0.99.1") && !isNewer("0.83.0", "0.83.0") && !isNewer("0.82.9", "0.83.0") && !isNewer("", "0.83.0"));
+}
+
+// Takım ömrü, maliyet, NC karşılaştırma
+void testShopTools() {
+    {
+        QTemporaryDir tmp;
+        const QByteArray old = qgetenv("FURCAM_DATA_DIR");
+        qputenv("FURCAM_DATA_DIR", tmp.path().toUtf8());
+        const std::vector<toollife::Use> uses{{"freze|a", "T1", "Parmak 10", 6}, {"freze|b", "T2", "Küre 6", 2}, {"freze|a", "T4", "Parmak 10", 4}};
+        CHECK(toollife::warnings(uses).isEmpty() && toollife::merged(uses).size() == 2 && toollife::merged(uses)[0].t == "T1, T4");
+        toollife::Record r = toollife::find("freze|a");
+        r.tool = "Parmak 10";
+        r.limit = 45;
+        r.price = 900;
+        CHECK(toollife::put(r));
+        CHECK(std::abs(toollife::costPerPart(uses) - 200) < 1e-9);
+        CHECK(toollife::addParts(uses, 3) && std::abs(toollife::find("freze|a").used - 30) < 1e-9 && std::abs(toollife::find("freze|b").used - 6) < 1e-9);
+        CHECK(toollife::partsLeft(toollife::find("freze|a"), 10) == 1 && toollife::partsLeft(toollife::find("freze|b"), 2) == -1);
+        CHECK(toollife::warnings(uses).isEmpty() && toollife::warnings(uses, 2).size() == 1);
+        CHECK(toollife::addParts(uses, 2) && toollife::warnings(uses).size() == 1 && toollife::warnings(uses)[0].contains("doldu"));
+        CHECK(toollife::canUndo() && toollife::undoParts() && !toollife::canUndo() && std::abs(toollife::find("freze|a").used - 30) < 1e-9);
+        CHECK(toollife::addParts(uses, 1) && toollife::renew("freze|a") && toollife::undoParts());
+        CHECK(toollife::find("freze|a").used == 0 && toollife::find("freze|a").changed == 1 && std::abs(toollife::find("freze|b").used - 6) < 1e-9);
+        if (old.isEmpty()) qunsetenv("FURCAM_DATA_DIR");
+        else qputenv("FURCAM_DATA_DIR", old);
+    }
+    {
+        cost::Input in;
+        in.quantity = 10;
+        in.cycleMin = 25;
+        in.loadMin = 5;
+        in.setupMin = 60;
+        in.hourRate = 1000;
+        in.kg = cost::weightKg(1000, 7.85);
+        in.kgPrice = 100;
+        in.toolPerPart = 15;
+        in.otherPerPart = 100;
+        in.profitPct = 25;
+        in.vatPct = 20;
+        const cost::Result r = cost::compute(in);
+        CHECK(std::abs(r.machine - 500) < 1e-9 && std::abs(r.setup - 100) < 1e-9 && std::abs(r.material - 785) < 1e-9);
+        CHECK(std::abs(r.cost - 1500) < 1e-9 && std::abs(r.unit - 1875) < 1e-9 && std::abs(r.net - 18750) < 1e-9 && std::abs(r.total - 22500) < 1e-6 && std::abs(r.lotHours - 6) < 1e-9);
+        CHECK(cost::money(1234.5, "TL") == QStringLiteral("1.234,50 TL"));
+    }
+    {
+        using ncdiff::Row;
+        const QStringList a = QStringLiteral("%\nO1 (12.01)\nN10 G0 X10. Y5.\nN20 G1 Z-1. F200\nN30 X20.\nN40 M30").split('\n');
+        const QStringList b = QStringLiteral("%\nO1 (23.12)\nN10 G0X10.Y5.\nN20 G1 Z-1.5 F200\nN25 M8\nN35 X20.\nN45 M30").split('\n');
+        const ncdiff::Result r = ncdiff::compare(a, b);
+        CHECK(r.changed == 1 && r.added == 1 && r.removed == 0 && r.blocks.size() == 1 && r.rows.size() == 7);
+        CHECK(r.rows[3].kind == Row::Changed && r.rows[4].kind == Row::Added && r.rows[4].b == 4 && r.rows[5].a == 4 && r.rows[5].b == 5);
+        CHECK(!ncdiff::compare(a, b, {false, false}).same() && ncdiff::compare(a, a).same() && ncdiff::compare(b, a).removed == 1);
+        CHECK(ncdiff::compare({}, a).added == 6);
+        std::vector<ncdiff::Word> x, y;
+        ncdiff::wordDiff(a[3], b[3], x, y);
+        CHECK(x.size() == 1 && y.size() == 1 && b[3].mid(y[0].at, y[0].size) == "Z-1.5");
+        // Uzun program: hızlı ve doğru (her satır yerinde, sıra bozulmaz)
+        QStringList la, lb;
+        for (int i = 0; i < 60000; ++i) {
+            const QString l = QStringLiteral("X%1 Y%2").arg(i * 0.013, 0, 'f', 3).arg((i * 7919) % 1000);
+            la << l;
+            if (i % 500 != 0) lb << l;
+            if (i % 700 == 0) lb << QStringLiteral("M%1").arg(i);
+        }
+        QElapsedTimer t;
+        t.start();
+        const ncdiff::Result big = ncdiff::compare(la, lb);
+        CHECK(big.changed + big.removed == 120 && big.changed + big.added == 86 && t.elapsed() < 5000);
+        int pa = 0, pb = 0;
+        for (const Row &w : big.rows) {
+            if (w.a >= 0) CHECK(w.a == pa++);
+            if (w.b >= 0) CHECK(w.b == pb++);
+            if (w.kind == Row::Same) CHECK(la[w.a] == lb[w.b]);
+        }
+        CHECK(pa == la.size() && pb == lb.size());
+    }
+}
+
+// Ölçme aracı: düz yüzey, et kalınlığı, delik çapı, eksenler arası, açı
+void testMeasure() {
+    using namespace measure;
+    const Mesh m = makeTestPart(TestPart::BoltPlate);  // 160x100x30 plaka
+    Finder f;
+    f.setMesh(&m);
+    auto at = [&](QVector3D o, QVector3D d) { QVector3D h; const int t = hitMesh(m, o, d.normalized(), h); return t < 0 ? Element() : f.at(t, h); };
+    const Bounds b = m.bounds();
+    const Element top = at({80, 50, 200}, {0, 0, -1}), bottom = at({80, 50, -200}, {0, 0, 1}), side = at({-50, 50, 15}, {1, 0, 0});
+    CHECK(top.kind == Element::Plane && std::abs(top.thickness - 30) < 1e-3 && side.kind == Element::Plane);
+    CHECK(between(top, bottom).title == QStringLiteral("30 mm"));
+    CHECK(between(top, side).title == QStringLiteral("90°"));
+    CHECK(describe(top, b.max).lines.first() == QStringLiteral("Z 0"));
+    // Delikler: iç yüzeye eğik ışın
+    const std::vector<Feature> feats = recognizeFeatures(m);
+    std::vector<std::pair<Element, const Feature *>> holes;
+    for (const Feature &h : feats) {
+        if (h.type != Feature::Hole) continue;
+        const float r = float(h.diameter / 2);
+        const QVector3D c(float(h.center.x()), float(h.center.y()), float((h.topZ + h.bottomZ) / 2));
+        const Element e = at(c, {1, 0.03f, 0});
+        if (qEnvironmentVariableIsSet("FURCAM_TEST_MEASURE")) std::fprintf(stderr, "delik %s: tür %d r %.3f boy %.2f\n", qPrintable(h.describe()), int(e.kind), e.r, e.length);
+        CHECK(e.kind == Element::Cylinder && e.inner && e.r < r + 0.02 && r - e.r < 0.52);  // pahlı delikte unsur çapı ağız çapıdır
+        CHECK(std::hypot(e.center.x() - c.x(), e.center.y() - c.y()) < 0.01);
+        holes.push_back({e, &h});
+    }
+    CHECK(holes.size() >= 2);
+    if (holes.size() >= 2) {
+        const Result r = between(holes.front().first, holes.back().first);
+        const QPointF d = holes.back().second->center - holes.front().second->center;
+        const double want = std::hypot(d.x(), d.y());
+        CHECK(!r.marks.empty() && std::abs((r.marks[0].second - r.marks[0].first).length() - want) < 0.02);
+        const Result w = between(holes.front().first, side);  // eksenden duvara
+        CHECK(!w.marks.empty() && std::abs((w.marks[0].second - w.marks[0].first).length() - holes.front().second->center.x()) < 0.02);
+    }
+    // Yarım küre boşluk: R35
+    const Mesh s = makeTestPart(TestPart::HemisphereCavity);
+    f.setMesh(&s);
+    QVector3D h;
+    const int t = hitMesh(s, {70, 65, 100}, {0, 0, -1}, h);
+    const Element ball = f.at(t, h);
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_MEASURE")) std::fprintf(stderr, "küre: tür %d r %.3f, %zu üçgen\n", int(ball.kind), ball.r, ball.tris.size());
+    CHECK(ball.kind == Element::Sphere && ball.inner && std::abs(ball.r - 35) < 0.1);
+    // 2B çizim
+    Drawing2D dr;
+    Polyline2D sq; sq.closed = true; sq.pts = {{0, 0}, {40, 0}, {40, 30}, {0, 30}};
+    Polyline2D ci; ci.closed = true; ci.isCircle = true; ci.center = {20, 15}; ci.diameter = 10;
+    for (int i = 0; i < 64; ++i) ci.pts.push_back(ci.center + QPointF(5 * std::cos(i * 0.09817477), 5 * std::sin(i * 0.09817477)));
+    dr.items = {sq, ci};
+    const Pick2D e1 = pick2D(dr, {0.2, 12}, 1), e2 = pick2D(dr, {39.7, 9}, 1), k = pick2D(dr, {24.9, 15.2}, 1), v = pick2D(dr, {39.6, 29.8}, 1), e3 = pick2D(dr, {15, 0.1}, 1);
+    CHECK(between2D(e1, e2).title == QStringLiteral("40 mm") && between2D(e1, e3).title == QStringLiteral("90°"));
+    CHECK(describe2D(k).title == QStringLiteral("Ø10") && between2D(k, e1).title == QStringLiteral("20 mm") && between2D(k, v).title == QStringLiteral("25 mm"));
+}
+
 // Yolu elle düzeltme: silme, bölme, kırpma, geçiş yüksekliği; yol kopuk olmaz, hızlı hareket malzemeye girmez
 void testPathEdit() {
     using namespace pathedit;
@@ -7170,6 +7318,7 @@ int main() {
     if (qEnvironmentVariableIsSet("FURCAM_TEST_A4")) { testAxis4(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_NC")) { testNcReader(); testPocketContourDrill(); testLathe(); testLatheCMill(); testWireEdm(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LTAP")) { testLatheTap(); testLatheAuto(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_MEASURE")) { testMeasure(); testUpdateInfo(); testShopTools(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_UNDER")) { testUndercut(); testPathEdit(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LAYOUT")) { testPartLayout(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_STOCK")) { testStockBody(); return g_fail ? 1 : 0; }
@@ -7204,6 +7353,9 @@ int main() {
     testStockBody();
     testUndercut();
     testPathEdit();
+    testMeasure();
+    testUpdateInfo();
+    testShopTools();
     testPartLayout();
     testFaz5();
     testFaz6();

@@ -9,6 +9,8 @@
 #include "OpMemoryDialogs.h"
 #include "OpMemoryLathe.h"
 #include "SetupSheet.h"
+#include "CostDialog.h"
+#include "ToolLife.h"
 
 #include <QJsonObject>
 #include <QWidget>
@@ -111,6 +113,12 @@ public:
     int applyTemplate(const QJsonObject &tpl, const std::vector<int> &rows, const std::map<int, int> &numbers, bool recalc);
     sheet::Sheet buildSheet() const;
     void setupSheetDialog(const QString &projectPath);
+    // Takım ömrü, maliyet, NC karşılaştırma
+    std::vector<toollife::Use> toolUses(QString *note = nullptr) const;
+    cost::Job costJob(const QString &projectPath) const;
+    void toolLifeDialog();
+    void costDialog(const QString &projectPath);
+    void compareDialog();
     QString ncText() const;
     bool ncStale() const { return m_ncStale; }
     int selectedOp() const { return m_sel; }

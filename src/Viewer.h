@@ -1,5 +1,6 @@
 #pragma once
 #include <QColor>
+#include "Measure.h"
 #include "Mesh.h"
 #include "Snap.h"
 
@@ -17,6 +18,8 @@
 
 // 3D görüntüleyici: model (gölgeli), ham parça (tel kafes), G54 eksenleri ve zemin ızgarası.
 // Fare: sol tuş döndür, orta/sağ tuş kaydır, tekerlek yakınlaştır.
+class QPainter;
+
 class Viewer : public QOpenGLWidget, protected QOpenGLFunctions {
     Q_OBJECT
 public:
@@ -90,7 +93,14 @@ public:
     void hoverAt(const QVector3D &p);
     bool hoverSnap(SnapPoint &out) const { out = m_hover; return m_hoverValid; }
 
+    // Ölçme aracı: açıkken tıklamalar ölçer, seçim ve başka tıklama işleri durur. Esc / sağ tık temizler, boşken kapatır
+    void setMeasure(bool on);
+    bool measuring() const { return m_measure; }
+    void measureAt(const QVector3D &o, const QVector3D &d);  // bakış ışını (tıklama ve sınama)
+    measure::Result measured() const;
+
 signals:
+    void measureChanged(bool on);
     // Sol tuşla tıklama (sürüklemeden): modelin tıklanan noktası. additive: Ctrl basılı (seçime ekle)
     void pointPicked(QVector3D point, bool additive);
     // Boş alana tıklandı
@@ -109,6 +119,8 @@ protected:
     void mouseMoveEvent(QMouseEvent *e) override;
     void mouseReleaseEvent(QMouseEvent *e) override;
     void wheelEvent(QWheelEvent *e) override;
+    void keyPressEvent(QKeyEvent *e) override;
+    void resizeEvent(QResizeEvent *e) override;
 
 protected:  // modelleme görünümü (ModelView) kamerayı ve seçimi kullanır
     bool m_gridOn = true;
@@ -133,6 +145,13 @@ protected:  // modelleme görünümü (ModelView) kamerayı ve seçimi kullanır
     SnapPoint m_hover;
     bool m_planeOn = false;
     bool m_rayPick = false;
+    bool m_measure = false;
+    measure::Finder m_finder;
+    std::vector<measure::Element> m_picks;  // en çok iki
+    QWidget *m_measureLayer = nullptr;
+    void paintMeasure(QPainter &p);
+    void addMeasure(const measure::Element &e);
+    friend class MeasureLayer;
     double m_planeZ = 0;
     QString m_hint;
     void updateHover(const QPoint &p);

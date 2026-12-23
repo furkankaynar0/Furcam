@@ -1731,6 +1731,7 @@ void ModelView::simKeys(const QString &t) {
 }
 
 void ModelView::mousePressEvent(QMouseEvent *e) {
+    if (measuring()) return Viewer::mousePressEvent(e);
     setFocus();
     const QPointF pos = e->position();
     m_lastPos = m_pressPos = pos.toPoint();
@@ -1770,6 +1771,7 @@ void ModelView::mousePressEvent(QMouseEvent *e) {
 }
 
 void ModelView::mouseMoveEvent(QMouseEvent *e) {
+    if (measuring()) return Viewer::mouseMoveEvent(e);
     const QPointF pos = e->position();
     if (!m_sketch) {
         if (m_arrowDrag && (e->buttons() & Qt::LeftButton)) {
@@ -1838,6 +1840,7 @@ void ModelView::mouseMoveEvent(QMouseEvent *e) {
 }
 
 void ModelView::mouseReleaseEvent(QMouseEvent *e) {
+    if (measuring()) return Viewer::mouseReleaseEvent(e);
     const QPointF pos = e->position();
     const bool add = e->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier);
     if (!m_pressed) return;
@@ -2036,6 +2039,7 @@ bool ModelView::event(QEvent *e) {
 }
 
 void ModelView::keyPressEvent(QKeyEvent *e) {
+    if (measuring()) return Viewer::keyPressEvent(e);
     if (!m_sketch) {
         e->ignore();
         return;

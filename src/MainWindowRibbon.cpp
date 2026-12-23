@@ -3,6 +3,7 @@
 #include "ProjectGuard.h"
 #include "Checks.h"
 #include "MainWindow.h"
+#include "Updater.h"
 #include "ModelWorkspace.h"
 #include "ToolLibraryDialog.h"
 #include "CadImport.h"
@@ -282,6 +283,10 @@ void MainWindow::buildMenus() {
             m_keysDock->show();
             m_keysDock->raise();
         });
+        gm->addSeparator();
+        m_updater = new Updater(this);
+        m_updater->addTo(gm);
+        m_updater->startQuietly();
         gm->addAction(aAbout);
         gear->setMenu(gm);
         gear->setProperty("noArrow", true);
@@ -322,6 +327,20 @@ void MainWindow::buildMenus() {
         });
         vt->addAction(aSnap);
         addAction(aSnap);
+        QAction *aMeasure = new QAction(art::line(QStringLiteral("ruler")), QStringLiteral("Ölç"), this);
+        aMeasure->setCheckable(true);
+        aMeasure->setToolTip(QStringLiteral("Ölç: parçada iki yer arası uzaklık, çap, radüs, açı ve et kalınlığı"));
+        bindKey(aMeasure, QStringLiteral("M"), QStringLiteral("Görünüm"));
+        connect(aMeasure, &QAction::toggled, this, [this](bool on) { activeView()->setMeasure(on); });
+        m_aMeasure = aMeasure;
+        connect(m_viewer, &Viewer::measureChanged, aMeasure, &QAction::setChecked);
+        if (m_modeler) connect(m_modeler->view(), &Viewer::measureChanged, aMeasure, &QAction::setChecked);
+        if (m_centerStack) connect(m_centerStack, &QStackedWidget::currentChanged, this, [this] {
+            m_viewer->setMeasure(false);
+            if (m_modeler) m_modeler->view()->setMeasure(false);
+        });
+        vt->addAction(aMeasure);
+        addAction(aMeasure);
     }
     // Kısayollar sekme gizliyken de çalışsın; hepsi Kısayollar sekmesinde listelenir
     {
@@ -654,6 +673,17 @@ void MainWindow::buildMenus() {
         aSheet->setToolTip(QStringLiteral("Resim, sıfır yeri, bağlama, takımlar ve süre tek kağıtta: PDF olarak kaydet ya da yazdır"));
         connect(aSheet, &QAction::triggered, this, [this] { setupSheetDialog(); });
         e->addLarge(aSheet, QStringLiteral("Tezgah\nkağıdı"));
+        RibbonGroup *w = pg->addGroup(QStringLiteral("Atölye"));
+        const auto shop = [this](const QString &icon, const QString &text, const QString &tip, void (MainWindow::*fn)()) {
+            QAction *a = new QAction(art::line(icon), text, this);
+            a->setToolTip(tip);
+            connect(a, &QAction::triggered, this, fn);
+            return a;
+        };
+        w->addLarge(shop(QStringLiteral("coins"), QStringLiteral("Süre ve Maliyet"), QStringLiteral("Parça maliyeti, adet fiyatı ve müşteriye teklif PDF'i"), &MainWindow::costDialog),
+                    QStringLiteral("Maliyet\nteklif"));
+        w->addLarge(shop(QStringLiteral("hourglass"), QStringLiteral("Takım Ömrü"), QStringLiteral("Takımların kaç dakika kestiği, sınırı ve kalan parça sayısı"), &MainWindow::toolLifeDialog),
+                    QStringLiteral("Takım\nömrü"));
         RibbonGroup *k = pg->addGroup(QStringLiteral("Kontrol"));
         k->addLarge(bindKey(act(Cmd::SetupPanel, QStringLiteral("Seçenekler"), QStringLiteral("Post seçenekleri: tolerans, yay, yüksek hız, firma adı"),
                                 &MainWindow::onPostSettings),
@@ -663,6 +693,12 @@ void MainWindow::buildMenus() {
                                 QStringLiteral("Yazılan, elle değiştirilen ya da eski bir NC programını oku, çiz, hatalarını bul"), [this] { openNcCheck(); }),
                             QStringLiteral("Ctrl+Shift+K"), QStringLiteral("NC Kod")),
                     QStringLiteral("NC\nKontrol"));
+        {
+            QAction *a = new QAction(art::line(QStringLiteral("git-compare")), QStringLiteral("NC Karşılaştır"), this);
+            a->setToolTip(QStringLiteral("Eski ve yeni program yan yana, değişen yerler renkli"));
+            connect(a, &QAction::triggered, this, [this] { compareDialog(); });
+            k->addLarge(a, QStringLiteral("NC\nKarşılaştır"));
+        }
         k->addLarge(act(Cmd::SelectAll, QStringLiteral("Sonuçlar"), QStringLiteral("Kontrol sonuçları: strok, tutucu, işlem uyarıları"),
                         &MainWindow::onCheckResults),
                     QStringLiteral("Sonuçlar\n"));
@@ -1104,6 +1140,7 @@ void MainWindow::onGcodePreview() {
         m_ncInfo->setText(QStringLiteral("Hesap iptal edildi."));
         return;
     }
+    warnings << toollife::warnings(toolUses(), partsPerCycle());
     m_ncView->setPlainText(code);
     {
         // İşlemlerin koddaki yeri: başlık satırları sırayla aranır

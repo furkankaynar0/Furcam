@@ -9,6 +9,9 @@
 // İşlem süresi tahmini (saniye). İvme ve köşelerde yavaşlama hesaba katılır; takım değişimi dahil değil.
 double estimateSeconds(const Toolpath &tp, const OpParams &p, const MachineLimits &m);
 
+// Takımın kestiği süre (dakika): hızlı hareketler sayılmaz (takım ömrü için)
+double cuttingMinutes(const Toolpath &tp, const OpParams &p);
+
 // Programın toplam süresi: işlemler + takım değişimleri (ardışık aynı takımda değişim yok)
 double estimateProgramSeconds(const std::vector<const Operation *> &ops, const MachineLimits &m);
 

@@ -9,6 +9,8 @@
 #include "MillMachine.h"
 #include "OpMemoryDialogs.h"
 #include "SetupSheet.h"
+#include "CostDialog.h"
+#include "ToolLife.h"
 #include "PartLayout.h"
 #include "Operations.h"
 #include "Stock.h"
@@ -90,6 +92,8 @@ public:
     void layoutDialog();                       // Çoklu parça
     class PathEditDialog *m_pathEdit = nullptr;  // açıkken yol bu pencereden çizilir
     int m_pathEditOp = -1;
+    QAction *m_aMeasure = nullptr;
+    class Updater *m_updater = nullptr;
     void showCopies();                         // öbür parçalar 3B görünümde
     double extraPartSeconds(bool all) const;   // ilk parçadan sonrakilerin kesme süresi (all: bütün bağlamalar)
     void setFixtureShown(bool on);  // simülasyonda mengeneli / mengenesiz görünüm (çarpışma da buna uyar)
@@ -164,6 +168,13 @@ private:
     int applyTemplate(const QJsonObject &tpl, const std::vector<int> &rows, const std::map<int, int> &numbers, bool recalc);
     sheet::Sheet buildSheet();
     void setupSheetDialog();
+    // Takım ömrü, maliyet, NC karşılaştırma
+    std::vector<toollife::Use> toolUses(QString *note = nullptr) const;
+    int partsPerCycle() const;                  // bir çevrimde tabladaki parça
+    cost::Job costJob();
+    void toolLifeDialog();
+    void costDialog();
+    void compareDialog();
     void extrasSelfTest(int &failures);
     void onCheckResults();
     void applyTheme(int index);                 // Theme.h listesindeki tema; seçim kalıcı

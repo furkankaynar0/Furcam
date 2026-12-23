@@ -1,4 +1,6 @@
 #include "TelWindow.h"
+#include "NcCompareDialog.h"
+#include "Updater.h"
 
 #include "DialogCheck.h"
 #include "CrashGuard.h"
@@ -336,6 +338,24 @@ void TelWindow::buildRibbon() {
         ->addLarge(act(Cmd::Simulate, QStringLiteral("NC Kontrol"), QStringLiteral("Yazılan, elle değiştirilen ya da eski bir NC programını oku, çiz, hatalarını bul"), QString(),
                        [this] { openNcCheck(); }),
                    QStringLiteral("NC\nkontrol"));
+    {
+        RibbonGroup *g = pg->addGroup(QStringLiteral("Atölye"));
+        auto *c = new QAction(art::line(QStringLiteral("git-compare")), QStringLiteral("NC Karşılaştır"), this);
+        c->setToolTip(QStringLiteral("Eski ve yeni program yan yana, değişen yerler renkli"));
+        connect(c, &QAction::triggered, this, [this] {
+            auto *d = new NcCompareDialog(m_drawing.empty() ? QString() : m_wire->ncText(), QFileInfo(m_drawing.name).completeBaseName() + QStringLiteral(" (projedeki kod)"), this);
+            d->setAttribute(Qt::WA_DeleteOnClose);
+            d->show();
+        });
+        g->addLarge(c, QStringLiteral("NC\nkarşılaştır"));
+        auto *m = new QAction(art::line(QStringLiteral("coins")), QStringLiteral("Süre ve Maliyet"), this);
+        m->setToolTip(QStringLiteral("Parça maliyeti, adet fiyatı ve müşteriye teklif PDF'i"));
+        connect(m, &QAction::triggered, this, [this] {
+            cost::Dialog d(costJob(), this);
+            d.exec();
+        });
+        g->addLarge(m, QStringLiteral("Maliyet\nteklif"));
+    }
 
     m_ribbon->setModuleName(QStringLiteral("Tel Erozyon"));
     QToolBar *qa = m_ribbon->quickAccess();
@@ -354,6 +374,10 @@ void TelWindow::buildRibbon() {
         });
     tm->addSeparator();
     tm->addMenu(m_guard->makeMenu(tm));
+    tm->addSeparator();
+    auto *updater = new Updater(this);
+    updater->addTo(tm);
+    updater->startQuietly();
     gear->setMenu(tm);
     qa->addWidget(gear);
     m_ribbon->setCurrentPage(PageDrawing);
@@ -501,6 +525,25 @@ void TelWindow::closeEvent(QCloseEvent *e) {
     e->accept();
 }
 
+cost::Job TelWindow::costJob() const {
+    cost::Job j;
+    j.module = QStringLiteral("tel");
+    j.accent = QColor(0x2B, 0x6C, 0xD9);
+    j.part = QFileInfo(m_drawing.name).completeBaseName();
+    j.cycleMin = std::max(0.0, m_minutes);
+    j.cycleNote = m_minutes > 0 ? QStringLiteral("Yalnız ilk kesim. Tezgah süresini yazın.") : QStringLiteral("Tahmin yok, tezgahtaki süreyi yazın.");
+    j.materials = QStringList{QStringLiteral("Takım çeliği (1.2379, 1.2344)"), QStringLiteral("Yapı çeliği"), QStringLiteral("Paslanmaz"), QStringLiteral("Alüminyum"), QStringLiteral("Bakır"), QStringLiteral("Karbür (sert metal)")};
+    j.densities = {7.7, 7.85, 7.9, 2.8, 8.9, 14.9};
+    QPointF a, b;
+    if (m_drawing.bounds(a, b)) {
+        j.areaCm2 = (b.x() - a.x()) * (b.y() - a.y()) / 100;
+        j.stockText = QStringLiteral("%1 × %2").arg(b.x() - a.x(), 0, 'f', 1).arg(b.y() - a.y(), 0, 'f', 1);
+        j.thickness = m_wire->state().value("height").toDouble();
+    }
+    if (!m_projectPath.isEmpty()) j.path = QFileInfo(m_projectPath).absolutePath() + QLatin1Char('/');
+    return j;
+}
+
 NcCheckDialog *TelWindow::openNcCheck(const QString &file) {
     NcCheckSetup s;
     s.dialect = nc::Dialect::Wire;
@@ -606,6 +649,7 @@ void TelWindow::resetWire() {
     onRibbonPage(m_ribbon->currentPage());
     connect(m_wire, &WireDialog::kindChanged, this, [this] { defaultChecks(); });
     connect(m_wire, &WireDialog::rebuilt, this, [this](int n, double len, double min) {
+        m_minutes = min;
         QString t = QStringLiteral("%1 kontur kesilecek, %2 mm").arg(n).arg(len, 0, 'f', 1);
         if (min >= 0) t += QStringLiteral(", ~%1 dk").arg(min, 0, 'f', 1);
         m_summary->setText(t);
@@ -834,6 +878,16 @@ int TelWindow::selfTest() {
             fprintf(stderr, "SELFTEST kesik: %s\n", qPrintable(b));
         }
         delete nd;
+    }
+    {
+        cost::Dialog cd(costJob(), this);
+        cd.show();
+        for (int k = 0; k < 5; ++k) QCoreApplication::processEvents();
+        dialogcheck::shoot(&cd, QStringLiteral("tel-maliyet"));
+        for (const QString &b : dialogcheck::clipped(&cd)) {
+            check(false, QStringLiteral("kesik: ") + b);
+            fprintf(stderr, "SELFTEST kesik: %s\n", qPrintable(b));
+        }
     }
     // Yazılar ve düğmeler sığıyor mu
     show();

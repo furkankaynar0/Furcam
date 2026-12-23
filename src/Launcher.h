@@ -40,4 +40,5 @@ private:
     QListWidget *m_dirs = nullptr;
     QList<QPair<QString, QString>> m_thumbQueue;  // sıradaki önizlemeler: (dosya, png)
     QProcess *m_thumbProc = nullptr;
+    class Updater *m_updater = nullptr;
 };

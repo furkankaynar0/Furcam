@@ -212,6 +212,8 @@ void paintPage(QPainter &p, const Sheet &s, int page) {
     text(p, {150, 288, kRight - 150, 4}, QStringLiteral("Sayfa %1 / %2").arg(page + 1).arg(all.size()), 2.7, kDim, false, Qt::AlignRight | Qt::AlignVCenter);
 }
 
+void label(QPainter &p, const QRectF &r, const QString &s, double mm, const QColor &c, bool bold, int align) { text(p, r, s, mm, c, bold, align); }
+
 bool writePdf(const Sheet &s, const QString &path) {
     QPdfWriter w(path);
     w.setPageSize(QPageSize(QPageSize::A4));

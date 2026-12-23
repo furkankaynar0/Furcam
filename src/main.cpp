@@ -96,6 +96,15 @@ int main(int argc, char *argv[]) {
         if (qEnvironmentVariableIsSet("FURCAM_ROTDEMO")) w.rotaryDemo(qEnvironmentVariableIntValue("FURCAM_ROTDEMO"));
         if (qEnvironmentVariableIsSet("FURCAM_UNDERCUT")) w.undercutDemo();
         if (qEnvironmentVariableIsSet("FURCAM_PATHEDIT")) w.pathEditDemo(qEnvironmentVariableIntValue("FURCAM_PATHEDIT"));
+        // FURCAM_MEASURE="x,y,z,dx,dy,dz;...": ölçme aracı bu ışınlarla tıklanmış gibi
+        if (const QString ms = qEnvironmentVariable("FURCAM_MEASURE"); !ms.isEmpty())
+            for (Viewer *v : w.findChildren<Viewer *>()) {
+                v->setMeasure(true);
+                for (const QString &r : ms.split(';')) {
+                    const QStringList n = r.split(',');
+                    if (n.size() == 6) v->measureAt(QVector3D(n[0].toFloat(), n[1].toFloat(), n[2].toFloat()), QVector3D(n[3].toFloat(), n[4].toFloat(), n[5].toFloat()));
+                }
+            }
         if (qEnvironmentVariableIsSet("FURCAM_SETUP2")) w.setupDemo();  // ikinci bağlama örneği
         if (const QStringList g = qEnvironmentVariable("FURCAM_LAYOUT").split('x'); g.size() == 4) {  // çoklu parça: 3x2x240x190
             PartLayout l;

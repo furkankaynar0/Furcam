@@ -38,6 +38,9 @@
 #include <QSettings>
 #include <QSpinBox>
 #include <QSplitter>
+#include <QTextDocument>
+#include <QToolButton>
+#include "Measure.h"
 #include <QVBoxLayout>
 #include <cmath>
 
@@ -47,6 +50,29 @@ public:
     explicit WirePreview(const Drawing2D &d, QWidget *p = nullptr) : QWidget(p), m_d(d) {
         setMinimumSize(420, 320);
         setAutoFillBackground(false);
+        m_ruler = new QToolButton(this);
+        m_ruler->setText(QStringLiteral("Ölç"));
+        m_ruler->setIcon(art::line(QStringLiteral("ruler")));
+        m_ruler->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        m_ruler->setCheckable(true);
+        m_ruler->setCursor(Qt::ArrowCursor);
+        m_ruler->setToolTip(QStringLiteral("Çizimde iki yer arası uzaklık, çap, çizgi boyu ve açı"));
+        connect(m_ruler, &QToolButton::toggled, this, [this](bool on) {
+            m_picks.clear();
+            setCursor(on ? Qt::CrossCursor : Qt::ArrowCursor);
+            update();
+        });
+    }
+    QToolButton *ruler() const { return m_ruler; }
+    void measureAt(QPointF w, double tol) {
+        const measure::Pick2D p = measure::pick2D(m_d, w, tol);
+        if (!p.ok) return;
+        if (m_picks.size() >= 2) m_picks.clear();
+        m_picks.push_back(p);
+        update();
+    }
+    measure::Result measured() const {
+        return m_picks.empty() ? measure::Result() : m_picks.size() == 1 ? measure::describe2D(m_picks[0]) : measure::between2D(m_picks[0], m_picks[1]);
     }
     void setCuts(std::vector<wire::Cut> c) {
         m_cuts = std::move(c);
@@ -60,12 +86,21 @@ public:
 
 protected:
     void mousePressEvent(QMouseEvent *e) override {
-        if (!onPick || m_sc <= 0) return;
+        if (m_sc <= 0) return;
+        if (m_ruler->isChecked()) {
+            if (e->button() == Qt::RightButton) m_picks.clear(), update();
+            else measureAt(QPointF((e->position().x() - m_ox) / m_sc, (m_oy - e->position().y()) / m_sc), 9 / m_sc);
+            return;
+        }
+        if (!onPick) return;
         const QPointF w((e->position().x() - m_ox) / m_sc, (m_oy - e->position().y()) / m_sc);
         onPick(w, e->button() == Qt::RightButton);
     }
 
-protected:
+    void resizeEvent(QResizeEvent *) override {
+        m_ruler->adjustSize();
+        m_ruler->move(width() - m_ruler->width() - 10, 10);
+    }
     void paintEvent(QPaintEvent *) override {
         QPainter g(this);
         g.setRenderHint(QPainter::Antialiasing);
@@ -161,9 +196,43 @@ protected:
             if (pl.closed) pp.closeSubpath();
             g.drawPath(pp);
         }
+        if (m_ruler->isChecked()) paintMeasure(g, T);
+    }
+    template <class F>
+    void paintMeasure(QPainter &g, F T) {
+        const RibbonColors &c = currentTheme().ribbon;
+        const QColor cols[2] = {QColor(0xE0218A), QColor(0x1F7AE0)};
+        for (size_t k = 0; k < m_picks.size(); ++k) {
+            const measure::Pick2D &p = m_picks[k];
+            g.setPen(QPen(cols[k], 3));
+            g.setBrush(Qt::NoBrush);
+            if (p.length > 0) g.drawLine(T(p.a), T(p.b));
+            if (p.dia > 0) g.drawEllipse(T(p.p), p.dia / 2 * m_sc, p.dia / 2 * m_sc);
+            g.setBrush(cols[k]);
+            g.setPen(QPen(Qt::white, 1.5));
+            g.drawEllipse(T(p.p), 4.5, 4.5);
+        }
+        const measure::Result r = measured();
+        g.setPen(QPen(QColor(0xD24A00), 2.2));
+        for (const auto &[a, b] : r.marks) g.drawLine(T(a.toPointF()), T(b.toPointF()));
+        QString html = QStringLiteral("<b style='font-size:17pt'>%1</b>").arg(r.title.isEmpty() ? QStringLiteral("Ölçme") : r.title);
+        for (const QString &l : r.lines) html += QStringLiteral("<br>") + l;
+        html += QStringLiteral("<br><span style='color:%1'>%2</span>").arg(c.dim.name(), m_picks.empty() ? QStringLiteral("Köşeye, çizgiye ya da daireye tıklayın.") : m_picks.size() == 1 ? QStringLiteral("Uzaklık için ikinci yere tıklayın.") : QStringLiteral("Yeni ölçü için tekrar tıklayın."));
+        QTextDocument doc;
+        doc.setDefaultFont(font());
+        doc.setHtml(QStringLiteral("<div style='color:%1'>%2</div>").arg(c.text.name(), html));
+        const QSizeF s = doc.size();
+        g.setPen(QPen(c.border, 1));
+        g.setBrush(c.field);
+        g.drawRoundedRect(QRectF(QPointF(12, 12), s + QSizeF(16, 10)), 10, 10);
+        g.translate(20, 17);
+        doc.drawContents(&g);
+        g.resetTransform();
     }
 
 private:
+    QToolButton *m_ruler = nullptr;
+    std::vector<measure::Pick2D> m_picks;
     const Drawing2D &m_d;
     std::vector<wire::Cut> m_cuts;
     std::vector<int> m_hl;
