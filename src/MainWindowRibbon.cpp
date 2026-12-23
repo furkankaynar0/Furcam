@@ -624,6 +624,10 @@ void MainWindow::buildMenus() {
                                 &MainWindow::onPostSettings),
                             QStringLiteral("Ctrl+Shift+P"), QStringLiteral("NC Kod")),
                     QStringLiteral("Seçenekler\n"));
+        k->addLarge(bindKey(act(Cmd::Simulate, QStringLiteral("NC Kontrol"),
+                                QStringLiteral("Yazılan, elle değiştirilen ya da eski bir NC programını oku, çiz, hatalarını bul"), [this] { openNcCheck(); }),
+                            QStringLiteral("Ctrl+Shift+K"), QStringLiteral("NC Kod")),
+                    QStringLiteral("NC\nKontrol"));
         k->addLarge(act(Cmd::SelectAll, QStringLiteral("Sonuçlar"), QStringLiteral("Kontrol sonuçları: strok, tutucu, işlem uyarıları"),
                         &MainWindow::onCheckResults),
                     QStringLiteral("Sonuçlar\n"));

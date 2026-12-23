@@ -518,6 +518,22 @@ BarPull findBarPull(const Job &job, const PostSettings &s, QStringList *warnings
 
 }  // namespace
 
+BarPullInfo barPullInfo(const Job &job, const PostSettings &s) {
+    BarPullInfo r;
+    const BarPull b = findBarPull(job, s, nullptr);
+    if (b.op < 0) return r;
+    const Operation &op = job.ops[size_t(b.op)];
+    for (size_t i = 1; i < op.moves.size(); ++i)
+        if (op.moves[i].type != Move::Rapid && op.moves[i].r <= b.pullR + 1e-9) {
+            r.op = b.op;
+            r.move = int(i);
+            r.r = b.pullR;
+            r.dz = op.p.pullZ - b.zLeft;
+            break;
+        }
+    return r;
+}
+
 QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) {
     Emitter e;
     const QString M3 = s.spindleCCW ? QStringLiteral("M04") : QStringLiteral("M03");

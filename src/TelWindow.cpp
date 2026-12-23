@@ -5,6 +5,7 @@
 #include "DwgImport.h"
 #include "Mesh.h"
 #include "WireEdm.h"
+#include "NcCheckDialog.h"
 #include "ProjectGuard.h"
 #include "RecentFiles.h"
 #include "Ribbon.h"
@@ -14,6 +15,7 @@
 #include <QMenu>
 #include <QToolButton>
 #include "Theme.h"
+#include "Viewer.h"
 #include "WireDialog.h"
 
 #include <QAction>
@@ -330,6 +332,10 @@ void TelWindow::buildRibbon() {
     // ---- NC Kod ----
     pg = m_ribbon->addPage(QStringLiteral("NC Kod"));
     pg->addGroup(QStringLiteral("Çıktı"))->addLarge(aSave, QStringLiteral("NC kodu\nkaydet"));
+    pg->addGroup(QStringLiteral("Kontrol"))
+        ->addLarge(act(Cmd::Simulate, QStringLiteral("NC Kontrol"), QStringLiteral("Yazılan, elle değiştirilen ya da eski bir NC programını oku, çiz, hatalarını bul"), QString(),
+                       [this] { openNcCheck(); }),
+                   QStringLiteral("NC\nkontrol"));
 
     m_ribbon->setModuleName(QStringLiteral("Tel Erozyon"));
     QToolBar *qa = m_ribbon->quickAccess();
@@ -493,6 +499,21 @@ void TelWindow::closeEvent(QCloseEvent *e) {
     }
     m_guard->closed();
     e->accept();
+}
+
+NcCheckDialog *TelWindow::openNcCheck(const QString &file) {
+    NcCheckSetup s;
+    s.dialect = nc::Dialect::Wire;
+    s.control = QStringLiteral("Tel erozyon");
+    s.code = m_drawing.empty() ? QString() : m_wire->ncText();
+    s.baseName = QFileInfo(m_drawing.name).completeBaseName();
+    if (const double h = m_wire->state().value("height").toDouble(); h > 0) s.wireHeight = h;
+    s.scene = [](Viewer *v) { v->setStockVisible(false); };
+    auto *d = new NcCheckDialog(std::move(s), this);
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    if (!file.isEmpty()) d->openFile(file);
+    d->show();
+    return d;
 }
 
 void TelWindow::newProject() {
@@ -801,6 +822,19 @@ int TelWindow::selfTest() {
     }
     m_wire->setAxes(0);
     loadSample();
+    // NC Kontrol: programın kendi yazdığı kod okununca hareketler çıkmalı, uyarı olmamalı, pencerede kesik yazı kalmamalı
+    {
+        NcCheckDialog *nd = openNcCheck();
+        for (int k = 0; k < 5; ++k) QCoreApplication::processEvents();
+        check(nd->program().steps.size() > 5, QStringLiteral("NC kontrol: hareket okunmadı"));
+        check(nd->program().count(nc::Issue::Error) == 0, QStringLiteral("NC kontrol: kendi kodunda hata buldu"));
+        nd->gotoLine(int(nd->program().steps.size()) / 2);
+        for (const QString &b : dialogcheck::clipped(nd)) {
+            check(false, QStringLiteral("kesik: ") + b);
+            fprintf(stderr, "SELFTEST kesik: %s\n", qPrintable(b));
+        }
+        delete nd;
+    }
     // Yazılar ve düğmeler sığıyor mu
     show();
     for (QTabWidget *tw : findChildren<QTabWidget *>())

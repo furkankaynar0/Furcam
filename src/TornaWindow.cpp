@@ -1,6 +1,7 @@
 // FurCam Torna: ana pencere, şerit ve .tcam proje dosyası
 #include "DialogCheck.h"
 #include "TornaWindow.h"
+#include "NcCheckDialog.h"
 #include "RecentFiles.h"
 
 #include "CadImport.h"
@@ -445,6 +446,9 @@ void TornaWindow::buildLathePage() {
             RibbonGroup *g = pg->addGroup(QStringLiteral("Kontrol"));
             g->addLarge(act(cmdIcon(Cmd::Machine), QStringLiteral("Seçenekler"), aPost->toolTip(), [this] { m_lathe->postSettingsDialog(); }),
                         QStringLiteral("Seçenekler\n"));
+            g->addLarge(act(cmdIcon(Cmd::Simulate), QStringLiteral("NC Kontrol"), QStringLiteral("Yazılan, elle değiştirilen ya da eski bir NC programını oku, çiz, hatalarını bul"),
+                            [this] { m_lathe->openNcCheck(); }),
+                        QStringLiteral("NC\nKontrol"));
         }
     }
 }
@@ -618,6 +622,8 @@ void TornaWindow::buildGuard() {
     m_guard = new ProjectGuard(this, QStringLiteral("torna"), QStringLiteral("tcam"), h);
 }
 
+NcCheckDialog *TornaWindow::openNcCheck(const QString &file) { return m_lathe->openNcCheck(file); }
+
 void TornaWindow::updateUndoActions() {
     if (!m_aUndo) return;
     const QString u = m_lathe->undoLabel(), r = m_lathe->redoLabel();
@@ -790,6 +796,11 @@ void TornaWindow::latheDemo(double simFraction, int tab) {
         if (tab != 3) m_lathe->showTab(tab);
     }
     if (qEnvironmentVariableIntValue("FURCAM_LATHE_3D") == 1) m_lathe->set3D(true);
+    // FURCAM_LATHE_VIEW=2d / 3d: simülasyon tezgahsız, kesit ya da 3B parça
+    if (const QString v = qEnvironmentVariable("FURCAM_LATHE_VIEW"); !v.isEmpty()) {
+        m_lathe->showMachine(false);
+        m_lathe->set3D(v == QLatin1String("3d"));
+    }
     m_modified = false;
     updateWindowTitle();
     // Ekran görüntüsü: FURCAM_LATHE_DLG=op:<sıra>:<dosya> veya tool:<sıra>:<dosya>
@@ -1004,6 +1015,37 @@ int TornaWindow::selfTest() {
         const QString f = m_guard->autoFile();
         m_guard->closed();
         check(!QFile::exists(f), QStringLiteral("kapanınca kurtarma dosyası kaldı"));
+    }
+    // NC Kontrol: programın kendi yazdığı kod okununca hareketler çıkmalı, uyarı olmamalı, pencerede kesik yazı kalmamalı
+    {
+        step(QStringLiteral("NC kontrol"));
+        m_lathe->demo(-1);
+        NcCheckDialog *nd = openNcCheck();
+        for (int k = 0; k < 5; ++k) QCoreApplication::processEvents();
+        check(nd->program().steps.size() > 50, QStringLiteral("NC kontrol: hareket okunmadı"));
+        check(nd->program().count(nc::Issue::Error) == 0, QStringLiteral("NC kontrol: kendi kodunda hata buldu"));
+        nd->gotoLine(int(nd->program().steps.size()) / 2);
+        for (const QString &b : dialogcheck::clipped(nd)) {
+            check(false, QStringLiteral("kesik: ") + b);
+            fprintf(stderr, "SELFTEST kesik: %s\n", qPrintable(b));
+        }
+        delete nd;
+    }
+    // Simülasyon: çubuk çekme ve C ekseni frezenin talaşı
+    {
+        step(QStringLiteral("çubuk çekme / C ekseni talaşı"));
+        qputenv("FURCAM_LATHE_PULL", "0");
+        m_lathe->demo(1);
+        check(m_lathe->showBarPull(0) == 0, QStringLiteral("çubuk erken çekildi"));
+        const double full = m_lathe->showBarPull(25), half = m_lathe->showBarPull(10);
+        check(full > 10 && half > 0.3 * full && half < 0.5 * full, QStringLiteral("çubuk çekme boyu"));
+        qunsetenv("FURCAM_LATHE_PULL");
+        if (cadimport::available()) {
+            qputenv("FURCAM_LATHE_CMILL", tmp.filePath(QStringLiteral("c.step")).toLocal8Bit());
+            m_lathe->demo(1);
+            check(!m_lathe->milledStock().empty(), QStringLiteral("C ekseni talaşı yok"));
+            qunsetenv("FURCAM_LATHE_CMILL");
+        }
     }
     m_modified = false;
     step(QStringLiteral("TAMAM, hata %1").arg(failures));
