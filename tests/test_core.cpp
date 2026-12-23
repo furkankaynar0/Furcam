@@ -4687,14 +4687,25 @@ static void testLatheCMill() {
     job.tools.push_back(mill(14, ToolKind::LiveAxial, 6));
     job.tools.push_back(mill(15, ToolKind::LiveRadial, 6));
     job.tools.push_back(mill(16, ToolKind::LiveRadial, 8));
-    struct Case { const LatheFeature *f; OpKind k; int st; int mode = 0; };
-    for (const Case &c : {Case{hexF, OpKind::CMillFace, 13}, Case{slotF, OpKind::CMillFace, 14}, Case{keyF, OpKind::CMillSide, 15}, Case{keyF, OpKind::CMillSide, 16}, Case{keyF, OpKind::CMillSide, 15, 1}}) {
+    struct Case { const LatheFeature *f; OpKind k; int st; int mode = 0; double from = 0, to = 0; };  // from / to: unsur önünden mm, yalnız bu Z aralığı
+    for (const Case &c : {Case{hexF, OpKind::CMillFace, 13}, Case{slotF, OpKind::CMillFace, 14}, Case{keyF, OpKind::CMillSide, 15}, Case{keyF, OpKind::CMillSide, 16}, Case{keyF, OpKind::CMillSide, 15, 1},
+                          Case{keyF, OpKind::CMillSide, 15, 0, 0, 10}, Case{keyF, OpKind::CMillSide, 15, 0, 9, 19}, Case{keyF, OpKind::CMillSide, 15, 0, 1, 27}, Case{keyF, OpKind::CMillSide, 15, 0, 18, 28},
+                          Case{keyF, OpKind::CMillSide, 15, 1, 0, 10}, Case{keyF, OpKind::CMillSide, 15, 1, 9, 19}, Case{keyF, OpKind::CMillSide, 15, 1, 1, 27}, Case{keyF, OpKind::CMillSide, 16, 0, 9, 19}}) {
         lathe::Operation op = makeOperation(c.k, job);
         op.p.station = c.st;
         op.p.millSideMode = c.mode;
         applyFeature(op, *c.f, job);
+        const bool part = c.to > c.from;
+        if (part) { op.p.zRange = true; op.p.zrFrom = c.f->zFront - c.from; op.p.zrTo = c.f->zFront - c.to; }
         CHECK(compute(op, job, 0));
         const lathe::Tool *t = job.tool(c.st);
+        if (part) {
+            // takım kenarı seçilen aralığın dışına taşmaz
+            double lo = 1e9, hi = -1e9;
+            for (const lathe::Move &m : op.moves) if (m.type != lathe::Move::Rapid) { lo = std::min(lo, m.z - t->dia / 2); hi = std::max(hi, m.z + t->dia / 2); }
+            std::printf("  aralık %.3f / %.3f, kesilen %.3f / %.3f\n", op.p.zrFrom, op.p.zrTo, hi, lo);
+            CHECK(hi < op.p.zrFrom + 0.05 && lo > op.p.zrTo - 0.05);
+        }
         std::printf("  %s: %zu hareket, uyarı: %s\n", qPrintable(op.title()), op.moves.size(), qPrintable(op.warnings.join("; ")));
         // oyma denetimi: takım tabanı çevresi ve gövdesi parçaya girmemeli (0.05 tolerans)
         int gouge = 0, samples = 0;
@@ -5963,13 +5974,16 @@ static void testLatheZRange() {
     using lathe::OpParams;
     using lathe::SimResult;
     const bool say = qEnvironmentVariableIsSet("FURCAM_TEST_ZRANGE_LOG");
-    auto baseJob = [] {
+    Poly bore{{0, 14}, {-100, 14}};
+    auto baseJob = [&bore] {
         Job j;
         j.setup.axis = 2;
-        const Mesh m = revolve(Poly{{0, 20}, {-60, 20}, {-60, 17}, {-66, 17}, {-66, 20}, {-80, 20}, {-80, 25}, {-100, 25}}, Poly{{0, 14}, {-100, 14}}, 96);
+        const Mesh m = revolve(Poly{{0, 20}, {-60, 20}, {-60, 17}, {-66, 17}, {-66, 20}, {-80, 20}, {-80, 25}, {-100, 25}}, bore, 96);
         extractProfile(m, j.setup, j.profile);
         j.stock.diameter = 55; j.stock.length = 140; j.stock.faceAllow = 1; j.stock.grip = 25;
         j.tools = standardTools();
+        for (Tool c : standardCatalog())
+            if (c.kind == ToolKind::IDGroove) { c.station = 21; c.dia = 16; c.deriveHolder(); j.tools.push_back(c); break; }
         for (Tool &t : j.tools) if (t.kind == ToolKind::IDTurn || t.kind == ToolKind::IDGroove) t.dia = std::min(t.dia, 16.0);
         return j;
     };
@@ -6035,16 +6049,20 @@ static void testLatheZRange() {
     run("alindan-orta", {}, K::RoughOD, -20, -60, [&](Operation &o, Job &j) { o.p.cutDir = 2; sharp(o, j); });
     run("finish-G42", {K::RoughOD}, K::FinishOD, 0, -20, [](Operation &o, Job &) { o.p.compMode = 1; });
     run("kanal-finish", {K::RoughOD, K::FinishOD, K::GrooveOD}, K::GrooveOD, -60, -66, [](Operation &o, Job &j) { j.ops.pop_back(); o.p.grooveFinishAllow = 0; });
+    bore = {{0, 14}, {-40, 14}, {-40, 17}, {-48, 17}, {-48, 14}, {-100, 14}};
+    run("ic-kanal", {K::Drill, K::RoughID, K::FinishID}, K::GrooveID, -40, -44);
+    run("ic-kanal-orta", {K::Drill, K::RoughID, K::FinishID}, K::GrooveID, -41, -46);
+    bore = {{0, 14}, {-100, 14}};
     // diş: NC'de G76 ve G32 yalnız aralığın sonuna kadar
-    for (K k : {K::ThreadOD, K::ThreadProfile}) {
+    for (K k : {K::ThreadOD, K::ThreadID, K::ThreadProfile}) {
         Job j = baseJob();
         Operation o = makeOperation(k, j);
-        o.p.threadDia = 40; o.p.threadZ0 = 0; o.p.threadZ1 = -50;
+        o.p.threadDia = k == K::ThreadID ? 30 : 40; o.p.threadZ0 = 0; o.p.threadZ1 = -50;
         o.p.zRange = true; o.p.zrFrom = 0; o.p.zrTo = -20;
         j.ops.push_back(o);
         CHECK(compute(j.ops[0], j, 0));
         const QString nc = postFanuc(j, PostSettings());
-        CHECK(nc.contains(QRegularExpression(k == K::ThreadOD ? QStringLiteral("G76 X[0-9.]+ Z-20\\. ") : QStringLiteral("G32 X[0-9.]+ Z-20\\. "))));
+        CHECK(nc.contains(QRegularExpression(k != K::ThreadProfile ? QStringLiteral("G76 X[0-9.]+ Z-20\\. ") : QStringLiteral("G32 X[0-9.]+ Z-20\\. "))));
         CHECK(!nc.contains(QStringLiteral("Z-50.")));
         j.ops[0].p.zrFrom = -20; j.ops[0].p.zrTo = -40;  // önü dolu: uyarı
         compute(j.ops[0], j, 0);
