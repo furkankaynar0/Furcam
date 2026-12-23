@@ -6,6 +6,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QTemporaryDir>
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <cmath>
 #include <cstdio>
@@ -469,6 +470,7 @@ static void testSolid() {
         CHECK(!m.rebuild());
     }
     {   // Delikler, dizi, ayna
+        qputenv("FURCAM_BOOLDIAG", "1");
         SolidModel m;
         m.add(feat(MF::Block, {{"w", 100}, {"d", 60}, {"h", 30}}));
         BUILD(m);
@@ -492,6 +494,7 @@ static void testSolid() {
         m.add(feat(MF::Pattern, {{"src", b}, {"round", true}, {"n", 4}}));
         BUILD(m);
         NEAR(m.volume(), 180000 - 4 * one - 4 * blind, 1e-1);
+        qunsetenv("FURCAM_BOOLDIAG");
         // Delik kapatma
         int wall = -1;
         for (size_t i = 0; i < m.faces().size(); ++i)
@@ -621,6 +624,8 @@ static void testDxf() {
 int main(int argc, char **argv) {
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", "offscreen");
     QGuiApplication app(argc, argv);
+    // "offscreen" Windows'ta sistem yazı tiplerini görmez: programın kendi yazı tipi yüklenir
+    if (QFontDatabase::addApplicationFont(QStringLiteral(FURCAM_TEST_FONT)) < 0) std::fprintf(stderr, "yazı tipi yüklenemedi: %s\n", FURCAM_TEST_FONT);
     testExpression();
     testSolver();
     testTangentArm();

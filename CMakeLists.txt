@@ -298,6 +298,7 @@ add_test(NAME furcam_tests COMMAND furcam_tests)
 # Modelleme bölümü (çizim çözücüsü, katı model)
 add_executable(furcam_model_tests tests/test_model.cpp)
 target_link_libraries(furcam_model_tests PRIVATE furcamcore)
+target_compile_definitions(furcam_model_tests PRIVATE FURCAM_TEST_FONT="${CMAKE_CURRENT_SOURCE_DIR}/resources/yazi/FurCamSans-Regular.ttf")
 add_test(NAME furcam_model_tests COMMAND furcam_model_tests)
 
 install(TARGETS FurCam FurCamFreze FurCamTorna FurCamTel RUNTIME DESTINATION .)

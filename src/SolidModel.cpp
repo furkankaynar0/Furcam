@@ -34,6 +34,8 @@
 #include <BRepAlgoAPI_Defeaturing.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepBndLib.hxx>
+#include <BRepBuilderAPI_Copy.hxx>
+#include <cstdio>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
@@ -367,6 +369,38 @@ Body boolean(const Body &a, const Body &b, int op /*0 ekle, 1 çıkar, 2 ortak*/
     if (sa.empty() || sb.empty()) stop("Birleştirilecek katı yok.");
     for (const auto &s : sa) args.Append(s);
     for (const auto &s : sb) tools.Append(s);
+    if (qEnvironmentVariableIsSet("FURCAM_BOOLDIAG")) {  // GECICI TESHIS
+        std::fprintf(stderr, "BOOL op %d a %zu b %zu va %.4f vb %.4f\n", op, sa.size(), sb.size(), volumeOf(a.s), volumeOf(b.s));
+        for (const auto *l : {&sa, &sb})
+            for (const auto &s : *l) {
+                Bnd_Box bb;
+                BRepBndLib::Add(s, bb, false);
+                double x0, y0, z0, x1, y1, z1;
+                bb.Get(x0, y0, z0, x1, y1, z1);
+                std::fprintf(stderr, "   katı v %.4f gecerli %d yon %d kutu %.3f %.3f %.3f  %.3f %.3f %.3f\n", volumeOf(s), int(BRepCheck_Analyzer(s).IsValid()), int(s.Orientation()), x0, y0, z0, x1, y1, z1);
+            }
+        for (int v = 0; v < 16; ++v) {
+            TopTools_ListOfShape A, T;
+            for (const auto &s : sa) A.Append(v & 4 ? BRepBuilderAPI_Copy(s).Shape() : s);
+            for (const auto &s : sb) T.Append(v & 4 ? BRepBuilderAPI_Copy(s).Shape() : s);
+            std::unique_ptr<BRepAlgoAPI_BooleanOperation> q;
+            if (op == 0) q = std::make_unique<BRepAlgoAPI_Fuse>();
+            else if (op == 1) q = std::make_unique<BRepAlgoAPI_Cut>();
+            else q = std::make_unique<BRepAlgoAPI_Common>();
+            q->SetArguments(A);
+            q->SetTools(T);
+            q->SetRunParallel(bool(v & 1));
+            if (v & 2) q->SetFuzzyValue(1e-5);
+            if (v & 8) q->SetUseOBB(true);
+            q->Build();
+            const double raw = volumeOf(q->Shape());
+            const int err = q->HasErrors(), wrn = q->HasWarnings();
+            q->SimplifyResult(true, true, 1e-4);
+            TopTools_IndexedMapOfShape fm;
+            TopExp::MapShapes(q->Shape(), TopAbs_FACE, fm);
+            std::fprintf(stderr, "   par %d fuz %d kopya %d obb %d: ham %.4f sade %.4f hata %d uyari %d kesit %d yuz %d\n", v & 1, (v >> 1) & 1, (v >> 2) & 1, v >> 3, raw, volumeOf(q->Shape()), err, wrn, int(q->SectionEdges().Extent()), fm.Extent());
+        }
+    }
     std::unique_ptr<BRepAlgoAPI_BooleanOperation> al;
     if (op == 0) al = std::make_unique<BRepAlgoAPI_Fuse>();
     else if (op == 1) al = std::make_unique<BRepAlgoAPI_Cut>();
