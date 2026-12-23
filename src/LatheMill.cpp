@@ -998,25 +998,37 @@ void computeCMill(Operation &op, const Job &job, const Tool &t, double openTop) 
                 fl.push_back({PointD(t0, g.zs[size_t(bd.s + 1)]), PointD(t1, g.zs[size_t(bd.s + 1)]), PointD(t1, g.zs[size_t(bd.s)]), PointD(t0, g.zs[size_t(bd.s)])});
             }
             fl = SimplifyPaths(Union(fl, FillRule::NonZero, kPrec), 0.02);
-            // taban bandı yaklaşık (hücre yarım adımı). Z aralığında kesilen uç düzdür: takım sınırı ve yan duvarı aşmasın
-            const PathsD dom = offset(fl, p.zRange ? -(tr + 0.05) : -(tr - tol - 0.05));
+            // taban bandı yaklaşık (hücre yarım adımı): takım uçları ve yan duvarı aşmasın
+            const PathsD dom = offset(fl, -(tr + 0.05));
             if (!dom.empty()) {
                 const RectD bb = boundsOf(dom);
                 std::vector<double> ts;
                 double left = bb.left, right = bb.right;
-                if (p.zRange) {
-                    // eğik duran takımın gövdesi dış çapta da yan duvara değmesin: r sin(C - C0) + takım yarıçapı <= duvar
-                    auto lim = [&](double v) { return d * std::tan(std::asin(std::clamp(v / roMax, -0.9, 0.9))); };
-                    if (left < 0) left = std::min(0.0, std::max(left, lim(left)));
-                    if (right > 0) right = std::max(0.0, std::min(right, lim(right)));
-                    const double in = std::min(0.01, 0.25 * (right - left));  // çizgi bölge kenarına denk gelmesin
-                    left += in; right -= in;
-                }
+                // eğik duran takımın gövdesi dış çapta da yan duvara değmesin: r sin(C - C0) + takım yarıçapı <= duvar
+                auto lim = [&](double v) { return d * std::tan(std::asin(std::clamp(v / roMax, -0.9, 0.9))); };
+                if (left < 0) left = std::min(0.0, std::max(left, lim(left)));
+                if (right > 0) right = std::max(0.0, std::min(right, lim(right)));
+                const double in = std::min(0.01, 0.25 * (right - left));  // çizgi bölge kenarına denk gelmesin
+                left += in; right -= in;
                 const double w = right - left;
                 const int np = std::max(1, int(std::ceil(w / step - 1e-9)) + 1);
                 if (w < 0.02) ts.push_back(0.5 * (left + right));
                 else for (int i = 0; i < np; ++i) ts.push_back(left + w * i / (np - 1));
+                // orta paso (C = C0): takım düzleme dik, tabanı tam ölçüde bırakır
+                if (left < -0.01 && right > 0.01 && std::none_of(ts.begin(), ts.end(), [](double v) { return std::abs(v) < 0.01; }))
+                    ts.insert(std::upper_bound(ts.begin(), ts.end(), 0.0), 0.0);
+                // pasolardan sonra tabanda kalan en büyük yükseklik (takım tabanlarının en alçağı)
                 double scallop = 0;
+                for (int i = 0; i <= 200; ++i) {
+                    const double x = left - tr + (right - left + 2 * tr) * i / 200;
+                    double h = 1e30;
+                    for (double tv : ts) {
+                        const double dl = std::atan2(tv, d), rh = (d + tr * std::abs(std::sin(dl))) / std::cos(dl);
+                        const double q = (x - rh * std::sin(dl)) / std::cos(dl);
+                        if (std::abs(q) <= tr + 1e-6) h = std::min(h, rh * std::cos(dl) - q * std::sin(dl) - d);
+                    }
+                    if (h < 1e29) scallop = std::max(scallop, h);
+                }
                 for (double tv : ts) {
                     // t konumundaki z aralıkları
                     PathsD line{{PointD(tv, bb.top - 1), PointD(tv, bb.bottom + 1)}};
@@ -1028,7 +1040,6 @@ void computeCMill(Operation &op, const Job &job, const Tool &t, double openTop) 
                     const double cDeg = c0 + std::atan2(tv, d) * 180 / kPi;
                     const double delta = (cDeg - c0) * kPi / 180;
                     const double rho = (d + tr * std::abs(std::sin(delta))) / std::cos(delta);  // düzleme değmeden
-                    scallop = std::max(scallop, rho * std::cos(delta) - d);
                     for (const PathD &sgm : openSol) {
                         if (sgm.size() < 2) continue;
                         const double za = std::max(sgm.front().y, sgm.back().y), zb = std::min(sgm.front().y, sgm.back().y);

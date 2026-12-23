@@ -4754,7 +4754,7 @@ static void testLatheCMill() {
         std::printf("    oyma: %d / %d örnek, en derin z %.3f r %.3f\n", gouge, samples, zMinCut, rMinCut);
         CHECK(gouge == 0);
         if (c.k == OpKind::CMillFace) CHECK(std::abs(zMinCut - c.f->zBack) < 0.02);
-        else CHECK(std::abs(rMinCut - 21) < (c.st == 16 ? 0.02 : c.mode == 1 ? 0.45 : 0.05));  // Ø8 = kanal eni: tam düz taban; Ø6: C bölüntülü pasolar
+        else CHECK(std::abs(rMinCut - 21) < (c.st == 16 || c.mode == 1 ? 0.02 : 0.05));  // Ø8 = kanal eni: tam düz taban; Ø6: C bölüntülü pasolar (G07.1: orta paso tam ölçü)
         // NC
         lathe::Job j2 = job;
         j2.ops = {op};
