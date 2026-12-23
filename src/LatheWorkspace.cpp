@@ -28,6 +28,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDateTime>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
@@ -521,6 +522,14 @@ LatheWorkspace::LatheWorkspace(QWidget *parent) : QWidget(parent) {
     refreshTools();
     refreshOps();
     refreshInfo();
+    m_base = undoState();
+    m_undoTimer = new QTimer(this);
+    m_undoTimer->setSingleShot(true);
+    connect(m_undoTimer, &QTimer::timeout, this, &LatheWorkspace::settleUndo);
+    connect(this, &LatheWorkspace::changed, this, [this] {
+        m_ncStale = true;
+        if (!m_undoing) m_undoTimer->start(0);
+    });
 }
 
 QWidget *LatheWorkspace::buildPartTab() {
@@ -891,6 +900,7 @@ bool LatheWorkspace::useModel(const Mesh &mesh) {
     const bool first = !m_job.profile.valid();
     const bool ok = reextract();
     if (ok && (first || m_job.stock.diameter < 2 * m_job.profile.maxR)) stockFromProfile();
+    clearUndo();
     return ok;
 }
 
@@ -901,6 +911,7 @@ bool LatheWorkspace::useDrawing(const Drawing2D &d, const QString &name) {
     const bool first = !m_job.profile.valid();
     const bool ok = reextract();
     if (ok && (first || m_job.stock.diameter < 2 * m_job.profile.maxR)) stockFromProfile();
+    clearUndo();
     return ok;
 }
 
@@ -1447,6 +1458,7 @@ void LatheWorkspace::generateNc() {
     QStringList warns;
     const QString code = postFanuc(m_job, m_post, &warns);
     m_nc->setPlainText(code);
+    m_ncStale = false;
     setNcMarks();
     const SimResult sim = simulate(m_job);
     warns << sim.warnings;
@@ -1462,7 +1474,7 @@ void LatheWorkspace::generateNc() {
 QString LatheWorkspace::ncText() const { return m_nc->toPlainText(); }
 
 bool LatheWorkspace::saveNc(const QString &pathIn) {
-    if (m_nc->toPlainText().isEmpty()) generateNc();
+    if (m_nc->toPlainText().isEmpty() || (m_ncStale && !m_job.ops.empty())) generateNc();  // iş değiştiyse eski kod kaydedilmez
     QString path = pathIn;
     if (path.isEmpty()) {
         QSettings s;
@@ -1647,6 +1659,7 @@ QJsonObject LatheWorkspace::projectState() const {
     o["features"] = fa;
     o["selFeature"] = m_selFeature;
     o["nc"] = m_nc->toPlainText();
+    if (m_ncStale) o["ncStale"] = true;
     o["ncInfo"] = m_ncInfo->text();
     o["ui"] = QJsonObject{{"tab", m_panel}, {"view3d", is3D()}, {"selOp", m_sel}, {"activeTool", m_activeTool}};
     return o;
@@ -1689,6 +1702,7 @@ void LatheWorkspace::restoreProject(const QJsonObject &o, const Mesh *mesh, cons
     m_activeTool = m_job.tool(ui.value("activeTool").toInt(0)) ? ui.value("activeTool").toInt(0) : 0;
     refreshOps();
     m_nc->setPlainText(o.value("nc").toString());
+    m_ncStale = o.value("ncStale").toBool();
     setNcMarks();
     m_ncInfo->setText(o.value("ncInfo").toString());
     if (m_featuresFound) {
@@ -1698,6 +1712,144 @@ void LatheWorkspace::restoreProject(const QJsonObject &o, const Mesh *mesh, cons
     showTab(std::clamp(ui.value("tab").toInt(1), 0, PanelCount - 1));
     set3D(ui.value("view3d").toBool());
     m_view->fit();
+}
+
+// ---------------- Geri al / yinele ----------------
+// Her değişiklik changed() ile bildirilir; olay döngüsü boşalınca önceki durumla karşılaştırılır. Yalnız yeniden
+// hesaplama ya da görünüm değişikliği adım sayılmaz.
+LatheWorkspace::UndoState LatheWorkspace::undoState() const {
+    UndoState s;
+    s.job = m_job;
+    s.post = m_post;
+    s.sel = m_sel;
+    s.activeTool = m_activeTool;
+    QJsonObject o = m_job.toJson();
+    o["post"] = m_post.toJson();
+    s.key = QJsonDocument(o).toJson(QJsonDocument::Compact);
+    return s;
+}
+
+void LatheWorkspace::settleUndo() {
+    if (m_undoTimer) m_undoTimer->stop();
+    if (m_undoing) return;
+    UndoState now = undoState();
+    if (now.key == m_base.key) {
+        m_base = std::move(now);  // yalnız hesaplandı
+        return;
+    }
+    const Job &a = m_base.job, &b = now.job;
+    auto opsJson = [](const Job &j) { return j.toJson().value("ops"); };
+    QString label;
+    if (b.ops.size() > a.ops.size()) {
+        label = QStringLiteral("işlem eklendi");
+        if (m_sel >= 0 && m_sel < int(b.ops.size())) label = QStringLiteral("\"%1\" eklendi").arg(b.ops[size_t(m_sel)].title());
+    } else if (b.ops.size() < a.ops.size()) {
+        label = QStringLiteral("işlem silindi");
+        for (size_t i = 0; i < a.ops.size(); ++i)
+            if (i >= b.ops.size() || a.ops[i].kind != b.ops[i].kind || a.ops[i].title() != b.ops[i].title()) {
+                label = QStringLiteral("\"%1\" silindi").arg(a.ops[i].title());
+                break;
+            }
+    } else if (opsJson(a) != opsJson(b)) label = QStringLiteral("işlem ayarı");
+    else if (a.toJson().value("tools") != b.toJson().value("tools")) label = QStringLiteral("takım");
+    else if (a.stock.toJson() != b.stock.toJson()) label = QStringLiteral("kütük ayarı");
+    else if (m_base.post.toJson() != m_post.toJson()) label = QStringLiteral("tezgah ayarı");
+    else label = QStringLiteral("parça ayarı");
+    const qint64 t = QDateTime::currentMSecsSinceEpoch();
+    const bool merge = label == QStringLiteral("kütük ayarı") && !m_undo.empty() && m_undo.back().label == label && t - m_undoAt < 1500;
+    m_undoAt = t;
+    if (!merge) {
+        m_base.label = label;
+        m_undo.push_back(std::move(m_base));
+        if (m_undo.size() > 60) m_undo.erase(m_undo.begin());
+    }
+    m_redo.clear();
+    m_base = std::move(now);
+    emit undoChanged();
+}
+
+void LatheWorkspace::selectOp(int i) {
+    m_sel = i;
+    refreshOps();
+}
+
+void LatheWorkspace::deleteSelected() {
+    const int sel = m_sel;
+    m_opsTree->setCurrentItem(nullptr);  // takım düğümü değil, işlem silinsin
+    m_sel = sel;
+    deleteOp();
+}
+
+void LatheWorkspace::clearUndo() {
+    if (m_undoTimer) m_undoTimer->stop();
+    m_undo.clear();
+    m_redo.clear();
+    m_base = undoState();
+    emit undoChanged();
+}
+
+void LatheWorkspace::applyUndo(const UndoState &s) {
+    m_undoing = true;
+    closeSim();
+    const bool setup = m_job.toJson().value("setup") != s.job.toJson().value("setup") || m_job.source != s.job.source;
+    m_job = s.job;
+    m_post = s.post;
+    m_sel = s.sel;
+    m_activeTool = s.activeTool;
+    syncStockToUi();
+    if (setup) {
+        reextract();           // 3B parça ve unsurlar o konuma göre; işlemlerin kayıtlı yolları aşağıda geri gelir
+        m_job = s.job;
+        m_sel = s.sel;
+    }
+    m_view->setJob(&m_job);
+    refreshTools();
+    opsChanged();
+    refreshInfo();
+    m_view->fit();
+    viewsChanged(true);
+    if (!m_nc->toPlainText().isEmpty()) {  // ekrandaki kod işe uysun
+        bool ready = !m_job.ops.empty();
+        for (const Operation &op : m_job.ops) ready = ready && !op.dirty;
+        if (ready) generateNc();
+        else {
+            m_nc->clear();
+            m_ncPanel->setMarks({});
+            m_ncInfo->clear();
+        }
+    }
+    m_undoing = false;
+    m_base = undoState();
+}
+
+void LatheWorkspace::undo() {
+    settleUndo();
+    if (m_undo.empty()) {
+        emit message(QStringLiteral("Geri alınacak bir şey yok."));
+        return;
+    }
+    UndoState s = std::move(m_undo.back()), cur = undoState();
+    m_undo.pop_back();
+    cur.label = s.label;
+    m_redo.push_back(std::move(cur));
+    applyUndo(s);
+    emit undoChanged();
+    emit message(QStringLiteral("Geri alındı: %1  (Ctrl+Y ile yinele)").arg(s.label));
+}
+
+void LatheWorkspace::redo() {
+    settleUndo();
+    if (m_redo.empty()) {
+        emit message(QStringLiteral("Yinelenecek bir şey yok."));
+        return;
+    }
+    UndoState s = std::move(m_redo.back()), cur = undoState();
+    m_redo.pop_back();
+    cur.label = s.label;
+    m_undo.push_back(std::move(cur));
+    applyUndo(s);
+    emit undoChanged();
+    emit message(QStringLiteral("Yinelendi: %1").arg(s.label));
 }
 
 void LatheWorkspace::newProject() {

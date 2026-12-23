@@ -92,6 +92,7 @@ public:
     void startSimulation();
     void postSettingsDialog();
     QString ncText() const;
+    bool ncStale() const { return m_ncStale; }
     int selectedOp() const { return m_sel; }
     // İş, post ve çizim ayarları (projectState'in parçası)
     QJsonObject toJson() const;
@@ -130,8 +131,19 @@ public:
     void closeSimulation();
     int featureCount() const { return int(m_features.size()); }
 
+    // Geri al / yinele: işlemler, takımlar, kütük, ayar ve post. Model / çizim açınca geçmiş sıfırlanır
+    void undo();
+    void redo();
+    void clearUndo();
+    void settleUndo();                        // bekleyen değişikliği hemen geçmişe yazar
+    QString undoLabel() const { return m_undo.empty() ? QString() : m_undo.back().label; }
+    QString redoLabel() const { return m_redo.empty() ? QString() : m_redo.back().label; }
+    void selectOp(int i);
+    void deleteSelected();
+
 signals:
     void changed();
+    void undoChanged();
     void message(const QString &text);
     void panelRequested(int panel);
 
@@ -166,6 +178,21 @@ private:
 
     lathe::Job m_job;
     lathe::PostSettings m_post;
+    struct UndoState {
+        lathe::Job job;
+        lathe::PostSettings post;
+        int sel = -1, activeTool = 0;
+        QByteArray key;       // ayarların tamamı (JSON): değişti mi
+        QString label;
+    };
+    UndoState undoState() const;
+    void applyUndo(const UndoState &s);
+    std::vector<UndoState> m_undo, m_redo;
+    UndoState m_base;         // son yerleşmiş durum
+    QTimer *m_undoTimer = nullptr;
+    qint64 m_undoAt = 0;      // son kaydın zamanı: art arda aynı ayar tek adım sayılır
+    bool m_undoing = false;
+    bool m_ncStale = false;   // iş, ekrandaki NC kodu üretildikten sonra değişti
     Mesh m_mesh;              // 3D kaynak (kopya)
     Drawing2D m_drawing;      // 2D kaynak
     QString m_modelName, m_drawingName;

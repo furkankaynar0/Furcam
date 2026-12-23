@@ -1,6 +1,7 @@
 // FurCam Torna: CNC torna CAM programı (proje dosyası .tcam)
 #include "Theme.h"
 #include "CrashGuard.h"
+#include "ProjectGuard.h"
 #include "TornaWindow.h"
 
 #include <QApplication>
@@ -42,6 +43,8 @@ int main(int argc, char *argv[]) {
         box.setDetailedText(crash);
         box.exec();
     }
+
+    if (!selftest && w.guard()->offerRecovery()) return app.exec();
 
     // Komut satırı: FurCamTorna.exe parca.tcam | parca.step | cizim.dxf | --lathe-demo [sim oranı] [sol sekme]
     if (args.size() >= 2 && args[1] == QLatin1String("--selftest")) {

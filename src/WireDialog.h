@@ -2,6 +2,7 @@
 #include <QDialog>
 #include "Geometry2D.h"
 #include "WireEdm.h"
+#include <QJsonObject>
 
 class QComboBox;
 class QCheckBox;
@@ -39,6 +40,10 @@ public:
     void setKind(int kind);    // dişi, erkek, çizgi üstü
     void setAxes(int mode);    // 2 eksen, sabit açı, 4 eksen
     void showConditions();     // Koşullar sekmesi
+
+    // Proje dosyası: bütün kesim ayarları, pasolar, seçilen konturlar ve başlangıç delikleri
+    QJsonObject state() const;
+    void restoreState(const QJsonObject &o);
 
 signals:
     void rebuilt(int cuts, double lengthMm, double minutes);

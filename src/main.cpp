@@ -1,6 +1,7 @@
 #include "Theme.h"
 #include "CrashGuard.h"
 #include "MainWindow.h"
+#include "ProjectGuard.h"
 
 #include <QMessageBox>
 
@@ -42,6 +43,9 @@ int main(int argc, char *argv[]) {
         box.setDetailedText(crash);
         box.exec();
     }
+
+    // Çökme / elektrik kesintisinden kalan iş: geri yüklenirse komut satırındaki dosya açılmaz
+    if (!selftest && w.guard()->offerRecovery()) return app.exec();
 
     // Komut satırı: FurCamFreze.exe model.stl  veya  FurCAM.exe --test 0
     const QStringList args = app.arguments();

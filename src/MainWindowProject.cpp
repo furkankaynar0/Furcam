@@ -8,11 +8,13 @@
 #include <QTemporaryDir>
 #include <QJsonArray>
 #include <cstring>
+#include "ProjectGuard.h"
 #include "ProjectIO.h"
 #include "Viewer.h"
 
 #include <QAbstractButton>
 #include <QApplication>
+#include <QCloseEvent>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
@@ -24,6 +26,7 @@
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStatusBar>
+#include <memory>
 #include <set>
 
 namespace {
@@ -32,13 +35,62 @@ const QString kFilter = QStringLiteral("FurCam Freze projesi (*.fcam)");
 
 void MainWindow::updateWindowTitle() {
     QString t = QStringLiteral("FurCam Freze %1").arg(QApplication::applicationVersion());
-    if (!m_projectPath.isEmpty()) t = QFileInfo(m_projectPath).fileName() + QStringLiteral(" - ") + t;
+    const QString star = m_guard && m_guard->isModified() ? QStringLiteral(" *") : QString();
+    if (!m_projectPath.isEmpty()) t = QFileInfo(m_projectPath).fileName() + star + QStringLiteral(" - ") + t;
+    else if (!star.isEmpty()) t = QStringLiteral("Adsız * - ") + t;
     setWindowTitle(t);
-    m_ribbon->setFileName(m_projectPath.isEmpty() ? (m_mesh.empty() ? (m_drawing.empty() ? QString() : m_drawing.name) : m_mesh.name) : QFileInfo(m_projectPath).fileName());
+    m_ribbon->setFileName((m_projectPath.isEmpty() ? (m_mesh.empty() ? (m_drawing.empty() ? QString() : m_drawing.name) : m_mesh.name) : QFileInfo(m_projectPath).fileName()) + star);
 }
 
-bool MainWindow::saveProjectTo(const QString &path) {
-    ProjectData d;
+// Kaydetmeden kapatma uyarısı + otomatik kayıt / kurtarma. İşlemi olmayan, kaydedilmemiş iş (yalnız model açık) sorulmaz
+void MainWindow::buildGuard() {
+    ProjectGuard::Hooks h;
+    h.fingerprint = [this] {
+        if (m_ops.empty() && m_projectPath.isEmpty()) return QByteArray();
+        return projectFingerprint(m_mesh, m_drawing, m_stock, m_machine, m_featOpts, static_cast<int>(m_material), m_maxRpm, m_tools, m_ops);
+    };
+    h.writer = [this] {
+        auto w = projectWriter();
+        return [w](const QString &file) { return w(file, nullptr); };
+    };
+    h.save = [this] { return onSaveProject(false); };
+    h.projectPath = [this] { return m_projectPath; };
+    h.displayName = [this] {
+        if (!m_projectPath.isEmpty()) return QFileInfo(m_projectPath).fileName();
+        return !m_mesh.name.isEmpty() ? m_mesh.name : !m_drawing.name.isEmpty() ? m_drawing.name : QStringLiteral("Adsız iş");
+    };
+    h.busy = [this] { return m_simRunning || m_cancelFlag != nullptr; };
+    h.restore = [this](const QString &file, const QString &original) {
+        m_recovering = true;
+        const bool ok = openProject(file);
+        m_recovering = false;
+        if (!ok) return false;
+        m_projectPath = original;
+        updateWindowTitle();
+        statusBar()->showMessage(QStringLiteral("Otomatik kayıt geri yüklendi (%1 işlem). Projeyi Kaydet ile kalıcı yapın.").arg(m_ops.size()), 12000);
+        return true;
+    };
+    m_guard = new ProjectGuard(this, QStringLiteral("freze"), QStringLiteral("fcam"), h);
+    connect(m_guard, &ProjectGuard::modifiedChanged, this, [this] { updateWindowTitle(); });
+}
+
+void MainWindow::closeEvent(QCloseEvent *e) {
+    if (m_simRunning || m_cancelFlag) {  // hesap sürüyor
+        e->ignore();
+        statusBar()->showMessage(QStringLiteral("Hesap sürüyor: bitince ya da iptal edince kapatın."), 5000);
+        return;
+    }
+    if (m_guard && !m_guard->maybeSave()) {
+        e->ignore();
+        return;
+    }
+    if (m_guard) m_guard->closed();
+    e->accept();
+}
+
+std::function<bool(const QString &, QString *)> MainWindow::projectWriter() const {
+    auto data = std::make_shared<ProjectData>();
+    ProjectData &d = *data;
     d.mesh = m_mesh;
     d.drawing = m_drawing;
     d.stock = m_stock;
@@ -61,16 +113,24 @@ bool MainWindow::saveProjectTo(const QString &path) {
         d.settings[QStringLiteral("cadSnaps")] = QString::fromLatin1(b.toBase64());
     }
     if (!m_cadData.isEmpty()) {
-        // Asıl STEP/IGES yüzeyleri projede saklanır (sıkıştırılmış)
-        d.settings[QStringLiteral("cadSuffix")] = m_cadSuffix;
-        d.settings[QStringLiteral("cadData")] = QString::fromLatin1(qCompress(m_cadData, 6).toBase64());
         QJsonArray xf;
         const float *mm = m_mesh.surfaceXf.constData();  // sütun sıralı
         for (int k = 0; k < 16; ++k) xf.append(double(mm[k]));
         d.settings[QStringLiteral("cadXf")] = xf;
     }
+    return [data, cad = m_cadData, suffix = m_cadSuffix](const QString &path, QString *err) {
+        if (!cad.isEmpty()) {
+            // Asıl STEP/IGES yüzeyleri projede saklanır (sıkıştırılmış)
+            data->settings[QStringLiteral("cadSuffix")] = suffix;
+            data->settings[QStringLiteral("cadData")] = QString::fromLatin1(qCompress(cad, 6).toBase64());
+        }
+        return saveProject(path, *data, err);
+    };
+}
+
+bool MainWindow::saveProjectTo(const QString &path) {
     QString err;
-    if (!saveProject(path, d, &err)) {
+    if (!projectWriter()(path, &err)) {
         QMessageBox::warning(this, QStringLiteral("Proje kaydedilemedi"), err);
         return false;
     }
@@ -79,13 +139,14 @@ bool MainWindow::saveProjectTo(const QString &path) {
     QSettings().setValue(QStringLiteral("project/lastDir"), QFileInfo(path).absolutePath());
     statusBar()->showMessage(QStringLiteral("Proje kaydedildi: %1 (%2 işlem)").arg(QFileInfo(path).fileName()).arg(m_ops.size()), 6000);
     addRecent(path);
+    if (m_guard) m_guard->markSaved();
     return true;
 }
 
-void MainWindow::onSaveProject(bool saveAs) {
+bool MainWindow::onSaveProject(bool saveAs) {
     if (m_mesh.empty() && m_drawing.empty() && m_ops.empty()) {
         QMessageBox::information(this, QStringLiteral("Proje"), QStringLiteral("Kaydedilecek bir şey yok: önce model ya da çizim açın."));
-        return;
+        return false;
     }
     QString path = m_projectPath;
     if (saveAs || path.isEmpty()) {
@@ -93,13 +154,14 @@ void MainWindow::onSaveProject(bool saveAs) {
         base = QFileInfo(base).completeBaseName();
         const QString dir = QSettings().value(QStringLiteral("project/lastDir")).toString();
         path = QFileDialog::getSaveFileName(this, QStringLiteral("Projeyi kaydet"), dir.isEmpty() ? base + QStringLiteral(".fcam") : dir + QLatin1Char('/') + base + QStringLiteral(".fcam"), kFilter);
-        if (path.isEmpty()) return;
+        if (path.isEmpty()) return false;
         if (!path.endsWith(QStringLiteral(".fcam"), Qt::CaseInsensitive)) path += QStringLiteral(".fcam");
     }
-    saveProjectTo(path);
+    return saveProjectTo(path);
 }
 
 void MainWindow::onOpenProject() {
+    if (m_guard && !m_guard->maybeSave()) return;
     const QString dir = QSettings().value(QStringLiteral("project/lastDir")).toString();
     const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Proje aç"), dir, kFilter);
     if (!path.isEmpty()) openProject(path);
@@ -228,7 +290,7 @@ bool MainWindow::openProject(const QString &path) {
     m_viewer->setMesh(m_mesh);
     const Bounds mb = modelBounds();
     showWorkspace();
-    addRecent(path);
+    if (!m_recovering) addRecent(path);
     m_viewer->setStock(m_stock.box(mb));
     m_viewer->setStockCylinder(m_stock.shape == 1, m_stock.shape == 1 ? m_stock.innerDiameter : 0.0);
     m_viewer->setOrigin(mb.valid ? m_stock.originPoint(mb) : QVector3D());
@@ -238,7 +300,8 @@ bool MainWindow::openProject(const QString &path) {
     updateInfo();
     m_projectPath = path;
     updateWindowTitle();
-    QSettings().setValue(QStringLiteral("project/lastDir"), QFileInfo(path).absolutePath());
+    if (m_guard) m_guard->markSaved();
+    if (!m_recovering) QSettings().setValue(QStringLiteral("project/lastDir"), QFileInfo(path).absolutePath());
     int ready = 0;
     for (const Operation &op : m_ops)
         if (!op.dirty && !op.path.empty()) ++ready;
