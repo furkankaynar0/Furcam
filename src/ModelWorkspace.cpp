@@ -1070,6 +1070,7 @@ void ModelWorkspace::edit(int id, bool isNew) {
     rebuild();
     refreshRegions();
     m_view->setAccentFeature(id);
+    emit sketchModeChanged(false);  // şeritte Katı sekmesi
     buildPanel();
     updateArrow();
     refreshTree();
@@ -1088,6 +1089,7 @@ void ModelWorkspace::beginSketchEdit(int id) {
     m_view->setMarks({});
     m_view->shownSketches.clear();
     m_view->beginSketch(id);
+    if (m_model.hasSolid() || !m_model.find(id)->sketch.empty()) m_view->fitModel();
     m_finish->setEnabled(true);
     buildPanel();
     refreshTree();
