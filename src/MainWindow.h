@@ -44,6 +44,7 @@ public:
     bool openModel(const QString &path);
     bool openDxf(const QString &path);
     bool openProject(const QString &path);   // .fcam (MainWindowProject.cpp)
+    class NcCheckDialog *openNcCheck(const QString &file = QString());  // NC Kontrol: kodu oku, çiz, talaş kaldır
     bool saveProjectTo(const QString &path);
     class ProjectGuard *guard() const { return m_guard; }  // kaydedilmemiş iş uyarısı ve otomatik kayıt
     void loadTestPart(int index);

@@ -9,6 +9,8 @@ Kalıp işleme odaklı, Windows için C++ ile yazılmış CAM programı. İki ay
 - **FurCam Torna** (`FurCamTorna.exe`): CNC torna (C ekseni dahil), proje dosyası `.tcam`
 - **FurCam Tel Erozyon** (`FurCamTel.exe`, v0.59): DXF / DWG çiziminden ya da STL modelden Sodick VZ300L / Mitsubishi FX30 programı. Solda Unsur Ağacı: matris (iç konturlar), delikler (çapa göre gruplu), dış konturlar (zımba), açık konturlar. İşaretli unsurlar kesilir; seçilen unsur önizlemede sarı görünür. Proje dosyası `.telcam` (v0.73): çizim, seçilen konturlar, başlangıç delikleri, pasolar ve ayarlar.
 - **Kaydedilmemiş iş koruması (v0.73):** üç program da kapatırken ya da başka iş açarken sorar. 2 dakikada bir otomatik kayıt alınır (dişli menüsünden 1-10 dk ya da kapalı); program kaydetmeden kapanırsa sonraki açılışta iş geri yüklenir. FurCam Torna'da geri al / yinele (Ctrl+Z / Ctrl+Y).
+- **NC Kontrol (v0.74):** üç programda NC Kod > Kontrol. Yazılan, elle değiştirilen ya da dosyadan açılan eski bir NC programını okuyup takım hareketlerini çizer, satır satır oynatır; eksik F / devir / G43, bozuk yay, noktasız ölçü gibi şüpheli satırları listeler. Freze ve Torna'da kodun kaldırdığı talaşı ve çarpmaları da gösterir.
+- **Torna simülasyonu (v0.74):** C ekseni freze ve deliklerin kaldırdığı talaş kütükte görünür (2D kesit ve 3B); kesme kateriyle çubuk çekme oynatılır.
 
 Hedef makine: **Wellon VMC 1160, Mitsubishi M80 kontrol**, takım tutucu **BT40 ER32 pens**.
 

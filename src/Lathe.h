@@ -464,6 +464,14 @@ std::shared_ptr<SimCache> makeSimCache();
 SimResult simulate(const Job &job, int upToOp, int upToMove, SimCache *cache);
 double cycleMinutes(const Job &job, double rapidMmMin = 24000);
 
+struct PostSettings;
+// Çubuk çekme (Kesme > barPull) programa yazılıyorsa: hangi işlemin hangi hareketinde, hangi yarıçapta ve kaç mm
+struct BarPullInfo {
+    int op = -1, move = -1;
+    double r = 0, dz = 0;
+};
+BarPullInfo barPullInfo(const Job &job, const PostSettings &s);
+
 // ---- Fanuc 0i-TF Plus torna postu ----
 struct PostSettings {
     int programNumber = 1000;

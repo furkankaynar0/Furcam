@@ -1,5 +1,6 @@
 #include "Pictograms.h"
 #include "MainWindow.h"
+#include "NcCheckDialog.h"
 #include "Theme.h"
 #include "ViewCard.h"
 #include "DialogCheck.h"
@@ -1079,6 +1080,27 @@ int MainWindow::selfTest() {
             for (int k = 0; k < 20; ++k) QApplication::processEvents();
             grab().save(shot + QStringLiteral("/kisayollar.png"));
         }
+    }
+    {
+        auto check = [&failures](bool ok, const QString &what) {
+            if (ok) return;
+            ++failures;
+            fprintf(stderr, "SELFTEST HATA: %s\n", qPrintable(what));
+        };
+    // NC Kontrol: programın kendi yazdığı kod okununca hareketler çıkmalı, uyarı olmamalı, pencerede kesik yazı kalmamalı
+    {
+        step(QStringLiteral("NC kontrol"));
+        NcCheckDialog *nd = openNcCheck();
+        for (int k = 0; k < 5; ++k) QCoreApplication::processEvents();
+        check(nd->program().steps.size() > 50, QStringLiteral("NC kontrol: hareket okunmadı"));
+        check(nd->program().count(nc::Issue::Error) == 0, QStringLiteral("NC kontrol: kendi kodunda hata buldu"));
+        nd->gotoLine(int(nd->program().steps.size()) / 2);
+        for (const QString &b : dialogcheck::clipped(nd)) {
+            check(false, QStringLiteral("kesik: ") + b);
+            fprintf(stderr, "SELFTEST kesik: %s\n", qPrintable(b));
+        }
+        delete nd;
+    }
     }
     step(QStringLiteral("TAMAM, hata %1").arg(failures));
     m_quiet = false;
