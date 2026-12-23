@@ -1,6 +1,7 @@
 #include "FixtureDialog.h"
 #include "Theme.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
@@ -162,6 +163,11 @@ FixtureDialog::FixtureDialog(const Fixture &f, const Bounds &stock, QWidget *par
     m_kind = new QComboBox;
     m_kind->addItems({QStringLiteral("Otomatik"), QStringLiteral("Mengene"), QStringLiteral("Tablaya pabuçla"), QStringLiteral("Mıknatıs / vakum tabla")});
     top->addRow(QStringLiteral("Bağlama"), m_kind);
+    m_show = new QCheckBox;
+    makeSwitch(m_show);
+    m_show->setToolTip(QStringLiteral("Kapalı: simülasyonda çizilmez, çarpışmada kontrol edilmez. Ölçüler kaybolmaz"));
+    connect(m_show, &QCheckBox::toggled, this, [this] { refresh(); });
+    top->addRow(QStringLiteral("Simülasyonda göster"), m_show);
     // mengene
     m_viseBox = new QWidget;
     auto *vf = new QFormLayout(m_viseBox);
@@ -283,6 +289,7 @@ void FixtureDialog::refreshNames(const QString &select) {
 void FixtureDialog::load(const Fixture &f) {
     m_loading = true;
     m_kind->setCurrentIndex(int(f.kind));
+    m_show->setChecked(!f.hidden);
     refreshNames(f.name);
     m_jawW->setValue(f.jawWidth); m_open->setValue(f.maxOpen); m_jawH->setValue(f.jawHeight); m_jawT->setValue(f.jawThick);
     m_bodyH->setValue(f.bodyHeight); m_bodyL->setValue(f.bodyLength); m_grip->setValue(f.grip); m_dir->setCurrentIndex(f.turned ? 1 : 0);
@@ -295,6 +302,7 @@ void FixtureDialog::load(const Fixture &f) {
 Fixture FixtureDialog::fixture() const {
     Fixture f;
     f.kind = Fixture::Kind(m_kind->currentIndex());
+    f.hidden = !m_show->isChecked();
     f.name = m_name->currentIndex() > 0 ? m_name->currentText() : QString();
     f.jawWidth = m_jawW->value(); f.maxOpen = m_open->value(); f.jawHeight = m_jawH->value(); f.jawThick = m_jawT->value();
     f.bodyHeight = m_bodyH->value(); f.bodyLength = m_bodyL->value(); f.grip = m_grip->value(); f.turned = m_dir->currentIndex() == 1;
@@ -309,9 +317,11 @@ void FixtureDialog::refresh() {
     m_viseBox->setVisible(f.kind == Fixture::Vise);
     m_clampBox->setVisible(f.kind == Fixture::Clamps);
     m_space->setEnabled(f.count > 1);
+    m_show->setEnabled(f.kind != Fixture::None);
     m_sketch->set(f, m_stock);
     const QStringList bad = machine::fixtureIssues(m_stock, f);
     if (!bad.isEmpty()) m_note->setText(QStringLiteral("<span style='color:#C0392B'><b>Dikkat:</b> %1</span>").arg(bad.join(QStringLiteral("<br>")).toHtmlEscaped().replace(QStringLiteral("&lt;br&gt;"), QStringLiteral("<br>"))));
+    else if (f.hidden && f.kind != Fixture::None) m_note->setText(QStringLiteral("Mengene kapalı: simülasyonda çizilmez, çarpışmada yalnız tabla kontrol edilir."));
     else if (f.kind == Fixture::Auto) m_note->setText(QStringLiteral("Kütük ağza sığıyorsa standart mengene, büyükse pabuç çizilir. Kendi ölçülerin için Mengene seç."));
     else if (f.kind == Fixture::None) m_note->setText(QStringLiteral("Çarpışmada yalnız tabla kontrol edilir."));
     else m_note->setText(QStringLiteral("Simülasyondaki çizim ve çarpışma kontrolü bu ölçülerle yapılır."));

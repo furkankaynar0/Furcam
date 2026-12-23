@@ -253,13 +253,13 @@ sheet::Sheet MainWindow::buildSheet() {
             for (int a = 0; a < z.size(); ++a) pg.info.push_back({a ? QString() : QStringLiteral("Sıfır G%1").arg(st.wcs), z[a]});
             machine::Fixture f = st.fixture;
             const machine::MillMachine mm0 = machine::buildMill(sb, f);
-            const QString hold = f.kind == machine::Fixture::None ? QStringLiteral("Mıknatıs / vakum") : mm0.vise ? (f.name.isEmpty() ? QStringLiteral("Mengene") : f.name) : QStringLiteral("Pabuç");
+            const QString hold = f.hidden ? QStringLiteral("Belirtilmedi (mengene kapalı)") : f.kind == machine::Fixture::None ? QStringLiteral("Mıknatıs / vakum") : mm0.vise ? (f.name.isEmpty() ? QStringLiteral("Mengene") : f.name) : QStringLiteral("Pabuç");
             pg.info.push_back({QStringLiteral("Bağlama"), hold});
             if (mm0.vise && f.kind != machine::Fixture::None) {
                 pg.info.push_back({QStringLiteral("Tutma boyu"), mm(f.gripFor(sb)) + QStringLiteral(" mm")});
                 pg.info.push_back({QStringLiteral("Çeneden dışarı"), mm(ss.z() - f.gripFor(sb)) + QStringLiteral(" mm")});
             }
-            if (f.kind != machine::Fixture::Auto) pg.warnings << machine::fixtureIssues(sb, f);
+            if (f.kind != machine::Fixture::Auto && !f.hidden) pg.warnings << machine::fixtureIssues(sb, f);
         }
         std::vector<const Operation *> list;
         std::set<int> seen;

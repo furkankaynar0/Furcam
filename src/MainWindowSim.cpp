@@ -156,6 +156,22 @@ void MainWindow::buildSimBar() {
     sl->addWidget(m_secAxis);
     sl->addWidget(m_secSlider);
     sl->addWidget(m_secFlip);
+    m_simVise = new QCheckBox(QStringLiteral("Mengene"));
+    makeSwitch(m_simVise);
+    m_simVise->setFocusPolicy(Qt::NoFocus);
+    m_simVise->setToolTip(QStringLiteral("Açık: mengene (ya da pabuç) çizilir ve çarpışmada kontrol edilir.\n"
+                                         "Kapalı: parça mengenesiz görünür, mengeneye çarpma kontrol edilmez. Ölçüler kaybolmaz."));
+    auto *viseBox = new QWidget;
+    auto *vl = new QHBoxLayout(viseBox);
+    vl->setContentsMargins(10, 0, 8, 0);
+    vl->addWidget(m_simVise);
+    m_simModes->addPanel(viseBox);
+    connect(m_simVise, &QCheckBox::toggled, this, &MainWindow::setFixtureShown);
+    connect(m_simMachineBtn, &QToolButton::toggled, viseBox, [this, viseBox](bool on) {
+        viseBox->setVisible(on);
+        m_simModes->place();
+    });
+    viseBox->setVisible(m_simMachineBtn->isChecked());
     m_simModes->addPanel(secPanel);
     secPanel->hide();
     connect(toolBtn, &QToolButton::clicked, this, [this, toolBtn] {
@@ -378,17 +394,14 @@ void MainWindow::onSimulate(bool uptoSelected) {
     m_player = std::make_unique<SimPlayback>(list, ctx, std::max(res, 0.4));
     m_simUpto = uptoSelected;
     m_simShownTool = nullptr;
-    m_viewer->setMesh(m_player->stockMesh());
+    m_viewer->replaceMesh(m_player->stockMesh());
     m_viewer->setStockVisible(false);
     m_showingSim = true;
     updateViewCard();
     simBuildParts();
     m_simBar->show();
     m_simModes->show();
-    m_simMachine = std::make_shared<MillMachineHolder>();
-    m_simMachine->m = machine::buildMill(ctx.stock, m_setups[size_t(m_setup)].fixture);
-    m_simMachine->m.travelX = m_machine.travelX;
-    m_simMachine->m.travelY = m_machine.travelY;
+    simBuildMachine();
     if (m_simMachineBtn->isChecked()) simApplyMachine(true);
     simSeek(0, true);
     if (m_player->totalLength() <= 0) {
@@ -458,6 +471,14 @@ void MainWindow::simSeek(double s, bool forceMesh) {
     if (m_simMachine && m_viewer->partCount() > 0 && t) {
         const auto xf = machine::millTransforms(m_simMachine->m, m_player->toolPosition(), toolGaugeLength(*t));
         for (int i = 0; i < int(xf.size()); ++i) m_viewer->setPartTransform(i, xf[size_t(i)]);
+        // soğutma: işlemde açıksa ve takım keserken akar
+        if (const double g = toolGaugeLength(*t); std::abs(g - m_simGauge) > 0.01) {
+            m_viewer->setPartMesh(machine::MillMachine::Coolant, machine::millCoolant(g));
+            m_simGauge = g;
+        }
+        const int oi = m_player->currentOpIndex();
+        const int op = oi >= 0 && oi < int(m_simOpMap.size()) ? m_simOpMap[size_t(oi)] : -1;
+        m_viewer->setPartVisible(machine::MillMachine::Coolant, op >= 0 && op < int(m_ops.size()) && m_ops[size_t(op)].p.coolant && !m_player->currentRapid());
     }
     if (!m_simClock->isValid()) m_simClock->start();
     const qint64 now = m_simClock->elapsed();
@@ -500,6 +521,7 @@ void MainWindow::simUpdateUi() {
     if (m_simMachine && t && m_simMachineBtn->isChecked()) {
         const QStringList hits = machine::millHits(m_simMachine->m, p, *t);
         rows.push_back({QStringLiteral("Tutucu"), QString::fromLatin1(akkoHolderFor(*t).code)});
+        if (m_setups[size_t(m_setup)].fixture.hidden) rows.push_back({QStringLiteral("Mengene"), QStringLiteral("Kapalı, kontrol edilmiyor")});
         for (const QString &hit : hits) rows.push_back({QStringLiteral("Dikkat"), hit});
         state = hits.isEmpty() ? SimCard::Good : SimCard::Bad;
         title = hits.isEmpty() ? QStringLiteral("Bu konumda çarpışma yok") : QStringLiteral("Çarpışma var");
@@ -527,16 +549,42 @@ void MainWindow::simBuildParts() {
     m_simSlider->setParts(std::move(parts));
 }
 
-void MainWindow::simApplyMachine(bool on) {
+void MainWindow::simBuildMachine() {
+    const machine::Fixture &f = m_setups[size_t(m_setup)].fixture;
+    m_simMachine = std::make_shared<MillMachineHolder>();
+    m_simMachine->m = machine::buildMill(context().stock, f);
+    m_simMachine->m.travelX = m_machine.travelX;
+    m_simMachine->m.travelY = m_machine.travelY;
+    const QSignalBlocker block(m_simVise);
+    m_simVise->setChecked(!f.hidden && f.kind != machine::Fixture::None);
+}
+
+void MainWindow::setFixtureShown(bool on) {
+    machine::Fixture &f = m_setups[size_t(m_setup)].fixture;
+    f.hidden = !on;
+    if (on && f.kind == machine::Fixture::None) f.kind = machine::Fixture::Auto;
+    if (!m_player || !m_simMachine) return;
+    simBuildMachine();
+    if (m_simMachineBtn->isChecked()) simApplyMachine(true, true);
+    simSeek(m_player->position(), false);
+}
+
+void MainWindow::simApplyMachine(bool on, bool keepView) {
     if (on && m_simMachine) {
         std::vector<Mesh> parts = m_simMachine->m.parts;
         m_viewer->setParts(std::move(parts));
+        m_viewer->setPartShadow(machine::MillMachine::Cabin, false);
+        m_viewer->setPartHide(machine::MillMachine::Column, true, false);
+        m_viewer->setPartHide(machine::MillMachine::Frame, false, true);
+        m_viewer->setPartHide(machine::MillMachine::Saddle, false, true);
+        m_viewer->setPartLiquid(machine::MillMachine::Coolant, true);
+        m_simGauge = -1;
         m_viewer->setFitBox(m_simMachine->m.fit);
     } else {
         m_viewer->setParts({});
         m_viewer->setFitBox(Bounds());
     }
-    m_viewer->fitAll();
+    if (!keepView) m_viewer->fitAll();
 }
 
 QStringList MainWindow::simMachineHits(const std::vector<const Operation *> &list) const {
@@ -610,6 +658,7 @@ void MainWindow::simulateDemo(double fraction) {
         m_quiet = q;
         if (done) return;
     }
+    if (qEnvironmentVariableIsSet("FURCAM_NOVISE")) setFixtureShown(false);  // ekran görüntüsü: mengenesiz
     onSimulate(false);
     if (!m_player) return;
     simSetPlaying(false);

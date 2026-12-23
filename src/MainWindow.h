@@ -76,6 +76,7 @@ public:
     void removeSetup(int i);
     void newSetupDialog();
     void fixtureDialog();
+    void setFixtureShown(bool on);  // simülasyonda mengeneli / mengenesiz görünüm (çarpışma da buna uyar)
     int setupCount() const { return int(m_setups.size()); }
     void setupDemo();  // ekran görüntüsü
 
@@ -256,7 +257,10 @@ private:
     class QToolButton *m_simMachineBtn = nullptr;
     std::shared_ptr<struct MillMachineHolder> m_simMachine;
     double m_simSpin = 0;
-    void simApplyMachine(bool on);
+    double m_simGauge = -1;  // soğutma sıvısı ağının kurulduğu mastar boyu
+    void simApplyMachine(bool on, bool keepView = false);
+    void simBuildMachine();  // tezgahı etkin bağlamanın mengenesine göre kurar
+    class QCheckBox *m_simVise = nullptr;
     QStringList simMachineHits(const std::vector<const Operation *> &list) const;
     QProgressDialog *m_progressDlg = nullptr;  // yeniden kullanılan ilerleme penceresi
     std::atomic<bool> *m_cancelFlag = nullptr;

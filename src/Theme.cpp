@@ -195,13 +195,13 @@ QMainWindow::separator:hover { background: @accentBright; }
 QToolButton[sectionHead="true"], QToolButton[sectionHead="true"]:checked { background: @bg; border: none; border-radius: 8px; padding: 4px 10px; font-family: '@cond'; font-weight: bold; font-size: 16px; text-align: left; }
 QToolButton[sectionHead="true"]:hover { background: @accentSoft; }
 
-QPushButton { background: @field; color: @text; border: 1px solid @control; border-radius: 7px; padding: 4px 14px; min-height: 20px; }
+QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @field, stop:1 @fieldLow); color: @text; border: 1px solid @control; border-radius: 7px; padding: 4px 14px; min-height: 20px; }
 QPushButton:hover { border-color: @accentBright; }
 QPushButton:pressed, QPushButton:checked { background: @accentSoft; border-color: @accentBright; }
-QPushButton#ok, QDialogButtonBox QPushButton#ok, QDialogButtonBox QPushButton:default { background: @accent; border-color: @accent; color: @onAccent; font-weight: bold; }
+QPushButton#ok, QDialogButtonBox QPushButton#ok, QDialogButtonBox QPushButton:default { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @accentHi, stop:1 @accent); border-color: @accent; color: @onAccent; font-weight: bold; }
 QPushButton#ok:hover, QDialogButtonBox QPushButton:default:hover { background: @accentBright; border-color: @accentBright; }
 QDialogButtonBox { button-layout: 3; }
-QToolButton#simPlay { background: @accent; border: 1px solid @accent; border-radius: 8px; }
+QToolButton#simPlay { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @accentHi, stop:1 @accent); border: 1px solid @accent; border-radius: 8px; }
 QToolButton#simPlay:hover { background: @accentBright; border-color: @accentBright; }
 QPushButton:disabled { background: @bg; color: @disabled; border-color: @border; }
 QToolButton { border: 1px solid transparent; border-radius: 6px; padding: 3px; color: @text; }

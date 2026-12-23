@@ -104,7 +104,7 @@ void ModelView::setModel(SolidModel *m) { m_model = m; }
 // Dönüşümler
 // ============================================================================================
 const QMatrix4x4 &ModelView::mvp() const {
-    const QVector<float> k{m_yaw, m_pitch, m_scale, m_target.x(), m_target.y(), m_target.z(), float(width()), float(height())};
+    const QVector<float> k{m_rot.scalar(), m_rot.x(), m_rot.y(), m_rot.z(), m_scale, m_target.x(), m_target.y(), m_target.z(), float(width()), float(height())};
     if (k != m_mvpKey) {
         m_mvpKey = k;
         m_mvp = projMatrix() * viewMatrix();
@@ -136,13 +136,8 @@ bool ModelView::toPlane(QPointF s, const Frame &f, QPointF &q) const {
 }
 
 void ModelView::lookAt(const Frame &f) {
-    if (std::abs(f.n.z) > 0.9999) {
-        m_yaw = 0;
-        m_pitch = f.n.z > 0 ? 90 : -90;
-    } else {
-        m_yaw = float(std::atan2(-f.n.x, -f.n.y) * 180 / kPi);
-        m_pitch = float(std::asin(std::clamp(f.n.z, -1.0, 1.0)) * 180 / kPi);
-    }
+    if (std::abs(f.n.z) > 0.9999) m_rot = lookFrom(0, f.n.z > 0 ? 90 : -90);
+    else m_rot = lookFrom(float(std::atan2(-f.n.x, -f.n.y) * 180 / kPi), float(std::asin(std::clamp(f.n.z, -1.0, 1.0)) * 180 / kPi));
     update();
 }
 

@@ -56,10 +56,10 @@ QToolButton#ribbonSmall { border: 1px solid transparent; border-radius: 6px; pad
 QToolButton#ribbonLarge:hover, QToolButton#ribbonSmall:hover { background: @accentSoft; border-color: @accentSoft; }
 QToolButton#ribbonLarge:pressed, QToolButton#ribbonSmall:pressed, QToolButton#ribbonLarge:checked, QToolButton#ribbonSmall:checked { background: @accentSoft; border-color: @accentBright; }
 QToolButton#ribbonLarge:disabled, QToolButton#ribbonSmall:disabled { color: @disabled; background: transparent; }
-QToolButton#ribbonCard { font-family: '@cond'; font-weight: bold; font-size: 13px; color: @text; border: 1px solid @border; border-radius: 9px; padding: 2px 2px 3px 2px;
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @card1, stop:0.66 @card2, stop:0.67 @field, stop:1 @field); }
-QToolButton#ribbonCard:hover { border: 2px solid @accentBright; padding: 1px 1px 2px 1px; }
-QToolButton#ribbonCard:pressed { border: 2px solid @accent; padding: 1px 1px 2px 1px; }
+QToolButton#ribbonCard { font-family: '@cond'; font-weight: bold; font-size: 13px; color: @text; border: 1px solid @border; border-radius: 9px; padding: 1px 1px 3px 1px;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @card1, stop:0.67 @card2, stop:0.68 @field, stop:1 @field); }
+QToolButton#ribbonCard:hover { border: 2px solid @accentBright; padding: 0 0 2px 0; }
+QToolButton#ribbonCard:pressed { border: 2px solid @accent; padding: 0 0 2px 0; }
 QToolButton#ribbonCard::menu-indicator { subcontrol-position: top right; top: 5px; right: 5px; }
 QPushButton#ribbonCat { background: @bg; color: @dim; border: none; border-radius: 7px; font-family: '@cond'; font-weight: bold; font-size: 14px; padding: 0 4px; min-height: 0; }
 QPushButton#ribbonCat:hover { color: @text; background: @accentSoft; }
@@ -178,6 +178,8 @@ QString ribbonFill(QString st, const RibbonColors &c) {
         {QStringLiteral("@bg"), c.bg.name()},             {QStringLiteral("@field"), c.field.name()},
         {QStringLiteral("@border"), c.border.name()},     {QStringLiteral("@control"), mix(c.border, c.dim, 0.25).name()},
         {QStringLiteral("@tick"), mix(c.border, c.dim, 0.6).name()}, {QStringLiteral("@scroll"), mix(c.border, c.dim, 0.3).name()},
+        {QStringLiteral("@accentHi"), c.accent.lighter(116).name()},
+        {QStringLiteral("@fieldLow"), QColor((c.field.red() * 2 + c.bg.red()) / 3, (c.field.green() * 2 + c.bg.green()) / 3, (c.field.blue() * 2 + c.bg.blue()) / 3).name()},
         {QStringLiteral("@text"), c.text.name()},         {QStringLiteral("@dim"), c.dim.name()},
         {QStringLiteral("@disabled"), c.disabled.name()}, {QStringLiteral("@accentBright"), c.accentBright.name()},
         {QStringLiteral("@accentSoft"), c.accentSoft.name()}, {QStringLiteral("@accent"), c.accent.name()},
@@ -329,7 +331,7 @@ QToolButton *RibbonGroup::addCard(QAction *a, const QString &label, QMenu *menu)
     m_row->setSpacing(8);
     QToolButton *b = make(a, QStringLiteral("ribbonCard"), label, menu);
     b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-    b->setIconSize(QSize(72, 46));
+    b->setIconSize(QSize(std::min(100, m_cardWidth - 6), 48));
     b->setFixedSize(m_cardWidth, 74);
     b->setCursor(Qt::PointingHandCursor);
     m_row->addWidget(b);

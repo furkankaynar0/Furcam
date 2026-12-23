@@ -90,13 +90,29 @@ void MainWindow::modelToPart() {
         return;
     }
     const bool same = !m_modelerName.isEmpty() && m_mesh.name == m_modelerName;
-    if (!same && !m_ops.empty() && !m_quiet &&
+    int ops = int(m_ops.size());
+    for (const MillSetup &x : m_setups) ops += int(x.ops.size());
+    const bool more = m_setups.size() > 1;
+    if (!same && ops && !m_quiet &&
         QMessageBox::question(this, QStringLiteral("Parçaya aktar"),
-                              QStringLiteral("Parça adımında başka bir parça ve %1 işlem var. Yerine bu model gelsin mi? İşlemler kalır, yeniden hesaplanmaları gerekir.").arg(m_ops.size()),
+                              QStringLiteral("Parça adımında başka bir parça ve %1 işlem var. Yerine bu model gelsin mi? ").arg(ops) +
+                                  (more ? QStringLiteral("Yalnız açık bağlamanın işlemleri kalır, öbür bağlamalar silinir.") : QStringLiteral("İşlemler kalır, yeniden hesaplanmaları gerekir.")),
                               QMessageBox::Yes | QMessageBox::No) != QMessageBox::Yes)
         return;
     m_modelerName = QStringLiteral("Model.step");
     m.name = m_modelerName;
+    if (same) {
+        // Bekleyen bağlamalar da yeni modeli kendi konumunda alır
+        for (int i = 0; i < int(m_setups.size()); ++i) {
+            MillSetup &x = m_setups[size_t(i)];
+            if (i == m_setup || x.mesh.empty()) continue;
+            const QMatrix4x4 xf = x.mesh.surfaceXf;
+            x.mesh = m;
+            x.mesh.transform(xf);
+            x.featsReady = false;
+            for (Operation &o : x.ops) o.dirty = true;
+        }
+    } else resetSetups();
     if (same) m.transform(m_mesh.surfaceXf);  // Parça adımında çevrildiyse / taşındıysa aynı konumda kalsın
     m_mesh = std::move(m);
     m_cadSnaps = std::move(pts);
