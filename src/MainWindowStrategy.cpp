@@ -1,6 +1,8 @@
 // Strateji Yöneticisi: unsurları kurallarla otomatik programlama (Unsur İşle)
 #include "MainWindow.h"
 #include "Material.h"
+#include "OpMemoryDialogs.h"
+#include "OpMemoryMill.h"
 #include "StrategyDialog.h"
 #include "StrategyRules.h"
 
@@ -110,7 +112,7 @@ void MainWindow::onAutoDrillHoles() {
             if (qEnvironmentVariableIsSet("FURCAM_CHIPTHIN")) op.p.chipThinning = true;
             break;
         }
-        const CuttingData c = suggestCutting(*tool, m_material, m_maxRpm);
+        const CuttingData c = opmem::suggest(*tool, m_material, m_maxRpm, op.type);
         op.p.rpm = c.rpm;
         op.p.feed = c.feed;
         op.p.plungeFeed = c.plungeFeed;

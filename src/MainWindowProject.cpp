@@ -50,12 +50,12 @@ void MainWindow::buildGuard() {
     ProjectGuard::Hooks h;
     h.fingerprint = [this] {
         const bool model = m_modeler && !m_modeler->isEmpty();
-        if (m_ops.empty() && m_projectPath.isEmpty() && !model) return QByteArray();
+        if (m_ops.empty() && m_projectPath.isEmpty() && m_setups.size() < 2 && !model) return QByteArray();
         if (m_modelerDirty) {
             m_modelerDirty = false;
             m_modelerHash = model ? QCryptographicHash::hash(QJsonDocument(m_modeler->toJson()).toJson(QJsonDocument::Compact), QCryptographicHash::Md5) : QByteArray();
         }
-        return projectFingerprint(m_mesh, m_drawing, m_stock, m_machine, m_featOpts, static_cast<int>(m_material), m_maxRpm, m_tools, m_ops) + m_modelerHash;
+        return projectFingerprint(m_mesh, m_drawing, m_stock, m_machine, m_featOpts, static_cast<int>(m_material), m_maxRpm, m_tools, m_ops) + setupsFingerprint() + m_modelerHash;
     };
     h.writer = [this] {
         auto w = projectWriter();
@@ -128,6 +128,27 @@ std::function<bool(const QString &, QString *)> MainWindow::projectWriter() cons
         for (int k = 0; k < 16; ++k) xf.append(double(mm[k]));
         d.settings[QStringLiteral("cadXf")] = xf;
     }
+    d.settings[QStringLiteral("fixture")] = m_setups[size_t(m_setup)].fixture.toJson();
+    if (m_setups.size() > 1) {
+        d.settings[QStringLiteral("setupActive")] = m_setup;
+        d.settings[QStringLiteral("setupName")] = m_setups[size_t(m_setup)].name;
+        d.settings[QStringLiteral("setupWcs")] = m_setups[size_t(m_setup)].wcs;
+        const QMatrix4x4 inv = m_mesh.surfaceXf.inverted();
+        for (int i = 0; i < int(m_setups.size()); ++i) {
+            if (i == m_setup) continue;
+            const MillSetup &s = m_setups[size_t(i)];
+            ProjectSetup o;
+            const QMatrix4x4 rel = s.mesh.surfaceXf * inv;
+            QJsonArray xf;
+            for (int r = 0; r < 4; ++r)
+                for (int c = 0; c < 4; ++c) xf.append(double(rel(r, c)));
+            o.info = {{"name", s.name}, {"wcs", s.wcs}, {"fixture", s.fixture.toJson()}, {"xf", xf}};
+            o.drawing = s.drawing;
+            o.stock = s.stock;
+            o.ops = s.ops;
+            d.others.push_back(std::move(o));
+        }
+    }
     return [data, cad = m_cadData, suffix = m_cadSuffix](const QString &path, QString *err) {
         if (!cad.isEmpty()) {
             // Asıl STEP/IGES yüzeyleri projede saklanır (sıkıştırılmış)
@@ -178,74 +199,8 @@ void MainWindow::onOpenProject() {
     if (!path.isEmpty()) openProject(path);
 }
 
-bool MainWindow::openProject(const QString &path) {
-    ProjectData d;
-    QString err;
-    if (!loadProject(path, d, &err)) {
-        QMessageBox::warning(this, QStringLiteral("Proje açılamadı"), err);
-        return false;
-    }
-    simClose();
-    m_showingSim = false;
-    m_mesh = std::move(d.mesh);
-    m_cadSnaps.clear();
-    m_cadSuffix = d.settings.value(QStringLiteral("cadSuffix")).toString();
-    m_cadData = m_cadSuffix.isEmpty() ? QByteArray() : qUncompress(QByteArray::fromBase64(d.settings.value(QStringLiteral("cadData")).toString().toLatin1()));
-    if (m_cadData.isEmpty()) m_cadSuffix.clear();
-    // Gerçek yüzeyler: kaynak STEP/IGES yeniden okunur, kaydedilen konum dönüşümü uygulanır
-    if (!m_cadData.isEmpty() && cadimport::available()) {
-        QTemporaryDir tmp;
-        const QString src = tmp.filePath(QStringLiteral("model.") + m_cadSuffix);
-        QFile f(src);
-        Mesh cm;
-        std::vector<cadimport::CadPoint> pts;
-        if (tmp.isValid() && f.open(QIODevice::WriteOnly) && f.write(m_cadData) == m_cadData.size()) {
-            f.close();
-            if (cadimport::load(src, cm, 0.01, nullptr, &pts)) {
-                const QJsonArray xf = d.settings.value(QStringLiteral("cadXf")).toArray();
-                if (xf.size() == 16) {
-                    float v[16];
-                    for (int k = 0; k < 16; ++k) v[k] = float(xf[k].toDouble());
-                    const QMatrix4x4 M = QMatrix4x4(v).transposed();  // v sütun sıralı kaydedildi
-                    cm.transform(M);
-                }
-                cm.name = m_mesh.name;
-                if (cm.triangles.size() == m_mesh.triangles.size()) {
-                    m_mesh = std::move(cm);
-                    m_cadSnaps = std::move(pts);  // dosya koordinatında; ekranda surfaceXf ile taşınır
-                }
-            }
-        }
-    }
-    {
-        const QByteArray b = m_cadSnaps.empty() ? QByteArray::fromBase64(d.settings.value(QStringLiteral("cadSnaps")).toString().toLatin1()) : QByteArray();
-        for (int i = 0; i + 16 <= b.size(); i += 16) {
-            float v[4];
-            std::memcpy(v, b.constData() + i, sizeof v);
-            m_cadSnaps.push_back({QVector3D(v[0], v[1], v[2]), int(v[3])});
-        }
-    }
-    m_drawing = std::move(d.drawing);
-    m_stock = d.stock;
-    m_machine = d.machine;
-    m_featOpts = d.featOpts;
-    m_material = static_cast<MaterialGroup>(d.material);
-    m_maxRpm = d.maxRpm;
-    // Takımlar: yalnız bu dosyadakiler. T numaraları her programın kendisinindir, depo ya da önceki iş karışmaz
-    m_tools = std::move(d.tools);
-    // Eski dosyalarda önceki takım (artık kaba) saklanmıyordu; o zamanki numara depodaki numaraydı
-    for (const Operation &op : d.ops)
-        for (int n : {op.p.toolNumber, op.type == OpType::RestRough ? op.p.refToolNumber : 0})
-            if (n > 0 && !m_tools.find(n))
-                if (const Tool *t = m_depot.find(n)) m_tools.tools.push_back(*t);
-    m_ops = std::move(d.ops);
-    clearUndo();  // yeni proje: geçmiş sıfırlanır
-    m_activeTool = d.settings.value(QStringLiteral("activeTool")).toInt();
-    m_selectedOp = -1;
-
-    // Unsurlar aynı seçeneklerle yeniden bulunur (işlemlerdeki unsur numaraları aynı kalır)
-    recomputeFeatures();
-
+// Kütük, sıfır, malzeme kutuları ve 3B görünüm etkin bağlamanın verilerini gösterir
+void MainWindow::syncSetupUi() {
     // Arayüzü ayarlarla eşle (işlemleri "değişti" saymadan)
     {
         const QSignalBlocker b1(m_offXY), b2(m_offTop), b3(m_offBottom), b4(m_materialCombo), b5(m_maxRpmSpin);
@@ -300,15 +255,116 @@ bool MainWindow::openProject(const QString &path) {
     }
     m_viewer->setMesh(m_mesh);
     const Bounds mb = modelBounds();
-    showWorkspace();
-    if (!m_recovering) addRecent(path);
     m_viewer->setStock(m_stock.box(mb));
     m_viewer->setStockCylinder(m_stock.shape == 1, m_stock.shape == 1 ? m_stock.innerDiameter : 0.0);
     m_viewer->setOrigin(mb.valid ? m_stock.originPoint(mb) : QVector3D());
-    m_viewer->setView(Viewer::View::Iso);
     refreshTree();
     refreshOverlay();
     updateInfo();
+    refreshSetupBar();
+}
+
+bool MainWindow::openProject(const QString &path) {
+    ProjectData d;
+    QString err;
+    if (!loadProject(path, d, &err)) {
+        QMessageBox::warning(this, QStringLiteral("Proje açılamadı"), err);
+        return false;
+    }
+    simClose();
+    m_showingSim = false;
+    m_mesh = std::move(d.mesh);
+    m_cadSnaps.clear();
+    m_cadSuffix = d.settings.value(QStringLiteral("cadSuffix")).toString();
+    m_cadData = m_cadSuffix.isEmpty() ? QByteArray() : qUncompress(QByteArray::fromBase64(d.settings.value(QStringLiteral("cadData")).toString().toLatin1()));
+    if (m_cadData.isEmpty()) m_cadSuffix.clear();
+    // Gerçek yüzeyler: kaynak STEP/IGES yeniden okunur, kaydedilen konum dönüşümü uygulanır
+    if (!m_cadData.isEmpty() && cadimport::available()) {
+        QTemporaryDir tmp;
+        const QString src = tmp.filePath(QStringLiteral("model.") + m_cadSuffix);
+        QFile f(src);
+        Mesh cm;
+        std::vector<cadimport::CadPoint> pts;
+        if (tmp.isValid() && f.open(QIODevice::WriteOnly) && f.write(m_cadData) == m_cadData.size()) {
+            f.close();
+            if (cadimport::load(src, cm, 0.01, nullptr, &pts)) {
+                const QJsonArray xf = d.settings.value(QStringLiteral("cadXf")).toArray();
+                if (xf.size() == 16) {
+                    float v[16];
+                    for (int k = 0; k < 16; ++k) v[k] = float(xf[k].toDouble());
+                    const QMatrix4x4 M = QMatrix4x4(v).transposed();  // v sütun sıralı kaydedildi
+                    cm.transform(M);
+                }
+                cm.name = m_mesh.name;
+                if (cm.triangles.size() == m_mesh.triangles.size()) {
+                    m_mesh = std::move(cm);
+                    m_cadSnaps = std::move(pts);  // dosya koordinatında; ekranda surfaceXf ile taşınır
+                }
+            }
+        }
+    }
+    {
+        const QByteArray b = m_cadSnaps.empty() ? QByteArray::fromBase64(d.settings.value(QStringLiteral("cadSnaps")).toString().toLatin1()) : QByteArray();
+        for (int i = 0; i + 16 <= b.size(); i += 16) {
+            float v[4];
+            std::memcpy(v, b.constData() + i, sizeof v);
+            m_cadSnaps.push_back({QVector3D(v[0], v[1], v[2]), int(v[3])});
+        }
+    }
+    resetSetups();
+    m_setups[0].fixture = machine::Fixture::fromJson(d.settings.value(QStringLiteral("fixture")).toObject());
+    if (!d.others.empty()) {
+        // Öbür bağlamalar: model etkin bağlamanınkinden dönüştürülür
+        const int active = std::clamp(d.settings.value(QStringLiteral("setupActive")).toInt(), 0, int(d.others.size()));
+        MillSetup cur = std::move(m_setups[0]);
+        cur.name = d.settings.value(QStringLiteral("setupName")).toString(cur.name);
+        cur.wcs = std::clamp(d.settings.value(QStringLiteral("setupWcs")).toInt(54), 54, 59);
+        m_setups.clear();
+        for (ProjectSetup &o : d.others) {
+            MillSetup s;
+            s.name = o.info.value(QStringLiteral("name")).toString();
+            s.wcs = std::clamp(o.info.value(QStringLiteral("wcs")).toInt(55), 54, 59);
+            s.fixture = machine::Fixture::fromJson(o.info.value(QStringLiteral("fixture")).toObject());
+            s.mesh = m_mesh;
+            const QJsonArray xf = o.info.value(QStringLiteral("xf")).toArray();
+            if (xf.size() == 16) {
+                float v[16];
+                for (int k = 0; k < 16; ++k) v[k] = float(xf[k].toDouble());
+                s.mesh.transform(QMatrix4x4(v));  // satır sıralı kaydedildi
+            }
+            s.drawing = std::move(o.drawing);
+            s.stock = o.stock;
+            s.ops = std::move(o.ops);
+            m_setups.push_back(std::move(s));
+        }
+        m_setups.insert(m_setups.begin() + active, std::move(cur));
+        m_setup = active;
+    }
+    m_drawing = std::move(d.drawing);
+    m_stock = d.stock;
+    m_machine = d.machine;
+    m_featOpts = d.featOpts;
+    m_material = static_cast<MaterialGroup>(d.material);
+    m_maxRpm = d.maxRpm;
+    // Takımlar: yalnız bu dosyadakiler. T numaraları her programın kendisinindir, depo ya da önceki iş karışmaz
+    m_tools = std::move(d.tools);
+    // Eski dosyalarda önceki takım (artık kaba) saklanmıyordu; o zamanki numara depodaki numaraydı
+    for (const Operation &op : d.ops)
+        for (int n : {op.p.toolNumber, op.type == OpType::RestRough ? op.p.refToolNumber : 0})
+            if (n > 0 && !m_tools.find(n))
+                if (const Tool *t = m_depot.find(n)) m_tools.tools.push_back(*t);
+    m_ops = std::move(d.ops);
+    clearUndo();  // yeni proje: geçmiş sıfırlanır
+    m_activeTool = d.settings.value(QStringLiteral("activeTool")).toInt();
+    m_selectedOp = -1;
+
+    // Unsurlar aynı seçeneklerle yeniden bulunur (işlemlerdeki unsur numaraları aynı kalır)
+    recomputeFeatures();
+
+    syncSetupUi();
+    showWorkspace();
+    if (!m_recovering) addRecent(path);
+    m_viewer->setView(Viewer::View::Iso);
     m_projectPath = path;
     // Modelleme bölümünün çizimleri ve adımları
     const QJsonObject model = d.settings.value(QStringLiteral("model")).toObject();

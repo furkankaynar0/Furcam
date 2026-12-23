@@ -1,3 +1,5 @@
+#include "OpMemoryDialogs.h"
+#include "OpMemoryMill.h"
 #include "RotaryDialog.h"
 #include "OpForm.h"
 #include "OpShell.h"
@@ -176,10 +178,12 @@ void RotaryDialog::applyCutting() {
     const int num = m_op.p.toolNumber;
     for (const Tool &t : m_ctx.tools->tools)
         if (t.number == num) {
-            const CuttingData cd = suggestCutting(t, m_material, m_maxRpm);
+            bool mine = false;
+            const CuttingData cd = opmem::suggest(t, m_material, m_maxRpm, m_op.type, &mine);
             m_rpm->setValue(cd.rpm);
             m_feed->setValue(cd.feed);
             m_plunge->setValue(cd.plungeFeed);
+            markOwnCut(m_rpm, m_feed, mine);
         }
 }
 

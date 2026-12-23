@@ -120,7 +120,8 @@ void LatheView::setJob(const Job *job) {
 }
 
 void LatheView::setTool(const Tool *t, double z, double r, double c) {
-    m_tool = t;
+    if (t && t != &m_toolCopy) m_toolCopy = *t;
+    m_tool = t ? &m_toolCopy : nullptr;
     m_tz = z;
     m_tr = r;
     m_tc = c;
@@ -708,6 +709,7 @@ QWidget *LatheWorkspace::buildOpsTab() {
                 setOpTool(idx, st);
             });
         }
+        m.addAction(QStringLiteral("Kesme değerlerini sakla (denendi)"), this, [this] { rememberCut(m_sel); });
         m.addAction(QStringLiteral("Kopyala"), this, [this] {
             if (m_sel < 0) return;
             Operation c = m_job.ops[m_sel];
@@ -1140,6 +1142,7 @@ void LatheWorkspace::addOperation(OpKind k, bool showDialog) {
     if (!ensureToolFor(k, showDialog)) return;
     Operation op = makeOperation(k, m_job);
     applyActiveTool(op);
+    opmem::applyCut(op, m_job);
     if (showDialog && !(LatheOpDialog(op, m_job, this).exec() == QDialog::Accepted)) return;
     const int at = insertIndexFor(op.p.station);
     m_job.ops.insert(m_job.ops.begin() + at, op);
@@ -1312,6 +1315,7 @@ void LatheWorkspace::setOpTool(int index, int station) {
     if (!toolFits(op.kind, t->kind)) op.kind = k;
     m_activeTool = station;
     applyActiveTool(op);  // takımın kesme değerleri de gelir
+    opmem::applyCut(op, m_job);
     m_sel = index;
     compute(op, m_job, index);
     for (int j = index + 1; j < int(m_job.ops.size()); ++j) m_job.ops[size_t(j)].dirty = true;  // sonrakiler buna bağlı olabilir
@@ -1463,7 +1467,8 @@ void LatheWorkspace::simSeek(int g) {
     const Operation &op = m_job.ops[oi];
     const Tool *t = m_job.tool(op.p.station);
     if (mi >= 0 && mi < int(op.moves.size())) {
-        m_simTool = t;
+        if (t) m_simToolCopy = *t;
+        m_simTool = t ? &m_simToolCopy : nullptr;
         m_simZ = (pulling ? op.moves[size_t(m_pull.move)].z : op.moves[mi].z) + m_simShift;
         m_simR = pulling ? m_pull.r : op.moves[mi].r;
         m_view->setTool(t, m_simZ, m_simR, op.moves[mi].c);
@@ -2759,6 +2764,7 @@ void LatheWorkspace::addOperationForFeature(int fi, OpKind k, bool showDialog) {
     Operation op = makeOperation(k, m_job);
     applyActiveTool(op);
     applyFeature(op, f, m_job);
+    opmem::applyCut(op, m_job);
     if (m_featOpt.profileIncludesGrooves && f.type == LatheFeature::OuterProfile) op.p.ignoreUndercuts = false;
     if (m_featOpt.innerIncludesGrooves && f.type == LatheFeature::InnerProfile) op.p.ignoreUndercuts = false;
     if (showDialog && !(LatheOpDialog(op, m_job, this).exec() == QDialog::Accepted)) return;

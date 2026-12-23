@@ -8,8 +8,21 @@
 
 // Mitsubishi M80 (Wellon VMC 1160) için G-code üretici.
 // Koordinatlar G54 iş parçası sıfırına göre yazılır (model koordinatı - G54 noktası).
+// Bağlama (setup): kendi iş sıfırı (G54...G59) ve döner ekseni
+struct PostSetup {
+    int wcs = 54;
+    QString name;
+    QVector3D origin;
+    bool aAxis = false;
+    double aY = 0, aZ = 0;
+};
+
 struct PostOptions {
     int programNumber = 1;           // O numarası
+    int wcs = 54;                    // İş sıfırı (G54...G59)
+    // Birden çok bağlama tek programda: arada takım yukarı, tabla öne, M00 (parça çevrilir). setupOf: ops ile aynı boyda
+    std::vector<PostSetup> setups;
+    std::vector<int> setupOf;
     QString programName = QStringLiteral("FURCAM");
     QVector3D workOrigin;            // G54 sıfırının model koordinatındaki yeri
     int maxRpm = 12000;              // Makine iş mili devir sınırı

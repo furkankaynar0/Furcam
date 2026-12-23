@@ -6,6 +6,7 @@
 #include "ModelWorkspace.h"
 #include "ToolLibraryDialog.h"
 #include "CadImport.h"
+#include <QCursor>
 #include <QPainter>
 #include <QSettings>
 #include "PhotoReliefDialog.h"
@@ -150,6 +151,7 @@ void MainWindow::buildMenus() {
         m_postTolerance = st.value(QStringLiteral("post/tolerance"), m_postTolerance).toDouble();
         m_postArcs = st.value(QStringLiteral("post/arcs"), m_postArcs).toBool();
         m_shopName = st.value(QStringLiteral("post/shopName"), m_shopName).toString();
+        m_postAllSetups = st.value(QStringLiteral("post/allSetups"), true).toBool();
         m_postHighSpeed = st.value(QStringLiteral("post/highSpeed"), m_postHighSpeed).toBool();
         m_postAClamp = st.value(QStringLiteral("post/aClamp"), m_postAClamp).toBool();
         m_postAClampOn = st.value(QStringLiteral("post/aClampOn"), m_postAClampOn).toString();
@@ -273,6 +275,7 @@ void MainWindow::buildMenus() {
         gm->addSeparator();
         gm->addAction(cmdIcon(Cmd::SaveGcode), QStringLiteral("NC kod seçenekleri…"), this, &MainWindow::onPostSettings);
         gm->addAction(cmdIcon(Cmd::Setup), QStringLiteral("Strateji Yöneticisi…"), this, &MainWindow::strategyManager);
+        gm->addAction(art::line(QStringLiteral("star")), QStringLiteral("Kesme değerlerim…"), this, [this] { cutListDialog(); });
         gm->addAction(cmdIcon(Cmd::Help), QStringLiteral("Kısayol tuşları"), this, [this] {
             m_keysDock->show();
             m_keysDock->raise();
@@ -405,6 +408,13 @@ void MainWindow::buildMenus() {
                             statusBar()->showMessage(QStringLiteral("Dönme merkezi için 3D modelde bir noktaya tıklayın."));
                         }),
                     QStringLiteral("Dönme\nMerkezi"));
+        RibbonGroup *fxg = pg->addGroup(QStringLiteral("Bağlama"));
+        fxg->addLarge(act(Cmd::Fixture, QStringLiteral("Mengene / Bağlama"), QStringLiteral("Parçanın bağlanması: kendi mengenenin ölçüleri, pabuç ya da mıknatıs tabla. Çizim ve çarpışma kontrolü buna göre yapılır"),
+                          [this] { fixtureDialog(); }),
+                      QStringLiteral("Mengene /\nBağlama"));
+        fxg->addLarge(act(Cmd::Rotate, QStringLiteral("Parçayı Çevir"), QStringLiteral("Parçayı çevirip ikinci bağlama ekle (G55): alt yüz ya da yan yüz aynı projede işlenir"),
+                          [this] { newSetupDialog(); }),
+                      QStringLiteral("Parçayı\nÇevir"));
         RibbonGroup *t = pg->addGroup(QStringLiteral("Tezgah"));
         auto *machMenu = new QMenu(this);
         QAction *mAct = machMenu->addAction(cmdIcon(Cmd::Machine), m_machine.name + QStringLiteral(" · Mitsubishi M80"));
@@ -581,6 +591,15 @@ void MainWindow::buildMenus() {
             g->addLarge(aTool, QStringLiteral("Depodan\ntakım ekle"));
             g->addLarge(aToolLib, QStringLiteral("Takım\ndeposu"));
             g->addLarge(aStratMgr, QStringLiteral("Strateji\nyöneticisi"));
+            QAction *aTpl = new QAction(art::line(QStringLiteral("layers")), QStringLiteral("İşlem Şablonları"), this);
+            aTpl->setToolTip(QStringLiteral("Beğendiğiniz işlemleri ayarlarıyla saklayın, başka parçaya uygulayın"));
+            QMenu *tplMenu = makeTemplateMenu();
+            connect(aTpl, &QAction::triggered, this, [tplMenu] { tplMenu->popup(QCursor::pos()); });
+            g->addLarge(aTpl, QStringLiteral("İşlem\nşablonları"), tplMenu);
+            QAction *aCuts = new QAction(art::line(QStringLiteral("star")), QStringLiteral("Kesme Değerlerim"), this);
+            aCuts->setToolTip(QStringLiteral("Tezgahta denediğiniz devir ve ilerlemeler: yeni işlemde kendiliğinden gelir"));
+            connect(aCuts, &QAction::triggered, this, [this] { cutListDialog(); });
+            g->addLarge(aCuts, QStringLiteral("Kesme\ndeğerlerim"));
             g->addLarge(aRelief, QStringLiteral("Fotoğraftan\nkabartma"));
             g->addLarge(act(Cmd::Move, QStringLiteral("Taşı / Döndür / Aynala"),
                             QStringLiteral("Seçili işlemin takım yolunu kopyalarla taşı, merkez etrafında döndür ya da aynala"), [this] { transformSelectedOp(); }),
@@ -621,6 +640,10 @@ void MainWindow::buildMenus() {
         e->addLarge(bindKey(act(Cmd::ProgramTime, QStringLiteral("Güncel İş Raporu"), QStringLiteral("Takım listesi, işlemler ve süreler"), &MainWindow::onJobReport),
                             QStringLiteral("Ctrl+P"), QStringLiteral("NC Kod")),
                     QStringLiteral("Güncel İş\nRaporu"));
+        QAction *aSheet = new QAction(art::line(QStringLiteral("printer")), QStringLiteral("Tezgah Başı Kağıdı"), this);
+        aSheet->setToolTip(QStringLiteral("Resim, sıfır yeri, bağlama, takımlar ve süre tek kağıtta: PDF olarak kaydet ya da yazdır"));
+        connect(aSheet, &QAction::triggered, this, [this] { setupSheetDialog(); });
+        e->addLarge(aSheet, QStringLiteral("Tezgah\nkağıdı"));
         RibbonGroup *k = pg->addGroup(QStringLiteral("Kontrol"));
         k->addLarge(bindKey(act(Cmd::SetupPanel, QStringLiteral("Seçenekler"), QStringLiteral("Post seçenekleri: tolerans, yay, yüksek hız, firma adı"),
                                 &MainWindow::onPostSettings),
@@ -849,7 +872,7 @@ void MainWindow::refreshTree() {
         }
         m_opsTime->setText(m_ops.empty() ? QString()
                                          : QStringLiteral("Süre <b>%1%2</b>").arg(oplist::shortTime(estimateProgramSeconds(list, m_machine)), allDone ? QString() : QStringLiteral("+")));
-        QString foot = QStringLiteral("%1 · G54 %2").arg(materialNames().value(static_cast<int>(m_material)), originDescription());
+        QString foot = QStringLiteral("%1 · G%3 %2").arg(materialNames().value(static_cast<int>(m_material)), originDescription()).arg(m_setups[size_t(m_setup)].wcs);
         if (m_stock.rotary) foot += QStringLiteral(" · 4 eksen");
         if (!m_drawing.empty()) foot += QStringLiteral(" · Çizim: %1 (%2 eleman)").arg(m_drawing.name).arg(m_drawing.items.size());
         m_opsFoot->setText(foot);
@@ -1059,7 +1082,7 @@ void MainWindow::setActiveTool(int number) {
 // ---- NC KOD ----
 void MainWindow::onGcodePreview() {
     if (!m_ncView) return;
-    if (m_ops.empty()) {
+    if (m_ops.empty() && m_setups.size() < 2) {
         m_ncView->clear();
         m_ncInfo->setText(QStringLiteral("İşlem yok. İşleme adımından takım seçip strateji ekleyin."));
         return;
@@ -1077,6 +1100,15 @@ void MainWindow::onGcodePreview() {
         std::vector<NcMark> marks;
         const QStringList lines = code.split(QLatin1Char('\n'));
         int at = 0;
+        m_ncTo = int(lines.size());
+        // Birden çok bağlama: yalnız etkin bağlamanın bölümü 3B ekranla eşleşir
+        for (int i = 0; m_postAllSetups && m_setups.size() > 1 && i < int(lines.size()); ++i) {
+            if (!lines[i].startsWith(QStringLiteral("(*** BAGLAMA "))) continue;
+            const int no = lines[i].mid(13).section(QLatin1Char(':'), 0, 0).toInt();
+            if (no == m_setup + 1) at = i;
+            else if (no > m_setup + 1) { m_ncTo = i; break; }
+        }
+        m_ncFrom = at;
         for (int i = 0; i < int(m_ops.size()); ++i) {
             const int l = int(lines.indexOf(ncOpHeader(m_ops[size_t(i)]), at));
             if (l < 0) continue;
@@ -1089,9 +1121,12 @@ void MainWindow::onGcodePreview() {
     refreshTree();
     std::vector<const Operation *> list;
     for (const auto &o : m_ops) list.push_back(&o);
+    if (m_postAllSetups)
+        for (const MillSetup &st : m_setups)
+            for (const auto &o : st.ops) list.push_back(&o);
     QString info = QStringLiteral("<b>%1 satır</b> · %2 işlem · süre %3")
                        .arg(code.count('\n'))
-                       .arg(m_ops.size())
+                       .arg(list.size())
                        .arg(formatDuration(estimateProgramSeconds(list, m_machine)));
     if (!warnings.isEmpty())
         info += QStringLiteral("<br><span style='color:#c05000'><b>Uyarılar:</b><br>• %1</span>").arg(warnings.join(QStringLiteral("<br>• ")));
@@ -1103,6 +1138,7 @@ void MainWindow::onGcodePreview() {
 // Koddaki satır: takım o satırın sonundaki yerinde gösterilir (3 eksen; simülasyon açıkken karışmaz)
 void MainWindow::onNcLine(int line) {
     if (m_showingSim || m_player || !m_ncPanel->isVisible()) return;
+    if (line < m_ncFrom || line >= m_ncTo) { clearNcLine(); return; }  // başka bağlamanın satırı
     const int oi = m_ncPanel->opAt(line);
     const Tool *t = nullptr;
     if (oi >= 0 && oi < int(m_ops.size()))
@@ -1183,6 +1219,11 @@ void MainWindow::onPostSettings() {
     auto *shopEdit = new QLineEdit(m_shopName);
     shopEdit->setPlaceholderText(QStringLiteral("Program başlığına yazılır (boş bırakılabilir)"));
     form->addRow(QStringLiteral("Firma adı"), shopEdit);
+    auto *allChk = new QCheckBox(QStringLiteral("Bütün bağlamaları tek programa yaz (arada M00)"));
+    allChk->setChecked(m_postAllSetups);
+    allChk->setToolTip(QStringLiteral("Açık: G54 ve G55 işlemleri art arda, arada takım yukarı çıkar, tabla öne gelir ve M00 ile durur.\n"
+                                      "Kapalı: yalnız ekrandaki bağlamanın programı yazılır."));
+    form->addRow(QString(), allChk);
     auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
     connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
@@ -1197,7 +1238,9 @@ void MainWindow::onPostSettings() {
     m_postAClampOff = clampOff->text().trimmed().toUpper();
     m_postInverseTime = invChk->isChecked();
     m_shopName = shopEdit->text();
+    m_postAllSetups = allChk->isChecked();
     QSettings st;
+    st.setValue(QStringLiteral("post/allSetups"), m_postAllSetups);
     st.setValue(QStringLiteral("post/tolerance"), m_postTolerance);
     st.setValue(QStringLiteral("post/arcs"), m_postArcs);
     st.setValue(QStringLiteral("post/highSpeed"), m_postHighSpeed);
@@ -1220,7 +1263,7 @@ void MainWindow::onJobReport() {
         h += QStringLiteral("<tr><td><b>Model</b></td><td>%1</td></tr>").arg(v3(mb.size()));
         h += QStringLiteral("<tr><td><b>Kütük</b></td><td>%1</td></tr>").arg(v3(m_stock.box(mb).size()));
     }
-    h += QStringLiteral("<tr><td><b>G54</b></td><td>%1</td></tr>").arg(originDescription());
+    h += QStringLiteral("<tr><td><b>G%2</b></td><td>%1</td></tr>").arg(originDescription()).arg(m_setups[size_t(m_setup)].wcs);
     h += QStringLiteral("<tr><td><b>Malzeme</b></td><td>%1</td></tr>").arg(materialNames().value(static_cast<int>(m_material)));
     h += QStringLiteral("<tr><td><b>Tezgah</b></td><td>%1 · Mitsubishi M80</td></tr>").arg(m_machine.name);
     if (!m_ops.empty()) h += QStringLiteral("<tr><td><b>Toplam süre</b></td><td>%1</td></tr>").arg(formatDuration(estimateProgramSeconds(list, m_machine)));

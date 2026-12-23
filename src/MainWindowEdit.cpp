@@ -50,6 +50,10 @@ MainWindow::UndoState MainWindow::snapshot(const QString &label) const {
     s.activeTool = m_activeTool;
     s.selectedOp = m_selectedOp;
     s.label = label;
+    for (const MillSetup &o : m_setups) {
+        s.otherTools.emplace_back();
+        for (const Operation &op : o.ops) s.otherTools.back().emplace_back(op.p.toolNumber, op.p.refToolNumber);
+    }
     return s;
 }
 
@@ -68,6 +72,11 @@ void MainWindow::clearUndo() {
 
 void MainWindow::restoreState(UndoState &s) {
     std::swap(m_ops, s.ops);
+    for (size_t i = 0; i < std::min(m_setups.size(), s.otherTools.size()); ++i)
+        for (size_t k = 0; k < std::min(m_setups[i].ops.size(), s.otherTools[i].size()); ++k) {
+            std::swap(m_setups[i].ops[k].p.toolNumber, s.otherTools[i][k].first);
+            std::swap(m_setups[i].ops[k].p.refToolNumber, s.otherTools[i][k].second);
+        }
     std::swap(m_tools, s.tools);
     std::swap(m_activeTool, s.activeTool);
     std::swap(m_selectedOp, s.selectedOp);

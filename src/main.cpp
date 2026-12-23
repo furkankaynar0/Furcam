@@ -93,6 +93,7 @@ int main(int argc, char *argv[]) {
         if (qEnvironmentVariableIsSet("FURCAM_STRATSHOT")) w.strategyManager();
         if (qEnvironmentVariableIsSet("FURCAM_AUTOPROG")) w.onAutoDrillHoles();
         if (qEnvironmentVariableIsSet("FURCAM_ROTDEMO")) w.rotaryDemo(qEnvironmentVariableIntValue("FURCAM_ROTDEMO"));
+        if (qEnvironmentVariableIsSet("FURCAM_SETUP2")) w.setupDemo();  // ikinci bağlama örneği
         if (qEnvironmentVariableIsSet("FURCAM_SIMAT")) w.simulateDemo(qEnvironmentVariable("FURCAM_SIMAT").toDouble());
         if (const QString nc = qEnvironmentVariable("FURCAM_NCCHECK"); !nc.isEmpty()) w.openNcCheck(nc == QLatin1String("1") ? QString() : nc);
         QTimer::singleShot(200, &w, [&w] { openForShot(&w); });

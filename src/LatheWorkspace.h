@@ -5,6 +5,9 @@
 #include "Lathe.h"
 #include "LatheMilled.h"
 #include "LatheFeatures.h"
+#include "OpMemoryDialogs.h"
+#include "OpMemoryLathe.h"
+#include "SetupSheet.h"
 
 #include <QJsonObject>
 #include <QWidget>
@@ -61,7 +64,8 @@ private:
     const lathe::Region *m_remaining = nullptr;
     bool m_bothSides = false;
     double m_shift = 0;
-    const lathe::Tool *m_tool = nullptr;
+    const lathe::Tool *m_tool = nullptr;  // m_toolCopy ya da yok: iş değişince takım listesi yeniden kurulabilir
+    lathe::Tool m_toolCopy;
     double m_tz = 0, m_tr = 0, m_tc = 0;
     int m_sel = -1, m_limOp = -1, m_limMove = -1;
     bool m_allPaths = true;
@@ -96,6 +100,16 @@ public:
     bool saveNc(const QString &path = QString());
     void startSimulation();
     void postSettingsDialog();
+    // Şablonlar, saklanan kesme değerleri, tezgah başı kağıdı (LatheExtras.cpp)
+    void rememberCut(int index);
+    void cutListDialog();
+    class QMenu *makeTemplateMenu(QWidget *parent);
+    void saveTemplateDialog();
+    void applyTemplateDialog(const QString &name);
+    TemplateApplyDialog::Preview templatePreview(const QJsonObject &tpl) const;
+    int applyTemplate(const QJsonObject &tpl, const std::vector<int> &rows, const std::map<int, int> &numbers, bool recalc);
+    sheet::Sheet buildSheet() const;
+    void setupSheetDialog(const QString &projectPath);
     QString ncText() const;
     bool ncStale() const { return m_ncStale; }
     int selectedOp() const { return m_sel; }
@@ -154,6 +168,7 @@ signals:
     void panelRequested(int panel);
 
 private:
+    std::vector<opmem::LatheRow> templatePlan(const QJsonObject &tpl) const;
     QWidget *buildPartTab();
     QWidget *buildOpsTab();
     QWidget *buildToolsTab();
@@ -263,7 +278,8 @@ private:
     QDoubleSpinBox *m_moveStep = nullptr, *m_rotStep = nullptr;
     QLabel *m_setupModel = nullptr;
     // simülasyondaki takım (3D)
-    const lathe::Tool *m_simTool = nullptr;
+    const lathe::Tool *m_simTool = nullptr;  // m_simToolCopy ya da yok (m_job.tools değişince geçersiz kalmasın)
+    lathe::Tool m_simToolCopy;
     double m_simZ = 0, m_simR = 0, m_simC = 0;
     int m_simOp = -1, m_simMove = -1;
     // Tezgah görünümü (SMEC SL2500BM: ayna, taret, Akko kalemleri) ve oynatma ara kaydı
