@@ -341,6 +341,9 @@ void refineFeaturesFromSurface(const Mesh &mesh, std::vector<Feature> &features)
                 ft.area = M_PI * best->r * best->r;
             }
         }
+        if (ft.coneAngle > 0 || (ft.innerDiameter > 0 && ft.type == Feature::Hole))  // havşa altındaki delik
+            for (const Cyl &c : cyls)
+                if (std::hypot(c.c.x() - ft.center.x(), c.c.y() - ft.center.y()) < 0.05 && std::abs(2 * c.r - ft.innerDiameter) < std::max(0.1, ft.innerDiameter * 0.03)) ft.innerDiameter = 2 * c.r;
         ft.topZ = snapZ(ft.topZ);
         ft.bottomZ = ft.type == Feature::Flat ? ft.topZ : snapZ(ft.bottomZ);
     }

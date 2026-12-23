@@ -498,7 +498,53 @@ struct Planner {
                 break;
             }
         }
-        if (o.chamferHoles && !chamfered) chamfer(fi, d, o.holeChamfer, ContourSide::Inside);
+        if (o.chamferHoles && !chamfered && f.steps.isEmpty()) chamfer(fi, d, o.holeChamfer, ContourSide::Inside);
+    }
+
+    // Kademeli deliğin geniş ağzı. Havuz: düz tabanlı parmak freze; havşa: açısı uyan havşa / pah takımı
+    void stepBore(int fi) {
+        const Feature &f = feats[size_t(fi)];
+        const double D = f.diameter, depth = std::max(0.0, f.topZ - f.bottomZ);
+        PlannedOp p;
+        p.type = OpType::Drilling;
+        p.stage = 25;
+        if (f.coneAngle > 0) {
+            const Tool *plunge = nullptr;
+            for (const Tool &c : lib.tools) {
+                if (c.type != ToolType::Chamfer && c.type != ToolType::Countersink) continue;
+                if (std::abs(c.pointAngle - f.coneAngle) > 1.0 || c.smallDiameter >= f.innerDiameter) continue;
+                if (c.diameter >= D - 0.01 && (!plunge || c.diameter < plunge->diameter)) plunge = &c;
+            }
+            const double t = std::tan(f.coneAngle / 2 * kPi / 180.0);
+            p.name = QStringLiteral("Havşa Ø%1").arg(num(D));
+            if (plunge) {
+                p.toolNumber = plunge->number;
+                p.fixedDepth = true;
+                p.topZ = f.topZ;
+                p.depth = std::round((D - plunge->smallDiameter) / 2 / t * 1000) / 1000;  // uç düzlüğü varsa o kadar az
+                add(p, fi, false);
+            } else
+                missing(QStringLiteral("Ø%1 %2° havşa").arg(num(D), num(f.coneAngle)));
+            return;
+        }
+        // orta delik önceden delindiği için takım yalnız aradaki halkayı kapsamalı
+        const Tool *m = mill(D * 0.8, D, false, false, depth);
+        if (!m) {
+            missing(QStringLiteral("Ø%1 havuz için Ø%2 altı parmak freze").arg(num(D), num(D * 0.95)));
+            return;
+        }
+        p.toolNumber = m->number;
+        p.name = QStringLiteral("Havuz Ø%1").arg(num(D));
+        if (m->diameter >= D * 0.5 - 1e-6 || m->diameter >= (D - f.innerDiameter) / 2 + 0.2) {
+            p.holeStrategy = 4;
+            add(p, fi, false);
+        } else {
+            p.type = OpType::Pocket2D;
+            p.side = ContourSide::Inside;
+            p.stepOverPct = 45;
+            p.stepDown = std::max(0.5, m->diameter / 2.0);
+            add(p, fi, true);
+        }
     }
 
     void chamfer(int fi, double edgeDia, double width, ContourSide side) {
@@ -576,6 +622,11 @@ Plan planFeatures(const std::vector<Feature> &features, const std::vector<int> &
     std::vector<int> idx = selection;
     if (idx.empty())
         for (int i = 0; i < int(features.size()); ++i) idx.push_back(i);
+    // seçili kademeli deliğin havuzu / havşası da birlikte
+    for (size_t k = 0, n = idx.size(); k < n; ++k)
+        if (idx[k] >= 0 && idx[k] < int(features.size()) && features[size_t(idx[k])].type == Feature::Hole && features[size_t(idx[k])].group)
+            for (int i = 0; i < int(features.size()); ++i)
+                if (features[size_t(i)].type == Feature::StepBore && features[size_t(i)].group == features[size_t(idx[k])].group && std::find(idx.begin(), idx.end(), i) == idx.end()) idx.push_back(i);
     if (rules.opt.faceTop && stockTop > modelTop + 0.01) {
         const Tool *t = nullptr;
         for (const Tool &c : tools.tools)
@@ -597,6 +648,7 @@ Plan planFeatures(const std::vector<Feature> &features, const std::vector<int> &
     for (int fi : idx) {
         if (fi < 0 || fi >= int(features.size())) continue;
         if (features[size_t(fi)].type == Feature::Hole) pl.hole(fi);
+        else if (features[size_t(fi)].type == Feature::StepBore) pl.stepBore(fi);
         else if (features[size_t(fi)].type != Feature::Flat) pl.millFeature(fi);
     }
     sortPlan(pl.plan, rules);

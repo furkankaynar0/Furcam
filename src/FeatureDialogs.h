@@ -34,6 +34,6 @@ public:
     HoleOptionsDialog(FeatureSearchOptions &opts, QWidget *parent = nullptr);
 private:
     FeatureSearchOptions &m_opts;
-    QCheckBox *m_through, *m_blind, *m_group;
+    QCheckBox *m_through, *m_blind, *m_group, *m_coaxial;
     QDoubleSpinBox *m_maxDia;
 };

@@ -9,6 +9,7 @@
 #include "MillMachine.h"
 #include "OpMemoryDialogs.h"
 #include "SetupSheet.h"
+#include "PartLayout.h"
 #include "Operations.h"
 #include "Stock.h"
 #include "Tool.h"
@@ -72,13 +73,31 @@ protected:
 public:
     void activateSetup(int i);
     // Parça axis etrafında (0 X, 1 Y) degrees döndürülüp yeni bağlama olarak eklenir. topDone / sidesDone: o yüzler bu bağlamada işlendi, pay kalmaz
-    void addSetup(int axis, double degrees, int wcs, bool topDone, bool sidesDone);
+    // Gerçek kütük (Stock::body)
+    void loadStockBody();                        // STL / STEP dosyasından
+    bool openStockBody(const QString &path);
+    bool stockFromPrevious();                    // önceki bağlamanın simülasyonundan
+    std::shared_ptr<const Mesh> simulateRemaining();  // etkin bağlamanın işlemlerinden sonra kalan (iptalde boş)
+    bool stockBodyStale() const;                 // önceki bağlamanın yolları sonradan değişti
+    void updateStockBodyUi();
+    QLabel *m_bodyInfo = nullptr;
+    class QPushButton *m_bodyFile = nullptr, *m_bodyPrev = nullptr, *m_bodyClear = nullptr;
+    void addSetup(int axis, double degrees, int wcs, bool topDone, bool sidesDone, bool fromSim = false);
     void removeSetup(int i);
     void newSetupDialog();
     void fixtureDialog();
+    void editPath(int index = -1);             // Yolu Düzelt (MainWindowExtras.cpp)
+    void layoutDialog();                       // Çoklu parça
+    class PathEditDialog *m_pathEdit = nullptr;  // açıkken yol bu pencereden çizilir
+    int m_pathEditOp = -1;
+    void showCopies();                         // öbür parçalar 3B görünümde
+    double extraPartSeconds(bool all) const;   // ilk parçadan sonrakilerin kesme süresi (all: bütün bağlamalar)
     void setFixtureShown(bool on);  // simülasyonda mengeneli / mengenesiz görünüm (çarpışma da buna uyar)
     int setupCount() const { return int(m_setups.size()); }
+    void setPartLayout(const PartLayout &l);
     void setupDemo();  // ekran görüntüsü
+    void undercutDemo();
+    void pathEditDemo(int pass);
 
 private slots:
     void onOpen();
@@ -183,6 +202,7 @@ private:
         QString name = QStringLiteral("Bağlama 1");
         int wcs = 54;
         machine::Fixture fixture;
+        PartLayout layout;     // tabladaki parça sayısı
         // Yalnız etkin değilken dolu
         Mesh mesh;
         Drawing2D drawing;

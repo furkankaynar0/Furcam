@@ -776,6 +776,7 @@ NcCheckDialog *MainWindow::openNcCheck(const QString &file) {
         if (hasPart) {
             v->setStock(c.stock);
             v->setStockCylinder(c.stockCyl, 2 * c.stockInnerR);
+            v->setStockBody(c.stockBody);
         }
         v->setStockVisible(hasPart);
     };

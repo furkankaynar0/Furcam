@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.82.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.83.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -41,6 +41,8 @@ endif()
 add_library(furcamcore STATIC
   src/Mesh.cpp
   src/Stock.cpp
+  src/StockBody.cpp
+  src/PartLayout.cpp
   src/Tool.cpp
   src/TestParts.cpp
   src/Geometry2D.cpp
@@ -71,6 +73,8 @@ add_library(furcamcore STATIC
   src/Checks.cpp
   src/Features.cpp
   src/Strategies.cpp
+  src/Undercut.cpp
+  src/PathEdit.cpp
   src/Roughing.cpp
   src/PathOptions.cpp
   src/PathTransform.cpp
@@ -150,6 +154,7 @@ add_library(furcamui STATIC
   src/MainWindowStrategy.cpp
   src/MainWindowTools.cpp
   src/MainWindowFixture.cpp
+  src/PartLayoutDialog.cpp
   src/FixtureDialog.cpp
   src/MainWindowExtras.cpp
   src/LatheExtras.cpp
@@ -176,6 +181,8 @@ add_library(furcamui STATIC
   src/ZLevelDialog.cpp
   src/ZLevelDialog.h
   src/RotaryDialog.cpp
+  src/UndercutDialog.cpp
+  src/PathEditDialog.cpp
   src/RotaryDialog.h
   src/RoughDialog.h
   src/CrashGuard.cpp

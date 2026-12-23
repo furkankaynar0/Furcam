@@ -72,6 +72,56 @@ std::vector<std::vector<QPointF>> inset(const std::vector<QPointF> &loop, double
     return out;
 }
 
+// Delik ağzındaki havşa / pah: ağız kenarından başlayan koni ve altındaki silindir (üçgenlerden)
+void findCone(const Mesh &mesh, Feature &f) {
+    const double r = f.diameter / 2;
+    struct C { double sinA, area, rMin, zMin; bool top; };
+    std::vector<C> cones;
+    struct W { double r, z1; };
+    std::vector<W> walls;
+    for (const Triangle &t : mesh.triangles) {
+        double rho[3], zmin = 1e30, zmax = -1e30;
+        bool in = true;
+        for (int k = 0; k < 3 && in; ++k) {
+            const double dx = t.v[k].x() - f.center.x(), dy = t.v[k].y() - f.center.y();
+            in = std::abs(dx) < r + 0.1 && std::abs(dy) < r + 0.1 && t.v[k].z() < f.topZ + 0.02;
+            rho[k] = std::hypot(dx, dy);
+            in = in && rho[k] < r + 0.05;
+            zmin = std::min<double>(zmin, t.v[k].z());
+            zmax = std::max<double>(zmax, t.v[k].z());
+        }
+        if (!in) continue;
+        const QVector3D cr = QVector3D::crossProduct(t.v[1] - t.v[0], t.v[2] - t.v[0]);
+        const double area = cr.length() / 2;
+        if (area < 1e-9) continue;
+        const double nz = cr.z() / (2 * area);
+        if (std::abs(nz) < 0.02) {
+            walls.push_back({std::max({rho[0], rho[1], rho[2]}), zmax});
+        } else if (nz > 0.02 && nz < 0.985) {
+            const double rm = std::min({rho[0], rho[1], rho[2]}), rx = std::max({rho[0], rho[1], rho[2]});
+            C *c = nullptr;
+            for (C &q : cones)
+                if (std::abs(q.sinA - nz) < 0.02) c = &q;
+            if (!c) { cones.push_back({nz, 0, 1e30, 1e30, false}); c = &cones.back(); }
+            c->area += area;
+            c->rMin = std::min(c->rMin, rm);
+            c->zMin = std::min(c->zMin, zmin);
+            c->top = c->top || (zmax > f.topZ - 0.02 && rx > r - std::max(0.03, 0.02 * r));
+        }
+    }
+    for (const C &c : cones) {
+        if (!c.top || c.rMin < 0.4 || c.rMin > r - 0.05) continue;
+        const double full = 3.14159265358979 * (r * r - c.rMin * c.rMin) / c.sinA;
+        if (c.area < 0.8 * full || c.area > 1.2 * full) continue;
+        // koni düz bir silindire inmeli (matkap ucu ya da serbest form değil)
+        if (std::none_of(walls.begin(), walls.end(), [&](const W &w) { return std::abs(w.r - c.rMin) < 0.05 && std::abs(w.z1 - c.zMin) < 0.05; })) continue;
+        f.coneAngle = std::round(2 * std::asin(c.sinA) * 180 / 3.14159265358979 * 2) / 2;
+        f.innerDiameter = 2 * c.rMin;
+        f.coneBottomZ = c.zMin;
+        return;
+    }
+}
+
 void addFace(std::vector<Feature> &out, const PolyPathD &node, double z, const HeightMap &hm, double modelBottom) {
     // node: dış sınır; çocukları delikler; deliklerin çocukları yeni dış sınırlar
     const PathD &outer = node.Polygon();
@@ -122,6 +172,7 @@ void addFace(std::vector<Feature> &out, const PolyPathD &node, double z, const H
         if (hmin >= z - 0.05) continue;  // Yükselen ada veya kabartma: açıklık değil
         // Baskın taban yüksekliği (en çok hücrenin bulunduğu 0.05 mm aralık)
         double floorZ = hmin;
+        bool flatFloor = false;  // hücrelerin çoğu aynı düzlemde: tabanı düz
         {
             std::vector<long> bins;
             bins.reserve(inside.size());
@@ -135,6 +186,7 @@ void addFace(std::vector<Feature> &out, const PolyPathD &node, double z, const H
                     floorZ = bins[k] * 0.05;
                 }
             }
+            flatFloor = !bins.empty() && best * 10 > bins.size() * 3;
         }
         // Duvara yakın şerit: dik duvarlı açıklıkta tabanla aynı yükseklikte, eğimli boşlukta ağza yakın
         std::vector<float> ring;
@@ -179,8 +231,10 @@ void addFace(std::vector<Feature> &out, const PolyPathD &node, double z, const H
         if (Area(toPath(loop)) < 0) std::reverse(loop.begin(), loop.end());
         o.boundary = loop;
         o.topZ = z;
-        o.bottomZ = o.type == Feature::Pocket ? std::min(floorZ, z - 0.01) : hmin;  // cepte baskın taban
-        o.through = hmin <= modelBottom + 0.01;
+        // Cepte baskın taban. Düz tabanlı delikte (havuz) de: tabanındaki küçük delik bunun derinliği değildir
+        const bool counterbore = o.type == Feature::Hole && flatFloor && floorZ > hmin + 0.1;
+        o.bottomZ = o.type == Feature::Pocket || counterbore ? std::min(floorZ, z - 0.01) : hmin;
+        o.through = (counterbore ? floorZ : hmin) <= modelBottom + 0.01;
         o.area = la;
         if (circular) {
             o.center = c;
@@ -205,6 +259,7 @@ QString Feature::typeName() const {
     case Island: return QStringLiteral("Ada");
     case OpenPocket: return QStringLiteral("Açık cep");
     case OuterContour: return QStringLiteral("Dış kontür");
+    case StepBore: return coneAngle > 0 ? QStringLiteral("Havşa") : QStringLiteral("Delik havuzu");
     }
     return {};
 }
@@ -215,7 +270,12 @@ QString Feature::describe() const {
     const QString size = QStringLiteral("%1×%2").arg(mx.x() - mn.x(), 0, 'f', 1).arg(mx.y() - mn.y(), 0, 'f', 1);
     const QString depth = through ? QStringLiteral("boydan boya") : QStringLiteral("derinlik %1").arg(topZ - bottomZ, 0, 'f', 2);
     switch (type) {
+    case StepBore:
+        return coneAngle > 0 ? QStringLiteral("Havşa Ø%1 / Ø%2, %3° (Z%4)").arg(diameter, 0, 'f', 2).arg(innerDiameter, 0, 'f', 2).arg(coneAngle).arg(topZ, 0, 'f', 2)
+                             : QStringLiteral("Havuz Ø%1, %2 (Z%3)").arg(diameter, 0, 'f', 2).arg(depth).arg(topZ, 0, 'f', 2);
     case Hole:
+        if (!steps.isEmpty())
+            return QStringLiteral("Kademeli delik Ø%1, %2 + %3 (Z%4)").arg(diameter, 0, 'f', 2).arg(depth, steps).arg(topZ, 0, 'f', 2);
         return QStringLiteral("%1 Ø%2, %3 (Z%4)")
             .arg(diameter > 25 && !through ? QStringLiteral("Dairesel cep") : QStringLiteral("Delik"))
             .arg(diameter, 0, 'f', 2)
@@ -283,6 +343,25 @@ std::vector<Feature> recognizeFeatures(const Mesh &mesh, double res) {
         cl.Execute(ClipType::Union, FillRule::NonZero, tree);
         for (size_t c = 0; c < tree.Count(); ++c) addFace(out, *tree.Child(c), z, hm, mb.min.z());
         s = e;
+    }
+    // Eşmerkezli delikler: havuzun tabanından başlayan daha küçük delik aynı gruptadır; ağızdaki havşa koniden bulunur
+    {
+        int next = 1;
+        for (Feature &a : out)
+            if (a.diameter > 0 && a.diameter <= 60 && (a.type == Feature::Hole || a.type == Feature::Cavity)) findCone(mesh, a);
+        for (Feature &a : out) {
+            if (a.type != Feature::Hole || a.diameter > 60) continue;
+            for (Feature &b : out) {
+                if (&a == &b || b.diameter <= 0 || (b.type != Feature::Hole && !(b.type == Feature::Cavity && b.coneAngle > 0))) continue;
+                if (b.diameter >= a.diameter - 0.05 || a.diameter > 3 * b.diameter || std::abs(b.topZ - a.bottomZ) > 0.06) continue;
+                if (std::hypot(a.center.x() - b.center.x(), a.center.y() - b.center.y()) > 0.05) continue;
+                a.bottomZ = b.topZ;  // ızgaradan değil yüzeyden
+                if (!a.group && !b.group) a.group = b.group = next++;
+                else if (a.group) b.group = a.group;
+                else a.group = b.group;
+                a.innerDiameter = b.diameter;
+            }
+        }
     }
     // Delik tabanları ayrı düz yüzey olarak listelenmez; çok küçük düz yüzeyler atlanır
     std::vector<Feature> kept;
@@ -384,9 +463,65 @@ std::vector<Feature> recognizeFeatures(const Mesh &mesh, double res) {
     return out;
 }
 
+std::vector<Feature> mergeCoaxialHoles(const std::vector<Feature> &all) {
+    std::vector<Feature> out, steps;
+    std::vector<char> done(all.size(), 0);
+    int next = 1;
+    for (const Feature &f : all) next = std::max(next, f.group + 1);
+    auto circle = [](Feature &f, double d) {  // sınırı çapa göre yeniden
+        f.diameter = d;
+        f.boundary.clear();
+        for (int k = 0; k < 96; ++k) f.boundary.emplace_back(f.center.x() + d / 2 * std::cos(2 * 3.14159265358979 * k / 96), f.center.y() + d / 2 * std::sin(2 * 3.14159265358979 * k / 96));
+        f.area = 3.14159265358979 * d * d / 4;
+    };
+    auto n1 = [](double v) { return QString::number(std::round(v * 100) / 100).replace('.', ','); };
+    for (size_t i = 0; i < all.size(); ++i) {
+        if (done[i]) continue;
+        const bool stepped = (all[i].type == Feature::Hole || all[i].type == Feature::Cavity) && (all[i].group || all[i].coneAngle > 0);
+        if (!stepped) { out.push_back(all[i]); continue; }
+        std::vector<Feature> chain;
+        for (size_t j = i; j < all.size(); ++j)
+            if (j == i || (all[i].group && all[j].group == all[i].group)) { chain.push_back(all[j]); done[j] = 1; }
+        std::sort(chain.begin(), chain.end(), [](const Feature &a, const Feature &b) { return a.diameter > b.diameter; });
+        const int g = all[i].group ? all[i].group : next++;
+        Feature main = chain.back();
+        QStringList text;
+        for (Feature &c : chain) {
+            const bool last = &c == &chain.back();
+            if (c.coneAngle > 0) {  // ağızdaki havşa
+                Feature s = c;
+                s.type = Feature::StepBore;
+                s.bottomZ = c.coneBottomZ;
+                s.through = false;
+                s.group = g;
+                steps.push_back(s);
+                text << QStringLiteral("Ø%1 havşa %2°").arg(n1(c.diameter), n1(c.coneAngle));
+                circle(c, c.innerDiameter);
+                c.coneAngle = 0;
+            }
+            if (last) { main = c; break; }
+            Feature s = c;
+            s.type = Feature::StepBore;
+            s.group = g;
+            s.innerDiameter = (&c + 1)->coneAngle > 0 ? (&c + 1)->innerDiameter : (&c + 1)->diameter;
+            steps.push_back(s);
+            text << QStringLiteral("Ø%1 havuz %2").arg(n1(c.diameter), n1(c.topZ - c.bottomZ));
+        }
+        main.type = Feature::Hole;
+        main.group = g;
+        main.topZ = chain.front().topZ;  // matkap parça üstünden başlar
+        main.innerDiameter = 0;
+        main.steps = text.join(QStringLiteral(" + "));
+        out.push_back(main);
+    }
+    std::stable_sort(out.begin(), out.end(), [](const Feature &a, const Feature &b) { return a.type < b.type; });
+    out.insert(out.end(), steps.begin(), steps.end());
+    return out;
+}
+
 std::vector<Feature> filterFeatures(const std::vector<Feature> &all, const FeatureSearchOptions &o) {
     std::vector<Feature> out;
-    for (const Feature &f : all) {
+    for (const Feature &f : o.mergeCoaxial ? mergeCoaxialHoles(all) : all) {
         bool keep = true;
         switch (f.type) {
         case Feature::Hole:
@@ -398,6 +533,11 @@ std::vector<Feature> filterFeatures(const std::vector<Feature> &all, const Featu
         case Feature::Island: keep = o.island2D; break;
         case Feature::OpenPocket: keep = o.openPocket; break;
         case Feature::OuterContour: keep = o.openContour; break;
+        case Feature::StepBore: {  // deliğiyle birlikte kalır
+            const auto m = std::find_if(out.begin(), out.end(), [&](const Feature &h) { return h.type == Feature::Hole && h.group == f.group; });
+            keep = m != out.end();
+            break;
+        }
         }
         // Büyük dairesel açıklıklar delik değil cep olarak listelenir
         if (f.type == Feature::Hole && f.diameter > o.maxHoleDiameter) keep = o.pocket2D;

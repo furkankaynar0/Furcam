@@ -27,8 +27,32 @@ Bounds Stock::box(const Bounds &m) const {
     return b;
 }
 
+void Stock::setBody(std::shared_ptr<const Mesh> m, const QString &name, const QByteArray &key) {
+    if (!m || m->empty()) return clearBody();
+    manualBox = m->bounds();
+    manual = true;
+    body = std::move(m);
+    bodyName = name;
+    bodyKey = key;
+}
+
+void Stock::clearBody() {
+    if (!body) return;
+    body.reset();
+    bodyName.clear();
+    bodyKey.clear();
+    manual = false;
+}
+
+void Stock::transformBody(const QMatrix4x4 &m) {
+    if (!body) return;
+    auto b = std::make_shared<Mesh>(*body);
+    b->transform(m);
+    setBody(std::move(b), bodyName, bodyKey);
+}
+
 bool Stock::cylinder(const Bounds &model, QPointF &c, double &r) const {
-    if (shape != 1) return false;
+    if (shape != 1 || body) return false;
     const Bounds b = box(model);
     if (!b.valid) return false;
     const QVector3D bc = b.center(), sz = b.size();

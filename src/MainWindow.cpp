@@ -1,5 +1,6 @@
 #include "Pictograms.h"
 #include "MainWindow.h"
+#include "PathEditDialog.h"
 #include "ModelWorkspace.h"
 #include "NcCheckDialog.h"
 #include "FixtureDialog.h"
@@ -173,6 +174,7 @@ MachiningContext MainWindow::context() const {
     c.stock = m_stock.box(c.model);
     c.stockCyl = m_stock.cylinder(c.model, c.stockC, c.stockR);
     if (c.stockCyl && m_stock.innerDiameter > 1e-6) c.stockInnerR = std::min(m_stock.innerDiameter / 2.0, c.stockR - 0.5);
+    c.stockBody = m_stock.body;
     c.aAxis = m_stock.rotaryCenter(c.model, c.aY, c.aZ);
     c.tools = &m_tools;
     c.features = m_features.empty() ? nullptr : &m_features;
@@ -322,6 +324,7 @@ void MainWindow::onImportDxf() {
 }
 
 void MainWindow::onStockChanged() {
+    updateStockBodyUi();
     m_stock.offsetXY = m_offXY->value();
     m_stock.offsetTop = m_offTop->value();
     m_stock.offsetBottom = m_offBottom->value();
@@ -349,6 +352,7 @@ void MainWindow::onStockChanged() {
     if (mb.valid) showWorkspace();
     m_viewer->setStock(m_stock.box(mb));
     m_viewer->setStockCylinder(m_stock.shape == 1, m_stock.shape == 1 ? m_stock.innerDiameter : 0.0);
+    m_viewer->setStockBody(m_stock.body);
     m_viewer->setOrigin(mb.valid ? m_stock.originPoint(mb) : QVector3D());
     for (auto &op : m_ops) op.dirty = true;  // Ham parça değişti: yollar yeniden hesaplanmalı
     refreshTree();
@@ -546,6 +550,17 @@ void MainWindow::onAddOperation(OpType type) {
     case OpType::ParallelFinish:
     case OpType::RotaryFinish:
     case OpType::ZConstFinish: op.p.toolNumber = pick({ToolType::BallEndMill}); break;
+    case OpType::Undercut:
+        op.p.toolNumber = 0;
+        if (const Tool *t = m_tools.find(m_activeTool); t && (t->type == ToolType::TSlot || t->type == ToolType::Lollipop || t->type == ToolType::Dovetail)) op.p.toolNumber = t->number;
+        else m_activeTool = 0;  // seçili takım bu işe uymuyor
+        if (!op.p.toolNumber) op.p.toolNumber = pick({ToolType::TSlot, ToolType::Lollipop, ToolType::Dovetail});
+        if (const Tool *t = m_tools.find(op.p.toolNumber)) {
+            const bool ball = t->type == ToolType::Lollipop;
+            op.p.stepDown = ball ? std::max(0.1, std::round(t->diameter) / 20) : std::max(0.5, 0.9 * t->fluteLength);
+            op.p.stepOverPct = ball ? 10 : 20;
+        }
+        break;
     case OpType::RotaryRough: op.p.toolNumber = pick({ToolType::FlatEndMill, ToolType::BullNose}); break;
     case OpType::Chamfer2D: op.p.toolNumber = pick({ToolType::Chamfer, ToolType::Countersink, ToolType::Engraver}); break;
     case OpType::RestRough: {
@@ -685,6 +700,7 @@ void MainWindow::onTreeContextMenu(const QPoint &pos) {
     m_selectedOp = idx;
     menu.addAction(QStringLiteral("Kopyala\tCtrl+D"), this, [this] { duplicateSelectedOp(); });
     menu.addAction(QStringLiteral("Taşı / Döndür / Aynala…"), this, [this] { transformSelectedOp(); });
+    menu.addAction(QStringLiteral("Yolu Düzelt…"), this, [this, idx] { editPath(idx); });
     menu.addAction(QStringLiteral("4. Eksen (A)…"), this, [this] { axis4SelectedOp(); });
     menu.addSeparator();
     QAction *up = menu.addAction(QStringLiteral("Yukarı taşı\tCtrl+Yukarı"), this, [this] { moveSelectedOp(-1); });
@@ -1221,6 +1237,40 @@ int MainWindow::selfTest() {
             setFixtureShown(true);
             check(m_setups[size_t(m_setup)].fixture == was, "mengene açınca ölçüler değişti");
         }
+        {   // çoklu parça: NC, süre, kayıt
+            PartLayout l;
+            l.kind = PartLayout::Grid;
+            l.nx = 2; l.ny = 2; l.dx = 400; l.dy = 300;
+            QString c1, c4;
+            generateGcode(c1, w, QStringLiteral("A"), false);
+            const double before = extraPartSeconds(false);
+            setPartLayout(l);
+            generateGcode(c4, w, QStringLiteral("A"), false);
+            check(!c1.contains(QStringLiteral("G52")) && c4.contains(QStringLiteral("G52 X400. Y300.")) && before == 0 && extraPartSeconds(false) > 0, "çoklu parça NC");
+            layoutDialog();
+            check(saveProjectTo(prj) && openProject(prj) && m_setups[size_t(m_setup)].layout == l, "çoklu parça saklanmıyor");
+            setPartLayout(PartLayout());
+        }
+        {   // gerçek kütük: önceki bağlamadan, bayatlama, dosyadan, kaldırma
+            activateSetup(1);
+            check(stockFromPrevious() && m_stock.body && !stockBodyStale(), "önceki bağlamadan kütük");
+            const Bounds mb = modelBounds(), sb = m_stock.box(mb);
+            bool covers = sb.valid;
+            for (int k = 0; k < 3; ++k) covers = covers && sb.min[k] < mb.min[k] + 0.6f && sb.max[k] > mb.max[k] - 0.6f;
+            check(covers && context().stockBody == m_stock.body, "kalan kütük parçayı içermiyor");
+            check(!m_offXY->isEnabled(), "gerçek kütükte pay kutusu açık");
+            const auto keep = m_setups[0].ops;
+            m_setups[0].ops.clear();
+            check(stockBodyStale(), "değişen önceki bağlama fark edilmedi");
+            m_setups[0].ops = keep;
+            const QString stl = QDir::temp().filePath(QStringLiteral("furcam-kutuk.stl"));
+            check(m_stock.body->saveStlBinary(stl) && openStockBody(stl) && m_stock.body && m_stock.bodyKey.isEmpty(), "dosyadan kütük");
+            QFile::remove(stl);
+            m_stock.clearBody();
+            onStockChanged();
+            check(!m_stock.body && !context().stockBody && m_offXY->isEnabled(), "kütük kaldırma");
+            activateSetup(0);
+        }
         removeSetup(1);
         check(m_setups.size() == 1 && m_ops.size() == n, "bağlama silme");
         {
@@ -1365,7 +1415,7 @@ void MainWindow::refreshOverlay() {
     for (int k = 0; k < static_cast<int>(m_ops.size()); ++k) {
         const Operation &op = m_ops[static_cast<size_t>(k)];
         if (!layerOn(QStringLiteral("tool:%1").arg(op.p.toolNumber))) continue;
-        const bool selected = (m_selectedOp < 0) || k == m_selectedOp;
+        const bool selected = m_pathEdit ? k == m_pathEditOp : (m_selectedOp < 0) || k == m_selectedOp;
         // Kesme: programın vurgu rengi, hızlı: mavi, dalış: yeşil. Seçili olmayan yollar arka plana karışır.
         auto tone = [&](const QColor &c) {
             const QColor bg = currentTheme().view2;
@@ -1375,12 +1425,16 @@ void MainWindow::refreshOverlay() {
         const QVector3D cRapid = tone(currentTheme().dark ? QColor(0x6FB2FF) : QColor(0x1F7AE0));
         const QVector3D cFeed = tone(currentTheme().ribbon.accentBright);
         const QVector3D cPlunge = tone(currentTheme().dark ? QColor(0x5CCB8F) : QColor(0x1B7F4B));
-        const auto &mv = op.path.moves;
+        const bool editing = m_pathEdit && k == m_pathEditOp;
+        const Toolpath &shown = editing ? m_pathEdit->path() : op.path;
+        const auto &mv = shown.moves;
+        const std::vector<char> hot = editing ? m_pathEdit->selectedMoves() : std::vector<char>();
+        const QVector3D cHot = currentTheme().dark ? QVector3D(1.0f, 0.25f, 0.85f) : QVector3D(0.85f, 0.0f, 0.55f);
         // 4. eksen: yol makine koordinatında; parça üzerinde göstermek için A açısı geri alınır
         double ay = 0, az = 0;
         m_stock.rotaryCenter(modelBounds(), ay, az);
         for (size_t i = 1; i < mv.size(); ++i) {
-            const QVector3D c = mv[i].type == Move::Rapid ? cRapid : (mv[i].type == Move::Plunge ? cPlunge : cFeed);
+            const QVector3D c = i < hot.size() && hot[i] ? cHot : mv[i].type == Move::Rapid ? cRapid : (mv[i].type == Move::Plunge ? cPlunge : cFeed);
             if (mv[i].a != 0.f || mv[i - 1].a != 0.f) segs.push_back({partPoint(mv[i - 1], ay, az), partPoint(mv[i], ay, az), c});
             else segs.push_back({mv[i - 1].p, mv[i].p, c});
         }
@@ -1445,7 +1499,7 @@ void MainWindow::updateInfo() {
             allDone = allDone && !o.dirty;
         }
         text += QStringLiteral("<br><b>Program süresi:</b> %1%2 (%3 işlem, takım değişimleri dahil)")
-                    .arg(formatDuration(estimateProgramSeconds(list, m_machine)), allDone ? QString() : QStringLiteral("+"))
+                    .arg(formatDuration(estimateProgramSeconds(list, m_machine) + extraPartSeconds(false)), allDone ? QString() : QStringLiteral("+"))
                     .arg(m_ops.size());
     }
 
@@ -1505,6 +1559,21 @@ bool MainWindow::generateGcode(QString &code, QStringList &warnings, const QStri
         }
     std::vector<const Operation *> list;
     PostOptions po;
+    QStringList layoutWarnings;
+    auto fillCopies = [&](PostSetup &p, int i, const Bounds &box) {
+        const MillSetup &s = m_setups[size_t(i)];
+        if (s.layout.parts() < 2) return;
+        p.copies = s.layout.selects(s.wcs);
+        p.copyRestore = s.layout.restore(s.wcs);
+        p.copyNote = s.layout.describe(s.wcs);
+        p.clearZ = double(box.max.z()) + 10;
+        std::vector<int> used;
+        for (int k = 0; allSetups && k < int(m_setups.size()); ++k)
+            if (k != i) used.push_back(m_setups[size_t(k)].wcs);
+        std::vector<const Operation *> mine;
+        for (const Operation &op : i == m_setup ? m_ops : s.ops) mine.push_back(&op);
+        layoutWarnings << s.layout.issues(box, mine, m_tools, m_machine, s.wcs, used);
+    };
     if (allSetups)
         for (int i = 0; i < int(m_setups.size()); ++i) {
             const MillSetup &s = m_setups[size_t(i)];
@@ -1522,6 +1591,7 @@ bool MainWindow::generateGcode(QString &code, QStringList &warnings, const QStri
             p.name = s.name;
             p.origin = st.originPoint(mb);
             p.aAxis = st.rotaryCenter(mb, p.aY, p.aZ);
+            fillCopies(p, i, st.box(mb));
             po.setups.push_back(p);
             for (const Operation &op : cur ? m_ops : s.ops) {
                 list.push_back(&op);
@@ -1531,6 +1601,7 @@ bool MainWindow::generateGcode(QString &code, QStringList &warnings, const QStri
     else
         for (const auto &op : m_ops) list.push_back(&op);
     po.wcs = m_setups[size_t(m_setup)].wcs;
+    if (!allSetups) fillCopies(po.single, m_setup, m_stock.box(modelBounds()));
     po.programName = programName;
     po.workOrigin = m_stock.originPoint(modelBounds());
     po.maxRpm = m_maxRpm;
@@ -1543,8 +1614,9 @@ bool MainWindow::generateGcode(QString &code, QStringList &warnings, const QStri
     po.aUnclampCode = m_postAClampOff;
     po.inverseTime = m_postInverseTime;
     po.aAxis = m_stock.rotaryCenter(modelBounds(), po.aY, po.aZ);
-    po.cycleMinutes = estimateProgramSeconds(list, m_machine) / 60.0;
+    po.cycleMinutes = (estimateProgramSeconds(list, m_machine) + extraPartSeconds(allSetups)) / 60.0;
     warnings.clear();
+    warnings << layoutWarnings;
     code = postMitsubishiM80(list, m_tools, po, &warnings);
     warnings << checkMachineTravel(list, m_tools, m_machine);
     return true;
@@ -1777,6 +1849,7 @@ void MainWindow::populateStrategyMenu(QMenu *menu, QToolBar *tb) {
     add(gf, OpType::CornerClean, Pic::Corner);
     add(gf, OpType::SpringPass, Pic::Spring);
     add(gf, OpType::SurfaceForm, Pic::IsoLines);
+    add(gf, OpType::Undercut, Pic::Undercut);
     QMenu *gp = menu->addMenu(QStringLiteral("Yansıtma"));
     add(gp, OpType::ProjectCurve, Pic::ProjCurve);
     add(gp, OpType::ProjectBoundary, Pic::ProjBoundary);

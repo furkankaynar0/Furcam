@@ -6,7 +6,7 @@
 enum class Pic {
     Facing, Contour, Pocket, Drill, GunDrill, Thread, ZRough, Adaptive, PlungeRough, RestRough, ZConst, Floor, Parallel,
     Scallop, Corner, Spring, Chamfer, Slot, Engrave, Text, ProjCurve, ProjBoundary, ProjFlow, ProjCircular, IsoLines,
-    FiveAxis, Additive, RotRough, RotFinish, RotIndex, RotWrap, Trochoidal
+    FiveAxis, Additive, RotRough, RotFinish, RotIndex, RotWrap, Trochoidal, Undercut
 };
 
 QIcon strategyIcon(Pic kind, int size = 32);

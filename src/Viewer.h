@@ -36,6 +36,10 @@ public:
     void setStockVisible(bool v);
     // Kütük silindir mi (ekseni Z, kütük kutusunun içine oturur)
     void setStockCylinder(bool cyl, double innerDia = 0);
+    // Gerçek kütük: kutu yerine ağın keskin kenarları çizilir (boş: kutu / silindir)
+    void setStockBody(std::shared_ptr<const Mesh> body);
+    // Tablada aynı parçadan birden çok: model ve kütük bu kaymalarla yeniden çizilir (tezgah görünümünde çizilmez)
+    void setCopies(std::vector<QVector3D> offsets);
     // Modeli göster / gizle (Katmanlar)
     void setMeshVisible(bool v);
     // Kesit görünümü: axis 0 kapalı, 1 X, 2 Y, 3 Z; pos düzlemin konumu (model), flip: diğer yarı gizlenir
@@ -69,6 +73,8 @@ public:
     bool snapEnabled() const { return m_snapOn; }
     // Model yoksa (yalnız çizim) tıklama bu Z düzleminde bir nokta verir
     void setPickPlane(bool on, double z = 0);
+    // Açıkken tıklama model yerine bakış ışınını verir (takım yolu seçme)
+    void setRayPick(bool on) { m_rayPick = on; }
     // Görünümün üstünde gösterilen yönerge (boş = yok)
     void setHint(const QString &text);
     // Torna görünümü: açık arka plan, ızgara ve G54 eksenleri yok; sol altta X / Z eksen işareti,
@@ -89,6 +95,7 @@ signals:
     void pointPicked(QVector3D point, bool additive);
     // Boş alana tıklandı
     void emptyPicked(bool additive);
+    void rayPicked(QVector3D origin, QVector3D dir, double mmPerPixel, bool additive);
 
 public slots:
     void setView(Viewer::View v);
@@ -125,6 +132,7 @@ protected:  // modelleme görünümü (ModelView) kamerayı ve seçimi kullanır
     bool m_hoverValid = false;
     SnapPoint m_hover;
     bool m_planeOn = false;
+    bool m_rayPick = false;
     double m_planeZ = 0;
     QString m_hint;
     void updateHover(const QPoint &p);
@@ -152,6 +160,9 @@ protected:  // modelleme görünümü (ModelView) kamerayı ve seçimi kullanır
     QVector3D m_origin;
     bool m_stockVisible = true;
     bool m_stockCyl = false;
+    std::shared_ptr<const Mesh> m_stockBody;
+    std::vector<QVector3D> m_copies;
+    std::vector<QVector3D> m_stockEdges;
     float m_stockInnerD = 0;
     bool m_meshVisible = true;
     int m_clipAxis = 0;

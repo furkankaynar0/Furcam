@@ -129,6 +129,7 @@ std::function<bool(const QString &, QString *)> MainWindow::projectWriter() cons
         d.settings[QStringLiteral("cadXf")] = xf;
     }
     d.settings[QStringLiteral("fixture")] = m_setups[size_t(m_setup)].fixture.toJson();
+    if (m_setups[size_t(m_setup)].layout.parts() > 1) d.settings[QStringLiteral("layout")] = m_setups[size_t(m_setup)].layout.toJson();
     if (m_setups.size() > 1) {
         d.settings[QStringLiteral("setupActive")] = m_setup;
         d.settings[QStringLiteral("setupName")] = m_setups[size_t(m_setup)].name;
@@ -143,6 +144,7 @@ std::function<bool(const QString &, QString *)> MainWindow::projectWriter() cons
             for (int r = 0; r < 4; ++r)
                 for (int c = 0; c < 4; ++c) xf.append(double(rel(r, c)));
             o.info = {{"name", s.name}, {"wcs", s.wcs}, {"fixture", s.fixture.toJson()}, {"xf", xf}};
+            if (s.layout.parts() > 1) o.info[QStringLiteral("layout")] = s.layout.toJson();
             o.drawing = s.drawing;
             o.stock = s.stock;
             o.ops = s.ops;
@@ -253,10 +255,13 @@ void MainWindow::syncSetupUi() {
         m_refPartBtn->setChecked(m_stock.refPart);
         m_refStock->setChecked(!m_stock.refPart);
     }
+    updateStockBodyUi();
+    showCopies();
     m_viewer->setMesh(m_mesh);
     const Bounds mb = modelBounds();
     m_viewer->setStock(m_stock.box(mb));
     m_viewer->setStockCylinder(m_stock.shape == 1, m_stock.shape == 1 ? m_stock.innerDiameter : 0.0);
+    m_viewer->setStockBody(m_stock.body);
     m_viewer->setOrigin(mb.valid ? m_stock.originPoint(mb) : QVector3D());
     refreshTree();
     refreshOverlay();
@@ -313,6 +318,7 @@ bool MainWindow::openProject(const QString &path) {
     }
     resetSetups();
     m_setups[0].fixture = machine::Fixture::fromJson(d.settings.value(QStringLiteral("fixture")).toObject());
+    m_setups[0].layout = PartLayout::fromJson(d.settings.value(QStringLiteral("layout")).toObject());
     if (!d.others.empty()) {
         // Öbür bağlamalar: model etkin bağlamanınkinden dönüştürülür
         const int active = std::clamp(d.settings.value(QStringLiteral("setupActive")).toInt(), 0, int(d.others.size()));
@@ -325,6 +331,7 @@ bool MainWindow::openProject(const QString &path) {
             s.name = o.info.value(QStringLiteral("name")).toString();
             s.wcs = std::clamp(o.info.value(QStringLiteral("wcs")).toInt(55), 54, 59);
             s.fixture = machine::Fixture::fromJson(o.info.value(QStringLiteral("fixture")).toObject());
+            s.layout = PartLayout::fromJson(o.info.value(QStringLiteral("layout")).toObject());
             s.mesh = m_mesh;
             const QJsonArray xf = o.info.value(QStringLiteral("xf")).toArray();
             if (xf.size() == 16) {

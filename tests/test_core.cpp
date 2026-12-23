@@ -37,6 +37,9 @@
 #include "ToolMesh.h"
 #include "TopDepth.h"
 #include "ProjectIO.h"
+#include "StockBody.h"
+#include "PartLayout.h"
+#include "PathEdit.h"
 #include "Thumbnail.h"
 #include "Stock.h"
 #include "TestParts.h"
@@ -1108,6 +1111,480 @@ static void testFaz4() {
         tr.p.slotWidth = 10;
         CHECK(!computeOperation(tr, c2));
     }
+}
+
+// Kademeli delikler: havuzlu, havşalı, pahlı cıvata delikleri tek unsur, otomatik programda matkap + havuz + havşa
+// Tablada çoklu parça: G52 dizisi ve ayrı sıfırlar; NC okuyucuyla geri okunur
+// Yolu elle düzeltme: silme, bölme, kırpma, geçiş yüksekliği; yol kopuk olmaz, hızlı hareket malzemeye girmez
+void testPathEdit() {
+    using namespace pathedit;
+    auto mv = [](Move::Type t, float x, float y, float z) { Move m; m.type = t; m.p = QVector3D(x, y, z); return m; };
+    Toolpath tp;  // üç düz paso, Y 0 / 10 / 20, Z -1, güvenli 10
+    for (int k = 0; k < 3; ++k) {
+        const float y = 10.f * k;
+        tp.moves.push_back(mv(Move::Rapid, 0, y, 10));
+        tp.moves.push_back(mv(Move::Rapid, 0, y, 2));
+        tp.moves.push_back(mv(Move::Plunge, 0, y, -1));
+        tp.moves.push_back(mv(Move::Feed, 100, y, -1));
+        tp.moves.push_back(mv(Move::Rapid, 100, y, 10));
+    }
+    CHECK(passes(tp).size() == 3 && std::abs(passes(tp)[1].length - 103) < 1e-3);
+    // Boştaki hareket hiçbir zaman kütük üstünün (0) altında yana gitmez, inişte 0'ın altına hızlı inmez
+    auto sane = [](const Toolpath &t) {
+        for (size_t i = 1; i < t.moves.size(); ++i)
+            if (t.moves[i].type == Move::Rapid && (t.moves[i].p.z() < 0 || (t.moves[i - 1].p.z() < 0 && std::hypot(t.moves[i].p.x() - t.moves[i - 1].p.x(), t.moves[i].p.y() - t.moves[i - 1].p.y()) > 1e-3))) return false;
+        return t.moves.back().type == Move::Rapid && t.moves.back().p.z() >= 9.9f;
+    };
+    for (int k = 0; k < 3; ++k) {
+        Toolpath t = tp;
+        Edit e; e.passes = {k};
+        CHECK(apply(t, e) && passes(t).size() == 2 && sane(t));
+        CHECK(std::abs(passes(t)[0].length - 103) < 1e-3 && std::abs(t.moves[passes(t)[0].from].p.y() - (k == 0 ? 10 : 0)) < 1e-3);
+    }
+    {   // bölme + yarısını silme
+        Toolpath t = tp;
+        const Hit h = pick(t, QVector3D(40, 10.2f, 100), QVector3D(0, 0, -1), 1.0);
+        CHECK(h.pass == 1 && std::abs(h.p.x() - 40) < 0.01);
+        CHECK(pick(t, QVector3D(40, 5, 100), QVector3D(0, 0, -1), 1.0).pass == -1);
+        Edit e; e.kind = Edit::Split; e.move = h.move; e.v[0] = h.t; e.enterZ = 1;
+        CHECK(apply(t, e) && passes(t).size() == 4 && sane(t));
+        CHECK(std::abs(passes(t)[1].length - 43) < 0.02 && std::abs(passes(t)[2].length - 62) < 0.02);
+        Edit d; d.passes = {2};
+        CHECK(apply(t, d) && passes(t).size() == 3 && sane(t));
+    }
+    for (bool in : {true, false}) {  // kırpma: X 30-60
+        Toolpath t = tp;
+        Edit e; e.kind = Edit::Crop; e.enterZ = 1; e.keepInside = in;
+        const double box[6] = {30, 60, -5, 25, -5, 5};
+        std::copy(box, box + 6, e.v);
+        CHECK(apply(t, e) && passes(t).size() == (in ? 3u : 6u) && sane(t));
+        double cut = 0;
+        for (const Pass &p : passes(t))
+            for (size_t i = p.from; i <= p.to; ++i) if (t.moves[i].type == Move::Feed) cut += t.segLength(i);
+        CHECK(std::abs(cut - (in ? 90 : 210)) < 0.05);
+        CHECK(!apply(t, e) || !in);  // ikinci kez kırpınca değişen yok
+    }
+    {   // geçiş yüksekliği ve ilerleme
+        Toolpath t = tp;
+        Edit e; e.kind = Edit::Retract; e.passes = {1}; e.v[0] = 3;
+        CHECK(apply(t, e) && passes(t).size() == 3);
+        const size_t f = passes(t)[1].from;
+        float top = -1e9f;
+        for (size_t i = passes(t)[0].to + 1; i < f; ++i) top = std::max(top, t.moves[i].p.z());
+        CHECK(std::abs(top - 3) < 1e-4);
+        Edit s; s.kind = Edit::Feed; s.passes = {0}; s.v[0] = 50;
+        CHECK(apply(t, s) && std::abs(t.moves[passes(t)[0].to].feedPct - 50) < 1e-3 && std::abs(t.moves[passes(t)[1].to].feedPct - 100) < 1e-3);
+        QByteArray k;
+        const std::vector<Edit> back = fromText(toText({e, s}, "abc"), &k);
+        CHECK(k == "abc" && back.size() == 2 && back[0].kind == Edit::Retract && back[0].v[0] == 3 && back[1].passes == std::vector<int>{0});
+    }
+    // Gerçek işlem: düzeltme yeniden hesapta sürer, ayar değişince uygulanmaz ve uyarır
+    const Mesh m = makeTestPart(TestPart::SlopedPocket);
+    ToolLibrary lib;
+    Tool tool; tool.number = 1; tool.type = ToolType::FlatEndMill; tool.diameter = 12; tool.fluteLength = 40; tool.stickout = 60; tool.shankDiameter = 12;
+    lib.tools.push_back(tool);
+    MachiningContext ctx;
+    ctx.mesh = &m; ctx.tools = &lib; ctx.model = m.bounds();
+    ctx.stock = ctx.model;
+    ctx.stock.max += QVector3D(0, 0, 1);
+    Operation op;
+    op.type = OpType::ZLevelRough;
+    op.p = defaultParams(op.type, ctx);
+    op.p.toolNumber = 1; op.p.stepDown = 4;
+    CHECK(computeOperation(op, ctx) && blocked(op).isEmpty());
+    const size_t n = passes(op.path).size();
+    CHECK(n > 3);
+    Edit crop; crop.kind = Edit::Crop; crop.enterZ = ctx.stock.max.z() + 1; crop.keepInside = false;
+    const double box[6] = {60, 90, 30, 70, -100, 100};
+    std::copy(box, box + 6, crop.v);
+    Edit del; del.passes = {1};
+    for (Edit *e : {&crop, &del}) e->enterZ = ctx.stock.max.z() + 1, e->reach = tool.diameter + 1;
+    op.p.pathEdits = toText({del, crop}, key(op.path));
+    CHECK(computeOperation(op, ctx));
+    const QByteArray k1 = key(op.path);
+    CHECK(op.warnings.isEmpty() && passes(op.path).size() != n);
+    const SimResult r = simulate({&op}, ctx, 0.5);
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_UNDER")) {
+        Operation raw = op;
+        raw.p.pathEdits.clear();
+        computeOperation(raw, ctx);
+        const SimResult r0 = simulate({&raw}, ctx, 0.5);
+        std::fprintf(stderr, "düzeltilen yol: oyma %.3f G0 %d, asıl: oyma %.3f G0 %d %s\n", r.maxGouge, r.rapidCollisions, r0.maxGouge, r0.rapidCollisions, qPrintable(r.messages.join('|')));
+    }
+    CHECK(r.rapidCollisions == 0 && r.maxGouge < 0.1);
+    CHECK(computeOperation(op, ctx) && key(op.path) == k1);
+    op.p.stepDown = 3;
+    CHECK(computeOperation(op, ctx) && op.warnings.join(' ').contains(QStringLiteral("uygulanmadı")));
+}
+
+// Ters açı: T kanal frezesiyle T kanal; takım modele girmez, iki duvara ve tabana değer
+void testUndercut() {
+    Mesh m = makeTestPart(TestPart::TSlotPlate);
+    ToolLibrary lib;
+    auto tool = [&](int n, ToolType type, double d, double flute, double neck) {
+        Tool t;
+        t.number = n; t.type = type; t.diameter = d; t.fluteLength = flute; t.smallDiameter = neck; t.shankDiameter = 12; t.stickout = 60;
+        lib.tools.push_back(t);
+    };
+    tool(1, ToolType::TSlot, 16, 6, 5);
+    tool(2, ToolType::TSlot, 22, 10, 10);
+    tool(3, ToolType::Lollipop, 8, 8, 3);
+    tool(4, ToolType::TSlot, 30, 6, 8);
+    tool(5, ToolType::FlatEndMill, 10, 30, 0);
+    MachiningContext ctx;
+    ctx.mesh = &m; ctx.tools = &lib; ctx.model = m.bounds();
+    ctx.stock.min = ctx.model.min; ctx.stock.max = ctx.model.max;
+    auto run = [&](int n, double step, double allow = 0) {
+        Operation op;
+        op.type = OpType::Undercut;
+        op.p = defaultParams(OpType::Undercut, ctx);
+        op.p.useStockTop = true; op.p.limitBottom = false;
+        op.p.toolNumber = n; op.p.stepDown = step; op.p.allowance = allow;
+        CHECK(computeOperation(op, ctx) == (n < 4));
+        return op;
+    };
+    // Dikdörtgen kesit: takım merkezi y'de ±(11 - R - pay) dışına çıkamaz, kanal içindeyken
+    for (int n : {1, 2, 3}) {
+        const double mouth = n == 3 ? 9 : 6;
+        if (n == 3)  // lolipop için ağzı genişlet: 12 -> 18
+            for (Triangle &t : m.triangles)
+                for (QVector3D &v : t.v) if (std::abs(std::abs(v.y() - 40) - 6) < 0.01f) v.setY(v.y() < 40 ? 31 : 49);
+        for (double allow : {0.0, 0.3}) {
+            if (n == 2 && allow > 0) continue;
+            const Tool &t = *lib.find(n);
+            const Operation op = run(n, n == 3 ? 1.0 : 5.0, allow);
+            double yLo = 1e9, yHi = -1e9, zLo = 1e9, zHi = -1e9;
+            bool bad = false, rapidIn = false;
+            QVector3D prev;
+            for (size_t i = 0; i < op.path.moves.size(); ++i) {
+                const Move &mv = op.path.moves[i];
+                if (mv.p.z() < 40) {
+                    if (mv.type == Move::Feed && i && (prev.x() - 60) * (mv.p.x() - 60) <= 0) {  // kanal ortasından geçerken
+                        const double u = std::abs(mv.p.x() - prev.x()) > 1e-6 ? (60 - prev.x()) / (mv.p.x() - prev.x()) : 0.0;
+                        const double y = prev.y() + u * (mv.p.y() - prev.y());
+                        yLo = std::min(yLo, y), yHi = std::max(yHi, y);
+                        zLo = std::min(zLo, double(mv.p.z())), zHi = std::max(zHi, double(mv.p.z()));
+                    }
+                    const bool over = mv.p.x() > 0.5 && mv.p.x() < 119.5;
+                    if (over && std::abs(mv.p.y() - 40) > 11 - t.diameter / 2 - allow + 0.03) bad = true;
+                    if (over && std::abs(mv.p.y() - 40) > mouth - t.smallDiameter / 2) bad = true;
+                    if (over && (mv.p.z() < 15 + allow - 0.01)) bad = true;
+                    if (over && mv.type != Move::Feed && i && (mv.p - prev).z() != 0) rapidIn = true;  // kapalı yerde dikey hareket
+                }
+                prev = mv.p;
+            }
+            if (qEnvironmentVariableIsSet("FURCAM_TEST_UNDER"))
+                std::fprintf(stderr, "T%d pay %.1f: %zu hareket y %.3f..%.3f z %.3f..%.3f %s\n", n, allow, op.path.moves.size(), yLo, yHi, zLo, zHi, qPrintable(op.warnings.join(QLatin1Char('|'))));
+            CHECK(!bad && !rapidIn);
+            const double reach = std::min(11 - t.diameter / 2 - allow, mouth - t.smallDiameter / 2 - 0.2);
+            CHECK(std::abs(yLo - (40 - reach)) < 0.05 && std::abs(yHi - (40 + reach)) < 0.05);
+            CHECK(std::abs(zLo - (15 + allow)) < 0.02);
+            CHECK(op.warnings.isEmpty());
+        }
+    }
+    CHECK(!run(4, 5).warnings.isEmpty());
+    // Simülasyon: ağız önce Ø12 ile açılır, ters açı takımı çıkıntıya oyma saymaz, boynu ağza sığar
+    const Mesh slot = makeTestPart(TestPart::TSlotPlate);
+    ctx.mesh = &slot;
+    Operation mouth;
+    mouth.type = OpType::Contour2D;
+    mouth.p.toolNumber = 6;
+    tool(6, ToolType::FlatEndMill, 12, 40, 0);
+    auto add = [&](Move::Type t, float x, float z) { Move q; q.type = t; q.p = QVector3D(x, 40, z); mouth.path.moves.push_back(q); };
+    add(Move::Rapid, -10, 60);
+    add(Move::Rapid, -10, 42);
+    for (float z : {30.f, 20.f, 15.f}) {
+        add(Move::Plunge, -10, z); add(Move::Feed, 130, z); add(Move::Rapid, 130, 60); add(Move::Rapid, -10, 60);
+    }
+    mouth.dirty = false;
+    const Operation under = run(1, 5);
+    const SimResult sr = simulate({&mouth, &under}, ctx, 0.5);
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_UNDER")) std::fprintf(stderr, "ters açı sim: oyma %.3f, G0 %d, sap %d, tutucu %d\n", sr.maxGouge, sr.rapidCollisions, sr.shankCollisions, sr.holderCollisions);
+    CHECK(sr.maxGouge < 0.1 && sr.rapidCollisions == 0 && sr.shankCollisions == 0 && sr.holderCollisions == 0);
+    CHECK(!run(5, 5).warnings.isEmpty());
+}
+
+static void testPartLayout() {
+    ToolLibrary lib;
+    for (int n : {1, 2}) {
+        Tool t;
+        t.number = n;
+        t.type = n == 1 ? ToolType::FlatEndMill : ToolType::Drill;
+        t.diameter = 10;
+        lib.tools.push_back(t);
+    }
+    Operation a;
+    a.name = "CEVRE";
+    a.p.toolNumber = 1;
+    a.p.rpm = 3000; a.p.feed = 500; a.p.plungeFeed = 200;
+    auto mv = [&](Move::Type ty, float x, float y, float z) { Move m; m.type = ty; m.p = {x, y, z}; a.path.moves.push_back(m); };
+    mv(Move::Rapid, -6, -6, 5); mv(Move::Plunge, -6, -6, -5); mv(Move::Feed, 56, -6, -5); mv(Move::Feed, 56, 36, -5); mv(Move::Rapid, 56, 36, 5);
+    Operation b;
+    b.name = "DELIK";
+    b.type = OpType::Drilling;
+    b.p.toolNumber = 2;
+    b.p.rpm = 1000; b.p.feed = 100;
+    DrillCycle c;
+    c.kind = DrillCycle::Peck;
+    c.holes = {{10, 10}, {40, 20}};
+    c.topZ = 0; c.depthZ = -12; c.rPlane = 2; c.peck = 3;
+    b.path.cycles.push_back(c);
+    PartLayout l;
+    l.kind = PartLayout::Grid;
+    l.nx = 3; l.ny = 2; l.dx = 80; l.dy = 60;
+    CHECK(l.parts() == 6 && near(l.offset(3).x(), 160, 1e-6) && near(l.offset(3).y(), 60, 1e-6) && near(l.offset(5).x(), 0, 1e-6));
+    PostOptions po;
+    const QString one = postMitsubishiM80({&a, &b}, lib, po);
+    CHECK(!one.contains("G52") && !one.contains("M98"));
+    po.single.copies = l.selects(54);
+    po.single.copyRestore = l.restore(54);
+    po.single.copyNote = l.describe(54);
+    po.single.clearZ = 10;
+    const QString code = postMitsubishiM80({&a, &b}, lib, po);
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_LAYOUT")) std::fprintf(stderr, "%s\n", qPrintable(code));
+    CHECK(code.count("M06") == 2 && code.count("M98 H8001") == 6 && code.count("M98 H8002") == 6 && code.count("G52 X0. Y0.") == 5);
+    nc::Options no;
+    no.knownTools = {1, 2};
+    const nc::Program p1 = nc::read(one, nc::Dialect::Mill, no), p6 = nc::read(code, nc::Dialect::Mill, no);
+    for (const nc::Issue &i : p6.issues) std::fprintf(stderr, "  çoklu parça NC: %d %s\n", i.line + 1, qPrintable(i.text));
+    CHECK(p6.count(nc::Issue::Error) == 0 && p6.count(nc::Issue::Warning) == p1.count(nc::Issue::Warning));
+    CHECK(near(p6.feedLength, 6 * p1.feedLength, 0.01));
+    CHECK(near(p6.cutBounds.max.x(), p1.cutBounds.max.x() + 160, 0.01) && near(p6.cutBounds.max.y(), p1.cutBounds.max.y() + 60, 0.01));
+    // Parçalar arası yatay hareket yalnız geçiş yüksekliğinde
+    for (const nc::Step &s : p6.steps)
+        if (s.type == nc::Step::Rapid && std::hypot(s.to.x() - s.from.x(), s.to.y() - s.from.y()) > 45) CHECK(s.from.z() >= 9.99 && s.to.z() >= 9.99);
+    PartLayout w;
+    w.kind = PartLayout::Offsets;
+    w.count = 3;
+    po.single.copies = w.selects(54);
+    po.single.copyRestore = w.restore(54);
+    const QString off = postMitsubishiM80({&a, &b}, lib, po);
+    CHECK(off.contains("\nG55\nG0 X-6. Y-6.\nZ10.\nM98 H8001") && off.contains("\nG56\n") && nc::read(off, nc::Dialect::Mill, no).count(nc::Issue::Error) == 0);
+    w.extended = true;
+    CHECK(w.selects(54)[2] == "G54.1 P3");
+    po.single.copies = w.selects(54);
+    CHECK(near(nc::read(postMitsubishiM80({&a, &b}, lib, po), nc::Dialect::Mill, no).feedLength, 3 * p1.feedLength, 0.01));
+    // Uyarılar
+    Bounds sb;
+    sb.expand({0, 0, -20});
+    sb.expand({50, 30, 0});
+    MachineLimits m;
+    CHECK(l.issues(sb, {&a}, lib, m, 54, {}).isEmpty());
+    PartLayout tight = l;
+    tight.dx = 58;
+    CHECK(l.issues(sb, {&a}, lib, m, 54, {}).isEmpty() && tight.issues(sb, {&a}, lib, m, 54, {}).size() == 1);
+    tight.dx = 40;
+    CHECK(tight.issues(sb, {&a}, lib, m, 54, {}).size() == 1);
+    tight.dx = 600;
+    CHECK(tight.issues(sb, {&a}, lib, m, 54, {}).size() == 1);
+    w.extended = false;
+    CHECK(w.issues(sb, {&a}, lib, m, 54, {55}).size() == 1 && w.issues(sb, {&a}, lib, m, 58, {}).size() == 1);
+    CHECK(PartLayout::fromJson(l.toJson()) == l);
+}
+
+// Gerçek kütük: birinci bağlamadan kalan parça ikincinin kütüğü olur
+static void testStockBody() {
+    Mesh box = makeTestPart(TestPart::BoltPlate);  // 160x100x30
+    ToolLibrary lib;
+    Tool t;
+    t.number = 1;
+    t.type = ToolType::FlatEndMill;
+    t.diameter = 20;
+    t.fluteLength = 60;
+    lib.tools.push_back(t);
+    MachiningContext c;
+    c.mesh = &box;
+    c.model = box.bounds();
+    Stock st;
+    st.offsetXY = 5;
+    st.offsetTop = 1;
+    st.offsetBottom = 5;
+    c.stock = st.box(c.model);
+    c.tools = &lib;
+    const Bounds sb = c.stock;
+    // Elle yazılmış yol: sol kenarda tabana kadar 15 mm kesik, ortada 10 mm derin kanal
+    Operation op;
+    op.p.toolNumber = 1;
+    const float xl = sb.min.x() + 5, cy = 0.5f * (sb.min.y() + sb.max.y()), top = sb.max.z();
+    auto mv = [&](Move::Type ty, float x, float y, float z) { Move m; m.type = ty; m.p = {x, y, z}; op.path.moves.push_back(m); };
+    mv(Move::Rapid, xl, sb.min.y() - 15, top + 5);
+    mv(Move::Plunge, xl, sb.min.y() - 15, sb.min.z() - 1);
+    mv(Move::Feed, xl, sb.max.y() + 15, sb.min.z() - 1);
+    mv(Move::Rapid, xl, sb.max.y() + 15, top + 5);
+    mv(Move::Rapid, sb.max.x() + 15, cy, top + 5);
+    mv(Move::Plunge, sb.max.x() + 15, cy, top - 10);
+    mv(Move::Feed, sb.min.x() + 40, cy, top - 10);
+    mv(Move::Rapid, sb.min.x() + 40, cy, top + 5);
+    const auto left = remainingStock({&op}, c);
+    CHECK(left && !left->empty());
+    if (!left) return;
+    Bounds lb = left->bounds();
+    std::fprintf(stderr, "  kalan kütük: %zu üçgen, X %.2f..%.2f\n", left->triangles.size(), lb.min.x(), lb.max.x());
+    CHECK(near(lb.min.x(), sb.min.x() + 15, 0.5) && near(lb.max.x(), sb.max.x(), 0.01) && near(lb.min.z(), sb.min.z(), 0.01) && near(lb.max.z(), top, 0.01));
+    // Kapalı ağ: işaretli hacim beklenen değere yakın
+    double vol = 0;
+    for (const Triangle &q : left->triangles) vol += double(QVector3D::dotProduct(q.v[0], QVector3D::crossProduct(q.v[1], q.v[2]))) / 6.0;
+    const double L = sb.size().x(), W = sb.size().y(), H = sb.size().z();
+    const double expect = (L - 15) * W * H - 10 * 20 * (L - 40) - 10 * 157.08;
+    std::fprintf(stderr, "  hacim %.0f, beklenen %.0f\n", vol, expect);
+    CHECK(near(vol, expect, expect * 0.01));
+    {   // Çevresi bitmiş parça: kalan kütüğün sınırı tam parçanın kenarıdır (G55 sıfırı ızgara kadar kaymaz)
+        Operation o2 = op;
+        o2.path.moves.clear();
+        const Bounds &b = c.model;
+        const float r = 10.05f, z = sb.min.z() - 1;
+        const float X0 = b.min.x() - r, X1 = b.max.x() + r, Y0 = b.min.y() - r, Y1 = b.max.y() + r;
+        for (const auto &[x, y, ty] : {std::tuple{X0, Y0, Move::Rapid}, {X1, Y0, Move::Feed}, {X1, Y1, Move::Feed}, {X0, Y1, Move::Feed}, {X0, Y0, Move::Feed}}) {
+            Move m;
+            m.type = ty;
+            m.p = {x, y, z};
+            o2.path.moves.push_back(m);
+        }
+        const auto k = remainingStock({&o2}, c);
+        CHECK(k != nullptr);
+        if (k) {
+            const Bounds q = k->bounds();
+            std::fprintf(stderr, "  bitmiş çevre: X %.3f..%.3f Y %.3f..%.3f, parça X %.3f..%.3f Y %.3f..%.3f\n", q.min.x(), q.max.x(), q.min.y(), q.max.y(), b.min.x(), b.max.x(), b.min.y(), b.max.y());
+            CHECK(near(q.min.x(), b.min.x(), 0.01) && near(q.max.x(), b.max.x(), 0.01) && near(q.min.y(), b.min.y(), 0.01) && near(q.max.y(), b.max.y(), 0.01));
+        }
+    }
+    // Çevrilmiş hali kütük: üstten düz, kesik taraf boş; projeyle gidip gelir
+    QMatrix4x4 m;
+    const QVector3D cc = c.model.center();
+    m.translate(cc);
+    m.rotate(180, 1, 0, 0);
+    m.translate(-cc);
+    auto fl = std::make_shared<Mesh>(*left);
+    fl->transform(m);
+    Stock s2;
+    s2.setBody(fl, QStringLiteral("Bağlama 1"), "k");
+    Mesh part = box;
+    part.transform(m);
+    MachiningContext c2 = c;
+    c2.mesh = &part;
+    c2.model = part.bounds();
+    c2.stock = s2.box(c2.model);
+    c2.stockBody = s2.body;
+    const SimResult r = simulate({}, c2, 0.5);
+    const double y = c2.model.center().y();
+    CHECK(near(r.stock.sample(c2.stock.min.x() + 20, y), c2.stock.max.z(), 0.02));
+    CHECK(near(c2.stock.min.x(), sb.min.x() + 15, 0.5));
+    // İkinci bağlamadan sonra alttaki kanal korunur (alt yüzey kütükten gelir)
+    const auto left2 = remainingStock({}, c2);
+    CHECK(left2 != nullptr);
+    if (left2) {
+        double v2 = 0;
+        for (const Triangle &q : left2->triangles) v2 += double(QVector3D::dotProduct(q.v[0], QVector3D::crossProduct(q.v[1], q.v[2]))) / 6.0;
+        std::fprintf(stderr, "  ikinci bağlama hacim %.0f\n", v2);
+        CHECK(near(v2, expect, expect * 0.015));
+    }
+    ProjectData d, e;
+    d.mesh = part;
+    d.stock = s2;
+    d.tools = lib;
+    QTemporaryDir dir;
+    CHECK(saveProject(dir.filePath("a.fcam"), d) && loadProject(dir.filePath("a.fcam"), e));
+    CHECK(e.stock.body && e.stock.body->triangles.size() == fl->triangles.size() && e.stock.bodyKey == "k" && e.stock.bodyName == s2.bodyName);
+    CHECK(e.stock.manual && near(e.stock.manualBox.max.z(), s2.manualBox.max.z(), 1e-3));
+    s2.clearBody();
+    CHECK(!s2.manual && s2.box(c2.model).valid);
+    // Kaba işleme: kesilmiş kenarda havada dolaşmaz (yol dolu kutudan kısa), sonuç oymasız
+    auto rough = [&](bool real, OpType ty) {
+        MachiningContext k = c;
+        Mesh cut = *left;
+        if (real) k.stockBody = std::make_shared<const Mesh>(cut);
+        Operation o;
+        o.type = ty;
+        o.p = defaultParams(ty, k);
+        o.p.toolNumber = 1;
+        CHECK(computeOperation(o, k));
+        double len = 0;
+        for (size_t i = 1; i < o.path.moves.size(); ++i)
+            if (o.path.moves[i].type != Move::Rapid) len += (o.path.moves[i].p - o.path.moves[i - 1].p).length();
+        k.stockBody = std::make_shared<const Mesh>(cut);
+        const SimResult q = simulate({&o}, k, 0.5);
+        std::fprintf(stderr, "  %s %s: %.0f mm, oyma %.2f, G0 çarpma %d\n", qPrintable(o.typeName()), real ? "gerçek kütük" : "kutu", len, q.maxGouge, q.rapidCollisions);
+        CHECK(q.rapidCollisions == 0);  // oyma aranmaz: kesik parçanın içinden geçiyor
+        return len;
+    };
+    for (OpType ty : {OpType::ZLevelRough, OpType::AdaptiveRough}) {
+        const double a = rough(false, ty), b = rough(true, ty);
+        CHECK(b < a * 0.99);
+    }
+}
+
+static void testStepHoles() {
+    const Mesh m = makeTestPart(TestPart::BoltPlate);
+    const std::vector<Feature> raw = recognizeFeatures(m);
+    FeatureSearchOptions o;
+    const std::vector<Feature> F = filterFeatures(raw, o);
+    int cb = 0, sink = 0, cham = 0, steps = 0, holes = 0;
+    for (const Feature &f : F) {
+        if (f.type == Feature::Hole || f.type == Feature::StepBore || f.type == Feature::Cavity) std::fprintf(stderr, "  %s\n", qPrintable(f.describe()));
+        holes += f.type == Feature::Hole;
+        steps += f.type == Feature::StepBore;
+        if (f.type == Feature::Hole) {
+            CHECK(!f.steps.isEmpty() && near(f.topZ, 30, 0.01));
+            if (near(f.diameter, 9, 0.02)) { ++cb; CHECK(f.through); }
+            if (near(f.diameter, 6.6, 0.02)) { ++sink; CHECK(f.through); }
+            if (near(f.diameter, 10, 0.02)) { ++cham; CHECK(!f.through && near(f.bottomZ, 10, 0.05)); }
+        }
+        if (f.type == Feature::StepBore && near(f.diameter, 15, 0.02)) CHECK(f.coneAngle == 0 && near(f.bottomZ, 21.4, 0.01) && !f.through && near(f.innerDiameter, 9, 0.02));
+        if (f.type == Feature::StepBore && near(f.diameter, 12, 0.02)) CHECK(near(f.coneAngle, 90, 0.6) && near(f.bottomZ, 27.3, 0.01));
+    }
+    CHECK(holes == 8 && cb == 4 && sink == 2 && cham == 2 && steps == 8);
+    // birleştirme kapalı: eskisi gibi ayrı delikler, ama havuz artık boydan boya sayılmaz
+    o.mergeCoaxial = false;
+    int cbSep = 0;
+    for (const Feature &f : filterFeatures(raw, o)) {
+        CHECK(f.type != Feature::StepBore);
+        if (f.type == Feature::Hole && near(f.diameter, 15, 0.02)) { ++cbSep; CHECK(!f.through && near(f.bottomZ, 21.4, 0.01)); }
+    }
+    CHECK(cbSep == 4);
+    // plan ve yollar
+    ToolLibrary lib = ToolLibrary::defaults();
+    int no = 900;
+    for (double d : {9.0, 6.6, 10.0}) { Tool t = *lib.find(6); t.type = ToolType::Drill; t.diameter = d; t.number = ++no; lib.tools.push_back(t); }
+    { Tool t; t.type = ToolType::Countersink; t.diameter = 12; t.smallDiameter = 1; t.pointAngle = 90; t.fluteLength = 6; t.stickout = 40; t.number = ++no; lib.tools.push_back(t); }
+    strat::RuleSet rules = strat::RuleSet::defaults();
+    const strat::Plan p = strat::planFeatures(F, {}, lib, rules, 30, 30);
+    std::fprintf(stderr, "  eksik: %s\n", qPrintable(p.missing.join("; ")));
+    int nDrill = 0, nCb = 0, nSink = 0;
+    MachiningContext ctx;
+    ctx.mesh = &m;
+    ctx.features = &F;
+    ctx.tools = &lib;
+    ctx.model = ctx.stock = m.bounds();
+    for (const strat::PlannedOp &po : p.ops) {
+        std::fprintf(stderr, "  %d %s | %s\n", po.stage, qPrintable(po.name), qPrintable(po.toolText));
+        const bool pool = po.name.startsWith(QStringLiteral("Havuz")), cone = po.name.startsWith(QStringLiteral("Havşa"));
+        nDrill += po.name.startsWith(QStringLiteral("Delik"));
+        nCb += pool;
+        nSink += cone;
+        if (!pool && !cone) continue;
+        CHECK(po.type == OpType::Drilling && po.features.size() == (pool ? 4u : 2u));
+        ::Operation op;
+        op.type = po.type;
+        op.p = defaultParams(op.type, ctx);
+        op.p.toolNumber = po.toolNumber;
+        op.p.features = po.features;
+        op.p.modelType = 0;
+        op.p.holeStrategy = po.holeStrategy;
+        op.p.zFromFeatures = !po.fixedDepth;
+        if (po.fixedDepth) { op.p.useStockTop = false; op.p.topZ = po.topZ; op.p.bottomZ = po.topZ - po.depth; }
+        CHECK(computeOperation(op, ctx));
+        double zmin = 1e9;
+        for (const ::Move &mv : op.path.moves) zmin = std::min<double>(zmin, mv.p.z());
+        const double want = pool ? 21.4 : near(F[size_t(po.features[0])].diameter, 12, 0.1) ? 30 - 5.5 : 30 - 5.0;
+        CHECK(near(zmin, want, 0.03));
+        for (const QString &w : op.warnings) std::fprintf(stderr, "    uyarı: %s\n", qPrintable(w));
+    }
+    CHECK(nDrill == 3 && nCb == 1 && nSink == 2);
+    // yalnız delik seçilince havuzu da gelir
+    int first = -1;
+    for (int i = 0; i < int(F.size()); ++i) if (first < 0 && F[size_t(i)].type == Feature::Hole && near(F[size_t(i)].diameter, 9, 0.02)) first = i;
+    const strat::Plan one = strat::planFeatures(F, {first}, lib, rules, 30, 30);
+    CHECK(std::any_of(one.ops.begin(), one.ops.end(), [](const strat::PlannedOp &q) { return q.name.startsWith(QStringLiteral("Havuz")) && q.features.size() == 1; }));
 }
 
 static void testFaz5() {
@@ -6693,6 +7170,10 @@ int main() {
     if (qEnvironmentVariableIsSet("FURCAM_TEST_A4")) { testAxis4(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_NC")) { testNcReader(); testPocketContourDrill(); testLathe(); testLatheCMill(); testWireEdm(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LTAP")) { testLatheTap(); testLatheAuto(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_UNDER")) { testUndercut(); testPathEdit(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_LAYOUT")) { testPartLayout(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_STOCK")) { testStockBody(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_V083")) { testStepHoles(); testFaz5(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_WIRE")) { testWireEdm(); testWireV059(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_ROUGH")) { testRoughV042(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_ZRANGE")) { testLatheZRange(); return g_fail ? 1 : 0; }
@@ -6719,6 +7200,11 @@ int main() {
     testMaterial();
     testFaz3();
     testFaz4();
+    testStepHoles();
+    testStockBody();
+    testUndercut();
+    testPathEdit();
+    testPartLayout();
     testFaz5();
     testFaz6();
     testRoughOptions();

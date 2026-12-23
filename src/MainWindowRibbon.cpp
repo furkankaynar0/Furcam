@@ -95,6 +95,7 @@ Pic opPic(OpType t) {
     case OpType::SurfaceForm: return Pic::IsoLines;
     case OpType::RotaryRough: return Pic::RotRough;
     case OpType::RotaryFinish: return Pic::RotFinish;
+    case OpType::Undercut: return Pic::Undercut;
     }
     return Pic::Contour;
 }
@@ -108,6 +109,7 @@ Cmd featureIcon(Feature::Type t) {
     case Feature::Island: return Cmd::FeatMixed;
     case Feature::OpenPocket:
     case Feature::OuterContour: return Cmd::FeatOpen;
+    case Feature::StepBore: return Cmd::FeatHole;
     }
     return Cmd::FeatMill;
 }
@@ -389,6 +391,7 @@ void MainWindow::buildMenus() {
                                   m_setupDock->show();
                                   m_setupDock->raise();
                                   if (auto *sa = m_setupDock->widget()->findChild<QScrollArea *>()) sa->ensureWidgetVisible(m_stockSection);
+                                  if (!m_offXY->isEnabled()) return;  // gerçek kütükte pay yok
                                   m_offXY->setFocus();
                                   m_offXY->selectAll();
                               });
@@ -415,6 +418,9 @@ void MainWindow::buildMenus() {
         fxg->addLarge(act(Cmd::Rotate, QStringLiteral("Parçayı Çevir"), QStringLiteral("Parçayı çevirip ikinci bağlama ekle (G55): alt yüz ya da yan yüz aynı projede işlenir"),
                           [this] { newSetupDialog(); }),
                       QStringLiteral("Parçayı\nÇevir"));
+        fxg->addLarge(act(Cmd::PartCopies, QStringLiteral("Çoklu Parça"), QStringLiteral("Tablaya aynı parçadan birden çok bağla: dizi ya da her parçaya ayrı sıfır (G54 - G59). Her takım bütün parçaları işler"),
+                          [this] { layoutDialog(); }),
+                      QStringLiteral("Çoklu\nParça"));
         RibbonGroup *t = pg->addGroup(QStringLiteral("Tezgah"));
         auto *machMenu = new QMenu(this);
         QAction *mAct = machMenu->addAction(cmdIcon(Cmd::Machine), m_machine.name + QStringLiteral(" · Mitsubishi M80"));
@@ -544,7 +550,7 @@ void MainWindow::buildMenus() {
               {{OpType::ZConstFinish, "Z seviye"}, {OpType::ParallelFinish, "Paralel"}, {OpType::Scallop, "Sabit aralık"},
                {OpType::FloorFinish, "Taban finiş"}, {OpType::CornerClean, "Köşe temizleme"}, {OpType::SpringPass, "Son paso"},
                {OpType::SurfaceForm, "Yüzey formu"}, {OpType::ProjectCurve, "Eğri yansıtma"}, {OpType::ProjectBoundary, "Sınır yansıtma"},
-               {OpType::ProjectFlow, "Akış yansıtma"}, {OpType::ProjectCircular, "Daire yansıtma"}});
+               {OpType::ProjectFlow, "Akış yansıtma"}, {OpType::ProjectCircular, "Daire yansıtma"}, {OpType::Undercut, "Ters açı"}});
         cards(pg->addTab(QStringLiteral("2D")),
               {{OpType::Contour2D, "Kontur"}, {OpType::Pocket2D, "Cep"}, {OpType::Slot, "Kanal"}, {OpType::TrochoidalSlot, "Trokoidal kanal"},
                {OpType::Chamfer2D, "Pah kırma"}, {OpType::Engrave, "Gravür"}, {OpType::TextEngrave, "Yazı"}});
@@ -604,6 +610,10 @@ void MainWindow::buildMenus() {
             g->addLarge(act(Cmd::Move, QStringLiteral("Taşı / Döndür / Aynala"),
                             QStringLiteral("Seçili işlemin takım yolunu kopyalarla taşı, merkez etrafında döndür ya da aynala"), [this] { transformSelectedOp(); }),
                         QStringLiteral("İşlemi taşı /\ndöndür"));
+            QAction *aEdit = new QAction(art::line(QStringLiteral("scissors")), QStringLiteral("Yolu Düzelt"), this);
+            aEdit->setToolTip(QStringLiteral("Seçili işlemin yolunu elle düzelt: paso sil, böl, kırp, geçiş yüksekliğini değiştir"));
+            connect(aEdit, &QAction::triggered, this, [this] { editPath(); });
+            g->addLarge(aEdit, QStringLiteral("Yolu\ndüzelt"));
         }
         pg->addSide(aAutoDrill, QStringLiteral("Unsurları otomatik işle"));
         pg->addSide(aRecompute, QStringLiteral("Tümünü hesapla"));
@@ -871,7 +881,7 @@ void MainWindow::refreshTree() {
             allDone = allDone && !o.dirty;
         }
         m_opsTime->setText(m_ops.empty() ? QString()
-                                         : QStringLiteral("Süre <b>%1%2</b>").arg(oplist::shortTime(estimateProgramSeconds(list, m_machine)), allDone ? QString() : QStringLiteral("+")));
+                                         : QStringLiteral("Süre <b>%1%2</b>").arg(oplist::shortTime(estimateProgramSeconds(list, m_machine) + extraPartSeconds(false)), allDone ? QString() : QStringLiteral("+")));
         QString foot = QStringLiteral("%1 · G%3 %2").arg(materialNames().value(static_cast<int>(m_material)), originDescription()).arg(m_setups[size_t(m_setup)].wcs);
         if (m_stock.rotary) foot += QStringLiteral(" · 4 eksen");
         if (!m_drawing.empty()) foot += QStringLiteral(" · Çizim: %1 (%2 eleman)").arg(m_drawing.name).arg(m_drawing.items.size());
@@ -955,7 +965,7 @@ void MainWindow::refreshFeatureTree() {
     auto *root = new QTreeWidgetItem(m_featTree, {QStringLiteral("%1 · %2 unsur").arg(m_mesh.name).arg(m_features.size())});
     root->setIcon(0, cmdIcon(Cmd::Part));
     const std::pair<Feature::Type, const char *> groups[] = {
-        {Feature::Hole, "Delikler"},      {Feature::Pocket, "Cepler"},         {Feature::Cavity, "3D boşluklar"},
+        {Feature::Hole, "Delikler"}, {Feature::StepBore, "Delik havuz ve havşaları"},     {Feature::Pocket, "Cepler"},         {Feature::Cavity, "3D boşluklar"},
         {Feature::Island, "Adalar"},      {Feature::OpenPocket, "Açık cepler"}, {Feature::Flat, "Düz yüzeyler"},
         {Feature::OuterContour, "Dış kontur"}};
     for (const auto &g : groups) {
@@ -1108,6 +1118,9 @@ void MainWindow::onGcodePreview() {
             if (no == m_setup + 1) at = i;
             else if (no > m_setup + 1) { m_ncTo = i; break; }
         }
+        // Çoklu parçada işlemlerin gövdesi M30'dan sonraki altprogramlarda: orası 3B ekranla eşleşmez
+        if (m_setups[size_t(m_setup)].layout.parts() > 1)
+            if (const int end = int(lines.indexOf(QStringLiteral("M30"), at)); end >= 0) m_ncTo = std::min(m_ncTo, end);
         m_ncFrom = at;
         for (int i = 0; i < int(m_ops.size()); ++i) {
             const int l = int(lines.indexOf(ncOpHeader(m_ops[size_t(i)]), at));
@@ -1127,7 +1140,7 @@ void MainWindow::onGcodePreview() {
     QString info = QStringLiteral("<b>%1 satır</b> · %2 işlem · süre %3")
                        .arg(code.count('\n'))
                        .arg(list.size())
-                       .arg(formatDuration(estimateProgramSeconds(list, m_machine)));
+                       .arg(formatDuration(estimateProgramSeconds(list, m_machine) + extraPartSeconds(m_postAllSetups)));
     if (!warnings.isEmpty())
         info += QStringLiteral("<br><span style='color:#c05000'><b>Uyarılar:</b><br>• %1</span>").arg(warnings.join(QStringLiteral("<br>• ")));
     m_ncInfo->setText(info);
@@ -1266,7 +1279,7 @@ void MainWindow::onJobReport() {
     h += QStringLiteral("<tr><td><b>G%2</b></td><td>%1</td></tr>").arg(originDescription()).arg(m_setups[size_t(m_setup)].wcs);
     h += QStringLiteral("<tr><td><b>Malzeme</b></td><td>%1</td></tr>").arg(materialNames().value(static_cast<int>(m_material)));
     h += QStringLiteral("<tr><td><b>Tezgah</b></td><td>%1 · Mitsubishi M80</td></tr>").arg(m_machine.name);
-    if (!m_ops.empty()) h += QStringLiteral("<tr><td><b>Toplam süre</b></td><td>%1</td></tr>").arg(formatDuration(estimateProgramSeconds(list, m_machine)));
+    if (!m_ops.empty()) h += QStringLiteral("<tr><td><b>Toplam süre</b></td><td>%1</td></tr>").arg(formatDuration(estimateProgramSeconds(list, m_machine) + extraPartSeconds(false)));
     h += QStringLiteral("</table><h3>Takım listesi</h3><table border=1 cellspacing=0 cellpadding=3><tr><th>T</th><th>Takım</th><th>Taşma</th></tr>");
     std::vector<int> used;
     for (const auto &o : m_ops)

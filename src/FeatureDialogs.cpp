@@ -140,7 +140,8 @@ HoleOptionsDialog::HoleOptionsDialog(FeatureSearchOptions &opts, QWidget *parent
     m_through = addRow(g, 0, FeatureView::Holes, QStringLiteral("Boydan boya delikler"), opts.throughHoles, QStringLiteral("Parçayı delip geçen delikler"));
     m_blind = addRow(g, 1, FeatureView::Holes, QStringLiteral("Kör delikler"), opts.blindHoles, QStringLiteral("Dibi kapalı delikler"));
     addRow(g, 2, FeatureView::Holes, QStringLiteral("Radyal delikler"), false, na, false);
-    addRow(g, 3, FeatureView::Holes, QStringLiteral("Eşmerkezli delikleri birleştir"), false, QStringLiteral("Bu sürümde yok (ileride eklenecek)."), false);
+    m_coaxial = addRow(g, 3, FeatureView::Holes, QStringLiteral("Eşmerkezli delikleri birleştir"), opts.mergeCoaxial,
+                       QStringLiteral("Havuzlu ve havşalı cıvata deliği tek kademeli delik sayılır: matkap, havuz ve havşa birlikte programlanır."));
     m_group = addRow(g, 4, FeatureView::Holes, QStringLiteral("Benzer delikleri grupla"), opts.groupSimilarHoles,
                      QStringLiteral("İşaretliyse aynı çaplı delikler tek işlemde delinir; değilse her delik ayrı işlem."));
     auto *row = new QHBoxLayout;
@@ -161,6 +162,7 @@ HoleOptionsDialog::HoleOptionsDialog(FeatureSearchOptions &opts, QWidget *parent
         m_opts.throughHoles = m_through->isChecked();
         m_opts.blindHoles = m_blind->isChecked();
         m_opts.groupSimilarHoles = m_group->isChecked();
+        m_opts.mergeCoaxial = m_coaxial->isChecked();
         m_opts.maxHoleDiameter = m_maxDia->value();
         accept();
     });

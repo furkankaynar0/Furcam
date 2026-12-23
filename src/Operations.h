@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include <QMatrix4x4>
 #include "Features.h"
 #include "Geometry2D.h"
@@ -87,7 +88,8 @@ enum class OpType {
     SurfaceForm,    // Yüzey formunda işleme (dik: Z-sabit, yatık: paralel)
     Slot,           // Kanal işleme (takım merkezi çizgi üzerinde, 2D sabit derinlik / 3D yüzeyi izler)
     RotaryRough,    // 4. eksen döner kaba: A ekseni etrafında yarıçap katmanlarıyla (kütükten forma)
-    RotaryFinish    // 4. eksen döner bitirme: sürekli A (helis ya da X boyunca zikzak)
+    RotaryFinish,   // 4. eksen döner bitirme: sürekli A (helis ya da X boyunca zikzak)
+    Undercut        // Ters açı: T kanal / lolipop / kırlangıç frezesiyle üstten değilemeyen yerler
 };
 inline bool isRotaryType(OpType t) { return t == OpType::RotaryRough || t == OpType::RotaryFinish; }
 
@@ -433,6 +435,7 @@ struct OpParams {
     int xfMirror = 0;             // Aynala: 0 X ekseni boyunca (Y ters), 1 Y ekseni boyunca (X ters)
     int xfCopies = 1;             // Kopya sayısı (aynalamada 1)
     bool xfKeepOrig = true;       // Asıl yol da işlensin
+    QString pathEdits;            // Yolu elle düzeltme adımları (PathEdit.h), boş = yok
 
     double effXY() const { return useXYZAllowance ? xyAllowance : allowance; }
     double effZ() const { return useXYZAllowance ? zAllowance : allowance; }
@@ -459,6 +462,7 @@ struct MachiningContext {
     QPointF stockC;
     double stockR = 0;
     double stockInnerR = 0;  // Boru kütük: iç yarıçap (0 = dolu)
+    std::shared_ptr<const Mesh> stockBody;  // gerçek kütük (kutu / silindir yerine), yoksa boş
     // 4. eksen: döner eksen (X'e paralel) bu Y, Z'den geçer
     bool aAxis = false;
     double aY = 0, aZ = 0;

@@ -192,6 +192,17 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
                 w.line(QStringLiteral("(BAGLAMA %1: G%2 - %3)").arg(i + 1).arg(opt.setups[i].wcs).arg(asciiComment(opt.setups[i].name)));
         if (!jobSetup.empty()) useSetup(jobSetup.front());
     }
+    auto copiesOf = [&](size_t idx) -> const PostSetup & { return multi ? opt.setups[size_t(jobSetup[idx])] : opt.single; };
+    for (size_t i = 0; i < (multi ? opt.setups.size() : size_t(1)); ++i) {
+        const PostSetup &s = multi ? opt.setups[i] : opt.single;
+        if (s.copies.size() < 2) continue;
+        if (multi ? s.aAxis : opt.aAxis) {
+            if (warnings) *warnings << QStringLiteral("4. eksende çoklu parça yazılmaz: program tek parça için.");
+            continue;
+        }
+        w.line(QStringLiteral("(TABLADA %1)").arg(asciiComment(s.copyNote)));
+        if (s.copyRestore.startsWith(QStringLiteral("G52"))) w.line(s.copyRestore);  // yarıda kesilen programdan kayma kalmasın
+    }
     int currentTool = -1, spindleTool = -1;  // spindleTool: bağlama değişince de iş milinde kalan takım
     bool coolantOn = false, highSpeedOn = false;
     QString subText;  // Yerel altprogramlar (M98 H), M30'dan sonra
@@ -310,6 +321,16 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
         w.line(QStringLiteral("G17"));
         // Önceki işlem "Yerinde kal" ile bitmişse önce Z'de yüksel (XY hızlı hareketi alçakta yapılmaz)
         if (!toolChange && hadPos && prevPos.z() < start.z() - 1e-4) w.line(QStringLiteral("G0 Z%1").arg(w.num(start.z())));
+        const PostSetup &cp = copiesOf(idx);
+        const bool many = cp.copies.size() > 1 && !opt.aAxis;
+        if (many) {
+            // Parçalar arası geçiş bütün hareketlerin ve kütüğün üstünde
+            double top = std::max(double(start.z()), cp.clearZ - o.z());
+            for (const Move &m : op.path.moves) top = std::max(top, double(m.p.z() - o.z()));
+            start.setZ(float(top));
+            if (!toolChange && hadPos && prevPos.z() < start.z() - 1e-4) w.line(QStringLiteral("G0 Z%1").arg(w.num(start.z())));
+            w.line(cp.copies.front());
+        }
         w.line(QStringLiteral("G0 X%1 Y%2").arg(w.num(start.x()), w.num(start.y())));
         if (toolChange) {
             w.line(QStringLiteral("G43 Z%1 H%2%3").arg(w.num(start.z())).arg(tool->hOffset()).arg(op.p.coolant ? QStringLiteral(" M8") : QString()));
@@ -323,6 +344,12 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
         w.gMotion = 0;
         w.pos = start;
         w.hasPos = true;
+        QString mainText;
+        if (many) {  // işlemin gövdesi altprograma yazılır, her parçada çağrılır
+            mainText.swap(w.text);
+            w.gMotion = -1;
+            w.lastF = -1;
+        }
 
         if (!op.path.cycles.empty()) {
             // Delik çevrimleri
@@ -632,6 +659,23 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
             w.setInverse(false);
             if (compOn) w.line(QStringLiteral("G40"));
             for (; codeAt < codes.size(); ++codeAt) w.line(codes[codeAt].second);
+        }
+        if (many) {
+            const int label = 8001 + static_cast<int>(idx);
+            subText += QStringLiteral("N%1 (%2)\n").arg(label).arg(asciiComment(op.name)) + w.text + QStringLiteral("M99\n");
+            w.text.swap(mainText);
+            for (size_t k = 0; k < cp.copies.size(); ++k) {
+                if (k) {
+                    w.line(cp.copies[k]);
+                    w.line(QStringLiteral("G0 X%1 Y%2").arg(w.num(start.x()), w.num(start.y())));
+                    w.line(QStringLiteral("Z%1").arg(w.num(start.z())));
+                }
+                w.line(QStringLiteral("M98 H%1 (PARCA %2)").arg(label).arg(k + 1));
+                w.line(QStringLiteral("G0 Z%1").arg(w.num(start.z())));
+            }
+            w.line(cp.copyRestore);
+            w.pos = start;
+            w.hasPos = true;
         }
     }
 

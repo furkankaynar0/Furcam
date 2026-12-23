@@ -1,4 +1,4 @@
-// ---- OpParams (315 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
+// ---- OpParams (316 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
 QJsonObject paramsToJson(const OpParams &v) {
     QJsonObject o;
     o["toolNumber"] = v.toolNumber;
@@ -316,6 +316,7 @@ QJsonObject paramsToJson(const OpParams &v) {
     o["xfMirror"] = v.xfMirror;
     o["xfCopies"] = v.xfCopies;
     o["xfKeepOrig"] = v.xfKeepOrig;
+    o["pathEdits"] = v.pathEdits;
     return o;
 }
 void paramsFromJson(const QJsonObject &o, OpParams &v) {
@@ -634,10 +635,11 @@ void paramsFromJson(const QJsonObject &o, OpParams &v) {
     if (o.contains("xfMirror")) v.xfMirror = o["xfMirror"].toInt();
     if (o.contains("xfCopies")) v.xfCopies = o["xfCopies"].toInt();
     if (o.contains("xfKeepOrig")) v.xfKeepOrig = o["xfKeepOrig"].toBool();
+    if (o.contains("pathEdits")) v.pathEdits = o["pathEdits"].toString();
 }
-constexpr int kparamsFieldCount = 315;
+constexpr int kparamsFieldCount = 316;
 
-// ---- FeatureSearchOptions (12 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
+// ---- FeatureSearchOptions (13 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
 QJsonObject featOptsToJson(const FeatureSearchOptions &v) {
     QJsonObject o;
     o["pocket2D"] = v.pocket2D;
@@ -650,6 +652,7 @@ QJsonObject featOptsToJson(const FeatureSearchOptions &v) {
     o["maxHoleDiameter"] = v.maxHoleDiameter;
     o["throughHoles"] = v.throughHoles;
     o["blindHoles"] = v.blindHoles;
+    o["mergeCoaxial"] = v.mergeCoaxial;
     o["groupSimilarHoles"] = v.groupSimilarHoles;
     o["toTopZ"] = v.toTopZ;
     return o;
@@ -665,10 +668,11 @@ void featOptsFromJson(const QJsonObject &o, FeatureSearchOptions &v) {
     if (o.contains("maxHoleDiameter")) v.maxHoleDiameter = o["maxHoleDiameter"].toDouble();
     if (o.contains("throughHoles")) v.throughHoles = o["throughHoles"].toBool();
     if (o.contains("blindHoles")) v.blindHoles = o["blindHoles"].toBool();
+    if (o.contains("mergeCoaxial")) v.mergeCoaxial = o["mergeCoaxial"].toBool();
     if (o.contains("groupSimilarHoles")) v.groupSimilarHoles = o["groupSimilarHoles"].toBool();
     if (o.contains("toTopZ")) v.toTopZ = o["toTopZ"].toBool();
 }
-constexpr int kfeatOptsFieldCount = 12;
+constexpr int kfeatOptsFieldCount = 13;
 
 // ---- Stock (20 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
 QJsonObject stockToJson(const Stock &v) {

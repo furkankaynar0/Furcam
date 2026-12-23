@@ -10,6 +10,8 @@ enum class TestPart {
     DeepRibs,          // 160x100x50 blokta 30 mm derin cep ve içinde 3 mm kalınlıkta kaburgalar
     MoldPlate,         // 200x150x40 kalıp plakası: boydan boya ve kör delikler, R6 köşeli cep, dairesel cep
     Core,              // 160x120x50 maça (erkek kalıp): taban plakası, eğimli duvarlı kubbeli ada, basamak
+    BoltPlate,         // 160x100x30 plaka: M8 havuzlu, M6 havşalı, pahlı delikler
+    TSlotPlate,        // 120x80x40 plaka: boydan boya T kanal (ağız 12, alt 22x10)
 };
 
 QStringList testPartNames();

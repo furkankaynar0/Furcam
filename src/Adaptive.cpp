@@ -1,3 +1,4 @@
+#include "StockBody.h"
 #include "Adaptive.h"
 #include "Roughing.h"
 
@@ -632,6 +633,11 @@ bool computeAdaptiveRough(Operation &op, const MachiningContext &ctx, const Tool
     std::vector<float> stockTop(N);
     for (int J = 0; J < g.ny; ++J)
         for (int I = 0; I < g.nx; ++I) stockTop[g.idx(I, J)] = inStock(I, J) ? std::max(static_cast<float>(top), hmC[g.idx(I, J)]) : hmC[g.idx(I, J)];
+    if (ctx.stockBody) {  // gerçek kütük: üstünde malzeme olmayan yerler havadır
+        const std::vector<float> body = stockBodyTops(*ctx.stockBody, g.x0, g.y0, resC, g.nx, g.ny);
+        for (size_t q = 0; q < N; ++q)
+            stockTop[q] = body[q] <= kEmptyStock ? hmC[q] : std::max(hmC[q], std::min(stockTop[q], body[q] + static_cast<float>(sOff)));
+    }
 
     AdaptiveSettings as;
     as.toolRadius = R;

@@ -510,6 +510,26 @@ void Viewer::setStockCylinder(bool cyl, double innerDia) {
     update();
 }
 
+void Viewer::setStockBody(std::shared_ptr<const Mesh> body) {
+    if (body == m_stockBody) return;
+    m_stockBody = std::move(body);
+    m_stockEdges.clear();
+    if (m_stockBody) {
+        Mesh copy = *m_stockBody;
+        copy.surface.reset();
+        m_stockEdges = refineMesh(copy);
+    }
+    m_linesDirty = true;
+    update();
+}
+
+void Viewer::setCopies(std::vector<QVector3D> offsets) {
+    if (offsets == m_copies) return;
+    m_copies = std::move(offsets);
+    m_linesDirty = true;
+    update();
+}
+
 void Viewer::setSection(int axis, double pos, bool flip) {
     m_clipAxis = std::clamp(axis, 0, 3);
     m_clipPos = pos;
@@ -544,6 +564,13 @@ Bounds Viewer::sceneBounds() const {
     if (m_stock.valid) {
         b.expand(m_stock.min);
         b.expand(m_stock.max);
+    }
+    if (b.valid && m_parts.empty()) {
+        const Bounds one = b;
+        for (const QVector3D &d : m_copies) {
+            b.expand(one.min + d);
+            b.expand(one.max + d);
+        }
     }
     if (!b.valid) {
         b.expand({-50, -50, 0});
@@ -651,9 +678,13 @@ void Viewer::rebuildLines() {
     }
 
     m_gridVertexCount = int(v.size());
+    const size_t stockFrom = v.size();
 
     // Ham parça tel kafes
-    if (m_stockVisible && m_stock.valid && m_stockCyl) {
+    if (m_stockVisible && m_stock.valid && !m_stockEdges.empty()) {
+        const QVector3D col = lightBackground() ? QVector3D(0.62f, 0.46f, 0.08f) : QVector3D(0.95f, 0.75f, 0.2f);
+        for (size_t i = 0; i + 1 < m_stockEdges.size(); i += 2) line(m_stockEdges[i], m_stockEdges[i + 1], col);
+    } else if (m_stockVisible && m_stock.valid && m_stockCyl) {
         const QVector3D a = m_stock.min, b = m_stock.max, col = lightBackground() ? QVector3D(0.62f, 0.46f, 0.08f) : QVector3D(0.95f, 0.75f, 0.2f);
         const float cx = 0.5f * (a.x() + b.x()), cy = 0.5f * (a.y() + b.y()), r = 0.5f * std::min(b.x() - a.x(), b.y() - a.y());
         const int n = 72;
@@ -678,6 +709,10 @@ void Viewer::rebuildLines() {
         const int e[12][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6}, {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
         for (const auto &ed : e) line(p[ed[0]], p[ed[1]], col);
     }
+
+    if (m_parts.empty())
+        for (size_t end = v.size(), c2 = 0; c2 < m_copies.size(); ++c2)
+            for (size_t i = stockFrom; i < end; ++i) v.push_back({v[i].pos + m_copies[c2], v[i].color});
 
     for (const Segment &sg : m_overlay) line(sg.a, sg.b, sg.color);
 
@@ -986,6 +1021,23 @@ void Viewer::paintGL() {
         m_meshProg->setUniformValue("uClipOn", 0);
         m_meshProg->release();
         paintEdges(mvp);
+        if (m_parts.empty() && m_clipAxis == 0)
+            for (const QVector3D &d : m_copies) {
+                QMatrix4x4 shift;
+                shift.translate(d);
+                m_meshProg->bind();
+                m_meshProg->setUniformValue("uShadowOn", 0);
+                m_meshProg->setUniformValue("uModel", shift);
+                m_meshVao.bind();
+                glEnable(GL_POLYGON_OFFSET_FILL);
+                glDrawArrays(GL_TRIANGLES, 0, m_meshVertexCount);
+                glDisable(GL_POLYGON_OFFSET_FILL);
+                m_meshVao.release();
+                m_meshProg->setUniformValue("uModel", QMatrix4x4());
+                m_meshProg->setUniformValue("uShadowOn", shaded ? 1 : 0);
+                m_meshProg->release();
+                paintEdges(mvp * shift);
+            }
     }
 
     if (m_toolVertexCount > 0) {
@@ -1094,6 +1146,14 @@ void Viewer::mousePressEvent(QMouseEvent *e) {
 void Viewer::mouseReleaseEvent(QMouseEvent *e) {
     if (e->button() != Qt::LeftButton || m_dragged) return;
     const bool add = e->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier);
+    if (m_rayPick && width() > 0 && height() > 0) {
+        const QMatrix4x4 inv = (projMatrix() * viewMatrix()).inverted();
+        const float nx = 2.0f * float(e->position().x()) / width() - 1.0f, ny = 1.0f - 2.0f * float(e->position().y()) / height();
+        const QVector3D o = inv.map(QVector3D(nx, ny, -1.0f)), far = inv.map(QVector3D(nx, ny, 1.0f));
+        const double px = (inv.map(QVector3D(nx + 2.0f / width(), ny, -1.0f)) - o).length();
+        emit rayPicked(o, (far - o).normalized(), px, add);
+        return;
+    }
     updateHover(e->position().toPoint());
     QVector3D hit;
     if (m_hoverValid) emit pointPicked(m_hover.p, add);

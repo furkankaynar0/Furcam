@@ -19,7 +19,8 @@ class Mesh;
 void refineFeaturesFromSurface(const Mesh &mesh, std::vector<Feature> &features);
 
 struct Feature {
-    enum Type { Hole, Pocket, Cavity, Flat, Island, OpenPocket, OuterContour };
+    enum Type { Hole, Pocket, Cavity, Flat, Island, OpenPocket, OuterContour,
+                StepBore };                    // kademeli deliğin geniş ağzı: havuz ya da havşa (filterFeatures üretir)
     Type type = Flat;
     std::vector<QPointF> boundary;                 // Kapalı dış sınır (saat yönünün tersi)
     std::vector<std::vector<QPointF>> islands;     // Düz yüzeydeki iç sınırlar (açıklıklar / adalar)
@@ -29,6 +30,12 @@ struct Feature {
     double diameter = 0;  // Delikte çap
     bool through = false; // Boydan boya delik / cep
     double area = 0;      // mm²
+    // Kademeli delik: eşmerkezli basamaklar aynı group'ta (0: tek başına). recognizeFeatures yalnız işaretler
+    int group = 0;
+    double coneAngle = 0;     // ağızdaki havşa / pah: tam koni açısı (derece), 0: yok
+    double innerDiameter = 0; // havşanın altındaki (StepBore'da: basamağın altındaki) deliğin çapı
+    double coneBottomZ = 0;   // havşanın bittiği Z
+    QString steps;            // birleştirilmiş delikte basamakların kısa yazısı ("Ø11 havuz 6,5")
 
     QString typeName() const;
     QString describe() const;  // Listede gösterilecek kısa açıklama
@@ -49,11 +56,14 @@ struct FeatureSearchOptions {
     double maxHoleDiameter = 25.0;
     bool throughHoles = true;
     bool blindHoles = true;
+    bool mergeCoaxial = true;       // eşmerkezli delikler (havuz, havşa) tek kademeli delik
     bool groupSimilarHoles = true;  // aynı çaplı delikler tek işlemde
     // Freze seçenekleri
     bool toTopZ = true;          // cepler en yüksek Z seviyesinden başlar
 };
 
+// Eşmerkezli basamakları tek deliğe toplar: en dar delik üstten başlar, havuz / havşa sona StepBore olarak eklenir
+std::vector<Feature> mergeCoaxialHoles(const std::vector<Feature> &all);
 // Seçeneklere uymayan unsurları ayıklar
 std::vector<Feature> filterFeatures(const std::vector<Feature> &all, const FeatureSearchOptions &o);
 

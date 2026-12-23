@@ -12,6 +12,7 @@
 #include "RoughDialog.h"
 #include "ZLevelDialog.h"
 #include "RotaryDialog.h"
+#include "UndercutDialog.h"
 
 QString opToolTitle(const MachiningContext &ctx, int number) {
     const Tool *t = ctx.tools ? ctx.tools->find(number) : nullptr;
@@ -37,6 +38,7 @@ OpDialogBase *createOpDialog(const Operation &op, const MachiningContext &ctx, M
     case OpType::Scallop: return new ScallopDialog(op, ctx, material, maxRpm, parent);
     case OpType::RotaryRough:
     case OpType::RotaryFinish: return new RotaryDialog(op, ctx, material, maxRpm, parent);
+    case OpType::Undercut: return new UndercutDialog(op, ctx, material, maxRpm, parent);
     default: return new OperationDialog(op, ctx, material, maxRpm, parent);
     }
 }

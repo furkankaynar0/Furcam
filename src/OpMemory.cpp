@@ -326,6 +326,7 @@ QJsonObject millTemplate(const QString &name, const std::vector<const Operation 
         p.geometry.clear();
         p.checkGeom.clear();
         p.fixtures.clear();
+        p.pathEdits.clear();  // elle düzeltme yalnız bu parçanın yoluna aittir
         o["params"] = opParamsToJson(p);
         list.append(o);
         for (int n : {p.toolNumber, op->type == OpType::RestRough ? p.refToolNumber : p.toolNumber})

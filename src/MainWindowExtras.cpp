@@ -6,8 +6,11 @@
 #include "OpDialogBase.h"
 #include "OpMemoryDialogs.h"
 #include "OpMemoryMill.h"
+#include "PathEditDialog.h"
+#include "TestParts.h"
 #include "RibbonIcons.h"
 #include "SetupSheet.h"
+#include "Viewer.h"
 
 #include "DialogCheck.h"
 
@@ -19,6 +22,7 @@
 #include <QFileInfo>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QStatusBar>
 #include <algorithm>
 #include <cmath>
@@ -255,6 +259,7 @@ sheet::Sheet MainWindow::buildSheet() {
             const machine::MillMachine mm0 = machine::buildMill(sb, f);
             const QString hold = f.hidden ? QStringLiteral("Belirtilmedi (mengene kapalı)") : f.kind == machine::Fixture::None ? QStringLiteral("Mıknatıs / vakum") : mm0.vise ? (f.name.isEmpty() ? QStringLiteral("Mengene") : f.name) : QStringLiteral("Pabuç");
             pg.info.push_back({QStringLiteral("Bağlama"), hold});
+            if (st.layout.parts() > 1) pg.info.push_back({QStringLiteral("Tablada"), st.layout.kind == PartLayout::Grid ? QStringLiteral("%1 parça (%2 x %3)").arg(st.layout.parts()).arg(st.layout.nx).arg(st.layout.ny) : QStringLiteral("%1 parça").arg(st.layout.parts())});
             if (mm0.vise && f.kind != machine::Fixture::None) {
                 pg.info.push_back({QStringLiteral("Tutma boyu"), mm(f.gripFor(sb)) + QStringLiteral(" mm")});
                 pg.info.push_back({QStringLiteral("Çeneden dışarı"), mm(ss.z() - f.gripFor(sb)) + QStringLiteral(" mm")});
@@ -282,7 +287,7 @@ sheet::Sheet MainWindow::buildSheet() {
             }
             pg.tools.push_back(tl);
         }
-        if (!list.empty()) pg.total = QStringLiteral("Toplam süre: %1").arg(formatDuration(estimateProgramSeconds(list, m_machine)));
+        if (!list.empty()) pg.total = QStringLiteral("Toplam süre: %1").arg(formatDuration(estimateProgramSeconds(list, m_machine) + extraPartSeconds(false)));
         s.pages.push_back(std::move(pg));
     }
     swapSetupData(back);
@@ -422,6 +427,42 @@ void MainWindow::extrasSelfTest(int &failures) {
             check(applyTemplate(tpl, sel, num2, true) == int(sel.size()), "başka parçada uygulama");
         }
     }
+    // Yolu Düzelt: paso sil + böl + kırp, geri al, yeniden hesapta aynı düzeltme
+    {
+        loadTestPart(3);
+        m_ops.clear();
+        m_tools = ToolLibrary();
+        addFeatureDemo();
+        int k = -1;
+        for (int i = 0; i < int(m_ops.size()) && k < 0; ++i)
+            if (pathedit::blocked(m_ops[size_t(i)]).isEmpty() && pathedit::passes(m_ops[size_t(i)].path).size() > 3) k = i;
+        check(k >= 0, "düzeltilecek yol yok");
+        if (k >= 0) {
+            const size_t was = pathedit::passes(m_ops[size_t(k)].path).size(), moves = m_ops[size_t(k)].path.moves.size();
+            editPath(k);
+            check(m_pathEdit != nullptr, "yolu düzelt açılmadı");
+            if (m_pathEdit) {
+                // Yola tıklama: ikinci pasonun ortasına üstten bakan ışın
+                const pathedit::Pass p = pathedit::passes(m_pathEdit->path())[1];
+                const QVector3D q = m_pathEdit->path().moves[(p.from + p.to) / 2].p;
+                m_pathEdit->clicked(q + QVector3D(0, 0, 300), QVector3D(0, 0, -1), 0.05, false);
+                QCoreApplication::processEvents();
+                const std::vector<char> hot = m_pathEdit->selectedMoves();
+                check(std::count(hot.begin(), hot.end(), 1) > 0, "tıklayınca paso seçilmedi");
+                m_pathEdit->selectPasses({1});
+                dialogcheck::shoot(m_pathEdit, QStringLiteral("yolu-duzelt"));
+                for (const QString &b : dialogcheck::clipped(m_pathEdit)) check(false, "yolu düzelt kesik yazı");
+                m_pathEdit->findChild<QPushButton *>(QStringLiteral("deletePass"))->click();
+                m_pathEdit->accept();
+                QCoreApplication::processEvents();
+            }
+            check(!m_pathEdit && pathedit::passes(m_ops[size_t(k)].path).size() == was - 1, "paso silinmedi");
+            const QByteArray edited = pathedit::key(m_ops[size_t(k)].path);
+            check(computeOp(m_ops[size_t(k)]) && pathedit::key(m_ops[size_t(k)].path) == edited, "yeniden hesapta düzeltme kayboldu");
+            undo();
+            check(m_ops[size_t(k)].path.moves.size() == moves && m_ops[size_t(k)].p.pathEdits.isEmpty(), "düzeltme geri alınmadı");
+        }
+    }
     // Tezgah başı kağıdı: iki bağlama iki sayfa, PDF yazılır
     {
         loadTestPart(3);
@@ -453,4 +494,108 @@ void MainWindow::extrasSelfTest(int &failures) {
     if (old.isEmpty()) qunsetenv("FURCAM_DATA_DIR");
     else qputenv("FURCAM_DATA_DIR", old);
     opmem::reload();
+}
+
+// ============================================================================================
+// Yolu Düzelt
+// ============================================================================================
+void MainWindow::editPath(int index) {
+    if (m_pathEdit) {
+        m_pathEdit->raise();
+        return;
+    }
+    const int idx = index >= 0 ? index : m_selectedOp;
+    if (idx < 0 || idx >= int(m_ops.size())) {
+        statusBar()->showMessage(QStringLiteral("Önce işlem ağacından bir işlem seçin."), 4000);
+        return;
+    }
+    const QString why = pathedit::blocked(m_ops[size_t(idx)]);
+    if (!why.isEmpty()) {
+        if (!m_quiet) QMessageBox::information(this, QStringLiteral("Yolu Düzelt"), why);
+        return;
+    }
+    if (m_showingSim) onShowModel();
+    const Bounds mb = modelBounds(), sb = m_stock.box(mb);
+    const Operation start = m_ops[size_t(idx)];
+    auto raw = [this, start](Toolpath &tp) {
+        Operation o = start;
+        o.p.pathEdits.clear();
+        if (!computeOp(o)) return false;
+        tp = o.path;
+        return true;
+    };
+    const Tool *tool = m_tools.find(start.p.toolNumber);
+    m_selectedOp = m_pathEditOp = idx;
+    m_pathEdit = new PathEditDialog(start, tool ? tool->diameter : 10.0, sb.max.z(), m_stock.originPoint(mb), sb, raw, this);
+    m_viewer->setRayPick(true);
+    connect(m_viewer, &Viewer::rayPicked, m_pathEdit, &PathEditDialog::clicked);
+    connect(m_pathEdit, &PathEditDialog::changed, this, [this] { refreshOverlay(); });
+    const QByteArray key = pathedit::key(start.path);
+    connect(m_pathEdit, &QDialog::finished, this, [this, idx, key](int r) {
+        PathEditDialog *d = m_pathEdit;
+        m_pathEdit = nullptr;
+        m_pathEditOp = -1;
+        m_viewer->setRayPick(false);
+        // Pencere açıkken işlem değiştiyse düzeltme başka yola yazılmaz
+        const bool same = idx < int(m_ops.size()) && pathedit::key(m_ops[size_t(idx)].path) == key;
+        if (r == QDialog::Accepted && !same) statusBar()->showMessage(QStringLiteral("İşlem bu arada değişti, düzeltme uygulanmadı."), 8000);
+        if (r == QDialog::Accepted && same && d->edits() != m_ops[size_t(idx)].p.pathEdits) {
+            Operation &op = m_ops[size_t(idx)];
+            pushUndo(QStringLiteral("\"%1\" yolu düzeltildi").arg(op.name));
+            op.path = d->path();
+            op.p.pathEdits = d->edits();
+            op.path.notes.erase(std::remove_if(op.path.notes.begin(), op.path.notes.end(), [](const QString &n) { return n.startsWith(QStringLiteral("Yol elle duzeltildi")); }), op.path.notes.end());
+            const size_t n = pathedit::fromText(op.p.pathEdits).size();
+            if (n) op.path.notes << QStringLiteral("Yol elle duzeltildi: %1 adim").arg(n);
+            simClose();
+            statusBar()->showMessage(QStringLiteral("Yol düzeltildi. Kesmeden önce simülasyona bakın."), 8000);
+        }
+        refreshTree();
+        refreshOverlay();
+        updateInfo();
+    });
+    m_pathEdit->move(mapToGlobal(QPoint(width() - m_pathEdit->width() - 24, 170)));
+    m_pathEdit->show();
+    refreshOverlay();
+}
+
+// Belge görüntüsü: T kanal frezesiyle ters açı işlemi (FURCAM_UNDERCUT), düzeltme penceresi (FURCAM_PATHEDIT=<paso>)
+void MainWindow::undercutDemo() {
+    m_quiet = true;
+    loadTestPart(int(TestPart::TSlotPlate));
+    m_ops.clear();
+    Tool t;
+    t.number = 21;
+    t.type = ToolType::TSlot;
+    t.name = QStringLiteral("D16 T-kanal frezesi");
+    t.diameter = 16;
+    t.fluteLength = 6;
+    t.smallDiameter = 5;
+    t.shankDiameter = 12;
+    t.stickout = 45;
+    m_tools.tools.push_back(t);
+    m_activeTool = 21;
+    Operation o;
+    o.type = OpType::Undercut;
+    o.name = QStringLiteral("T kanal");
+    o.p = defaultParams(o.type, context());
+    o.p.toolNumber = 21;
+    o.p.stepDown = 5;
+    computeOp(o);
+    m_ops.push_back(o);
+    m_selectedOp = 0;
+    if (const QString dir = qEnvironmentVariable("FURCAM_DLGSHOT"); !dir.isEmpty())
+        if (std::unique_ptr<OpDialogBase> d(createOpDialog(o, context(), m_material, m_maxRpm, this)); d) {
+            d->show();
+            for (int k = 0; k < 5; ++k) QCoreApplication::processEvents();
+            dialogcheck::shoot(d.get(), QStringLiteral("ters-aci"));
+        }
+    refreshTree();
+    refreshOverlay();
+    updateInfo();
+}
+void MainWindow::pathEditDemo(int pass) {
+    m_quiet = true;
+    if (m_ops.size() > 4) editPath(3);
+    if (m_pathEdit) m_pathEdit->selectPasses({pass, pass + 1});
 }
