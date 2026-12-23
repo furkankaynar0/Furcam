@@ -68,9 +68,7 @@ void cylinder(QPainter &p, const Iso &i, double cx, double cy, double z0, double
 }
 
 QPixmap blank(int w, int h) {
-    QPixmap pm(w, h);
-    pm.fill(Qt::transparent);
-    return pm;
+    return art::canvas(w, h, Qt::transparent);
 }
 
 void setup(QPainter &p) {

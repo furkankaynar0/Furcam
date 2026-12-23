@@ -1,5 +1,7 @@
 #include <cstdio>
 #include <QAction>
+#include <QLabel>
+#include <QFormLayout>
 #include <QCheckBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -17,6 +19,7 @@
 #include "Theme.h"
 #include "Art.h"
 #include "DialogCheck.h"
+#include "OpForm.h"
 
 #include <QApplication>
 #include <QPainter>
@@ -231,6 +234,7 @@ QComboBox QAbstractItemView { background: @field; color: @text; border: 1px soli
 QPlainTextEdit, QTextEdit, QTextBrowser { background: @field; color: @text; border: 1px solid @border; border-radius: 6px;
     selection-background-color: @accent; selection-color: @onAccent; }
 
+QDialogButtonBox { button-layout: 3; }
 QCheckBox, QRadioButton { spacing: 8px; }
 QCheckBox::indicator, QGroupBox::indicator { width: 15px; height: 15px; border: 1px solid @tick; border-radius: 4px; background: @field; }
 QRadioButton::indicator { width: 15px; height: 15px; border: 1px solid @tick; border-radius: 8px; background: @field; }
@@ -382,6 +386,14 @@ private:
             if (!c->isTristate() && !c->property("fcSwitch").isValid()) {
                 makeSwitch(c);
             }
+        // Etiketler solda hizalı, kutular aynı genişlikte
+        for (QFormLayout *f : d->findChildren<QFormLayout *>()) {
+            f->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+            f->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+            for (int r = 0; r < f->rowCount(); ++r)
+                if (QLayoutItem *it = f->itemAt(r, QFormLayout::LabelRole))
+                    if (auto *t = qobject_cast<QLabel *>(it->widget()); t && !t->wordWrap() && t->text().size() < 60 && !t->text().contains(QLatin1Char('<'))) t->setText(sentenceCase(t->text()));
+        }
         // Mesaj kutusunun simgesi programın çizgi simgeleriyle aynı aileden
         if (auto *mb = qobject_cast<QMessageBox *>(d); mb && mb->icon() != QMessageBox::NoIcon) {
             const RibbonColors &c = currentTheme().ribbon;

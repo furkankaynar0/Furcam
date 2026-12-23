@@ -93,7 +93,7 @@ QStringList Tool::validate() const {
     if (shankDiameter < holder.minShankDiameter - 1e-9)
         e << QStringLiteral("Sap çapı %1 tutucu için çok küçük (en az %2 mm).").arg(holder.name).arg(holder.minShankDiameter);
     if ((type == ToolType::Tap || type == ToolType::ThreadMill) && pitch <= 0)
-        e << QStringLiteral("Kılavuz ve diş frezesi için adım (mm) girilmeli (Diğer sekmesi).");
+        e << QStringLiteral("Kılavuz ve diş frezesi için adım (mm) girilmeli (Ölçüler sekmesi).");
     if (flutes < 1) e << QStringLiteral("Ağız sayısı en az 1 olmalı.");
     if (pocket < 0) e << QStringLiteral("Magazin cebi negatif olamaz.");
     if (defaultRpm < 0 || defaultFeed < 0 || defaultPlunge < 0) e << QStringLiteral("Devir ve ilerleme negatif olamaz.");

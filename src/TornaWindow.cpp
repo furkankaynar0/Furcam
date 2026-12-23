@@ -851,6 +851,7 @@ int TornaWindow::selfTest() {
             tw->setCurrentIndex(t);
             for (int i = 0; i < 3; ++i) QCoreApplication::processEvents();
             QStringList bad = dialogcheck::clipped(&dlg);
+            dialogcheck::shoot(&dlg, QStringLiteral("islem-%1-%2").arg(k, 2, 10, QLatin1Char('0')).arg(t));
             bad += dialogcheck::openSubDialogs(&dlg, qEnvironmentVariable("FURCAM_DLGSHOT"));
             for (const QString &b : bad) {
                 check(false, QStringLiteral("kesik: ") + b);
@@ -866,12 +867,14 @@ int TornaWindow::selfTest() {
         for (lathe::Tool &t : tools) list.push_back(std::make_unique<LatheToolDialog>(t, this));
         list.push_back(std::make_unique<LatheFeatureDialog>(fo, this));
         list.push_back(std::make_unique<LatheToolStoreDialog>(this, false));
+        int shot = 0;
         for (auto &d : list) {
             d->show();
             auto *tw = d->findChild<QTabWidget *>();
             for (int t = 0; t < (tw ? tw->count() : 1); ++t) {
                 if (tw) tw->setCurrentIndex(t);
                 for (int i = 0; i < 3; ++i) QCoreApplication::processEvents();
+                dialogcheck::shoot(d.get(), QStringLiteral("diger-%1-%2").arg(shot++, 2, 10, QLatin1Char('0')).arg(t));
                 for (const QString &b : dialogcheck::clipped(d.get())) {
                     check(false, QStringLiteral("kesik: ") + b);
                     fprintf(stderr, "SELFTEST kesik: %s\n", qPrintable(b));

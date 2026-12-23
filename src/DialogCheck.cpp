@@ -47,6 +47,11 @@ QStringList clipped(QWidget *w) {
     return out;
 }
 
+void shoot(QWidget *w, const QString &name) {
+    const QString dir = qEnvironmentVariable("FURCAM_DLGSHOT");
+    if (!dir.isEmpty()) w->grab().save(QStringLiteral("%1/%2.png").arg(dir, name));
+}
+
 QStringList openSubDialogs(QWidget *w, const QString &shotDir) {
     QStringList out;
     for (QPushButton *b : w->findChildren<QPushButton *>()) {

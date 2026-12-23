@@ -17,9 +17,7 @@ constexpr double kPi = 3.14159265358979323846;
 const QColor kGold(214, 154, 40), kGoldDark(150, 98, 14), kPath(240, 100, 30), kSteel(186, 194, 202), kSteelDark(104, 118, 130);
 
 QPixmap canvas(int w, int h, QColor bg = Qt::white) {
-    QPixmap pm(w, h);
-    pm.fill(bg);
-    return pm;
+    return art::canvas(w, h, bg);
 }
 
 void begin(QPainter &p) { p.setRenderHint(QPainter::Antialiasing, true); }

@@ -50,6 +50,7 @@ private:
     };
     struct Group {
         QWidget *title = nullptr;
+        std::vector<QWidget *> fillers;
         QGridLayout *grid = nullptr;
         int columns = 2;
         std::vector<Cell> cells;

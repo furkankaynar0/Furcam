@@ -9,5 +9,7 @@ namespace dialogcheck {
 QStringList clipped(QWidget *window);
 // Penceredeki görünür ve açık "Düzenle" düğmelerine basar, açılan pencereleri denetler ve kapatır.
 // shotDir doluysa her birinin görüntüsü oraya yazılır.
+// FURCAM_DLGSHOT klasörü verildiyse pencerenin görüntüsünü kaydeder
+void shoot(QWidget *w, const QString &name);
 QStringList openSubDialogs(QWidget *window, const QString &shotDir);
 }  // namespace dialogcheck
