@@ -23,6 +23,11 @@ Kalıp işleme odaklı, Windows için C++ ile yazılmış CAM programı. İki ay
 - **Çoklu parça (v0.83):** tablaya aynı parçadan birden çok bağlanır: dizi (G52, tek sıfır) ya da her parçaya ayrı sıfır (G54-G59, G54.1 P). Her takım bütün parçaları işler, sonra değişir.
 - **Ters açı (v0.83):** İşleme > Bitirme > Ters açı. T kanal, lolipop ya da kırlangıç frezesiyle üstten görünmeyen duvarlar (T kanal, yan yuva) işlenir; takımın boynu ve tutucusu modele göre denetlenir. Simülasyon yükseklik haritası olduğu için çıkıntının altında kalkan talaş görünmez.
 - **Yolu düzelt (v0.83):** İşleme > Araçlar > Yolu düzelt. Hesaplanan yolda paso silinir, bölünür, kutuyla kırpılır, geçiş yüksekliği ve ilerleme değiştirilir. Düzeltme projede saklanır; yol değişirse uygulanmaz ve uyarır.
+- **Ölçme (v0.84):** sağdaki Ölç düğmesi (M). İki nokta, iki yüzey arası, delik çapı, radüs, açı ve et kalınlığı; Modelleme, Torna 3B ve Tel çiziminde de var.
+- **Yeni sürüm haberi (v0.84):** program açılınca yeni sürüm varsa söyler; İndir ve kur düğmesi dosyayı indirir, doğrular ve kurar. Dişli menüsünden kapatılabilir.
+- **Maliyet ve teklif (v0.84):** NC Kod > Maliyet. Saat ücreti, malzeme, takım ve adetten parça maliyeti ve birim fiyat çıkar; müşteriye teklif PDF'i yazılır (maliyet ayrıntısı görünmez). Ücretler yalnız bu bilgisayarda saklanır.
+- **Takım ömrü (v0.84):** NC Kod > Takım ömrü. Parça bitince adet eklenir, takımların kestiği dakika birikir; sınır dolunca NC kodu oluştururken uyarır.
+- **NC karşılaştırma (v0.84):** NC Kod > NC Karşılaştır. Eski ve yeni program yan yana, değişen satır ve sözcükler renkli.
 
 Hedef makine: **Wellon VMC 1160, Mitsubishi M80 kontrol**, takım tutucu **BT40 ER32 pens**.
 

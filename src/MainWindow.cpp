@@ -1631,6 +1631,7 @@ void MainWindow::onSaveGcode() {
     QString code;
     QStringList warnings;
     if (!generateGcode(code, warnings, base)) return;
+    warnings << toollife::warnings(toolUses(), partsPerCycle());
     if (m_ncView) onGcodePreview();
     const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("G-code kaydet (Mitsubishi M80)"), base + QStringLiteral(".nc"),
                                                       QStringLiteral("G-code (*.nc *.tap *.txt)"));

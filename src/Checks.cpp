@@ -77,6 +77,14 @@ double estimateProgramSeconds(const std::vector<const Operation *> &ops, const M
     return t;
 }
 
+double cuttingMinutes(const Toolpath &tp, const OpParams &p) {
+    double t = 0;
+    for (size_t k = 1; k < tp.moves.size(); ++k)
+        if (tp.moves[k].type != Move::Rapid) t += tp.segLength(k) / std::max(1.0, tp.moves[k].type == Move::Plunge ? p.plungeFeed : p.feed);
+    for (const DrillCycle &c : tp.cycles) t += std::max(0.0, c.topZ + c.rPlane - c.depthZ) / std::max(1.0, p.feed) * (c.kind == DrillCycle::Tap ? 2 : 1);
+    return t;
+}
+
 QString formatDuration(double s) {
     const long total = static_cast<long>(std::lround(std::max(0.0, s)));
     const long h = total / 3600, mi = (total % 3600) / 60, se = total % 60;

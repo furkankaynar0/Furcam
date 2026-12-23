@@ -1,9 +1,12 @@
 // Torna: işlem şablonları, saklanan kesme değerleri, tezgah başı kağıdı
 #include "LatheWorkspace.h"
+#include "NcCompareDialog.h"
+#include "ToolLifeDialog.h"
 #include "Art.h"
 #include "LatheAutoDialog.h"
 #include "LatheDialogs.h"
 #include "OpMemoryDialogs.h"
+#include "OpMemoryLathe.h"
 #include "SetupSheet.h"
 
 #include <QDateTime>
@@ -397,4 +400,64 @@ void LatheWorkspace::setupSheetDialog(const QString &projectPath) {
     const QString dir = projectPath.isEmpty() ? QString() : QFileInfo(projectPath).absolutePath() + QLatin1Char('/');
     sheet::Dialog d(s, dir + (s.part.isEmpty() ? QStringLiteral("parca") : s.part) + QStringLiteral(" - tezgah kagidi.pdf"), this);
     d.exec();
+}
+
+// ============================================================================================
+// Takım ömrü, maliyet, NC karşılaştırma
+// ============================================================================================
+std::vector<toollife::Use> LatheWorkspace::toolUses(QString *note) const {
+    std::vector<toollife::Use> out;
+    Job one = m_job;
+    int dirty = 0;
+    for (const Operation &op : m_job.ops) {
+        const Tool *t = m_job.tool(op.p.station);
+        if (!t) continue;
+        dirty += op.dirty;
+        one.ops.assign(1, op);
+        // Hızlı hareketler ve takım değişimi (0,05 dk) sayılmaz
+        out.push_back({QStringLiteral("torna|") + opmem::toolKey(*t), t->tCode(), t->name, op.dirty ? 0 : std::max(0.0, cycleMinutes(one, 1e12) - 0.05)});
+    }
+    if (note && dirty) *note = QStringLiteral("%1 işlem hesaplanmadı, süresi sayılmıyor.").arg(dirty);
+    return out;
+}
+
+void LatheWorkspace::toolLifeDialog() {
+    QString note;
+    std::vector<toollife::Use> uses = toolUses(&note);
+    ToolLifeDialog d(std::move(uses), note, this);
+    d.exec();
+}
+
+cost::Job LatheWorkspace::costJob(const QString &projectPath) const {
+    cost::Job j;
+    j.module = QStringLiteral("torna");
+    j.accent = QColor(0x1E, 0x9E, 0x5A);
+    j.part = QFileInfo(partName()).completeBaseName();
+    int dirty = 0;
+    for (const Operation &op : m_job.ops) dirty += op.dirty;
+    j.cycleMin = m_job.ops.empty() ? 0 : cycleMinutes(m_job);
+    j.cycleNote = dirty ? QStringLiteral("⚠ %1 işlem hesaplanmadı, süre eksik.").arg(dirty) : j.cycleMin > 0 ? QStringLiteral("Tahmin. Tezgahta ölçtüyseniz onu yazın.") : QStringLiteral("Hesaplı işlem yok, süreyi yazın.");
+    j.materials = latheMaterials();
+    for (int i = 0; i < j.materials.size(); ++i) j.densities.push_back(cost::latheDensity(i));
+    j.material = m_job.material;
+    const Stock &st = m_job.stock;
+    j.volumeCm3 = 3.14159265358979 / 4 * (st.diameter * st.diameter - st.boreDia * st.boreDia) * st.length / 1000;
+    j.stockText = QStringLiteral("Ø%1%2 × %3 mm").arg(mm(st.diameter), st.boreDia > 0 ? QStringLiteral(" / Ø%1").arg(mm(st.boreDia)) : QString(), mm(st.length));
+    if (m_job.profile.valid()) j.picture = chuckPicture(m_job, 1200, 1000);
+    j.toolPerPart = std::round(toollife::costPerPart(toolUses()) * 100) / 100;
+    if (!projectPath.isEmpty()) j.path = QFileInfo(projectPath).absolutePath() + QLatin1Char('/');
+    return j;
+}
+
+void LatheWorkspace::costDialog(const QString &projectPath) {
+    cost::Dialog d(costJob(projectPath), this);
+    d.exec();
+}
+
+void LatheWorkspace::compareDialog() {
+    bool ready = !m_job.ops.empty();
+    for (const Operation &op : m_job.ops) ready = ready && !op.dirty;
+    auto *d = new NcCompareDialog(ready ? postFanuc(m_job, m_post, nullptr) : QString(), QStringLiteral("O%1 (projedeki kod)").arg(m_post.programNumber, 4, 10, QLatin1Char('0')), this);
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    d->show();
 }

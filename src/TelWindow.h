@@ -1,6 +1,7 @@
 #pragma once
 // FurCam Tel Erozyon: DXF / DWG çiziminden ya da STL modelden Sodick VZ300L / Mitsubishi FX30 tel programı.
 // Düzen FurCam Freze / Torna gibi: üstte şerit, solda Unsur Ağacı, ortada kesim ayarları + önizleme + NC.
+#include "CostDialog.h"
 #include <QMainWindow>
 #include "Geometry2D.h"
 
@@ -21,6 +22,7 @@ public:
     void showRibbonPage(int page);
     void selectFeatureGroup(int group);  // ekran görüntüsü için: ağaçta grup seç
     int selfTest();
+    cost::Job costJob() const;
     class NcCheckDialog *openNcCheck(const QString &file = QString());
     // Proje (.telcam): çizim, seçilen konturlar, başlangıç delikleri, pasolar ve bütün ayarlar
     bool openProject(const QString &path);
@@ -58,6 +60,7 @@ private:
     QWidget *m_center = nullptr;
     Drawing2D m_drawing;
     QString m_path;
+    double m_minutes = -1;  // tahmini kesim süresi
     std::vector<int> m_groups;
     bool m_filling = false;
     QString m_projectPath;

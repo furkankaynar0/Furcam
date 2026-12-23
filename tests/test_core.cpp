@@ -42,6 +42,9 @@
 #include "PathEdit.h"
 #include "Measure.h"
 #include "UpdateInfo.h"
+#include "ToolLife.h"
+#include "Costing.h"
+#include "NcDiff.h"
 #include "Thumbnail.h"
 #include "Stock.h"
 #include "TestParts.h"
@@ -1128,6 +1131,82 @@ void testUpdateInfo() {
     CHECK(!parseRelease(QByteArray(good).replace("sha256:97BC", "md5:97BC"), r));
     CHECK(!parseRelease("{}", r) && !parseRelease("<html>", r));
     CHECK(isNewer("0.90.0", "0.83.0") && isNewer("0.100.0", "0.99.1") && !isNewer("0.83.0", "0.83.0") && !isNewer("0.82.9", "0.83.0") && !isNewer("", "0.83.0"));
+}
+
+// Takım ömrü, maliyet, NC karşılaştırma
+void testShopTools() {
+    {
+        QTemporaryDir tmp;
+        const QByteArray old = qgetenv("FURCAM_DATA_DIR");
+        qputenv("FURCAM_DATA_DIR", tmp.path().toUtf8());
+        const std::vector<toollife::Use> uses{{"freze|a", "T1", "Parmak 10", 6}, {"freze|b", "T2", "Küre 6", 2}, {"freze|a", "T4", "Parmak 10", 4}};
+        CHECK(toollife::warnings(uses).isEmpty() && toollife::merged(uses).size() == 2 && toollife::merged(uses)[0].t == "T1, T4");
+        toollife::Record r = toollife::find("freze|a");
+        r.tool = "Parmak 10";
+        r.limit = 45;
+        r.price = 900;
+        CHECK(toollife::put(r));
+        CHECK(std::abs(toollife::costPerPart(uses) - 200) < 1e-9);
+        CHECK(toollife::addParts(uses, 3) && std::abs(toollife::find("freze|a").used - 30) < 1e-9 && std::abs(toollife::find("freze|b").used - 6) < 1e-9);
+        CHECK(toollife::partsLeft(toollife::find("freze|a"), 10) == 1 && toollife::partsLeft(toollife::find("freze|b"), 2) == -1);
+        CHECK(toollife::warnings(uses).isEmpty() && toollife::warnings(uses, 2).size() == 1);
+        CHECK(toollife::addParts(uses, 2) && toollife::warnings(uses).size() == 1 && toollife::warnings(uses)[0].contains("doldu"));
+        CHECK(toollife::canUndo() && toollife::undoParts() && !toollife::canUndo() && std::abs(toollife::find("freze|a").used - 30) < 1e-9);
+        CHECK(toollife::addParts(uses, 1) && toollife::renew("freze|a") && toollife::undoParts());
+        CHECK(toollife::find("freze|a").used == 0 && toollife::find("freze|a").changed == 1 && std::abs(toollife::find("freze|b").used - 6) < 1e-9);
+        if (old.isEmpty()) qunsetenv("FURCAM_DATA_DIR");
+        else qputenv("FURCAM_DATA_DIR", old);
+    }
+    {
+        cost::Input in;
+        in.quantity = 10;
+        in.cycleMin = 25;
+        in.loadMin = 5;
+        in.setupMin = 60;
+        in.hourRate = 1000;
+        in.kg = cost::weightKg(1000, 7.85);
+        in.kgPrice = 100;
+        in.toolPerPart = 15;
+        in.otherPerPart = 100;
+        in.profitPct = 25;
+        in.vatPct = 20;
+        const cost::Result r = cost::compute(in);
+        CHECK(std::abs(r.machine - 500) < 1e-9 && std::abs(r.setup - 100) < 1e-9 && std::abs(r.material - 785) < 1e-9);
+        CHECK(std::abs(r.cost - 1500) < 1e-9 && std::abs(r.unit - 1875) < 1e-9 && std::abs(r.net - 18750) < 1e-9 && std::abs(r.total - 22500) < 1e-6 && std::abs(r.lotHours - 6) < 1e-9);
+        CHECK(cost::money(1234.5, "TL") == QStringLiteral("1.234,50 TL"));
+    }
+    {
+        using ncdiff::Row;
+        const QStringList a = QStringLiteral("%\nO1 (12.01)\nN10 G0 X10. Y5.\nN20 G1 Z-1. F200\nN30 X20.\nN40 M30").split('\n');
+        const QStringList b = QStringLiteral("%\nO1 (23.12)\nN10 G0X10.Y5.\nN20 G1 Z-1.5 F200\nN25 M8\nN35 X20.\nN45 M30").split('\n');
+        const ncdiff::Result r = ncdiff::compare(a, b);
+        CHECK(r.changed == 1 && r.added == 1 && r.removed == 0 && r.blocks.size() == 1 && r.rows.size() == 7);
+        CHECK(r.rows[3].kind == Row::Changed && r.rows[4].kind == Row::Added && r.rows[4].b == 4 && r.rows[5].a == 4 && r.rows[5].b == 5);
+        CHECK(!ncdiff::compare(a, b, {false, false}).same() && ncdiff::compare(a, a).same() && ncdiff::compare(b, a).removed == 1);
+        CHECK(ncdiff::compare({}, a).added == 6);
+        std::vector<ncdiff::Word> x, y;
+        ncdiff::wordDiff(a[3], b[3], x, y);
+        CHECK(x.size() == 1 && y.size() == 1 && b[3].mid(y[0].at, y[0].size) == "Z-1.5");
+        // Uzun program: hızlı ve doğru (her satır yerinde, sıra bozulmaz)
+        QStringList la, lb;
+        for (int i = 0; i < 60000; ++i) {
+            const QString l = QStringLiteral("X%1 Y%2").arg(i * 0.013, 0, 'f', 3).arg((i * 7919) % 1000);
+            la << l;
+            if (i % 500 != 0) lb << l;
+            if (i % 700 == 0) lb << QStringLiteral("M%1").arg(i);
+        }
+        QElapsedTimer t;
+        t.start();
+        const ncdiff::Result big = ncdiff::compare(la, lb);
+        CHECK(big.changed + big.removed == 120 && big.changed + big.added == 86 && t.elapsed() < 5000);
+        int pa = 0, pb = 0;
+        for (const Row &w : big.rows) {
+            if (w.a >= 0) CHECK(w.a == pa++);
+            if (w.b >= 0) CHECK(w.b == pb++);
+            if (w.kind == Row::Same) CHECK(la[w.a] == lb[w.b]);
+        }
+        CHECK(pa == la.size() && pb == lb.size());
+    }
 }
 
 // Ölçme aracı: düz yüzey, et kalınlığı, delik çapı, eksenler arası, açı
@@ -7239,7 +7318,7 @@ int main() {
     if (qEnvironmentVariableIsSet("FURCAM_TEST_A4")) { testAxis4(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_NC")) { testNcReader(); testPocketContourDrill(); testLathe(); testLatheCMill(); testWireEdm(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LTAP")) { testLatheTap(); testLatheAuto(); return g_fail ? 1 : 0; }
-    if (qEnvironmentVariableIsSet("FURCAM_TEST_MEASURE")) { testMeasure(); testUpdateInfo(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_MEASURE")) { testMeasure(); testUpdateInfo(); testShopTools(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_UNDER")) { testUndercut(); testPathEdit(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LAYOUT")) { testPartLayout(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_STOCK")) { testStockBody(); return g_fail ? 1 : 0; }
@@ -7276,6 +7355,7 @@ int main() {
     testPathEdit();
     testMeasure();
     testUpdateInfo();
+    testShopTools();
     testPartLayout();
     testFaz5();
     testFaz6();

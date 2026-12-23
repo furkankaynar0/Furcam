@@ -46,6 +46,9 @@ void paintPage(QPainter &p, const Sheet &s, int page);
 bool writePdf(const Sheet &s, const QString &path);
 QImage pageImage(const Sheet &s, int page, int width);
 
+// Kağıda yazı (yükseklik mm); teklif kağıdı da kullanır
+void label(QPainter &p, const QRectF &r, const QString &s, double mm, const QColor &c, bool bold, int align);
+
 // Freze resimleri: kütük kutusu ve G5x sıfırı işaretli
 QImage millPicture(const Mesh &mesh, const Bounds &stock, const QVector3D &zero, bool top, int size);
 

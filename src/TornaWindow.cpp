@@ -1,6 +1,7 @@
 // FurCam Torna: ana pencere, şerit ve .tcam proje dosyası
 #include "DialogCheck.h"
 #include "TornaWindow.h"
+#include "ToolLifeDialog.h"
 #include "Updater.h"
 #include "NcCheckDialog.h"
 #include "RecentFiles.h"
@@ -476,6 +477,17 @@ void TornaWindow::buildLathePage() {
             g->addLarge(act(cmdIcon(Cmd::Simulate), QStringLiteral("NC Kontrol"), QStringLiteral("Yazılan, elle değiştirilen ya da eski bir NC programını oku, çiz, hatalarını bul"),
                             [this] { m_lathe->openNcCheck(); }),
                         QStringLiteral("NC\nKontrol"));
+            {
+                QAction *a = new QAction(art::line(QStringLiteral("git-compare")), QStringLiteral("NC Karşılaştır"), this);
+                a->setToolTip(QStringLiteral("Eski ve yeni program yan yana, değişen yerler renkli"));
+                connect(a, &QAction::triggered, this, [this] { m_lathe->compareDialog(); });
+                g->addLarge(a, QStringLiteral("NC\nKarşılaştır"));
+            }
+            RibbonGroup *w = pg->addGroup(QStringLiteral("Atölye"));
+            w->addLarge(act(art::line(QStringLiteral("coins")), QStringLiteral("Süre ve Maliyet"), QStringLiteral("Parça maliyeti, adet fiyatı ve müşteriye teklif PDF'i"), [this] { m_lathe->costDialog(m_projectPath); }),
+                        QStringLiteral("Maliyet\nteklif"));
+            w->addLarge(act(art::line(QStringLiteral("hourglass")), QStringLiteral("Takım Ömrü"), QStringLiteral("Takımların kaç dakika kestiği, sınırı ve kalan parça sayısı"), [this] { m_lathe->toolLifeDialog(); }),
+                        QStringLiteral("Takım\nömrü"));
         }
     }
 }
@@ -1134,6 +1146,23 @@ int TornaWindow::selfTest() {
         }
         sheet::Dialog sd(s, QString(), this);
         view(sd, QStringLiteral("torna-tezgah-kagidi"));
+        const std::vector<toollife::Use> uses = toollife::merged(m_lathe->toolUses());
+        check(!uses.empty() && uses[0].minutes > 0, QStringLiteral("takım kesme süresi yok"));
+        for (const toollife::Use &u : uses) {
+            toollife::Record r = toollife::find(u.key);
+            r.limit = 20;
+            r.price = 60;
+            r.used = 14;
+            toollife::put(r);
+        }
+        ToolLifeDialog tl(uses, QString(), this);
+        view(tl, QStringLiteral("torna-takim-omru"));
+        const cost::Job cj = m_lathe->costJob(QString());
+        check(cj.cycleMin > 0 && cj.volumeCm3 > 0 && cj.toolPerPart > 0, QStringLiteral("maliyet bilgisi eksik"));
+        cost::Dialog cd(cj, this);
+        view(cd, QStringLiteral("torna-maliyet"));
+        cd.showQuote();
+        view(cd, QStringLiteral("torna-teklif"));
         if (old.isEmpty()) qunsetenv("FURCAM_DATA_DIR");
         else qputenv("FURCAM_DATA_DIR", old);
         opmem::reload();

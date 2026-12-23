@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.83.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.84.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -67,6 +67,9 @@ add_library(furcamcore STATIC
   src/Snap.cpp
   src/Measure.cpp
   src/UpdateInfo.cpp
+  src/ToolLife.cpp
+  src/Costing.cpp
+  src/NcDiff.cpp
   src/Sketch.cpp
   src/Sketch.h
   src/SolidModel.cpp
@@ -218,6 +221,9 @@ add_library(furcamui STATIC
   src/NcPanel.cpp
   src/NcPanel.h
   src/NcCheckDialog.cpp
+  src/NcCompareDialog.cpp
+  src/CostDialog.cpp
+  src/ToolLifeDialog.cpp
   src/NcCheckDialog.h
   src/FixtureDialog.h
   src/Ribbon.cpp

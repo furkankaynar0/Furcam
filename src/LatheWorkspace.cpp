@@ -1611,6 +1611,7 @@ void LatheWorkspace::generateNc() {
     warns << sim.warnings;
     for (const Operation &op : m_job.ops)
         for (const QString &w : op.warnings) warns << op.title() + QStringLiteral(": ") + w;
+    warns << toollife::warnings(toolUses());
     m_ncInfo->setText(QStringLiteral("<b>%1 satır</b>, tahmini süre <b>%2 dk</b>%3")
                           .arg(code.count('\n'))
                           .arg(cycleMinutes(m_job), 0, 'f', 1)

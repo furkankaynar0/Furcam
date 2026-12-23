@@ -1,5 +1,8 @@
 // Freze: işlem şablonları, saklanan kesme değerleri, tezgah başı kağıdı
 #include "MainWindow.h"
+#include "NcCompareDialog.h"
+#include "Thumbnail.h"
+#include "ToolLifeDialog.h"
 #include "Art.h"
 #include "Checks.h"
 #include "Material.h"
@@ -306,6 +309,99 @@ void MainWindow::setupSheetDialog() {
 }
 
 // ============================================================================================
+// Takım ömrü, maliyet, NC karşılaştırma
+// ============================================================================================
+std::vector<toollife::Use> MainWindow::toolUses(QString *note) const {
+    std::vector<toollife::Use> out;
+    int dirty = 0;
+    for (int i = 0; i < int(m_setups.size()); ++i)
+        for (const Operation &op : i == m_setup ? m_ops : m_setups[size_t(i)].ops) {
+            const Tool *t = m_tools.find(op.p.toolNumber);
+            if (!t) continue;
+            dirty += op.dirty;
+            out.push_back({QStringLiteral("freze|") + opmem::toolKey(*t), QStringLiteral("T%1").arg(op.p.toolNumber), t->name.isEmpty() ? toolTypeName(t->type) + QStringLiteral(" Ø%1").arg(mm(t->diameter, 2)) : t->name,
+                           op.dirty ? 0 : cuttingMinutes(op.path, op.p)});
+        }
+    if (note && dirty) *note = QStringLiteral("%1 işlem hesaplanmadı, süresi sayılmıyor.").arg(dirty);
+    return out;
+}
+
+int MainWindow::partsPerCycle() const {
+    int n = 1;
+    for (const MillSetup &s : m_setups) n = std::max(n, s.layout.parts());
+    return n;
+}
+
+void MainWindow::toolLifeDialog() {
+    QString note;
+    std::vector<toollife::Use> uses = toolUses(&note);
+    ToolLifeDialog d(std::move(uses), note, this);
+    d.exec();
+}
+
+cost::Job MainWindow::costJob() {
+    cost::Job j;
+    j.module = QStringLiteral("freze");
+    j.part = m_mesh.empty() ? m_drawing.name : m_mesh.name;
+    if (const QString b = QFileInfo(j.part).completeBaseName(); !b.isEmpty()) j.part = b;
+    int dirty = 0;
+    for (int i = 0; i < int(m_setups.size()); ++i) {
+        std::vector<const Operation *> list;
+        double ops = 0;
+        for (const Operation &op : i == m_setup ? m_ops : m_setups[size_t(i)].ops) {
+            if (op.dirty) { ++dirty; continue; }
+            list.push_back(&op);
+            ops += estimateSeconds(op.path, op.p, m_machine);
+        }
+        if (list.empty()) continue;
+        // Çoklu parça: takım değişimi parçalara bölünür
+        const int n = m_setups[size_t(i)].layout.parts();
+        j.cycleMin += (ops + (estimateProgramSeconds(list, m_machine) - ops) / n) / 60;
+    }
+    j.cycleNote = dirty ? QStringLiteral("⚠ %1 işlem hesaplanmadı, süre eksik.").arg(dirty) : j.cycleMin > 0 ? QStringLiteral("Tahmin. Tezgahta ölçtüyseniz onu yazın.") : QStringLiteral("Hesaplı işlem yok, süreyi yazın.");
+    j.materials = materialNames();
+    for (int i = 0; i < j.materials.size(); ++i) j.densities.push_back(cost::millDensity(i));
+    j.material = int(m_material);
+    const Bounds mb = modelBounds();
+    if (mb.valid) {
+        const Bounds sb = m_stock.box(mb);
+        const QVector3D s = sb.size();
+        QPointF c;
+        double r = 0;
+        if (m_stock.cylinder(mb, c, r)) {
+            const double in = context().stockInnerR;
+            j.volumeCm3 = 3.14159265358979 * (r * r - in * in) * s.z() / 1000;
+            j.stockText = QStringLiteral("Ø%1%2 × %3 mm").arg(mm(2 * r), in > 0 ? QStringLiteral(" / Ø%1").arg(mm(2 * in)) : QString(), mm(s.z()));
+        } else {
+            j.volumeCm3 = double(s.x()) * s.y() * s.z() / 1000;
+            j.stockText = QStringLiteral("%1 × %2 × %3 mm").arg(mm(s.x()), mm(s.y()), mm(s.z()));
+        }
+        if (!m_mesh.empty()) j.picture = thumb::part(m_mesh, mb, -60, 34, 900).image;
+    }
+    j.toolPerPart = std::round(toollife::costPerPart(toolUses()) * 100) / 100;
+    if (!m_projectPath.isEmpty()) j.path = QFileInfo(m_projectPath).absolutePath() + QLatin1Char('/');
+    return j;
+}
+
+void MainWindow::costDialog() {
+    cost::Dialog d(costJob(), this);
+    d.exec();
+}
+
+void MainWindow::compareDialog() {
+    const QString base = m_mesh.empty() ? (m_drawing.empty() ? QStringLiteral("program") : m_drawing.name) : m_mesh.name;
+    QString code;
+    QStringList warnings;
+    bool ready = false;
+    for (int i = 0; i < int(m_setups.size()); ++i)
+        for (const Operation &op : i == m_setup ? m_ops : m_setups[size_t(i)].ops) ready = ready || !op.dirty;
+    if (ready) generateGcode(code, warnings, base);
+    auto *d = new NcCompareDialog(code, base + QStringLiteral(" (projedeki kod)"), this);
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    d->show();
+}
+
+// ============================================================================================
 void MainWindow::extrasSelfTest(int &failures) {
     auto check = [&failures](bool ok, const char *what) {
         if (ok) return;
@@ -487,6 +583,48 @@ void MainWindow::extrasSelfTest(int &failures) {
         for (int i = 0; i < 70; ++i) s.pages[0].ops.push_back(s.pages[0].ops[0]);
         check(sheet::pageCount(s) >= 4, "uzun liste taşmadı");
         resetSetups();
+    }
+
+    // Takım ömrü, maliyet ve teklif, NC karşılaştırma pencereleri
+    {
+        const std::vector<toollife::Use> uses = toollife::merged(toolUses());
+        check(!uses.empty() && uses[0].minutes > 0, "takım kesme süresi yok");
+        for (size_t i = 0; i < uses.size(); ++i) {
+            toollife::Record r = toollife::find(uses[i].key);
+            r.tool = uses[i].tool;
+            r.limit = i % 3 == 2 ? 0 : 60 + 30 * double(i);
+            r.price = i % 3 == 2 ? 0 : 850;
+            r.used = r.limit * (i == 0 ? 0.99 : i == 1 ? 0.83 : 0.35);
+            toollife::put(r);
+        }
+        ToolLifeDialog tl(uses, QString(), this);
+        tl.addParts(1);
+        check(toollife::canUndo() && !toollife::warnings(uses).isEmpty(), "takım ömrü uyarısı gelmedi");
+        view(tl, QStringLiteral("takim-omru"));
+        {
+            QFile rates(opmem::dataFile(QStringLiteral("maliyet.json")));  // saklanan ücretler
+            check(rates.open(QIODevice::WriteOnly), "ücret dosyası yazılamadı");
+            rates.write(QStringLiteral("{\"freze\":{\"saat\":1200,\"hazirlik\":90,\"baglama\":4,\"kar\":25},\"kilo\":{\"%1\":95},\"firma\":{\"ad\":\"Örnek Kalıp\",\"iletisim\":\"Adres, telefon\"}}").arg(materialNames().value(int(m_material))).toUtf8());
+        }
+        cost::Job j = costJob();
+        check(j.cycleMin > 0 && j.volumeCm3 > 0 && j.toolPerPart > 0 && !j.picture.isNull(), "maliyet bilgisi eksik");
+        cost::Dialog cd(j, this);
+        check(std::abs(cd.input().hourRate - 1200) < 1e-9 && std::abs(cd.input().kgPrice - 95) < 1e-9 && cd.input().kg > 0, "saklanan ücretler gelmedi");
+        view(cd, QStringLiteral("maliyet"));
+        cd.showQuote();
+        view(cd, QStringLiteral("teklif"));
+        const QString pdf = tmp.filePath(QStringLiteral("teklif.pdf"));
+        check(cost::writeQuote(cd.quote(), pdf) && QFileInfo(pdf).size() > 10000, "teklif PDF yazılamadı");
+        QString code;
+        QStringList w;
+        check(generateGcode(code, w, QStringLiteral("PARCA")), "karşılaştırma için NC yok");
+        NcCompareDialog nd(code, QStringLiteral("PARCA (projedeki kod)"), this);
+        QStringList older = code.split(QLatin1Char('\n'));
+        for (int i = 20; i < older.size(); i += 37) older[i].replace(QStringLiteral("X"), QStringLiteral("X1"));
+        older.removeAt(30);
+        nd.setText(0, older.join(QLatin1Char('\n')), QStringLiteral("eski.nc"));
+        check(!nd.view()->result().same() && nd.view()->result().added >= 1, "NC farkı bulunmadı");
+        view(nd, QStringLiteral("nc-karsilastir"));
     }
     m_ops.clear();
     clearUndo();
