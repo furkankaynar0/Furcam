@@ -113,3 +113,11 @@ Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.dxf\ShellEx\{{E357F
 
 [Run]
 Filename: "{app}\FurCam.exe"; Description: "FurCam'i başlat"; Flags: nowait postinstall skipifsilent
+; Program içinden güncelleme (/GUNCELLE=1): kurulum bitince FurCam yeniden açılır
+Filename: "{app}\FurCam.exe"; Flags: nowait runasoriginaluser; Check: FromUpdate
+
+[Code]
+function FromUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:GUNCELLE|0}') = '1';
+end;

@@ -3,6 +3,7 @@
 #include "ProjectGuard.h"
 #include "Checks.h"
 #include "MainWindow.h"
+#include "Updater.h"
 #include "ModelWorkspace.h"
 #include "ToolLibraryDialog.h"
 #include "CadImport.h"
@@ -282,6 +283,10 @@ void MainWindow::buildMenus() {
             m_keysDock->show();
             m_keysDock->raise();
         });
+        gm->addSeparator();
+        m_updater = new Updater(this);
+        m_updater->addTo(gm);
+        m_updater->startQuietly();
         gm->addAction(aAbout);
         gear->setMenu(gm);
         gear->setProperty("noArrow", true);

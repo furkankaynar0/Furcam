@@ -2,6 +2,7 @@
 #include "Art.h"
 #include "RecentFiles.h"
 #include "Theme.h"
+#include "Updater.h"
 
 #include <QApplication>
 #include <QCoreApplication>
@@ -245,6 +246,21 @@ Launcher::Launcher(QWidget *parent) : QWidget(parent) {
     }
     outer->addLayout(top);
 
+    // ---- Yeni sürüm haberi: varsa üstte turuncu şerit ----
+    m_updater = new Updater(this);
+    auto *news = new QPushButton;
+    news->setObjectName(QStringLiteral("news"));
+    news->setCursor(Qt::PointingHandCursor);
+    news->hide();
+    outer->addWidget(news);
+    connect(news, &QPushButton::clicked, m_updater, &Updater::openDialog);
+    connect(m_updater, &Updater::available, news, [news, this](const QString &v) {
+        news->setText(QStringLiteral("FurCam %1 yayında. %2").arg(v, m_updater->release().notes.isEmpty() ? QStringLiteral("İndirip kurmak için tıklayın.") : m_updater->release().notes.first() + QStringLiteral("   İndir ve kur  ›")));
+        news->show();
+    });
+    m_updater->startQuietly();
+    if (const QByteArray demo = qgetenv("FURCAM_UPDATE_DEMO"); !demo.isEmpty()) m_updater->feed(demo, false);  // ekran görüntüsü
+
     // ---- Programlar ----
     auto *cards = new QHBoxLayout;
     cards->setSpacing(18);
@@ -328,9 +344,10 @@ void Launcher::applyStyle() {
         "QLabel#startTitle { font-family: '%1'; font-size: 32px; font-weight: bold; }"
         "QLabel#startSub { font-size: 13px; color: palette(dark); }"
         "QLabel#startHead { font-family: '%1'; font-size: 20px; font-weight: bold; }"
+        "QPushButton#news { background: %3; color: white; border: none; border-radius: 9px; padding: 10px 16px; font-size: 15px; font-weight: bold; text-align: left; }"
         "QListWidget { border: none; background: transparent; font-size: 14px; }"
         "QListWidget#dirs::item { padding: 11px 4px; border-bottom: 1px solid palette(mid); }"
-        "QListWidget#dirs::item:hover { background: palette(highlight); color: palette(highlighted-text); }").arg(art::condensed(), currentTheme().ribbon.bg.name()));
+        "QListWidget#dirs::item:hover { background: palette(highlight); color: palette(highlighted-text); }").arg(art::condensed(), currentTheme().ribbon.bg.name(), currentTheme().ribbon.accent.name()));
 }
 
 void Launcher::refresh() {

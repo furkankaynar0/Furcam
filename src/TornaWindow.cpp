@@ -1,6 +1,7 @@
 // FurCam Torna: ana pencere, şerit ve .tcam proje dosyası
 #include "DialogCheck.h"
 #include "TornaWindow.h"
+#include "Updater.h"
 #include "NcCheckDialog.h"
 #include "RecentFiles.h"
 
@@ -229,6 +230,10 @@ void TornaWindow::buildQuickAccess() {
     gm->addSeparator();
     gm->addAction(cmdIcon(Cmd::Machine), QStringLiteral("Tezgah / post ayarları…"), this, [this] { m_lathe->postSettingsDialog(); });
     gm->addAction(art::line(QStringLiteral("star")), QStringLiteral("Kesme değerlerim…"), this, [this] { m_lathe->cutListDialog(); });
+    gm->addSeparator();
+    auto *updater = new Updater(this);
+    updater->addTo(gm);
+    updater->startQuietly();
     gm->addAction(cmdIcon(Cmd::About), QStringLiteral("Hakkında"), this, [this] { onAbout(); });
     gear->setMenu(gm);
     qa->addWidget(gear);

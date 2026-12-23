@@ -1,4 +1,5 @@
 #include "TelWindow.h"
+#include "Updater.h"
 
 #include "DialogCheck.h"
 #include "CrashGuard.h"
@@ -354,6 +355,10 @@ void TelWindow::buildRibbon() {
         });
     tm->addSeparator();
     tm->addMenu(m_guard->makeMenu(tm));
+    tm->addSeparator();
+    auto *updater = new Updater(this);
+    updater->addTo(tm);
+    updater->startQuietly();
     gear->setMenu(tm);
     qa->addWidget(gear);
     m_ribbon->setCurrentPage(PageDrawing);

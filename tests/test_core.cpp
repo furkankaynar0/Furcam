@@ -41,6 +41,7 @@
 #include "PartLayout.h"
 #include "PathEdit.h"
 #include "Measure.h"
+#include "UpdateInfo.h"
 #include "Thumbnail.h"
 #include "Stock.h"
 #include "TestParts.h"
@@ -1116,6 +1117,19 @@ static void testFaz4() {
 
 // Kademeli delikler: havuzlu, havşalı, pahlı cıvata delikleri tek unsur, otomatik programda matkap + havuz + havşa
 // Tablada çoklu parça: G52 dizisi ve ayrı sıfırlar; NC okuyucuyla geri okunur
+// Yeni sürüm yanıtı: kurulum dosyası, doğrulama özeti; yabancı adres ve özetsiz dosya kabul edilmez
+void testUpdateInfo() {
+    using namespace updates;
+    const QByteArray good = R"({"tag_name":"v0.90.0","html_url":"https://github.com/furkankaynar0/Furcam/releases/tag/v0.90.0","body":"## What's Changed\r\n* Tel: STEP (v0.90) by @x in https://github.com/a/b/pull/1\r\n\r\n**Full**","assets":[{"name":"FurCAM-v0.90.0-windows-x64.zip","size":5,"digest":"sha256:00","browser_download_url":"https://github.com/furkankaynar0/Furcam/releases/download/v0.90.0/x.zip"},{"name":"FurCAM-Setup-v0.90.0.exe","size":97616529,"digest":"sha256:97BC98c1eca947b296ef6bc5084a28a2413a0e4e530712b7be6a6b055bb646ed","browser_download_url":"https://github.com/furkankaynar0/Furcam/releases/download/v0.90.0/FurCAM-Setup-v0.90.0.exe"}]})";
+    Release r;
+    CHECK(parseRelease(good, r) && r.version == "0.90.0" && r.size == 97616529 && r.sha256.startsWith("97bc98") && r.url.endsWith("Setup-v0.90.0.exe"));
+    CHECK(r.notes == QStringList{QStringLiteral("Tel: STEP (v0.90)")});
+    CHECK(!parseRelease(QByteArray(good).replace("https://github.com/furkankaynar0/Furcam/releases/download", "https://example.com/furkankaynar0/Furcam/releases/download"), r));
+    CHECK(!parseRelease(QByteArray(good).replace("sha256:97BC", "md5:97BC"), r));
+    CHECK(!parseRelease("{}", r) && !parseRelease("<html>", r));
+    CHECK(isNewer("0.90.0", "0.83.0") && isNewer("0.100.0", "0.99.1") && !isNewer("0.83.0", "0.83.0") && !isNewer("0.82.9", "0.83.0") && !isNewer("", "0.83.0"));
+}
+
 // Ölçme aracı: düz yüzey, et kalınlığı, delik çapı, eksenler arası, açı
 void testMeasure() {
     using namespace measure;
@@ -7225,7 +7239,7 @@ int main() {
     if (qEnvironmentVariableIsSet("FURCAM_TEST_A4")) { testAxis4(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_NC")) { testNcReader(); testPocketContourDrill(); testLathe(); testLatheCMill(); testWireEdm(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LTAP")) { testLatheTap(); testLatheAuto(); return g_fail ? 1 : 0; }
-    if (qEnvironmentVariableIsSet("FURCAM_TEST_MEASURE")) { testMeasure(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_MEASURE")) { testMeasure(); testUpdateInfo(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_UNDER")) { testUndercut(); testPathEdit(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LAYOUT")) { testPartLayout(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_STOCK")) { testStockBody(); return g_fail ? 1 : 0; }
@@ -7261,6 +7275,7 @@ int main() {
     testUndercut();
     testPathEdit();
     testMeasure();
+    testUpdateInfo();
     testPartLayout();
     testFaz5();
     testFaz6();
