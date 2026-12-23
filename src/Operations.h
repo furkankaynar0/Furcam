@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include <QMatrix4x4>
 #include "Features.h"
 #include "Geometry2D.h"
@@ -459,6 +460,7 @@ struct MachiningContext {
     QPointF stockC;
     double stockR = 0;
     double stockInnerR = 0;  // Boru kütük: iç yarıçap (0 = dolu)
+    std::shared_ptr<const Mesh> stockBody;  // gerçek kütük (kutu / silindir yerine), yoksa boş
     // 4. eksen: döner eksen (X'e paralel) bu Y, Z'den geçer
     bool aAxis = false;
     double aY = 0, aZ = 0;

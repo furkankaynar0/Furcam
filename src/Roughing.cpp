@@ -1,3 +1,4 @@
+#include "StockBody.h"
 #include "Roughing.h"
 
 #include "Adaptive.h"
@@ -424,6 +425,11 @@ bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &
             const double x = cl.xAt(i), y = cl.yAt(j);
             if (x < sx0 - 1e-9 || x > sx1 + 1e-9 || y < sy0 - 1e-9 || y > sy1 + 1e-9 || !ctx.inStockXY(x, y, sOff)) stockTop[static_cast<size_t>(j) * nx + i] = hm.at(i, j);
         }
+    if (ctx.stockBody) {  // gerçek kütük: üstünde malzeme olmayan yerler havadır
+        const std::vector<float> body = stockBodyTops(*ctx.stockBody, cl.x0, cl.y0, res, nx, ny);
+        for (size_t q = 0; q < N; ++q)
+            stockTop[q] = body[q] <= kEmptyStock ? hm.z[q] : std::max(hm.z[q], std::min(stockTop[q], body[q] + float(sOff)));
+    }
     // Bir doğru parçasının etrafındaki (kapsül) hücreler: satır satır yalnız kapsülün kestiği aralık gezilir
     auto forCapsule = [&](QPointF a, QPointF c, double rad, auto &&fn) {
         const double r2 = rad * rad;

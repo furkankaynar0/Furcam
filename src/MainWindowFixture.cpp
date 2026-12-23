@@ -4,11 +4,24 @@
 #include "Art.h"
 #include "DialogCheck.h"
 #include "FixtureDialog.h"
+#include "CadImport.h"
 #include "ProjectIO.h"
+#include "StockBody.h"
 #include "Theme.h"
 #include "Viewer.h"
 
+#include <QApplication>
 #include <QCheckBox>
+#include <QDoubleSpinBox>
+#include <QEventLoop>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QProgressDialog>
+#include <QPushButton>
+#include <QSettings>
+#include <QThread>
+#include <QTimer>
+#include <atomic>
 #include <QCoreApplication>
 #include <QPlainTextEdit>
 #include <QComboBox>
@@ -95,9 +108,14 @@ QByteArray MainWindow::setupsFingerprint() const {
     return h.result();
 }
 
-void MainWindow::addSetup(int axis, double degrees, int wcs, bool topDone, bool sidesDone) {
+void MainWindow::addSetup(int axis, double degrees, int wcs, bool topDone, bool sidesDone, bool fromSim) {
     const Bounds mb = modelBounds();
     if (!mb.valid) return;
+    std::shared_ptr<const Mesh> left;
+    if (fromSim) {
+        left = simulateRemaining();
+        if (!left) return;  // iptal ya da hata: bağlama eklenmez
+    }
     simClose();
     m_showingSim = false;
     MillSetup s;
@@ -152,6 +170,12 @@ void MainWindow::addSetup(int axis, double degrees, int wcs, bool topDone, bool 
             r.expand(m.map(QVector3D((i & 1) ? sb.max.x() : sb.min.x(), (i & 2) ? sb.max.y() : sb.min.y(), (i & 4) ? sb.max.z() : sb.min.z())));
         s.stock.manual = true;
         s.stock.manualBox = r;
+    }
+    if (!left && from.body) left = from.body;  // gerçek kütük parçayla döner
+    if (left) {
+        auto b = std::make_shared<Mesh>(*left);
+        b->transform(m);
+        s.stock.setBody(std::move(b), fromSim ? m_setups[size_t(m_setup)].name : from.bodyName, fromSim ? pathsKey(m_ops) : QByteArray());
     }
     m_setups.push_back(std::move(s));
     activateSetup(int(m_setups.size()) - 1);
@@ -277,8 +301,19 @@ void MainWindow::newSetupDialog() {
     auto *top = new QCheckBox(QStringLiteral("Üst yüz bu bağlamada işleniyor (o tarafta pay kalmaz)"));
     top->setChecked(!m_ops.empty());
     auto *sides = new QCheckBox(QStringLiteral("Çevresi bu bağlamada işleniyor (yanlarda pay kalmaz)"));
+    auto *real = new QCheckBox(QStringLiteral("Kütük, bu bağlamadan gerçekten kalan parça olsun (simülasyonla)"));
+    real->setToolTip(QStringLiteral("Bu bağlamanın simülasyonu yapılır; yeni bağlamanın kaba işlemesi ve simülasyonu kalan malzemeden başlar."));
+    real->setChecked(!m_ops.empty());
+    real->setEnabled(!m_ops.empty());
+    f->addRow(QString(), real);
     f->addRow(QString(), top);
     f->addRow(QString(), sides);
+    auto sync = [=] {
+        top->setEnabled(!real->isChecked());
+        sides->setEnabled(!real->isChecked());
+    };
+    connect(real, &QCheckBox::toggled, &dlg, sync);
+    sync();
     auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
     connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
@@ -292,7 +327,139 @@ void MainWindow::newSetupDialog() {
     }
     if (dlg.exec() != QDialog::Accepted) return;
     const Turn t = turns[how->currentIndex()];
-    addSetup(t.axis, t.deg, 54 + wcs->currentIndex(), top->isChecked(), sides->isChecked());
+    addSetup(t.axis, t.deg, 54 + wcs->currentIndex(), top->isChecked(), sides->isChecked(), real->isChecked());
+}
+
+// Etkin bağlamanın işlemlerinden sonra kalan parça (arka planda hesaplanır)
+std::shared_ptr<const Mesh> MainWindow::simulateRemaining() {
+    if (m_simRunning || m_cancelFlag) return {};
+    std::vector<const Operation *> list;
+    double res = 0.5;
+    if (!prepareSimOps(false, list, res)) return {};
+    const MachiningContext ctx = context();
+    std::shared_ptr<const Mesh> out;
+    QString failure;
+    std::atomic<int> progress{0};
+    std::atomic<bool> cancel{false};
+    QThread *worker = QThread::create([&] {
+        try {
+            out = remainingStock(list, ctx, [&](double f) {
+                progress.store(int(f * 1000));
+                return !cancel.load();
+            });
+        } catch (const std::exception &e) {
+            failure = QString::fromLocal8Bit(e.what());
+        }
+    });
+    m_simRunning = true;
+    m_cancelFlag = &cancel;
+    QProgressDialog &dlg = progressDialog();
+    dlg.setLabelText(QStringLiteral("Kalan kütük hesaplanıyor..."));
+    dlg.setRange(0, 1000);
+    dlg.setMinimumDuration(0);
+    dlg.setValue(0);
+    QTimer timer;
+    connect(&timer, &QTimer::timeout, &dlg, [&] { dlg.setValue(std::min(999, progress.load())); });
+    QEventLoop loop;
+    connect(worker, &QThread::finished, &loop, &QEventLoop::quit);
+    worker->start();
+    timer.start(100);
+    if (!m_quiet) dlg.show();
+    if (!worker->isFinished()) loop.exec();
+    worker->wait();
+    delete worker;
+    timer.stop();
+    dlg.hide();
+    m_cancelFlag = nullptr;
+    m_simRunning = false;
+    if (!out && !cancel.load())
+        QMessageBox::warning(this, QStringLiteral("Kalan kütük"), failure.isEmpty() ? QStringLiteral("İşlemlerden sonra malzeme kalmıyor.") : QStringLiteral("Kalan kütük hesaplanamadı: %1").arg(failure));
+    return out;
+}
+
+bool MainWindow::stockFromPrevious() {
+    if (m_setup < 1 || m_simRunning || m_cancelFlag) return false;
+    simClose();
+    const int cur = m_setup;
+    const QMatrix4x4 here = m_mesh.surfaceXf;
+    swapSetupData(cur - 1);
+    const QMatrix4x4 rel = here * m_mesh.surfaceXf.inverted();
+    std::shared_ptr<const Mesh> left = m_ops.empty() ? m_stock.body : simulateRemaining();
+    const QString name = m_setups[size_t(cur - 1)].name;
+    const QByteArray key = pathsKey(m_ops);
+    const bool none = m_ops.empty() && !left;
+    swapSetupData(cur);
+    if (none) QMessageBox::information(this, QStringLiteral("Gerçek kütük"), QStringLiteral("%1 içinde işlem yok, kalan kütük aynı kutu olur.").arg(name));
+    if (!left) return false;
+    auto b = std::make_shared<Mesh>(*left);
+    b->transform(rel);
+    m_stock.setBody(std::move(b), name, key);
+    onStockChanged();
+    statusBar()->showMessage(QStringLiteral("Kütük artık %1 sonunda kalan parça. Yolları yeniden hesaplayın.").arg(name), 6000);
+    return true;
+}
+
+bool MainWindow::openStockBody(const QString &path) {
+    auto b = std::make_shared<Mesh>();
+    QString err;
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const bool ok = cadimport::isCadFile(path) ? cadimport::load(path, *b, 0.05, &err) : b->loadStl(path, &err);
+    QApplication::restoreOverrideCursor();
+    if (!ok || b->empty()) {
+        QMessageBox::warning(this, QStringLiteral("Gerçek kütük"), QStringLiteral("Dosya açılamadı: %1").arg(err));
+        return false;
+    }
+    b->surface.reset();
+    for (Triangle &t : b->triangles) t.face = -1;
+    // Parçayla aynı koordinatta çizilmişse parçanın taşındığı yere gider; parçayı içine almıyorsa ortalanır
+    b->transform(m_mesh.surfaceXf);
+    const Bounds mb = modelBounds();
+    Bounds sb = b->bounds();
+    bool inside = true;
+    for (int k = 0; k < 3; ++k) inside = inside && sb.min[k] <= mb.min[k] + 0.5f && sb.max[k] >= mb.max[k] - 0.5f;
+    if (!inside) {
+        const QVector3D d = mb.center() - sb.center();
+        b->translate(QVector3D(d.x(), d.y(), mb.min.z() - sb.min.z()));
+    }
+    simClose();
+    m_stock.setBody(std::move(b), QFileInfo(path).fileName());
+    onStockChanged();
+    sb = m_stock.manualBox;
+    bool fits = true;
+    for (int k = 0; k < 3; ++k) fits = fits && sb.min[k] <= mb.min[k] + 0.5f && sb.max[k] >= mb.max[k] - 0.5f;
+    statusBar()->showMessage(!fits ? QStringLiteral("Dikkat: parça bu kütüğün içine sığmıyor. Taşı / Döndür ile kütüğü yerleştirin.")
+                                   : inside ? QStringLiteral("Kütük açıldı, parçayla aynı konumda.")
+                                            : QStringLiteral("Kütük parçaya ortalandı, tabanlar aynı. Gerekirse Taşı ile yalnız kütüğü kaydırın."), 9000);
+    return true;
+}
+
+void MainWindow::loadStockBody() {
+    if (!modelBounds().valid) {
+        QMessageBox::information(this, QStringLiteral("Gerçek kütük"), QStringLiteral("Önce bir model ya da çizim açın."));
+        return;
+    }
+    const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Kütük dosyası"), QSettings().value(QStringLiteral("project/lastDir")).toString(),
+                                                      QStringLiteral("Kütük (*.stl *.step *.stp *.iges *.igs)"));
+    if (!path.isEmpty()) openStockBody(path);
+}
+
+bool MainWindow::stockBodyStale() const {
+    if (!m_stock.body || m_stock.bodyKey.isEmpty()) return false;
+    return m_setup < 1 || pathsKey(m_setups[size_t(m_setup - 1)].ops) != m_stock.bodyKey;
+}
+
+void MainWindow::updateStockBodyUi() {
+    if (!m_bodyInfo) return;
+    const bool on = m_stock.body != nullptr;
+    if (!on) m_bodyInfo->setText(QStringLiteral("Yok: kütük kutu ya da silindir"));
+    else if (m_stock.bodyKey.isEmpty()) m_bodyInfo->setText(m_stock.bodyName.toHtmlEscaped());
+    else if (stockBodyStale()) m_bodyInfo->setText(QStringLiteral("<span style='color:#d07000'>%1 sonradan değişti, yeniden alın</span>").arg(m_stock.bodyName.toHtmlEscaped()));
+    else m_bodyInfo->setText(QStringLiteral("%1 sonunda kalan parça").arg(m_stock.bodyName.toHtmlEscaped()));
+    m_bodyPrev->setVisible(m_setup > 0);
+    m_bodyClear->setVisible(on);
+    for (QWidget *w : std::initializer_list<QWidget *>{m_offXY, m_offTop, m_offBottom, m_stockShape}) w->setEnabled(!on);
+    m_stockDia->setEnabled(!on && m_stock.shape == 1);
+    m_stockInner->setEnabled(!on && m_stock.shape == 1);
 }
 
 void MainWindow::fixtureDialog() {
@@ -306,7 +473,7 @@ void MainWindow::fixtureDialog() {
 }
 
 void MainWindow::setupDemo() {
-    addSetup(0, 180, 55, true, false);
+    addSetup(0, 180, 55, true, false, !m_ops.empty() && qEnvironmentVariableIsSet("FURCAM_REALSTOCK"));
     Operation o;
     o.type = OpType::Facing;
     o.name = QStringLiteral("Alt yüz temizleme");

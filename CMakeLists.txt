@@ -41,6 +41,7 @@ endif()
 add_library(furcamcore STATIC
   src/Mesh.cpp
   src/Stock.cpp
+  src/StockBody.cpp
   src/Tool.cpp
   src/TestParts.cpp
   src/Geometry2D.cpp

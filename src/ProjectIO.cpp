@@ -29,6 +29,32 @@ Bounds boundsFrom(const QJsonObject &o) {
 
 #include "ProjectJson.inc"
 
+// Gerçek kütük ağı: üçgenler sıkıştırılmış, base64
+QJsonObject stockBodyToJson(const Stock &s) {
+    if (!s.body) return {};
+    QByteArray raw;
+    raw.reserve(qsizetype(s.body->triangles.size() * 36));
+    for (const Triangle &t : s.body->triangles)
+        for (const QVector3D &v : t.v) {
+            const float f[3] = {v.x(), v.y(), v.z()};
+            raw.append(reinterpret_cast<const char *>(f), sizeof f);
+        }
+    return {{"name", s.bodyName}, {"key", QString::fromLatin1(s.bodyKey.toHex())}, {"data", QString::fromLatin1(qCompress(raw, 6).toBase64())}};
+}
+void stockBodyFromJson(const QJsonObject &o, Stock &s) {
+    const QByteArray raw = o.isEmpty() ? QByteArray() : qUncompress(QByteArray::fromBase64(o["data"].toString().toLatin1()));
+    if (raw.size() < 36) return;
+    auto m = std::make_shared<Mesh>();
+    m->triangles.resize(size_t(raw.size() / 36));
+    for (size_t i = 0; i < m->triangles.size(); ++i) {
+        float f[9];
+        std::memcpy(f, raw.constData() + i * 36, sizeof f);
+        for (int k = 0; k < 3; ++k) m->triangles[i].v[k] = QVector3D(f[k * 3], f[k * 3 + 1], f[k * 3 + 2]);
+    }
+    m->recomputeNormals();
+    s.setBody(std::move(m), o["name"].toString(), QByteArray::fromHex(o["key"].toString().toLatin1()));
+}
+
 constexpr char kMagic[] = "FURCAMPJ";
 constexpr qint32 kVersion = 3;  // 2: harekette 4. eksen A açısı, 3: A ekseni konumu (yol uzunluğu için)
 
@@ -124,6 +150,7 @@ QByteArray projectFingerprint(const Mesh &mesh, const Drawing2D &drawing, const 
     auto add = [&h](const QJsonObject &o) { h.addData(QJsonDocument(o).toJson(QJsonDocument::Compact)); };
     auto raw = [&h](const void *p, qsizetype n) { h.addData(QByteArray::fromRawData(static_cast<const char *>(p), n)); };
     add(stockToJson(stock));
+    if (stock.body) h.addData(stock.bodyName.toUtf8() + stock.bodyKey + QByteArray::number(qint64(stock.body->triangles.size())));
     add(machineToJson(machine));
     add(featOptsToJson(feat));
     const qint64 head[4] = {material, maxRpm, qint64(mesh.triangles.size()), qint64(drawing.items.size())};
@@ -207,6 +234,7 @@ bool saveProject(const QString &path, const ProjectData &d, QString *error) {
     QJsonObject head;
     head["program"] = QStringLiteral("FurCAM");
     head["stock"] = stockToJson(d.stock);
+    if (d.stock.body) head["stockBody"] = stockBodyToJson(d.stock);
     head["machine"] = machineToJson(d.machine);
     head["featOpts"] = featOptsToJson(d.featOpts);
     head["material"] = d.material;
@@ -236,7 +264,7 @@ bool saveProject(const QString &path, const ProjectData &d, QString *error) {
         if (!d.others.empty()) {
             s << kSetupMagic << quint32(d.others.size());
             for (const ProjectSetup &o : d.others) {
-                s << QJsonDocument(QJsonObject{{"info", o.info}, {"stock", stockToJson(o.stock)}, {"drawingName", o.drawing.name}, {"ops", opsToJson(o.ops)}}).toJson(QJsonDocument::Compact);
+                s << QJsonDocument(QJsonObject{{"info", o.info}, {"stock", stockToJson(o.stock)}, {"stockBody", stockBodyToJson(o.stock)}, {"drawingName", o.drawing.name}, {"ops", opsToJson(o.ops)}}).toJson(QJsonDocument::Compact);
                 writeDrawing(s, o.drawing);
                 for (const Operation &op : o.ops) writeToolpath(s, op.path);
             }
@@ -294,6 +322,7 @@ bool loadProject(const QString &path, ProjectData &d, QString *error) {
     }
     ProjectData r;
     stockFromJson(head["stock"].toObject(), r.stock);
+    stockBodyFromJson(head["stockBody"].toObject(), r.stock);
     machineFromJson(head["machine"].toObject(), r.machine);
     featOptsFromJson(head["featOpts"].toObject(), r.featOpts);
     r.material = head["material"].toInt();
@@ -325,6 +354,7 @@ bool loadProject(const QString &path, ProjectData &d, QString *error) {
             ProjectSetup p;
             p.info = o["info"].toObject();
             stockFromJson(o["stock"].toObject(), p.stock);
+            stockBodyFromJson(o["stockBody"].toObject(), p.stock);
             p.drawing.name = o["drawingName"].toString();
             p.ops = opsFromJson(o["ops"].toArray());
             readDrawing(s, p.drawing);

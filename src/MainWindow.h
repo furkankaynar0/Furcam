@@ -72,7 +72,16 @@ protected:
 public:
     void activateSetup(int i);
     // Parça axis etrafında (0 X, 1 Y) degrees döndürülüp yeni bağlama olarak eklenir. topDone / sidesDone: o yüzler bu bağlamada işlendi, pay kalmaz
-    void addSetup(int axis, double degrees, int wcs, bool topDone, bool sidesDone);
+    // Gerçek kütük (Stock::body)
+    void loadStockBody();                        // STL / STEP dosyasından
+    bool openStockBody(const QString &path);
+    bool stockFromPrevious();                    // önceki bağlamanın simülasyonundan
+    std::shared_ptr<const Mesh> simulateRemaining();  // etkin bağlamanın işlemlerinden sonra kalan (iptalde boş)
+    bool stockBodyStale() const;                 // önceki bağlamanın yolları sonradan değişti
+    void updateStockBodyUi();
+    QLabel *m_bodyInfo = nullptr;
+    class QPushButton *m_bodyFile = nullptr, *m_bodyPrev = nullptr, *m_bodyClear = nullptr;
+    void addSetup(int axis, double degrees, int wcs, bool topDone, bool sidesDone, bool fromSim = false);
     void removeSetup(int i);
     void newSetupDialog();
     void fixtureDialog();

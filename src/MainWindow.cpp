@@ -173,6 +173,7 @@ MachiningContext MainWindow::context() const {
     c.stock = m_stock.box(c.model);
     c.stockCyl = m_stock.cylinder(c.model, c.stockC, c.stockR);
     if (c.stockCyl && m_stock.innerDiameter > 1e-6) c.stockInnerR = std::min(m_stock.innerDiameter / 2.0, c.stockR - 0.5);
+    c.stockBody = m_stock.body;
     c.aAxis = m_stock.rotaryCenter(c.model, c.aY, c.aZ);
     c.tools = &m_tools;
     c.features = m_features.empty() ? nullptr : &m_features;
@@ -322,6 +323,7 @@ void MainWindow::onImportDxf() {
 }
 
 void MainWindow::onStockChanged() {
+    updateStockBodyUi();
     m_stock.offsetXY = m_offXY->value();
     m_stock.offsetTop = m_offTop->value();
     m_stock.offsetBottom = m_offBottom->value();
@@ -349,6 +351,7 @@ void MainWindow::onStockChanged() {
     if (mb.valid) showWorkspace();
     m_viewer->setStock(m_stock.box(mb));
     m_viewer->setStockCylinder(m_stock.shape == 1, m_stock.shape == 1 ? m_stock.innerDiameter : 0.0);
+    m_viewer->setStockBody(m_stock.body);
     m_viewer->setOrigin(mb.valid ? m_stock.originPoint(mb) : QVector3D());
     for (auto &op : m_ops) op.dirty = true;  // Ham parça değişti: yollar yeniden hesaplanmalı
     refreshTree();
@@ -1220,6 +1223,26 @@ int MainWindow::selfTest() {
             check(m_setups[size_t(m_setup)].fixture.hidden, "mengene kapatma");
             setFixtureShown(true);
             check(m_setups[size_t(m_setup)].fixture == was, "mengene açınca ölçüler değişti");
+        }
+        {   // gerçek kütük: önceki bağlamadan, bayatlama, dosyadan, kaldırma
+            activateSetup(1);
+            check(stockFromPrevious() && m_stock.body && !stockBodyStale(), "önceki bağlamadan kütük");
+            const Bounds mb = modelBounds(), sb = m_stock.box(mb);
+            bool covers = sb.valid;
+            for (int k = 0; k < 3; ++k) covers = covers && sb.min[k] < mb.min[k] + 0.6f && sb.max[k] > mb.max[k] - 0.6f;
+            check(covers && context().stockBody == m_stock.body, "kalan kütük parçayı içermiyor");
+            check(!m_offXY->isEnabled(), "gerçek kütükte pay kutusu açık");
+            const auto keep = m_setups[0].ops;
+            m_setups[0].ops.clear();
+            check(stockBodyStale(), "değişen önceki bağlama fark edilmedi");
+            m_setups[0].ops = keep;
+            const QString stl = QDir::temp().filePath(QStringLiteral("furcam-kutuk.stl"));
+            check(m_stock.body->saveStlBinary(stl) && openStockBody(stl) && m_stock.body && m_stock.bodyKey.isEmpty(), "dosyadan kütük");
+            QFile::remove(stl);
+            m_stock.clearBody();
+            onStockChanged();
+            check(!m_stock.body && !context().stockBody && m_offXY->isEnabled(), "kütük kaldırma");
+            activateSetup(0);
         }
         removeSetup(1);
         check(m_setups.size() == 1 && m_ops.size() == n, "bağlama silme");

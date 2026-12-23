@@ -390,6 +390,7 @@ void MainWindow::buildMenus() {
                                   m_setupDock->show();
                                   m_setupDock->raise();
                                   if (auto *sa = m_setupDock->widget()->findChild<QScrollArea *>()) sa->ensureWidgetVisible(m_stockSection);
+                                  if (!m_offXY->isEnabled()) return;  // gerçek kütükte pay yok
                                   m_offXY->setFocus();
                                   m_offXY->selectAll();
                               });

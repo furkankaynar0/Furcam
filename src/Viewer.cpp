@@ -510,6 +510,19 @@ void Viewer::setStockCylinder(bool cyl, double innerDia) {
     update();
 }
 
+void Viewer::setStockBody(std::shared_ptr<const Mesh> body) {
+    if (body == m_stockBody) return;
+    m_stockBody = std::move(body);
+    m_stockEdges.clear();
+    if (m_stockBody) {
+        Mesh copy = *m_stockBody;
+        copy.surface.reset();
+        m_stockEdges = refineMesh(copy);
+    }
+    m_linesDirty = true;
+    update();
+}
+
 void Viewer::setSection(int axis, double pos, bool flip) {
     m_clipAxis = std::clamp(axis, 0, 3);
     m_clipPos = pos;
@@ -653,7 +666,10 @@ void Viewer::rebuildLines() {
     m_gridVertexCount = int(v.size());
 
     // Ham parça tel kafes
-    if (m_stockVisible && m_stock.valid && m_stockCyl) {
+    if (m_stockVisible && m_stock.valid && !m_stockEdges.empty()) {
+        const QVector3D col = lightBackground() ? QVector3D(0.62f, 0.46f, 0.08f) : QVector3D(0.95f, 0.75f, 0.2f);
+        for (size_t i = 0; i + 1 < m_stockEdges.size(); i += 2) line(m_stockEdges[i], m_stockEdges[i + 1], col);
+    } else if (m_stockVisible && m_stock.valid && m_stockCyl) {
         const QVector3D a = m_stock.min, b = m_stock.max, col = lightBackground() ? QVector3D(0.62f, 0.46f, 0.08f) : QVector3D(0.95f, 0.75f, 0.2f);
         const float cx = 0.5f * (a.x() + b.x()), cy = 0.5f * (a.y() + b.y()), r = 0.5f * std::min(b.x() - a.x(), b.y() - a.y());
         const int n = 72;

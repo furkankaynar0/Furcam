@@ -1,8 +1,10 @@
 #pragma once
 #include "Mesh.h"
+#include <QByteArray>
 #include <QPointF>
 #include <QString>
 #include <QStringList>
+#include <memory>
 
 // İş parçası sıfır noktası (G54) konumu
 enum class OriginMode {
@@ -44,6 +46,15 @@ struct Stock {
     // Elle konumlandırılmış kütük (Taşı / Döndür ile parçadan bağımsız hareket ettirilmişse)
     bool manual = false;
     Bounds manualBox;
+
+    // Gerçek kütük (döküm, kaba kesilmiş parça, önceki bağlamadan kalan): kapalı ağ, model koordinatında. Varsa kutu
+    // bu ağın sınırlarıdır (manual), şekil / çap kullanılmaz. Projede ayrıca saklanır (ProjectIO)
+    std::shared_ptr<const Mesh> body;
+    QString bodyName;     // dosya adı ya da bağlama adı
+    QByteArray bodyKey;   // önceki bağlamadan geldiyse o bağlamanın takım yolları (pathsKey); dosyadan geldiyse boş
+    void setBody(std::shared_ptr<const Mesh> m, const QString &name, const QByteArray &key = {});
+    void clearBody();
+    void transformBody(const QMatrix4x4 &m);  // kütük taşınır / döner: kutu da güncellenir
 
     // Kütük şekli: 0 dörtgen (blok), 1 silindir (ekseni Z, parçanın XY merkezinde)
     int shape = 0;

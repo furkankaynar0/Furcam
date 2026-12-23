@@ -388,6 +388,29 @@ QWidget *MainWindow::buildAyarWidget() {
     form->addRow(bold(QStringLiteral("Şekil")), m_stockShape);
     form->addRow(bold(QStringLiteral("Çap (silindir)")), m_stockDia);
     form->addRow(bold(QStringLiteral("İç çap (boru)")), m_stockInner);
+    m_bodyInfo = new QLabel;
+    m_bodyInfo->setWordWrap(true);
+    m_bodyFile = new QPushButton(QStringLiteral("Dosyadan…"));
+    m_bodyFile->setToolTip(QStringLiteral("Döküm ya da kaba kesilmiş parça: STL veya STEP dosyası kütük olur.\nHesap ve simülasyon kutudan değil, bu biçimden başlar."));
+    m_bodyPrev = new QPushButton(QStringLiteral("Önceki bağlamadan"));
+    m_bodyPrev->setToolTip(QStringLiteral("Önceki bağlamanın simülasyonu yapılır, ondan kalan parça bu bağlamanın kütüğü olur."));
+    m_bodyClear = new QPushButton(QStringLiteral("Kaldır"));
+    m_bodyClear->setToolTip(QStringLiteral("Kütük yeniden kutu ya da silindir olur"));
+    connect(m_bodyFile, &QPushButton::clicked, this, &MainWindow::loadStockBody);
+    connect(m_bodyPrev, &QPushButton::clicked, this, [this] { stockFromPrevious(); });
+    connect(m_bodyClear, &QPushButton::clicked, this, [this] {
+        m_stock.clearBody();
+        onStockChanged();
+    });
+    auto *bodyBox = new QWidget;
+    auto *bv = new QVBoxLayout(bodyBox);
+    bv->setContentsMargins(0, 0, 0, 0);
+    bv->setSpacing(4);
+    bv->addWidget(m_bodyInfo);
+    bv->addWidget(m_bodyFile);
+    bv->addWidget(m_bodyPrev);
+    bv->addWidget(m_bodyClear);
+    form->addRow(bold(QStringLiteral("Gerçek kütük")), bodyBox);
     form->addRow(bold(QStringLiteral("X/Y payı (her yana)")), m_offXY);
     form->addRow(bold(QStringLiteral("Üst pay")), m_offTop);
     form->addRow(bold(QStringLiteral("Alt pay")), m_offBottom);
@@ -487,7 +510,7 @@ QString MainWindow::originDescription() const {
 }
 
 void MainWindow::onStockOffsetEdited() {
-    m_stock.manual = false;  // pay değişti: kütük yeniden modelden türetilir
+    if (!m_stock.body) m_stock.manual = false;  // pay değişti: kütük yeniden modelden türetilir
     onStockChanged();
 }
 
@@ -516,15 +539,20 @@ void MainWindow::moveSetup(const QVector3D &d, bool part, bool stock) {
             pl.center += QPointF(d.x(), d.y());
         }
     }
+    if (stock) {
+        QMatrix4x4 t;
+        t.translate(d);
+        m_stock.transformBody(t);
+    }
     auto shifted = [&](Bounds b) { b.min += d; b.max += d; return b; };
     if (part && stock) {
-        if (m_stock.manual) m_stock.manualBox = shifted(m_stock.manualBox);
+        if (m_stock.manual && !m_stock.body) m_stock.manualBox = shifted(m_stock.manualBox);
     } else if (part) {
         m_stock.manual = true;
         m_stock.manualBox = sb;  // kütük yerinde kalır
     } else {
         m_stock.manual = true;
-        m_stock.manualBox = shifted(sb);
+        if (!m_stock.body) m_stock.manualBox = shifted(sb);
     }
     if (!m_mesh.empty()) {
         invalidateAfterTransform();
@@ -552,6 +580,7 @@ void MainWindow::rotateSetup(int axis, double degrees, bool part, bool stock) {
             r.expand(m.map(QVector3D((i & 1) ? b.max.x() : b.min.x(), (i & 2) ? b.max.y() : b.min.y(), (i & 4) ? b.max.z() : b.min.z())));
         return r;
     };
+    if (stock) m_stock.transformBody(m);
     if (part) {
         m_mesh.transform(m);
         if (axis == 2) {  // DXF çizimi yalnız Z ekseni etrafında döner
@@ -566,13 +595,13 @@ void MainWindow::rotateSetup(int axis, double degrees, bool part, bool stock) {
         }
     }
     if (part && stock) {
-        if (m_stock.manual) m_stock.manualBox = rotatedBox(m_stock.manualBox);
+        if (m_stock.manual && !m_stock.body) m_stock.manualBox = rotatedBox(m_stock.manualBox);
     } else if (part) {
         m_stock.manual = true;
         m_stock.manualBox = sb;
     } else {
         m_stock.manual = true;
-        m_stock.manualBox = rotatedBox(sb);
+        if (!m_stock.body) m_stock.manualBox = rotatedBox(sb);
     }
     if (!m_mesh.empty()) invalidateAfterTransform();
     else onStockChanged();

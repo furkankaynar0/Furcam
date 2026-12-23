@@ -253,10 +253,12 @@ void MainWindow::syncSetupUi() {
         m_refPartBtn->setChecked(m_stock.refPart);
         m_refStock->setChecked(!m_stock.refPart);
     }
+    updateStockBodyUi();
     m_viewer->setMesh(m_mesh);
     const Bounds mb = modelBounds();
     m_viewer->setStock(m_stock.box(mb));
     m_viewer->setStockCylinder(m_stock.shape == 1, m_stock.shape == 1 ? m_stock.innerDiameter : 0.0);
+    m_viewer->setStockBody(m_stock.body);
     m_viewer->setOrigin(mb.valid ? m_stock.originPoint(mb) : QVector3D());
     refreshTree();
     refreshOverlay();

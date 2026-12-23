@@ -1,4 +1,5 @@
 #include "Simulation.h"
+#include "StockBody.h"
 
 #include <algorithm>
 #include <limits>
@@ -149,26 +150,6 @@ struct Cutter {
     }
 };
 
-void initStock(HeightMap &st, const Bounds &stock, double res) {
-    st.res = res;
-    st.x0 = stock.min.x();
-    st.y0 = stock.min.y();
-    st.nx = static_cast<int>(std::ceil(stock.size().x() / res)) + 1;
-    st.ny = static_cast<int>(std::ceil(stock.size().y() / res)) + 1;
-    st.floorZ = stock.min.z();
-    st.z.assign(static_cast<size_t>(st.nx) * st.ny, float(stock.max.z()));
-}
-
-// Silindir kütük: dairenin dışındaki hücreler boş (taban yüksekliğinde, çizilmez)
-void maskCylinder(HeightMap &st, bool cyl, QPointF c, double r, double ri = 0) {
-    if (!cyl) return;
-    for (int j = 0; j < st.ny; ++j)
-        for (int i = 0; i < st.nx; ++i) {
-            const double dx = st.xAt(i) - c.x(), dy = st.yAt(j) - c.y(), d2 = dx * dx + dy * dy;
-            if (d2 > r * r || (ri > 1e-9 && d2 < ri * ri)) st.z[static_cast<size_t>(j) * st.nx + i] = float(st.floorZ);  // boru: iç boşluk
-        }
-}
-
 // Ham parça ağı (üst yüzey + yan duvarlar). colOf: blok rengi (sapma verilmişse en kötü sapma)
 Mesh stockMesh(const HeightMap &st, const std::vector<float> *dev, const std::function<QVector3D(float)> &colOf, double maxCells) {
     const int step = std::max(1, static_cast<int>(std::ceil(std::sqrt(double(st.nx) * st.ny / maxCells))));
@@ -239,8 +220,7 @@ SimResult simulate(const std::vector<const Operation *> &ops, const MachiningCon
     SimResult r;
     if (!ctx.stock.valid) return r;
     HeightMap &st = r.stock;
-    initStock(st, ctx.stock, res);
-    maskCylinder(st, ctx.stockCyl, ctx.stockC, ctx.stockR, ctx.stockInnerR);
+    rasterStock(st, ctx.stock, ctx.stockCyl, ctx.stockC, ctx.stockR, ctx.stockInnerR, ctx.stockBody.get(), res);
     const float topZ = ctx.stock.max.z();
     const std::vector<float> initial = st.z;
 
@@ -426,7 +406,8 @@ struct SimPlayback::Impl {
     QPointF cylC;
     double cylR = 0, cylRi = 0;
     double res = 0.5;
-    HeightMap st;
+    std::shared_ptr<const Mesh> body;  // gerçek kütük
+    HeightMap start, st;               // kesilmemiş kütük, güncel kütük
     float topZ = 0;
     double total = 0;
     double pos = 0;
@@ -435,8 +416,8 @@ struct SimPlayback::Impl {
     QVector3D tip;
 
     void reset() {
-        initStock(st, stock, res);
-        maskCylinder(st, cyl, cylC, cylR, cylRi);
+        if (start.z.empty()) rasterStock(start, stock, cyl, cylC, cylR, cylRi, body.get(), res);
+        st = start;
         k = 0;
         pos = 0;
         cutPt = segs.empty() ? QVector3D() : segs[0].a;
@@ -456,6 +437,7 @@ SimPlayback::SimPlayback(const std::vector<const Operation *> &ops, const Machin
     d->cylC = ctx.stockC;
     d->cylR = ctx.stockR;
     d->cylRi = ctx.stockInnerR;
+    d->body = ctx.stockBody;
     d->res = res;
     d->topZ = ctx.stock.valid ? ctx.stock.max.z() : 0.0f;
     for (const Operation *op : ops) {
