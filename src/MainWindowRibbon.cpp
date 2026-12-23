@@ -108,6 +108,7 @@ Cmd featureIcon(Feature::Type t) {
     case Feature::Island: return Cmd::FeatMixed;
     case Feature::OpenPocket:
     case Feature::OuterContour: return Cmd::FeatOpen;
+    case Feature::StepBore: return Cmd::FeatHole;
     }
     return Cmd::FeatMill;
 }
@@ -955,7 +956,7 @@ void MainWindow::refreshFeatureTree() {
     auto *root = new QTreeWidgetItem(m_featTree, {QStringLiteral("%1 · %2 unsur").arg(m_mesh.name).arg(m_features.size())});
     root->setIcon(0, cmdIcon(Cmd::Part));
     const std::pair<Feature::Type, const char *> groups[] = {
-        {Feature::Hole, "Delikler"},      {Feature::Pocket, "Cepler"},         {Feature::Cavity, "3D boşluklar"},
+        {Feature::Hole, "Delikler"}, {Feature::StepBore, "Delik havuz ve havşaları"},     {Feature::Pocket, "Cepler"},         {Feature::Cavity, "3D boşluklar"},
         {Feature::Island, "Adalar"},      {Feature::OpenPocket, "Açık cepler"}, {Feature::Flat, "Düz yüzeyler"},
         {Feature::OuterContour, "Dış kontur"}};
     for (const auto &g : groups) {

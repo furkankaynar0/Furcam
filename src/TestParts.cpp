@@ -8,7 +8,7 @@
 QStringList testPartNames() {
     return {QStringLiteral("Yarım küre boşluk (120x120x40)"), QStringLiteral("Eğimli cep (150x100x40)"),
             QStringLiteral("Derin kaburgalı cep (160x100x50)"), QStringLiteral("Delikli kalıp plakası (200x150x40)"),
-            QStringLiteral("Maça / erkek kalıp (160x120x50)")};
+            QStringLiteral("Maça / erkek kalıp (160x120x50)"), QStringLiteral("Cıvata delikli plaka (160x100x30)")};
 }
 
 namespace {
@@ -180,6 +180,53 @@ Mesh moldPlate() {
     return m;
 }
 
+// Konik yüzey: z0'da r0, z1'de r1 (z1 > z0, r1 > r0), delik ağzı
+void addConeWall(Mesh &m, double cx, double cy, double r0, double z0, double r1, double z1, int n = 96) {
+    const Loop a = circleLoop(cx, cy, r0, n), b = circleLoop(cx, cy, r1, n);
+    for (int k = 0; k < n; ++k) {
+        const QPointF a0 = a[size_t(k)], a1 = a[size_t((k + 1) % n)], b0 = b[size_t(k)], b1 = b[size_t((k + 1) % n)];
+        const QVector3D A0(float(a0.x()), float(a0.y()), float(z0)), A1(float(a1.x()), float(a1.y()), float(z0));
+        const QVector3D B0(float(b0.x()), float(b0.y()), float(z1)), B1(float(b1.x()), float(b1.y()), float(z1));
+        const QVector3D nr = QVector3D::crossProduct(B0 - A0, B1 - A0).normalized();
+        m.triangles.push_back({{A0, B0, B1}, nr});
+        m.triangles.push_back({{A0, B1, A1}, nr});
+    }
+}
+
+// 160x100x30 plaka: 4 M8 havuzlu (Ø9 / Ø15 x 8,6), 2 M6 havşalı (Ø6,6 / Ø12 90°), 2 pahlı kör Ø10 x 20
+Mesh boltPlate() {
+    Mesh m;
+    const double W = 160, D = 100, H = 30;
+    const Loop outer{{0, 0}, {W, 0}, {W, D}, {0, D}};
+    std::vector<Loop> top{outer}, bottom{outer};
+    for (const auto &[x, y] : std::vector<std::pair<double, double>>{{20, 20}, {140, 20}, {140, 80}, {20, 80}}) {
+        const Loop cb = circleLoop(x, y, 7.5, 96), d = circleLoop(x, y, 4.5, 96);
+        top.push_back(cb);
+        bottom.push_back(d);
+        addWalls(m, cb, H - 8.6, H, true);
+        addRegion(m, {cb, d}, H - 8.6, true);
+        addWalls(m, d, 0, H - 8.6, true);
+    }
+    for (double x : {60.0, 100.0}) {
+        const Loop d = circleLoop(x, 25, 3.3, 96);
+        top.push_back(circleLoop(x, 25, 6, 96));
+        bottom.push_back(d);
+        addConeWall(m, x, 25, 3.3, H - 2.7, 6, H);
+        addWalls(m, d, 0, H - 2.7, true);
+    }
+    for (double x : {60.0, 100.0}) {
+        const Loop d = circleLoop(x, 75, 5, 96);
+        top.push_back(circleLoop(x, 75, 5.5, 96));
+        addConeWall(m, x, 75, 5, H - 0.5, 5.5, H);
+        addWalls(m, d, H - 20, H - 0.5, true);
+        addRegion(m, {d}, H - 20, true);
+    }
+    addRegion(m, top, H, true);
+    addRegion(m, bottom, 0, false);
+    addWalls(m, outer, 0, H, false);
+    return m;
+}
+
 }  // namespace
 
 Mesh makeTestPart(TestPart part, double res) {
@@ -220,6 +267,7 @@ Mesh makeTestPart(TestPart part, double res) {
         m = moldPlate();
         m.name = QStringLiteral("test_kalip_plakasi");
         break;
+    case TestPart::BoltPlate: m = boltPlate(); m.name = QStringLiteral("test_civata_plakasi"); break;
     case TestPart::Core: {
         // 15 mm taban plakası üstünde 7° eğimli, R8 köşeli maça; üstü kubbe, yanında 25 mm'lik basamak
         const double base = 15, coreTop = 42, slope = std::tan(7.0 * 3.14159265358979323846 / 180.0);

@@ -651,6 +651,7 @@ QJsonObject featOptsToJson(const FeatureSearchOptions &v) {
     o["throughHoles"] = v.throughHoles;
     o["blindHoles"] = v.blindHoles;
     o["groupSimilarHoles"] = v.groupSimilarHoles;
+    o["mergeCoaxial"] = v.mergeCoaxial;
     o["toTopZ"] = v.toTopZ;
     return o;
 }
@@ -665,6 +666,7 @@ void featOptsFromJson(const QJsonObject &o, FeatureSearchOptions &v) {
     if (o.contains("maxHoleDiameter")) v.maxHoleDiameter = o["maxHoleDiameter"].toDouble();
     if (o.contains("throughHoles")) v.throughHoles = o["throughHoles"].toBool();
     if (o.contains("blindHoles")) v.blindHoles = o["blindHoles"].toBool();
+    v.mergeCoaxial = o["mergeCoaxial"].toBool(false);  // eski projede unsur numaraları değişmesin
     if (o.contains("groupSimilarHoles")) v.groupSimilarHoles = o["groupSimilarHoles"].toBool();
     if (o.contains("toTopZ")) v.toTopZ = o["toTopZ"].toBool();
 }

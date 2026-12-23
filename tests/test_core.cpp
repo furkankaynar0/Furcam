@@ -1110,6 +1110,81 @@ static void testFaz4() {
     }
 }
 
+// Kademeli delikler: havuzlu, havşalı, pahlı cıvata delikleri tek unsur, otomatik programda matkap + havuz + havşa
+static void testStepHoles() {
+    const Mesh m = makeTestPart(TestPart::BoltPlate);
+    const std::vector<Feature> raw = recognizeFeatures(m);
+    FeatureSearchOptions o;
+    const std::vector<Feature> F = filterFeatures(raw, o);
+    int cb = 0, sink = 0, cham = 0, steps = 0, holes = 0;
+    for (const Feature &f : F) {
+        if (f.type == Feature::Hole || f.type == Feature::StepBore || f.type == Feature::Cavity) std::fprintf(stderr, "  %s\n", qPrintable(f.describe()));
+        holes += f.type == Feature::Hole;
+        steps += f.type == Feature::StepBore;
+        if (f.type == Feature::Hole) {
+            CHECK(!f.steps.isEmpty() && near(f.topZ, 30, 0.01));
+            if (near(f.diameter, 9, 0.02)) { ++cb; CHECK(f.through); }
+            if (near(f.diameter, 6.6, 0.02)) { ++sink; CHECK(f.through); }
+            if (near(f.diameter, 10, 0.02)) { ++cham; CHECK(!f.through && near(f.bottomZ, 10, 0.05)); }
+        }
+        if (f.type == Feature::StepBore && near(f.diameter, 15, 0.02)) CHECK(f.coneAngle == 0 && near(f.bottomZ, 21.4, 0.01) && !f.through && near(f.innerDiameter, 9, 0.02));
+        if (f.type == Feature::StepBore && near(f.diameter, 12, 0.02)) CHECK(near(f.coneAngle, 90, 0.6) && near(f.bottomZ, 27.3, 0.01));
+    }
+    CHECK(holes == 8 && cb == 4 && sink == 2 && cham == 2 && steps == 8);
+    // birleştirme kapalı: eskisi gibi ayrı delikler, ama havuz artık boydan boya sayılmaz
+    o.mergeCoaxial = false;
+    int cbSep = 0;
+    for (const Feature &f : filterFeatures(raw, o)) {
+        CHECK(f.type != Feature::StepBore);
+        if (f.type == Feature::Hole && near(f.diameter, 15, 0.02)) { ++cbSep; CHECK(!f.through && near(f.bottomZ, 21.4, 0.01)); }
+    }
+    CHECK(cbSep == 4);
+    // plan ve yollar
+    ToolLibrary lib = ToolLibrary::defaults();
+    int no = 900;
+    for (double d : {9.0, 6.6, 10.0}) { Tool t = *lib.find(6); t.type = ToolType::Drill; t.diameter = d; t.number = ++no; lib.tools.push_back(t); }
+    { Tool t; t.type = ToolType::Countersink; t.diameter = 12; t.smallDiameter = 1; t.pointAngle = 90; t.fluteLength = 6; t.stickout = 40; t.number = ++no; lib.tools.push_back(t); }
+    strat::RuleSet rules = strat::RuleSet::defaults();
+    const strat::Plan p = strat::planFeatures(F, {}, lib, rules, 30, 30);
+    std::fprintf(stderr, "  eksik: %s\n", qPrintable(p.missing.join("; ")));
+    int nDrill = 0, nCb = 0, nSink = 0;
+    MachiningContext ctx;
+    ctx.mesh = &m;
+    ctx.features = &F;
+    ctx.tools = &lib;
+    ctx.model = ctx.stock = m.bounds();
+    for (const strat::PlannedOp &po : p.ops) {
+        std::fprintf(stderr, "  %d %s | %s\n", po.stage, qPrintable(po.name), qPrintable(po.toolText));
+        const bool pool = po.name.startsWith(QStringLiteral("Havuz")), cone = po.name.startsWith(QStringLiteral("Havşa"));
+        nDrill += po.name.startsWith(QStringLiteral("Delik"));
+        nCb += pool;
+        nSink += cone;
+        if (!pool && !cone) continue;
+        CHECK(po.type == OpType::Drilling && po.features.size() == (pool ? 4u : 2u));
+        ::Operation op;
+        op.type = po.type;
+        op.p = defaultParams(op.type, ctx);
+        op.p.toolNumber = po.toolNumber;
+        op.p.features = po.features;
+        op.p.modelType = 0;
+        op.p.holeStrategy = po.holeStrategy;
+        op.p.zFromFeatures = !po.fixedDepth;
+        if (po.fixedDepth) { op.p.useStockTop = false; op.p.topZ = po.topZ; op.p.bottomZ = po.topZ - po.depth; }
+        CHECK(computeOperation(op, ctx));
+        double zmin = 1e9;
+        for (const ::Move &mv : op.path.moves) zmin = std::min<double>(zmin, mv.p.z());
+        const double want = pool ? 21.4 : near(F[size_t(po.features[0])].diameter, 12, 0.1) ? 30 - 5.5 : 30 - 5.0;
+        CHECK(near(zmin, want, 0.03));
+        for (const QString &w : op.warnings) std::fprintf(stderr, "    uyarı: %s\n", qPrintable(w));
+    }
+    CHECK(nDrill == 3 && nCb == 1 && nSink == 2);
+    // yalnız delik seçilince havuzu da gelir
+    int first = -1;
+    for (int i = 0; i < int(F.size()); ++i) if (first < 0 && F[size_t(i)].type == Feature::Hole && near(F[size_t(i)].diameter, 9, 0.02)) first = i;
+    const strat::Plan one = strat::planFeatures(F, {first}, lib, rules, 30, 30);
+    CHECK(std::any_of(one.ops.begin(), one.ops.end(), [](const strat::PlannedOp &q) { return q.name.startsWith(QStringLiteral("Havuz")) && q.features.size() == 1; }));
+}
+
 static void testFaz5() {
     // Unsur tanıma: kalıp plakası (4 boydan boya Ø10.5, 2 kör Ø8.5x20, cep 80x50x15 + tabanında Ø6.6x10, dairesel cep Ø40x8)
     const Mesh m = makeTestPart(TestPart::MoldPlate, 1.0);
@@ -6693,6 +6768,7 @@ int main() {
     if (qEnvironmentVariableIsSet("FURCAM_TEST_A4")) { testAxis4(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_NC")) { testNcReader(); testPocketContourDrill(); testLathe(); testLatheCMill(); testWireEdm(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LTAP")) { testLatheTap(); testLatheAuto(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_V083")) { testStepHoles(); testFaz5(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_WIRE")) { testWireEdm(); testWireV059(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_ROUGH")) { testRoughV042(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_ZRANGE")) { testLatheZRange(); return g_fail ? 1 : 0; }
@@ -6719,6 +6795,7 @@ int main() {
     testMaterial();
     testFaz3();
     testFaz4();
+    testStepHoles();
     testFaz5();
     testFaz6();
     testRoughOptions();

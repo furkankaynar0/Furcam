@@ -1544,7 +1544,7 @@ static bool computeOperation3(Operation &op, const MachiningContext &ctx) {
                 case OpType::ThreadMill: use = ft == Feature::Hole; break;
                 case OpType::Pocket2D:
                 case OpType::TrochoidalSlot: use = ft == Feature::Pocket || ft == Feature::Cavity || ft == Feature::OpenPocket; break;
-                default: use = ft != Feature::Flat; break;
+                default: use = ft != Feature::Flat && ft != Feature::StepBore; break;
                 }
                 if (use) featSel.push_back(i);
             }
@@ -1592,7 +1592,7 @@ static bool computeOperation3(Operation &op, const MachiningContext &ctx) {
                 Polyline2D pl;
                 pl.pts = f->boundary;
                 pl.closed = true;
-                if (f->type == Feature::Hole) {
+                if (f->type == Feature::Hole || f->type == Feature::StepBore) {
                     pl.isCircle = true;
                     pl.center = f->center;
                     pl.diameter = f->diameter;
@@ -1744,7 +1744,7 @@ static bool computeOperation3(Operation &op, const MachiningContext &ctx) {
         std::vector<std::pair<std::pair<double, double>, std::vector<int>>> groups;
         for (size_t k = 0; k < feats.size(); ++k) {
             const Feature *f = feats[k];
-            if (f->type != Feature::Hole) {
+            if (f->type != Feature::Hole && f->type != Feature::StepBore) {
                 op.warnings << QStringLiteral("Delik olmayan unsur atlandı: %1").arg(f->describe());
                 continue;
             }

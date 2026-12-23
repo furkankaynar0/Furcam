@@ -572,7 +572,7 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
         m_feat = new QListWidget;
         for (int i = 0; i < static_cast<int>(ctx.features->size()); ++i) {
             const Feature &f = (*ctx.features)[static_cast<size_t>(i)];
-            if ((drillLike || thread) && f.type != Feature::Hole) continue;
+            if ((drillLike || thread) && f.type != Feature::Hole && f.type != Feature::StepBore) continue;
             if ((t == OpType::Pocket2D || troch) && f.type == Feature::Flat) continue;
             auto *it = new QListWidgetItem(QStringLiteral("%1. %2").arg(i + 1).arg(f.describe()), m_feat);
             it->setData(Qt::UserRole, i);
