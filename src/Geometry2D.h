@@ -4,6 +4,11 @@
 #include <QStringList>
 #include <vector>
 
+// Çizgi ya da yay parçası
+struct PathSeg2D {
+    bool arc = false, cw = false;
+    QPointF end, center;  // center: yaylarda
+};
 // 2D çizgi zinciri (DXF'ten gelen kontur). Yaylar küçük doğru parçalarına bölünmüştür.
 struct Polyline2D {
     std::vector<QPointF> pts;
@@ -14,6 +19,8 @@ struct Polyline2D {
     double diameter = 0;
     // Tel erozyon 4 eksen: üst yüzeydeki profil (STL'den, alttakinden farklıysa). Boş: dik duvar
     std::vector<QPointF> upper;
+    // Tam ölçülü kontur (STEP'ten): pts.front()'tan başlayan çizgi ve yaylar. Boş: yalnız pts
+    std::vector<PathSeg2D> exact;
     QString layer;  // Katman / grup adı (ön delik çizgileri gibi programın eklediği çizimler için)
 
     double length() const;

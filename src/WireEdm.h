@@ -162,6 +162,9 @@ std::vector<QPointF> tessellateSegs(QPointF from, const std::vector<Seg> &segs, 
 // alttan farklıysa (açılı duvar) Polyline2D::upper'a yazılır (4 eksen XYUV). Dik daire delikler daire
 // olarak tanınır. height: parça yüksekliği (Z aralığı).
 bool drawingFromMesh(const Mesh &mesh, Drawing2D &out, double *height = nullptr, QString *error = nullptr);
+// STEP / IGES'ten tel profili: tel yönü duvarlardan bulunur (Z'ye çevrilir), daire ve yaylar tam ölçüsüyle gelir.
+// Eğik duvarlı konturda üst profil de yazılır; boydan boya geçmeyen cepler alınmaz.
+bool drawingFromCad(const QString &path, Drawing2D &out, double *height = nullptr, QStringList *notes = nullptr, QString *error = nullptr);
 // Kapalı çokgenin Z düzlemiyle kesiti: kapalı halkalar (yalnız test ve STL içe aktarma için)
 // onPlaneAbove: düzlemdeki köşeler üstte sayılır (parçanın üst yüzü için true, alt yüzü için false)
 std::vector<std::vector<QPointF>> sliceMesh(const Mesh &mesh, double z, bool onPlaneAbove = true);

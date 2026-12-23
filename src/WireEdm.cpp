@@ -230,6 +230,47 @@ std::vector<Seg> fitSegs(QPointF from, const std::vector<QPointF> &pts, double t
     return out;
 }
 
+// Tam ölçülü konturu giriş noktasından başlatır (giriş kontur üzerinde), istenen yönde
+std::vector<Seg> exactSegs(const Polyline2D &pl, QPointF entry, bool cw) {
+    std::vector<Seg> segs;
+    std::vector<QPointF> from{pl.pts.front()};
+    for (const PathSeg2D &q : pl.exact) {
+        segs.push_back(Seg{q.arc, q.cw, q.end, q.center});
+        from.push_back(q.end);
+    }
+    if ((pl.signedArea() < 0) != cw) {
+        std::vector<Seg> r;
+        std::vector<QPointF> f{from.back()};
+        for (size_t i = segs.size(); i-- > 0;) {
+            Seg q = segs[i];
+            q.end = from[i];
+            q.cw = !q.cw;
+            r.push_back(q);
+            f.push_back(q.end);
+        }
+        segs = std::move(r);
+        from = std::move(f);
+    }
+    // Girişin bulunduğu parça ikiye bölünür
+    size_t at = 0;
+    double bd = std::numeric_limits<double>::max();
+    for (size_t i = 0; i < segs.size(); ++i) {
+        const auto pts = tessellateSegs(from[i], {segs[i]}, 0.001);
+        for (size_t k = 1; k < pts.size(); ++k)
+            if (const double d = dist(closestOnSeg(pts[k - 1], pts[k], entry), entry); d < bd - 1e-9) bd = d, at = i;
+    }
+    std::vector<Seg> out;
+    if (dist(entry, segs[at].end) > 1e-6) out.push_back(segs[at]);
+    for (size_t k = 1; k < segs.size(); ++k) out.push_back(segs[(at + k) % segs.size()]);
+    if (dist(entry, from[at]) > 1e-6) {
+        Seg q = segs[at];
+        q.end = entry;
+        out.push_back(q);
+    }
+    if (!out.empty()) out.back().end = entry;
+    return out;
+}
+
 }  // namespace
 
 std::vector<Cut> plan(const Drawing2D &d, const Settings &s, const std::vector<int> &items, QStringList *notes,
@@ -340,6 +381,24 @@ std::vector<Cut> plan(const Drawing2D &d, const Settings &s, const std::vector<i
         // cw'de sağ taraf içeri. ccw'de sağ dışarı.
         QPointF inward = s.cw ? nrm : -nrm;
         const QPointF side = die ? inward : -inward;
+        if (!pl.exact.empty()) {  // kirişin üstündeki nokta yayın tam üstüne taşınır
+            QPointF from = pl.pts.front();
+            double bestD = 1e18;
+            QPointF on = best;
+            for (const PathSeg2D &q : pl.exact) {
+                if (q.arc) {
+                    const QPointF v0 = best - q.center;
+                    const double r = dist(from, q.center), l = std::hypot(v0.x(), v0.y());
+                    if (l > 1e-9 && std::fabs(l - r) < 0.0015) {
+                        const auto arc = tessellateSegs(from, {Seg{true, q.cw, q.end, q.center}}, 0.001);
+                        for (size_t k = 1; k < arc.size(); ++k)
+                            if (const double dd = dist(closestOnSeg(arc[k - 1], arc[k], best), best); dd < 1e-6 && dd < bestD) bestD = dd, on = q.center + v0 * (r / l);
+                    }
+                }
+                from = q.end;
+            }
+            best = on;
+        }
         c.entry = best;
         c.start = ov != starts.end() ? ov->second : best + side * s.leadLen;
         if (die && ov == starts.end() && !inside(v, c.start)) {
@@ -369,7 +428,7 @@ std::vector<Cut> plan(const Drawing2D &d, const Settings &s, const std::vector<i
         } else if (s.axes == Axes::Xyuv) {
             ++noUpper;
         }
-        c.segs = fitSegs(best, pts, s.tolerance);
+        c.segs = pl.exact.empty() ? fitSegs(best, pts, s.tolerance) : exactSegs(pl, best, s.cw);
         cuts.push_back(std::move(c));
     }
     if (skipped && notes)
@@ -1133,6 +1192,12 @@ QJsonObject drawingToJson(const Drawing2D &d) {
             o["dia"] = p.diameter;
         }
         if (!p.upper.empty()) o["upper"] = ptsJson(p.upper);
+        if (!p.exact.empty()) {
+            QJsonArray e;
+            for (const PathSeg2D &s : p.exact)
+                for (double v : {s.arc ? s.cw ? 2.0 : 3.0 : 1.0, s.end.x(), s.end.y(), s.center.x(), s.center.y()}) e.append(v);
+            o["exact"] = e;
+        }
         if (!p.layer.isEmpty()) o["layer"] = p.layer;
         items.append(o);
     }
@@ -1154,6 +1219,10 @@ Drawing2D drawingFromJson(const QJsonObject &o) {
             p.diameter = it.value("dia").toDouble();
         }
         p.upper = ptsFrom(it.value("upper"));
+        const QJsonArray e = it.value("exact").toArray();
+        for (int i = 0; i + 4 < e.size(); i += 5)
+            p.exact.push_back({e[i].toInt() > 1, e[i].toInt() == 2, QPointF(e[i + 1].toDouble(), e[i + 2].toDouble()), QPointF(e[i + 3].toDouble(), e[i + 4].toDouble())});
+        if (p.pts.empty()) p.exact.clear();
         p.layer = it.value("layer").toString();
         d.items.push_back(std::move(p));
     }

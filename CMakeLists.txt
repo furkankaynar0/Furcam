@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.84.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.85.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -86,6 +86,7 @@ add_library(furcamcore STATIC
   src/WireEdm.cpp
   src/WireProgram.cpp
   src/WireSim.cpp
+  src/WireStep.cpp
   src/StrategyRules.cpp
   src/ImageRelief.cpp
   src/ImageRelief.h

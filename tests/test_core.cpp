@@ -4259,6 +4259,8 @@ static void testRelativeDepth() {
 #include <BRepPrimAPI_MakeSphere.hxx>
 #include <QElapsedTimer>
 #include <BRepPrimAPI_MakeCylinder.hxx>
+#include <BRepPrimAPI_MakeCone.hxx>
+#include <BRepBuilderAPI_Transform.hxx>
 #include <BRep_Builder.hxx>
 #include <IGESControl_Controller.hxx>
 #include <IGESControl_Writer.hxx>
@@ -7409,6 +7411,84 @@ static void testOpMemory(const QString &dir) {
     opmem::reload();
 }
 
+// STEP'ten tel profili: tam ölçülü yay ve daireler, yön bulma, konik ve kademeli delik
+void testWireStep() {
+#ifdef FURCAM_HAVE_OCCT
+    using namespace wire;
+    const auto cyl = [](double x, double y, double z, double r, double h) { return BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(x, y, z), gp_Dir(0, 0, 1)), r, h).Shape(); };
+    TopoDS_Shape part = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 80, 50, 30).Shape();
+    // Yuvarlak uçlu kanal: R5, merkezler arası 20
+    part = BRepAlgoAPI_Cut(part, BRepPrimAPI_MakeBox(gp_Pnt(15, 10, -1), 20, 10, 40).Shape()).Shape();
+    part = BRepAlgoAPI_Cut(part, cyl(15, 15, -1, 5, 40)).Shape();
+    part = BRepAlgoAPI_Cut(part, cyl(35, 15, -1, 5, 40)).Shape();
+    part = BRepAlgoAPI_Cut(part, cyl(60.123, 12.457, -1, 4.0085, 40)).Shape();          // Ø8.017
+    part = BRepAlgoAPI_Cut(part, cyl(60, 35, -1, 3, 40)).Shape();                       // kademeli Ø6 / Ø11
+    part = BRepAlgoAPI_Cut(part, cyl(60, 35, 20, 5.5, 20)).Shape();
+    part = BRepAlgoAPI_Cut(part, cyl(12, 38, 20, 2.5, 20)).Shape();                     // kör delik
+    part = BRepAlgoAPI_Cut(part, BRepPrimAPI_MakeCone(gp_Ax2(gp_Pnt(35, 36, 0), gp_Dir(0, 0, 1)), 6, 5, 30).Shape()).Shape();  // konik
+    QTemporaryDir tmp;
+    for (int turned = 0; turned < 2; ++turned) {
+        TopoDS_Shape shape = part;
+        if (turned) {
+            gp_Trsf t;
+            t.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 1, 0)), 3.14159265358979 / 2);
+            shape = BRepBuilderAPI_Transform(part, t, Standard_True).Shape();
+        }
+        STEPControl_Writer w;
+        w.Transfer(shape, STEPControl_AsIs);
+        const QString file = tmp.filePath(QStringLiteral("tel%1.step").arg(turned));
+        CHECK(w.Write(file.toUtf8().constData()) == IFSelect_RetDone);
+        Drawing2D d;
+        double h = 0;
+        QStringList notes;
+        QString err;
+        CHECK(drawingFromCad(file, d, &h, &notes, &err));
+        CHECK(std::abs(h - 30) < 1e-3 && d.items.size() == 5 && notes.size() == 2 + turned);
+        if (d.items.size() != 5) {
+            printf("STEP tel: %d kontur, h %f, %s %s\n", int(d.items.size()), h, qPrintable(notes.join('|')), qPrintable(err));
+            continue;
+        }
+        int circles = 0, tapered = 0, slotCount = 0;
+        for (const Polyline2D &p : d.items) {
+            if (p.isCircle) {
+                ++circles;
+                CHECK(std::abs(p.diameter - 8.017) < 1e-5 || std::abs(p.diameter - 6) < 1e-5);
+                if (!turned && p.diameter > 7) CHECK(QLineF(p.center, QPointF(60.123, 12.457)).length() < 1e-5);
+            }
+            if (!p.upper.empty()) {
+                ++tapered;
+                CHECK(std::abs(std::abs(p.signedArea()) - 3.14159265 * (turned ? 25 : 36)) < 0.2 || std::abs(std::abs(p.signedArea()) - 3.14159265 * (turned ? 36 : 25)) < 0.2);
+            }
+            if (p.exact.size() == 4 && std::count_if(p.exact.begin(), p.exact.end(), [](const PathSeg2D &s) { return s.arc; }) == 2) {
+                ++slotCount;
+                for (const PathSeg2D &s : p.exact)
+                    if (s.arc) CHECK(std::abs(QLineF(s.end, s.center).length() - 5) < 1e-6);
+            }
+        }
+        CHECK(circles == 2 && tapered == 1 && slotCount == 1);
+        // Yol: tam ölçü, her iki yönde kapalı; proje dosyasından aynen döner
+        const Drawing2D back = drawingFromJson(drawingToJson(d));
+        for (bool cw : {true, false}) {
+            Settings s = defaults(Machine::Sodick);
+            s.cw = cw;
+            const std::vector<Cut> cuts = plan(d, s);
+            CHECK(cuts.size() == 5 && post(cuts, s) == post(plan(back, s), s));
+            for (const Cut &c : cuts) {
+                const Polyline2D &p = d.items[size_t(c.item)];
+                CHECK(QLineF(c.segs.back().end, c.entry).length() < 1e-9);
+                if (p.exact.size() == 4 && std::abs(p.signedArea()) < 1000) {
+                    CHECK(std::abs(pathLength(c.entry, c.segs) - (40 + 10 * 3.14159265358979)) < 1e-5);
+                    for (const Seg &g : c.segs) CHECK(!g.arc || g.cw == cw);
+                }
+                if (std::abs(p.signedArea()) > 3000) CHECK(std::abs(pathLength(c.entry, c.segs) - 260) < 1e-5 && c.segs.size() == 5);
+            }
+            s.tabs = true;
+            CHECK(schedule(plan(d, s), s).day == 5);
+        }
+    }
+#endif
+}
+
 int main() {
     testFastClMapExact();
 #ifndef _WIN32
@@ -7430,7 +7510,7 @@ int main() {
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LAYOUT")) { testPartLayout(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_STOCK")) { testStockBody(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V083")) { testStepHoles(); testFaz5(); return g_fail ? 1 : 0; }
-    if (qEnvironmentVariableIsSet("FURCAM_TEST_WIRE")) { testWireEdm(); testWireV059(); testWireTabs(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_WIRE")) { testWireEdm(); testWireV059(); testWireTabs(); testWireStep(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_ROUGH")) { testRoughV042(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_ZRANGE")) { testLatheZRange(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LATHE")) { testLathe(); testLatheInternalExit(); testLatheFeatures(); testLatheCycles(); testLatheV038(); testLatheHolders(); testLatheCMill(); testLatheZRange(); if (qEnvironmentVariableIsEmpty("FURCAM_TEST_LATHE_ONLY")) testCadImport(); return g_fail ? 1 : 0; }
@@ -7464,6 +7544,7 @@ int main() {
     testUpdateInfo();
     testShopTools();
     testWireTabs();
+    testWireStep();
     testPartLayout();
     testFaz5();
     testFaz6();

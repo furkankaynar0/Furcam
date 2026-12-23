@@ -1,4 +1,5 @@
 #include "CadImport.h"
+#include "CadShape.h"
 #include "Features.h"
 
 #include <QDir>
@@ -378,33 +379,43 @@ bool saveAsStep(const QByteArray &data, const QString &suffix, const QString &ou
     return true;
 }
 
+TopoDS_Shape readShape(const QString &path, QString *error) {
+    const auto fail = [&](const QString &m) {
+        if (error) *error = m;
+        return TopoDS_Shape();
+    };
+    const QString suf = QFileInfo(path).suffix().toLower();
+    const bool iges = suf == QLatin1String("igs") || suf == QLatin1String("iges");
+    // Birim: OCCT okurken dosyadaki birimi (inç dahil) mm'ye çevirir
+    Interface_Static::SetCVal("xstep.cascade.unit", "MM");
+    std::unique_ptr<XSControl_Reader> rd;
+    if (iges) rd = std::make_unique<IGESControl_Reader>();
+    else rd = std::make_unique<STEPControl_Reader>();
+    IFSelect_ReturnStatus st = rd->ReadFile(occtPath(path).constData());
+    if (st != IFSelect_RetDone && !isAscii(QFileInfo(path).absoluteFilePath()) && QFileInfo::exists(path)) {
+        // Yedek yol: Türkçe/özel harfli yolu OCCT yine açamazsa dosyayı ASCII adla geçici klasöre kopyala
+        QTemporaryDir tmp;
+        const QString copy = tmp.filePath(QStringLiteral("model.") + suf);
+        if (tmp.isValid() && QFile::copy(path, copy)) st = rd->ReadFile(occtPath(copy).constData());
+    }
+    if (st != IFSelect_RetDone)
+        return fail(QStringLiteral("%1 dosyası okunamadı: %2").arg(iges ? QStringLiteral("IGES") : QStringLiteral("STEP"), path));
+    if (iges) static_cast<IGESControl_Reader *>(rd.get())->SetReadVisible(Standard_True);  // gizli yardımcı eğriler alınmaz
+    rd->TransferRoots();
+    const TopoDS_Shape shape = rd->OneShape();
+    if (shape.IsNull()) return fail(QStringLiteral("Dosyada katı veya yüzey bulunamadı."));
+    return shape;
+}
+
 bool load(const QString &path, Mesh &out, double tolerance, QString *error, std::vector<CadPoint> *points) {
     auto fail = [&](const QString &m) {
         if (error) *error = m;
         return false;
     };
-    const QString suf = QFileInfo(path).suffix().toLower();
-    const bool iges = suf == QLatin1String("igs") || suf == QLatin1String("iges");
     TopoDS_Shape shape;
     try {
-        // Birim: OCCT okurken dosyadaki birimi (inç dahil) mm'ye çevirir
-        Interface_Static::SetCVal("xstep.cascade.unit", "MM");
-        std::unique_ptr<XSControl_Reader> rd;
-        if (iges) rd = std::make_unique<IGESControl_Reader>();
-        else rd = std::make_unique<STEPControl_Reader>();
-        IFSelect_ReturnStatus st = rd->ReadFile(occtPath(path).constData());
-        if (st != IFSelect_RetDone && !isAscii(QFileInfo(path).absoluteFilePath()) && QFileInfo::exists(path)) {
-            // Yedek yol: Türkçe/özel harfli yolu OCCT yine açamazsa dosyayı ASCII adla geçici klasöre kopyala
-            QTemporaryDir tmp;
-            const QString copy = tmp.filePath(QStringLiteral("model.") + suf);
-            if (tmp.isValid() && QFile::copy(path, copy)) st = rd->ReadFile(occtPath(copy).constData());
-        }
-        if (st != IFSelect_RetDone)
-            return fail(QStringLiteral("%1 dosyası okunamadı: %2").arg(iges ? QStringLiteral("IGES") : QStringLiteral("STEP"), path));
-        if (iges) static_cast<IGESControl_Reader *>(rd.get())->SetReadVisible(Standard_True);  // gizli yardımcı eğriler alınmaz
-        rd->TransferRoots();
-        shape = rd->OneShape();
-        if (shape.IsNull()) return fail(QStringLiteral("Dosyada katı veya yüzey bulunamadı."));
+        shape = readShape(path, error);
+        if (shape.IsNull()) return false;
         // Kiriş sapması: modelin boyutuna göre en fazla 'tolerance', çok büyük parçada kaba olmasın
         Bnd_Box box;
         BRepBndLib::Add(shape, box);

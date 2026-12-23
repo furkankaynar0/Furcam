@@ -3,6 +3,7 @@
 #include "ProjectGuard.h"
 #include "TelWindow.h"
 #include "WireDialog.h"
+#include "WireSimDialog.h"
 
 #include <QApplication>
 #include <QIcon>
@@ -51,7 +52,12 @@ int main(int argc, char *argv[]) {
         if (qEnvironmentVariableIsSet("FURCAM_TABS")) w.wire()->setTabs(true);
         if (qEnvironmentVariableIsSet("FURCAM_TAPER")) w.wire()->setAxes(1);
         if (const QString nc = qEnvironmentVariable("FURCAM_NCCHECK"); !nc.isEmpty()) w.openNcCheck(nc == QLatin1String("1") ? QString() : nc);
-        QTimer::singleShot(qEnvironmentVariableIsSet("FURCAM_NCCHECK") ? 7000 : 1200, &w, [&w, file] {
+        if (const double at = qEnvironmentVariable("FURCAM_WIRESIM").toDouble(); at > 0)  // simülasyon penceresi, süresinin bu oranında
+            if (WireSimDialog *d = w.openSim()) {
+                d->setTime(d->total() * at);
+                QTimer::singleShot(1500, d, [d, file] { d->grab().save(file + QStringLiteral(".sim.png")); });
+            }
+        QTimer::singleShot(qEnvironmentVariableIsSet("FURCAM_WIRESIM") ? 2500 : qEnvironmentVariableIsSet("FURCAM_NCCHECK") ? 7000 : 1200, &w, [&w, file] {
             w.grab().save(file);
             QApplication::quit();
         });

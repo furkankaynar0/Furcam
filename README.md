@@ -28,6 +28,9 @@ Kalıp işleme odaklı, Windows için C++ ile yazılmış CAM programı. İki ay
 - **Maliyet ve teklif (v0.84):** NC Kod > Maliyet. Saat ücreti, malzeme, takım ve adetten parça maliyeti ve birim fiyat çıkar; müşteriye teklif PDF'i yazılır (maliyet ayrıntısı görünmez). Ücretler yalnız bu bilgisayarda saklanır.
 - **Takım ömrü (v0.84):** NC Kod > Takım ömrü. Parça bitince adet eklenir, takımların kestiği dakika birikir; sınır dolunca NC kodu oluştururken uyarır.
 - **NC karşılaştırma (v0.84):** NC Kod > NC Karşılaştır. Eski ve yeni program yan yana, değişen satır ve sözcükler renkli.
+- **Tel: tutma bağı (v0.85):** Kesim > Tutma bağı. Göbekler küçük bağla durur; gece bütün konturlar (istenirse ince pasolarıyla) kesilir, program M00 ile durur, bağlar en sona kalır.
+- **Tel: 3B simülasyon (v0.85):** Kesim > 3B simülasyon (F8). Telin yolu, düşen göbek ya da parça, konik duvar.
+- **Tel: STEP / IGES (v0.85):** tel yönü modelden bulunur; daire ve yaylar tam ölçüsüyle gelir, eğik duvarlı kontur 4 eksen olur, boydan boya geçmeyen cepler alınmaz.
 
 Hedef makine: **Wellon VMC 1160, Mitsubishi M80 kontrol**, takım tutucu **BT40 ER32 pens**.
 
