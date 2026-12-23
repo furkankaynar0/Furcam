@@ -79,6 +79,7 @@ QIcon cmdIcon(Cmd c) {
     case Cmd::StockSetup: return art::line(QStringLiteral("package"));
     case Cmd::StockShow: return art::line(QStringLiteral("package-open"));
     case Cmd::StockDb: return art::line(QStringLiteral("database"));
+    case Cmd::PartCopies: return art::line(QStringLiteral("layout-grid"));
     case Cmd::Fixture: return art::line(QStringLiteral("grip"));
     case Cmd::Machine: return art::line(QStringLiteral("factory"));
     case Cmd::Material: return art::line(QStringLiteral("layers"));

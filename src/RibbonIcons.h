@@ -4,7 +4,7 @@
 
 enum class Cmd {
     Open, ImportDxf, TestPart, SaveStl, SaveGcode, Exit, About,
-    StockSetup, StockShow, StockDb, Fixture, Machine, Material, ToolLib, SetupPanel,
+    StockSetup, StockShow, StockDb, Fixture, PartCopies, Machine, Material, ToolLib, SetupPanel,
     Zero, PickPoint, RotCenter, Help,
     FindFeatures, FeatHole, FeatMill, FeatWire, FeatFlat, FeatOpen, FeatMixed, FeatSurface, FeatSpiral, FeatTurn, FeatGroupHoles,
     Refresh, SelectAll, ClearSel, ExpandAll, CollapseAll,

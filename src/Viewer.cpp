@@ -523,6 +523,13 @@ void Viewer::setStockBody(std::shared_ptr<const Mesh> body) {
     update();
 }
 
+void Viewer::setCopies(std::vector<QVector3D> offsets) {
+    if (offsets == m_copies) return;
+    m_copies = std::move(offsets);
+    m_linesDirty = true;
+    update();
+}
+
 void Viewer::setSection(int axis, double pos, bool flip) {
     m_clipAxis = std::clamp(axis, 0, 3);
     m_clipPos = pos;
@@ -557,6 +564,13 @@ Bounds Viewer::sceneBounds() const {
     if (m_stock.valid) {
         b.expand(m_stock.min);
         b.expand(m_stock.max);
+    }
+    if (b.valid && m_parts.empty()) {
+        const Bounds one = b;
+        for (const QVector3D &d : m_copies) {
+            b.expand(one.min + d);
+            b.expand(one.max + d);
+        }
     }
     if (!b.valid) {
         b.expand({-50, -50, 0});
@@ -664,6 +678,7 @@ void Viewer::rebuildLines() {
     }
 
     m_gridVertexCount = int(v.size());
+    const size_t stockFrom = v.size();
 
     // Ham parça tel kafes
     if (m_stockVisible && m_stock.valid && !m_stockEdges.empty()) {
@@ -694,6 +709,10 @@ void Viewer::rebuildLines() {
         const int e[12][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6}, {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
         for (const auto &ed : e) line(p[ed[0]], p[ed[1]], col);
     }
+
+    if (m_parts.empty())
+        for (size_t end = v.size(), c2 = 0; c2 < m_copies.size(); ++c2)
+            for (size_t i = stockFrom; i < end; ++i) v.push_back({v[i].pos + m_copies[c2], v[i].color});
 
     for (const Segment &sg : m_overlay) line(sg.a, sg.b, sg.color);
 
@@ -1002,6 +1021,23 @@ void Viewer::paintGL() {
         m_meshProg->setUniformValue("uClipOn", 0);
         m_meshProg->release();
         paintEdges(mvp);
+        if (m_parts.empty() && m_clipAxis == 0)
+            for (const QVector3D &d : m_copies) {
+                QMatrix4x4 shift;
+                shift.translate(d);
+                m_meshProg->bind();
+                m_meshProg->setUniformValue("uShadowOn", 0);
+                m_meshProg->setUniformValue("uModel", shift);
+                m_meshVao.bind();
+                glEnable(GL_POLYGON_OFFSET_FILL);
+                glDrawArrays(GL_TRIANGLES, 0, m_meshVertexCount);
+                glDisable(GL_POLYGON_OFFSET_FILL);
+                m_meshVao.release();
+                m_meshProg->setUniformValue("uModel", QMatrix4x4());
+                m_meshProg->setUniformValue("uShadowOn", shaded ? 1 : 0);
+                m_meshProg->release();
+                paintEdges(mvp * shift);
+            }
     }
 
     if (m_toolVertexCount > 0) {

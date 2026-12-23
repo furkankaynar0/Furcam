@@ -1224,6 +1224,20 @@ int MainWindow::selfTest() {
             setFixtureShown(true);
             check(m_setups[size_t(m_setup)].fixture == was, "mengene açınca ölçüler değişti");
         }
+        {   // çoklu parça: NC, süre, kayıt
+            PartLayout l;
+            l.kind = PartLayout::Grid;
+            l.nx = 2; l.ny = 2; l.dx = 400; l.dy = 300;
+            QString c1, c4;
+            generateGcode(c1, w, QStringLiteral("A"), false);
+            const double before = extraPartSeconds(false);
+            setPartLayout(l);
+            generateGcode(c4, w, QStringLiteral("A"), false);
+            check(!c1.contains(QStringLiteral("G52")) && c4.contains(QStringLiteral("G52 X400. Y300.")) && before == 0 && extraPartSeconds(false) > 0, "çoklu parça NC");
+            layoutDialog();
+            check(saveProjectTo(prj) && openProject(prj) && m_setups[size_t(m_setup)].layout == l, "çoklu parça saklanmıyor");
+            setPartLayout(PartLayout());
+        }
         {   // gerçek kütük: önceki bağlamadan, bayatlama, dosyadan, kaldırma
             activateSetup(1);
             check(stockFromPrevious() && m_stock.body && !stockBodyStale(), "önceki bağlamadan kütük");
@@ -1468,7 +1482,7 @@ void MainWindow::updateInfo() {
             allDone = allDone && !o.dirty;
         }
         text += QStringLiteral("<br><b>Program süresi:</b> %1%2 (%3 işlem, takım değişimleri dahil)")
-                    .arg(formatDuration(estimateProgramSeconds(list, m_machine)), allDone ? QString() : QStringLiteral("+"))
+                    .arg(formatDuration(estimateProgramSeconds(list, m_machine) + extraPartSeconds(false)), allDone ? QString() : QStringLiteral("+"))
                     .arg(m_ops.size());
     }
 
@@ -1528,6 +1542,21 @@ bool MainWindow::generateGcode(QString &code, QStringList &warnings, const QStri
         }
     std::vector<const Operation *> list;
     PostOptions po;
+    QStringList layoutWarnings;
+    auto fillCopies = [&](PostSetup &p, int i, const Bounds &box) {
+        const MillSetup &s = m_setups[size_t(i)];
+        if (s.layout.parts() < 2) return;
+        p.copies = s.layout.selects(s.wcs);
+        p.copyRestore = s.layout.restore(s.wcs);
+        p.copyNote = s.layout.describe(s.wcs);
+        p.clearZ = double(box.max.z()) + 10;
+        std::vector<int> used;
+        for (int k = 0; allSetups && k < int(m_setups.size()); ++k)
+            if (k != i) used.push_back(m_setups[size_t(k)].wcs);
+        std::vector<const Operation *> mine;
+        for (const Operation &op : i == m_setup ? m_ops : s.ops) mine.push_back(&op);
+        layoutWarnings << s.layout.issues(box, mine, m_tools, m_machine, s.wcs, used);
+    };
     if (allSetups)
         for (int i = 0; i < int(m_setups.size()); ++i) {
             const MillSetup &s = m_setups[size_t(i)];
@@ -1545,6 +1574,7 @@ bool MainWindow::generateGcode(QString &code, QStringList &warnings, const QStri
             p.name = s.name;
             p.origin = st.originPoint(mb);
             p.aAxis = st.rotaryCenter(mb, p.aY, p.aZ);
+            fillCopies(p, i, st.box(mb));
             po.setups.push_back(p);
             for (const Operation &op : cur ? m_ops : s.ops) {
                 list.push_back(&op);
@@ -1554,6 +1584,7 @@ bool MainWindow::generateGcode(QString &code, QStringList &warnings, const QStri
     else
         for (const auto &op : m_ops) list.push_back(&op);
     po.wcs = m_setups[size_t(m_setup)].wcs;
+    if (!allSetups) fillCopies(po.single, m_setup, m_stock.box(modelBounds()));
     po.programName = programName;
     po.workOrigin = m_stock.originPoint(modelBounds());
     po.maxRpm = m_maxRpm;
@@ -1566,8 +1597,9 @@ bool MainWindow::generateGcode(QString &code, QStringList &warnings, const QStri
     po.aUnclampCode = m_postAClampOff;
     po.inverseTime = m_postInverseTime;
     po.aAxis = m_stock.rotaryCenter(modelBounds(), po.aY, po.aZ);
-    po.cycleMinutes = estimateProgramSeconds(list, m_machine) / 60.0;
+    po.cycleMinutes = (estimateProgramSeconds(list, m_machine) + extraPartSeconds(allSetups)) / 60.0;
     warnings.clear();
+    warnings << layoutWarnings;
     code = postMitsubishiM80(list, m_tools, po, &warnings);
     warnings << checkMachineTravel(list, m_tools, m_machine);
     return true;

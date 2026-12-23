@@ -38,6 +38,8 @@ public:
     void setStockCylinder(bool cyl, double innerDia = 0);
     // Gerçek kütük: kutu yerine ağın keskin kenarları çizilir (boş: kutu / silindir)
     void setStockBody(std::shared_ptr<const Mesh> body);
+    // Tablada aynı parçadan birden çok: model ve kütük bu kaymalarla yeniden çizilir (tezgah görünümünde çizilmez)
+    void setCopies(std::vector<QVector3D> offsets);
     // Modeli göster / gizle (Katmanlar)
     void setMeshVisible(bool v);
     // Kesit görünümü: axis 0 kapalı, 1 X, 2 Y, 3 Z; pos düzlemin konumu (model), flip: diğer yarı gizlenir
@@ -155,6 +157,7 @@ protected:  // modelleme görünümü (ModelView) kamerayı ve seçimi kullanır
     bool m_stockVisible = true;
     bool m_stockCyl = false;
     std::shared_ptr<const Mesh> m_stockBody;
+    std::vector<QVector3D> m_copies;
     std::vector<QVector3D> m_stockEdges;
     float m_stockInnerD = 0;
     bool m_meshVisible = true;

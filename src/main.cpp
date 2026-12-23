@@ -95,6 +95,12 @@ int main(int argc, char *argv[]) {
         if (qEnvironmentVariableIsSet("FURCAM_AUTOPROG")) w.onAutoDrillHoles();
         if (qEnvironmentVariableIsSet("FURCAM_ROTDEMO")) w.rotaryDemo(qEnvironmentVariableIntValue("FURCAM_ROTDEMO"));
         if (qEnvironmentVariableIsSet("FURCAM_SETUP2")) w.setupDemo();  // ikinci bağlama örneği
+        if (const QStringList g = qEnvironmentVariable("FURCAM_LAYOUT").split('x'); g.size() == 4) {  // çoklu parça: 3x2x240x190
+            PartLayout l;
+            l.kind = PartLayout::Grid;
+            l.nx = g[0].toInt(); l.ny = g[1].toInt(); l.dx = g[2].toDouble(); l.dy = g[3].toDouble();
+            w.setPartLayout(l);
+        }
         if (qEnvironmentVariableIsSet("FURCAM_SIMAT")) w.simulateDemo(qEnvironmentVariable("FURCAM_SIMAT").toDouble());
         // FURCAM_ORBIT=<dx>,<dy>: görünüm fareyle bu kadar piksel sürüklenmiş gibi döner
         if (const QStringList o = qEnvironmentVariable("FURCAM_ORBIT").split(','); o.size() == 2)

@@ -415,7 +415,7 @@ private:
         if (t != Step::Rapid && !known) add(Issue::Error, m_line, QStringLiteral("unknown"), QStringLiteral("Takımın yeri belli olmadan kesme hareketi (önce G00 ile X Y Z verilmeli)"));
         if (known && target) {
             const QVector3D p{float(x), float(y), float(z)}, q{float(nx), float(ny), float(nz)};
-            if (p != q || std::abs(oldA - newA) > 1e-9) emitStep(t, p, q, oldA, newA);
+            if (p != q || std::abs(oldA - newA) > 1e-9) emitStep(t, p + m_shift, q + m_shift, oldA, newA);
         }
         x = nx;
         y = ny;
@@ -671,6 +671,13 @@ private:
                 if (m_wcs && m_wcs != q) add(Issue::Info, m_line, QStringLiteral("wcs%1").arg(q), QStringLiteral("G%1 iş koordinatına geçiyor; çizimde bütün sıfırlar üst üste gösterilir").arg(q / 10));
                 m_wcs = q;
                 break;
+            case 541: {  // G54.1 Pn: ek iş sıfırı
+                const int k = 1000 + (has('P') ? int(val('P')) : 0);
+                if (m_wcs && m_wcs != k) add(Issue::Info, m_line, QStringLiteral("wcs%1").arg(k), QStringLiteral("G54.1 P%1 iş koordinatına geçiyor; çizimde bütün sıfırlar üst üste gösterilir").arg(k - 1000));
+                m_wcs = k;
+                break;
+            }
+            case 520: break;
             case 40: case 50: case 51: case 90: case 210: case 280: case 300: case 501: case 640: case 611: case 610: case 690: case 150: break;
             case 200: add(Issue::Error, m_line, QStringLiteral("inch"), QStringLiteral("G20: program inç ölçüsünde")); break;
             default: unknownG(q);
@@ -694,6 +701,12 @@ private:
             if (has('Y')) y = kNaN;
             if (has('Z')) z = kNaN;
             if (has('A')) a = 0;
+            return;
+        }
+        if (hasG(52)) {  // yerel kaydırma: tezgah kıpırdamaz, takımın koordinatı değişir
+            if (has('X')) x += m_shift.x() - val('X'), m_shift.setX(float(val('X')));
+            if (has('Y')) y += m_shift.y() - val('Y'), m_shift.setY(float(val('Y')));
+            if (has('Z')) z += m_shift.z() - val('Z'), m_shift.setZ(float(val('Z')));
             return;
         }
         if (hasG(10) || hasG(92) || hasG(53) || hasG(65)) return;
@@ -762,6 +775,7 @@ private:
         });
     }
     int m_wcs = 0, m_staged = 0;
+    QVector3D m_shift;  // G52
 
     template <class G>
     void lathe(double *V, bool *H, const std::vector<int> &gs, G hasG) {

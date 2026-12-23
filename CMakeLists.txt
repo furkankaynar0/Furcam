@@ -42,6 +42,7 @@ add_library(furcamcore STATIC
   src/Mesh.cpp
   src/Stock.cpp
   src/StockBody.cpp
+  src/PartLayout.cpp
   src/Tool.cpp
   src/TestParts.cpp
   src/Geometry2D.cpp
@@ -151,6 +152,7 @@ add_library(furcamui STATIC
   src/MainWindowStrategy.cpp
   src/MainWindowTools.cpp
   src/MainWindowFixture.cpp
+  src/PartLayoutDialog.cpp
   src/FixtureDialog.cpp
   src/MainWindowExtras.cpp
   src/LatheExtras.cpp

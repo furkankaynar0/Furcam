@@ -38,6 +38,7 @@
 #include "TopDepth.h"
 #include "ProjectIO.h"
 #include "StockBody.h"
+#include "PartLayout.h"
 #include "Thumbnail.h"
 #include "Stock.h"
 #include "TestParts.h"
@@ -1112,6 +1113,85 @@ static void testFaz4() {
 }
 
 // Kademeli delikler: havuzlu, havşalı, pahlı cıvata delikleri tek unsur, otomatik programda matkap + havuz + havşa
+// Tablada çoklu parça: G52 dizisi ve ayrı sıfırlar; NC okuyucuyla geri okunur
+static void testPartLayout() {
+    ToolLibrary lib;
+    for (int n : {1, 2}) {
+        Tool t;
+        t.number = n;
+        t.type = n == 1 ? ToolType::FlatEndMill : ToolType::Drill;
+        t.diameter = 10;
+        lib.tools.push_back(t);
+    }
+    Operation a;
+    a.name = "CEVRE";
+    a.p.toolNumber = 1;
+    a.p.rpm = 3000; a.p.feed = 500; a.p.plungeFeed = 200;
+    auto mv = [&](Move::Type ty, float x, float y, float z) { Move m; m.type = ty; m.p = {x, y, z}; a.path.moves.push_back(m); };
+    mv(Move::Rapid, -6, -6, 5); mv(Move::Plunge, -6, -6, -5); mv(Move::Feed, 56, -6, -5); mv(Move::Feed, 56, 36, -5); mv(Move::Rapid, 56, 36, 5);
+    Operation b;
+    b.name = "DELIK";
+    b.type = OpType::Drilling;
+    b.p.toolNumber = 2;
+    b.p.rpm = 1000; b.p.feed = 100;
+    DrillCycle c;
+    c.kind = DrillCycle::Peck;
+    c.holes = {{10, 10}, {40, 20}};
+    c.topZ = 0; c.depthZ = -12; c.rPlane = 2; c.peck = 3;
+    b.path.cycles.push_back(c);
+    PartLayout l;
+    l.kind = PartLayout::Grid;
+    l.nx = 3; l.ny = 2; l.dx = 80; l.dy = 60;
+    CHECK(l.parts() == 6 && near(l.offset(3).x(), 160, 1e-6) && near(l.offset(3).y(), 60, 1e-6) && near(l.offset(5).x(), 0, 1e-6));
+    PostOptions po;
+    const QString one = postMitsubishiM80({&a, &b}, lib, po);
+    CHECK(!one.contains("G52") && !one.contains("M98"));
+    po.single.copies = l.selects(54);
+    po.single.copyRestore = l.restore(54);
+    po.single.copyNote = l.describe(54);
+    po.single.clearZ = 10;
+    const QString code = postMitsubishiM80({&a, &b}, lib, po);
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_LAYOUT")) std::fprintf(stderr, "%s\n", qPrintable(code));
+    CHECK(code.count("M06") == 2 && code.count("M98 H8001") == 6 && code.count("M98 H8002") == 6 && code.count("G52 X0. Y0.") == 5);
+    nc::Options no;
+    no.knownTools = {1, 2};
+    const nc::Program p1 = nc::read(one, nc::Dialect::Mill, no), p6 = nc::read(code, nc::Dialect::Mill, no);
+    for (const nc::Issue &i : p6.issues) std::fprintf(stderr, "  çoklu parça NC: %d %s\n", i.line + 1, qPrintable(i.text));
+    CHECK(p6.count(nc::Issue::Error) == 0 && p6.count(nc::Issue::Warning) == p1.count(nc::Issue::Warning));
+    CHECK(near(p6.feedLength, 6 * p1.feedLength, 0.01));
+    CHECK(near(p6.cutBounds.max.x(), p1.cutBounds.max.x() + 160, 0.01) && near(p6.cutBounds.max.y(), p1.cutBounds.max.y() + 60, 0.01));
+    // Parçalar arası yatay hareket yalnız geçiş yüksekliğinde
+    for (const nc::Step &s : p6.steps)
+        if (s.type == nc::Step::Rapid && std::hypot(s.to.x() - s.from.x(), s.to.y() - s.from.y()) > 45) CHECK(s.from.z() >= 9.99 && s.to.z() >= 9.99);
+    PartLayout w;
+    w.kind = PartLayout::Offsets;
+    w.count = 3;
+    po.single.copies = w.selects(54);
+    po.single.copyRestore = w.restore(54);
+    const QString off = postMitsubishiM80({&a, &b}, lib, po);
+    CHECK(off.contains("\nG55\nG0 X-6. Y-6.\nZ10.\nM98 H8001") && off.contains("\nG56\n") && nc::read(off, nc::Dialect::Mill, no).count(nc::Issue::Error) == 0);
+    w.extended = true;
+    CHECK(w.selects(54)[2] == "G54.1 P3");
+    po.single.copies = w.selects(54);
+    CHECK(near(nc::read(postMitsubishiM80({&a, &b}, lib, po), nc::Dialect::Mill, no).feedLength, 3 * p1.feedLength, 0.01));
+    // Uyarılar
+    Bounds sb;
+    sb.expand({0, 0, -20});
+    sb.expand({50, 30, 0});
+    MachineLimits m;
+    CHECK(l.issues(sb, {&a}, lib, m, 54, {}).isEmpty());
+    PartLayout tight = l;
+    tight.dx = 58;
+    CHECK(l.issues(sb, {&a}, lib, m, 54, {}).isEmpty() && tight.issues(sb, {&a}, lib, m, 54, {}).size() == 1);
+    tight.dx = 40;
+    CHECK(tight.issues(sb, {&a}, lib, m, 54, {}).size() == 1);
+    tight.dx = 600;
+    CHECK(tight.issues(sb, {&a}, lib, m, 54, {}).size() == 1);
+    w.extended = false;
+    CHECK(w.issues(sb, {&a}, lib, m, 54, {55}).size() == 1 && w.issues(sb, {&a}, lib, m, 58, {}).size() == 1);
+    CHECK(PartLayout::fromJson(l.toJson()) == l);
+}
+
 // Gerçek kütük: birinci bağlamadan kalan parça ikincinin kütüğü olur
 static void testStockBody() {
     Mesh box = makeTestPart(TestPart::BoltPlate);  // 160x100x30
@@ -6900,6 +6980,7 @@ int main() {
     if (qEnvironmentVariableIsSet("FURCAM_TEST_A4")) { testAxis4(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_NC")) { testNcReader(); testPocketContourDrill(); testLathe(); testLatheCMill(); testWireEdm(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LTAP")) { testLatheTap(); testLatheAuto(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_LAYOUT")) { testPartLayout(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_STOCK")) { testStockBody(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V083")) { testStepHoles(); testFaz5(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_WIRE")) { testWireEdm(); testWireV059(); return g_fail ? 1 : 0; }
@@ -6930,6 +7011,7 @@ int main() {
     testFaz4();
     testStepHoles();
     testStockBody();
+    testPartLayout();
     testFaz5();
     testFaz6();
     testRoughOptions();

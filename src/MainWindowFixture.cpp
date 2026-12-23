@@ -3,7 +3,9 @@
 #include "MainWindow.h"
 #include "Art.h"
 #include "DialogCheck.h"
+#include "Checks.h"
 #include "FixtureDialog.h"
+#include "PartLayoutDialog.h"
 #include "CadImport.h"
 #include "ProjectIO.h"
 #include "StockBody.h"
@@ -92,6 +94,7 @@ void MainWindow::activateSetup(int i) {
 void MainWindow::resetSetups() {
     m_setups.assign(1, MillSetup());
     m_setup = 0;
+    showCopies();
     refreshSetupBar();
 }
 
@@ -102,6 +105,7 @@ QByteArray MainWindow::setupsFingerprint() const {
         h.addData(s.name.toUtf8());
         h.addData(QByteArray::number(s.wcs));
         h.addData(QJsonDocument(s.fixture.toJson()).toJson(QJsonDocument::Compact));
+        if (s.layout.parts() > 1) h.addData(QJsonDocument(s.layout.toJson()).toJson(QJsonDocument::Compact));
         if (i == m_setup) continue;
         h.addData(projectFingerprint(s.mesh, s.drawing, s.stock, m_machine, m_featOpts, 0, 0, ToolLibrary(), s.ops));
     }
@@ -460,6 +464,78 @@ void MainWindow::updateStockBodyUi() {
     for (QWidget *w : std::initializer_list<QWidget *>{m_offXY, m_offTop, m_offBottom, m_stockShape}) w->setEnabled(!on);
     m_stockDia->setEnabled(!on && m_stock.shape == 1);
     m_stockInner->setEnabled(!on && m_stock.shape == 1);
+}
+
+double MainWindow::extraPartSeconds(bool all) const {
+    double t = 0;
+    for (int i = 0; i < int(m_setups.size()); ++i) {
+        if (!all && i != m_setup) continue;
+        const int n = m_setups[size_t(i)].layout.parts();
+        if (n < 2) continue;
+        for (const Operation &op : i == m_setup ? m_ops : m_setups[size_t(i)].ops) t += (n - 1) * estimateSeconds(op.path, op.p, m_machine);
+    }
+    return t;
+}
+
+void MainWindow::showCopies() {
+    const PartLayout &l = m_setups[size_t(m_setup)].layout;
+    std::vector<QVector3D> at;
+    for (int k = 1; l.kind == PartLayout::Grid && k < l.parts(); ++k) at.push_back(l.offset(k));
+    m_viewer->setCopies(std::move(at));
+}
+
+void MainWindow::setPartLayout(const PartLayout &l) {
+    m_setups[size_t(m_setup)].layout = l;
+    showCopies();
+    if (!m_showingSim) m_viewer->fitAll();
+    refreshTree();
+    updateInfo();
+    refreshSetupBar();
+    if (m_ncView && !m_ncView->toPlainText().isEmpty()) onGcodePreview();
+}
+
+void MainWindow::layoutDialog() {
+    const Bounds mb = modelBounds();
+    if (!mb.valid) {
+        QMessageBox::information(this, QStringLiteral("Çoklu parça"), QStringLiteral("Önce bir model ya da çizim açın."));
+        return;
+    }
+    if (m_stock.rotary) {
+        QMessageBox::information(this, QStringLiteral("Çoklu parça"), QStringLiteral("4. eksen açıkken çoklu parça kullanılamaz."));
+        return;
+    }
+    const Bounds sb = m_stock.box(mb);
+    std::vector<const Operation *> ops;
+    double dia = 0;
+    for (const Operation &o : m_ops) {
+        ops.push_back(&o);
+        if (const Tool *t = m_tools.find(o.p.toolNumber)) dia = std::max(dia, t->diameter);
+    }
+    std::vector<int> used;
+    for (int i = 0; i < int(m_setups.size()); ++i)
+        if (i != m_setup) used.push_back(m_setups[size_t(i)].wcs);
+    const int wcs = m_setups[size_t(m_setup)].wcs;
+    double one = 0;
+    for (const Operation *o : ops) one += estimateSeconds(o->path, o->p, m_machine);
+    const double whole = estimateProgramSeconds(ops, m_machine);
+    PartLayoutDialog dlg(m_setups[size_t(m_setup)].layout, sb.size(), dia > 0 ? dia : 20, [&](const PartLayout &l) {
+        PartLayoutDialog::Info i;
+        i.text = QStringLiteral("<b>%1</b>").arg(l.describe(wcs));
+        if (whole > 0) {
+            const double t = whole + (l.parts() - 1) * one;
+            i.text += QStringLiteral("<br>Toplam %1, parça başına %2").arg(formatDuration(t), formatDuration(t / l.parts()));
+        }
+        i.issues = l.issues(sb, ops, m_tools, m_machine, wcs, used);
+        return i;
+    }, this);
+    if (m_quiet) {  // sınama
+        dlg.show();
+        for (int k = 0; k < 5; ++k) QCoreApplication::processEvents();
+        dialogcheck::shoot(&dlg, QStringLiteral("coklu-parca"));
+        for (const QString &b : dialogcheck::clipped(&dlg)) fprintf(stderr, "SELFTEST kesik: %s\n", qPrintable(b));
+        return;
+    }
+    if (dlg.exec() == QDialog::Accepted) setPartLayout(dlg.layout());
 }
 
 void MainWindow::fixtureDialog() {

@@ -9,6 +9,7 @@
 #include "MillMachine.h"
 #include "OpMemoryDialogs.h"
 #include "SetupSheet.h"
+#include "PartLayout.h"
 #include "Operations.h"
 #include "Stock.h"
 #include "Tool.h"
@@ -85,8 +86,12 @@ public:
     void removeSetup(int i);
     void newSetupDialog();
     void fixtureDialog();
+    void layoutDialog();                       // Çoklu parça
+    void showCopies();                         // öbür parçalar 3B görünümde
+    double extraPartSeconds(bool all) const;   // ilk parçadan sonrakilerin kesme süresi (all: bütün bağlamalar)
     void setFixtureShown(bool on);  // simülasyonda mengeneli / mengenesiz görünüm (çarpışma da buna uyar)
     int setupCount() const { return int(m_setups.size()); }
+    void setPartLayout(const PartLayout &l);
     void setupDemo();  // ekran görüntüsü
 
 private slots:
@@ -192,6 +197,7 @@ private:
         QString name = QStringLiteral("Bağlama 1");
         int wcs = 54;
         machine::Fixture fixture;
+        PartLayout layout;     // tabladaki parça sayısı
         // Yalnız etkin değilken dolu
         Mesh mesh;
         Drawing2D drawing;

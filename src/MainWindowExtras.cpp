@@ -255,6 +255,7 @@ sheet::Sheet MainWindow::buildSheet() {
             const machine::MillMachine mm0 = machine::buildMill(sb, f);
             const QString hold = f.hidden ? QStringLiteral("Belirtilmedi (mengene kapalı)") : f.kind == machine::Fixture::None ? QStringLiteral("Mıknatıs / vakum") : mm0.vise ? (f.name.isEmpty() ? QStringLiteral("Mengene") : f.name) : QStringLiteral("Pabuç");
             pg.info.push_back({QStringLiteral("Bağlama"), hold});
+            if (st.layout.parts() > 1) pg.info.push_back({QStringLiteral("Tablada"), st.layout.kind == PartLayout::Grid ? QStringLiteral("%1 parça (%2 x %3)").arg(st.layout.parts()).arg(st.layout.nx).arg(st.layout.ny) : QStringLiteral("%1 parça").arg(st.layout.parts())});
             if (mm0.vise && f.kind != machine::Fixture::None) {
                 pg.info.push_back({QStringLiteral("Tutma boyu"), mm(f.gripFor(sb)) + QStringLiteral(" mm")});
                 pg.info.push_back({QStringLiteral("Çeneden dışarı"), mm(ss.z() - f.gripFor(sb)) + QStringLiteral(" mm")});
@@ -282,7 +283,7 @@ sheet::Sheet MainWindow::buildSheet() {
             }
             pg.tools.push_back(tl);
         }
-        if (!list.empty()) pg.total = QStringLiteral("Toplam süre: %1").arg(formatDuration(estimateProgramSeconds(list, m_machine)));
+        if (!list.empty()) pg.total = QStringLiteral("Toplam süre: %1").arg(formatDuration(estimateProgramSeconds(list, m_machine) + extraPartSeconds(false)));
         s.pages.push_back(std::move(pg));
     }
     swapSetupData(back);

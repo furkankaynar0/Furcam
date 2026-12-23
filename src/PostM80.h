@@ -15,6 +15,11 @@ struct PostSetup {
     QVector3D origin;
     bool aAxis = false;
     double aY = 0, aZ = 0;
+    // Tablada aynı parçadan birden çok (PartLayout): her parçaya geçiş kodu, sonda dönüş kodu; clearZ parçalar arası
+    // geçiş yüksekliği (model Z). Boş ya da tek: normal yazılır
+    std::vector<QString> copies;
+    QString copyRestore, copyNote;
+    double clearZ = 0;
 };
 
 struct PostOptions {
@@ -22,6 +27,7 @@ struct PostOptions {
     int wcs = 54;                    // İş sıfırı (G54...G59)
     // Birden çok bağlama tek programda: arada takım yukarı, tabla öne, M00 (parça çevrilir). setupOf: ops ile aynı boyda
     std::vector<PostSetup> setups;
+    PostSetup single;                // tek bağlamada yalnız copies / copyRestore / copyNote / clearZ kullanılır
     std::vector<int> setupOf;
     QString programName = QStringLiteral("FURCAM");
     QVector3D workOrigin;            // G54 sıfırının model koordinatındaki yeri
