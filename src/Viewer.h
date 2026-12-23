@@ -56,7 +56,8 @@ public:
     void setPartMesh(int i, const Mesh &mesh);
     void setPartTransform(int i, const QMatrix4x4 &m);
     void setPartVisible(int i, bool v);
-    void setPartCutaway(int i, bool on); // açık: arkadan / alttan bakışta görüşü kapatan kısmı çizilmez
+    // Kamera tezgahın arkasına / altına geçince bu parça yavaşça kaybolur, içerisi görünür kalır
+    void setPartHide(int i, bool fromBack, bool fromBelow);
     void setPartLiquid(int i, bool on);  // açık: yarı saydam çizilir, gölge düşürmez
     void setPartShadow(int i, bool on);  // kapalı: gölge düşürmez (kabin duvarları)
     int partCount() const { return int(m_parts.size()); }
@@ -133,7 +134,7 @@ private:
         Mesh mesh;
         QMatrix4x4 xf;
         bool visible = true;
-        bool shadow = true, cutaway = false, liquid = false;
+        bool shadow = true, hideBack = false, hideBelow = false, liquid = false;
         bool dirty = true;
         int count = 0;
         QOpenGLVertexArrayObject vao;

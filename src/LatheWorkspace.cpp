@@ -2142,8 +2142,9 @@ void LatheWorkspace::updateMachine3D() {
         m_machine3d->m = machine::buildLathe(m_job.stock, m_job.tools, st);
         m_view3d->setParts(m_machine3d->m.parts);
         m_view3d->setPartShadow(machine::LatheMachine::Cabin, false);
-        m_view3d->setPartCutaway(machine::LatheMachine::Body, true);
-        m_view3d->setPartCutaway(machine::LatheMachine::Carriage, true);
+        m_view3d->setPartHide(machine::LatheMachine::Bed, true, true);
+        m_view3d->setPartHide(machine::LatheMachine::Carriage, true, true);
+        m_view3d->setPartHide(machine::LatheMachine::TurretBody, true, true);
         m_view3d->setPartLiquid(machine::LatheMachine::Coolant, true);
         if (m_simTool) m_view3d->setPartMesh(machine::LatheMachine::Coolant, machine::latheCoolant(*m_simTool));
         m_view3d->setFitBox(m_machine3d->m.fit);
@@ -2151,8 +2152,9 @@ void LatheWorkspace::updateMachine3D() {
         m_machineShown = true;
         m_machineStation = st;
     } else if (st != m_machineStation) {
-        Mesh tu, lc;
-        machine::latheTurretMeshes(m_job.tools, st, tu, lc);
+        Mesh tu, lc, body;
+        machine::latheTurretMeshes(m_job.tools, st, tu, lc, body);
+        m_view3d->setPartMesh(machine::LatheMachine::TurretBody, body);
         m_view3d->setPartMesh(machine::LatheMachine::Turret, tu);
         m_view3d->setPartMesh(machine::LatheMachine::LiveCutter, lc);
         m_view3d->setPartMesh(machine::LatheMachine::Coolant, m_simTool ? machine::latheCoolant(*m_simTool) : Mesh());
@@ -2165,6 +2167,7 @@ void LatheWorkspace::updateMachine3D() {
     const auto xf = machine::latheTransforms(m_machine3d->m, m_simZ, m_simR, chuckDeg, m_liveSpin, m_simTool);
     for (int i = 0; i < int(xf.size()); ++i) m_view3d->setPartTransform(i, xf[size_t(i)]);
     m_view3d->setPartVisible(machine::LatheMachine::Turret, m_simTool != nullptr);
+    m_view3d->setPartVisible(machine::LatheMachine::TurretBody, m_simTool != nullptr);
     m_view3d->setPartVisible(machine::LatheMachine::LiveCutter, m_simTool && m_simTool->isLive());
     {  // soğutma: işlemde açıksa ve takım keserken akar
         bool flow = false;

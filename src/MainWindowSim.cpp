@@ -539,7 +539,9 @@ void MainWindow::simApplyMachine(bool on) {
         std::vector<Mesh> parts = m_simMachine->m.parts;
         m_viewer->setParts(std::move(parts));
         m_viewer->setPartShadow(machine::MillMachine::Cabin, false);
-        m_viewer->setPartCutaway(machine::MillMachine::Column, true);
+        m_viewer->setPartHide(machine::MillMachine::Column, true, false);
+        m_viewer->setPartHide(machine::MillMachine::Frame, false, true);
+        m_viewer->setPartHide(machine::MillMachine::Saddle, false, true);
         m_viewer->setPartLiquid(machine::MillMachine::Coolant, true);
         m_simGauge = -1;
         m_viewer->setFitBox(m_simMachine->m.fit);

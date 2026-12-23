@@ -408,9 +408,13 @@ int Launcher::testFileList() {
         }
         for (const QSize &sz : {QSize(1280, 700), QSize(1280, 760), QSize(1280, 820), QSize(1400, 900), QSize(1600, 860), QSize(1920, 1040)}) {
             resize(sz);
+            // Geç gelen tek bir boyut olayı oynama değildir; durmadan yinelenirse sayaç hiç sıfırda kalmaz
             spin(25);
-            moves.n = 0;
-            spin(35);
+            for (int k = 0; k < 10; ++k) {
+                moves.n = 0;
+                spin(35);
+                if (moves.n == 0) break;
+            }
             const bool two = count < 2 || (m_files->visualItemRect(m_files->item(1)).left() > m_files->visualItemRect(m_files->item(0)).left() &&
                                            m_files->visualItemRect(m_files->item(1)).right() <= m_files->viewport()->width());
             if (moves.n > 0 || !two) {

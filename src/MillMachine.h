@@ -13,7 +13,7 @@ namespace machine {
 // Tüm parçalar iş parçası (G54) koordinatında çizilir: tabla ve mengene parçayla sabittir, kızak / kolon / kafa
 // takım ucuyla birlikte hareket eder (tabla hareketinin tersi).
 struct MillMachine {
-    enum Part { Table = 0, Saddle = 1, Column = 2, Head = 3, Cabin = 4, Coolant = 5, PartCount };
+    enum Part { Table = 0, Saddle = 1, Column = 2, Head = 3, Cabin = 4, Coolant = 5, Frame = 6, PartCount };
     std::vector<Mesh> parts;        // Part sırasıyla
     struct Box {
         QString name;

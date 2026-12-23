@@ -58,7 +58,7 @@ uniform int uShadowOn;
 uniform sampler2DShadow uShadowMap;
 uniform vec3 uLightDir;
 uniform float uTexel;
-uniform float uCut;       // bu uzaklıktan yakın yüzeyler çizilmez (0: kapalı)
+uniform float uFade;      // 0 tam görünür, 1 görünmez (arada noktalı geçiş)
 out vec4 fragColor;
 float band(float x, float c, float w, float soft) { return smoothstep(c - w - soft, c - w + soft, x) * (1.0 - smoothstep(c + w - soft, c + w + soft, x)); }
 vec3 studio(vec3 r) {
@@ -84,7 +84,7 @@ float noise(vec2 p) {
 }
 void main() {
     if (uClipOn != 0 && dot(uClip.xyz, vWorld) > uClip.w) discard;
-    if (uCut > 0.0 && 1.0 / gl_FragCoord.w < uCut) discard;
+    if (uFade > 0.0 && hash(gl_FragCoord.xy) < uFade) discard;
     int kind = int(floor(vColor.r * 0.5 + 0.001));  // MachineParts.h: 0 metal, 1 boya, 2 mat, 3 taşlanmış / paslanmaz sac
     vec3 col = vColor - vec3(float(kind) * 2.0, 0.0, 0.0);
     vec3 n = normalize(vNormal), wn = normalize(vWorldN);
@@ -337,8 +337,10 @@ void Viewer::setPartTransform(int i, const QMatrix4x4 &m) {
     update();
 }
 
-void Viewer::setPartCutaway(int i, bool on) {
-    if (i >= 0 && i < int(m_parts.size())) m_parts[size_t(i)]->cutaway = on;
+void Viewer::setPartHide(int i, bool fromBack, bool fromBelow) {
+    if (i < 0 || i >= int(m_parts.size())) return;
+    m_parts[size_t(i)]->hideBack = fromBack;
+    m_parts[size_t(i)]->hideBelow = fromBelow;
     update();
 }
 
@@ -1007,9 +1009,7 @@ void Viewer::paintGL() {
         m_meshProg->setUniformValue("uOffset", QVector3D());
         // Arka yüzler çizilmez: kabinin bakana dönük duvarı kendiliğinden açılır, içerisi her yönden görünür
         glEnable(GL_CULL_FACE);
-        // Kamera tezgahın arkasına ya da altına geçtikçe yatak / kolon gibi büyük gövdeler açılır, parça görünür kalır
-        const float behind = std::clamp(std::max(view(2, 1), -view(2, 2)) / 0.25f, 0.0f, 1.0f);
-        const float cut = eyeDistance() - std::min(m_scale * 0.5f, 450.0f) - (1.0f - behind) * 6000.0f;
+        const float back = std::clamp((view(2, 1) - 0.02f) / 0.2f, 0.0f, 1.0f), below = std::clamp((-view(2, 2) - 0.02f) / 0.2f, 0.0f, 1.0f);
         for (const bool liquid : {false, true}) {
             if (liquid) {
                 glEnable(GL_BLEND);
@@ -1018,14 +1018,16 @@ void Viewer::paintGL() {
             }
             for (auto &p : m_parts) {
                 if (p->count <= 0 || !p->visible || p->liquid != liquid) continue;
+                const float fade = std::max(p->hideBack ? back : 0.0f, p->hideBelow ? below : 0.0f);
+                if (fade >= 1.0f) continue;
                 m_meshProg->setUniformValue("uModel", p->xf);
-                m_meshProg->setUniformValue("uCut", p->cutaway && behind > 0 ? std::max(cut, 0.0f) : 0.0f);
+                m_meshProg->setUniformValue("uFade", fade);
                 p->vao.bind();
                 glDrawArrays(GL_TRIANGLES, 0, p->count);
                 p->vao.release();
             }
         }
-        m_meshProg->setUniformValue("uCut", 0.0f);
+        m_meshProg->setUniformValue("uFade", 0.0f);
         glDepthMask(GL_TRUE);
         glDisable(GL_BLEND);
         glDisable(GL_CULL_FACE);

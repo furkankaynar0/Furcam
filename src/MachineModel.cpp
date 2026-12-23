@@ -217,7 +217,7 @@ MillMachine buildMill(const Bounds &sbIn) {
     constexpr double xw = 1290, yf = -800, yb = 640;  // kabin iç yüzleri
     const double zw = TT - 330, zt = TT + 1180;
     {
-        MeshBuild b(M.parts[MillMachine::Column]);
+        MeshBuild b(M.parts[MillMachine::Frame]);
         rbox(b, V(0, 260, TT - 800), V(2420, 2260, 200), 25, cAnthracite);
         rbox(b, V(0, 200, TT - 560), V(940, 1980, 360), 30, cCast);
         for (int s = -1; s <= 1; s += 2) {  // kabinin alt çerçevesi
@@ -229,7 +229,9 @@ MillMachine buildMill(const Bounds &sbIn) {
         b.xf.rotate(90, 0, 0, 1);
         teleCover(b, -90, yf + 6, 860, TT - 206, 4, 130);
         teleCover(b, -110, yb - 4, 860, TT - 206, 4, 130);
-        b.xf = QMatrix4x4();
+    }
+    {
+        MeshBuild b(M.parts[MillMachine::Column]);
         // kolon: geniş ayak, dar gövde, önde kızak yüzü
         rbox(b, V(0, 1120, TT - 330), V(1180, 940, 640), 50, cCast);
         rbox(b, V(0, 1110, TT + 760), V(840, 800, 2000), 45, cWhite);
@@ -362,12 +364,12 @@ MillMachine buildMill(const Bounds &sbIn) {
             std::vector<QVector3D> helix;
             const double xm = (xi + xt) / 2;
             for (int k = 0; k <= 88; ++k) helix.push_back(V(xm + 52 * std::cos(k * kPi / 4), yf + 20 + k * (D - 40) / 88, TT - 505 + 52 * std::sin(k * kPi / 4)));
-            tube(b, helix, 9, cSteel);
-            const QMatrix4x4 keep = b.xf;
-            b.xf.translate(float(xm), float(yf), float(TT - 505));
-            b.xf.rotate(-90, 1, 0, 0);
-            b.cyl(16, 0, D, 20, cSteel);
-            b.xf = keep;
+            MeshBuild screw(M.parts[MillMachine::Frame]);  // alttan bakışta taban ile birlikte gizlenir
+            screw.xf = b.xf;
+            tube(screw, helix, 9, cSteel);
+            screw.xf.translate(float(xm), float(yf), float(TT - 505));
+            screw.xf.rotate(-90, 1, 0, 0);
+            screw.cyl(16, 0, D, 20, cSteel);
         }
     }
     // --- Kafa (Z): yerel orijin iş mili burnu (mastar hattı)
@@ -457,7 +459,7 @@ std::vector<QMatrix4x4> millTransforms(const MillMachine &m, const QVector3D &ti
     std::vector<QMatrix4x4> x(MillMachine::PartCount);
     x[MillMachine::Saddle].translate(tip.x(), m.tableCenter.y(), 0);
     x[MillMachine::Column].translate(tip.x(), tip.y(), 0);
-    x[MillMachine::Cabin] = x[MillMachine::Column];
+    x[MillMachine::Cabin] = x[MillMachine::Frame] = x[MillMachine::Column];
     x[MillMachine::Coolant].translate(tip.x(), tip.y(), float(tip.z() + gauge));
     x[MillMachine::Head].translate(tip.x(), tip.y(), float(tip.z() + gauge));
     return x;
@@ -677,8 +679,9 @@ Mesh latheCoolant(const lathe::Tool &t) {
     return m;
 }
 
-void latheTurretMeshes(const std::vector<lathe::Tool> &tools, int active, Mesh &turret, Mesh &liveCutter) {
+void latheTurretMeshes(const std::vector<lathe::Tool> &tools, int active, Mesh &turret, Mesh &liveCutter, Mesh &body) {
     turret = Mesh();
+    body = Mesh();
     liveCutter = Mesh();
     const double TR = kTR;
     const lathe::Tool *at = nullptr;
@@ -701,34 +704,37 @@ void latheTurretMeshes(const std::vector<lathe::Tool> &tools, int active, Mesh &
     b.revolve({{0, -76}, {62, -76}, {74, -70}, {78, -60}}, 56, cGround);
     b.revolve({{112, -61.5}, {118, -61.5}}, 72, cDark);
     b.revolve({{128, 60}, {128, 78}, {118, 84}, {118, 116}, {0, 116}}, 56, cGround);
-    // taret gövdesi, indeksleme ve tahrik motorları, X kızağı (yatağa oturur)
-    b.xf = toTip;
-    rbox(b, V(262, 10, 0), V(300, 350, 330), 42, cWhite);
-    rbox(b, V(262, 10, 0), V(306, 300, 30), 4, cAnthracite);
-    rbox(b, V(270, 208, 0), V(390, 74, 470), 12, cCast);
-    for (int sx = -1; sx <= 1; sx += 2)
-        for (int su = -1; su <= 1; su += 2) {
+    {
+        // taret gövdesi, indeksleme ve tahrik motorları, X kızağı (yatağa oturur)
+        MeshBuild b(body);
+        b.xf = toTip;
+        rbox(b, V(262, 10, 0), V(300, 350, 330), 42, cWhite);
+        rbox(b, V(262, 10, 0), V(306, 300, 30), 4, cAnthracite);
+        rbox(b, V(270, 208, 0), V(390, 74, 470), 12, cCast);
+        for (int sx = -1; sx <= 1; sx += 2)
+            for (int su = -1; su <= 1; su += 2) {
+                const QMatrix4x4 keep = b.xf;
+                b.xf.translate(float(270 + sx * 172), 171, float(su * 205));
+                b.xf.rotate(90, 1, 0, 0);
+                capScrew(b, 0, 0, 0, 11, cDark);
+                b.xf = keep;
+            }
+        b.xf = toTip * axisX();
+        {
             const QMatrix4x4 keep = b.xf;
-            b.xf.translate(float(270 + sx * 172), 171, float(su * 205));
-            b.xf.rotate(90, 1, 0, 0);
-            capScrew(b, 0, 0, 0, 11, cDark);
+            b.xf.translate(-60, -40, 0);
+            b.cyl(82, 410, 560, 44, cAnthracite);
+            b.revolve({{82, 560}, {86, 566}, {86, 620}, {76, 632}, {0, 632}}, 44, cBlack);
+            b.xf = keep;
+            b.xf.translate(85, 40, 0);
+            b.cyl(58, 410, 540, 40, cAnthracite);
+            b.revolve({{58, 540}, {62, 544}, {62, 588}, {54, 596}, {0, 596}}, 40, cBlack);
             b.xf = keep;
         }
-    b.xf = toTip * axisX();
-    {
-        const QMatrix4x4 keep = b.xf;
-        b.xf.translate(-60, -40, 0);
-        b.cyl(82, 410, 560, 44, cAnthracite);
-        b.revolve({{82, 560}, {86, 566}, {86, 620}, {76, 632}, {0, 632}}, 44, cBlack);
-        b.xf = keep;
-        b.xf.translate(85, 40, 0);
-        b.cyl(58, 410, 540, 40, cAnthracite);
-        b.revolve({{58, 540}, {62, 544}, {62, 588}, {54, 596}, {0, 596}}, 40, cBlack);
-        b.xf = keep;
+        b.xf = toTip;
+        tube(b, {V(330, 60, 160), V(350, 60, 230), V(430, 90, 300), V(560, 150, 330), V(690, 230, 300)}, 17, cBlack, true);
+        tube(b, {V(280, 90, 160), V(300, 95, 250), V(400, 130, 340), V(560, 190, 380), V(700, 250, 350)}, 12, cBlack, true);
     }
-    b.xf = toTip;
-    tube(b, {V(330, 60, 160), V(350, 60, 230), V(430, 90, 300), V(560, 150, 330), V(690, 230, 300)}, 17, cBlack, true);
-    tube(b, {V(280, 90, 160), V(300, 95, 250), V(400, 130, 340), V(560, 190, 380), V(700, 250, 350)}, 12, cBlack, true);
     for (int i = 0; i < 12; ++i) {
         const int st = i + 1;
         const double ang = (st - (active > 0 ? active : 1)) * 30.0;
@@ -778,6 +784,7 @@ void latheTurretMeshes(const std::vector<lathe::Tool> &tools, int active, Mesh &
         }
     }
     fixWinding(turret);
+    fixWinding(body);
     fixWinding(liveCutter);
 }
 
@@ -803,28 +810,14 @@ LatheMachine buildLathe(const lathe::Stock &s, const std::vector<lathe::Tool> &t
     // --- Gövde (sabit)
     {
         MeshBuild b(M.parts[LatheMachine::Body]);
-        // iş mili kutusu ve burun
+        // iş mili burnu
         b.xf = axisX();
         b.revolve({{0, x0 - 10}, {182, x0 - 10}, {182, x0 + 14}, {174, x0 + 22}, {150, x0 + 22}, {150, hx + 74}, {144, hx + 80}, {0, hx + 80}}, 72, cGround);
         for (int k = 0; k < 8; ++k) capScrew(b, 164 * std::cos(k * kPi / 4 + 0.2), 164 * std::sin(k * kPi / 4 + 0.2), x0 + 21, 8, cDark);
         b.xf = QMatrix4x4();
-        rbox(b, V(x0 - 420, 40, 40), V(800, 1240, 1300), 45, cWhite);
-        rbox(b, V(x0 - 420, -588, 60), V(620, 20, 900), 8, cPanel);
-        rbox(b, V(x0 - 420, 40, 694), V(812, 1252, 26), 10, cAnthracite);
         b.xf.translate(float(x0 - 830), 0, 0);
         b.xf = b.xf * axisX();
         b.revolve({{0, -190}, {100, -190}, {118, -176}, {118, 20}}, 48, cAnthracite);  // hidrolik silindir
-        // yatak dökümü
-        b.xf = slant;
-        rbox(b, V(xm, bed + 170, 190), V(len + 40, 250, 1060), 25, cCast);
-        // Z teleskopik sacları: üstü operatöre bakar
-        b.xf = slant * QMatrix4x4(1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 200, 0, 0, 0, 1);
-        const double mid = s.faceAllow + 330;
-        teleCover(b, mid, x0 + 4, 1000, -bed, 4, 46);
-        teleCover(b, mid, x1 - 4, 1000, -bed, 5, 46);
-        b.xf = QMatrix4x4();
-        rbox(b, V(xm - 200, 160, -800), V(len + 1240, 1660, 300), 30, cAnthracite);
-        rbox(b, V(xm, 420, -590), V(len, 560, 240), 25, cCast);
         // punta: eğik yatakta kendi kızağında
         b.xf = slant;
         rbox(b, V(tx + 235, 285, -30), V(440, 70, 330), 10, cCast);
@@ -839,6 +832,25 @@ LatheMachine buildLathe(const lathe::Stock &s, const std::vector<lathe::Tool> &t
         b.revolve({{0, -310}, {5, -303}, {24, -262}, {24, -250}, {40, -246}, {42, -242}, {42, -206}, {38, -202}, {38, -190}}, 48, cSteel);
         b.revolve({{42.4, -230}, {42.4, -218}}, 48, cDark);
         b.xf = QMatrix4x4();
+    }
+    // --- Eğik yatak ve taban (arkadan / alttan bakışta gizlenir)
+    {
+        MeshBuild b(M.parts[LatheMachine::Bed]);
+        // iş mili kutusu
+        rbox(b, V(x0 - 420, 40, 40), V(800, 1240, 1300), 45, cWhite);
+        rbox(b, V(x0 - 420, -588, 60), V(620, 20, 900), 8, cPanel);
+        rbox(b, V(x0 - 420, 40, 694), V(812, 1252, 26), 10, cAnthracite);
+        // yatak dökümü
+        b.xf = slant;
+        rbox(b, V(xm, bed + 170, 190), V(len + 40, 250, 1060), 25, cCast);
+        // Z teleskopik sacları: üstü operatöre bakar
+        b.xf = slant * QMatrix4x4(1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 200, 0, 0, 0, 1);
+        const double mid = s.faceAllow + 330;
+        teleCover(b, mid, x0 + 4, 1000, -bed, 4, 46);
+        teleCover(b, mid, x1 - 4, 1000, -bed, 5, 46);
+        b.xf = QMatrix4x4();
+        rbox(b, V(xm - 200, 160, -800), V(len + 1240, 1660, 300), 30, cAnthracite);
+        rbox(b, V(xm, 420, -590), V(len, 560, 240), 25, cCast);
     }
     // --- Kabin: içeri bakan tek yüzlü saclar (bakana dönük duvar çizilmez)
     {
@@ -862,11 +874,13 @@ LatheMachine buildLathe(const lathe::Stock &s, const std::vector<lathe::Tool> &t
         wall(b, V(x0, -290, zp - 10), X, V(0, 320, 75), cGround);
         wall(b, V(x0, yf, zp - 90), X, V(0, 350, 0), cDark);
         wall(b, V(x0, -290, zp - 90), X, V(0, 0, 80), cGround);
+        MeshBuild under(M.parts[LatheMachine::Bed]);
+        under.xf = b.xf;
         const int slats = int(len / 62);
         for (int k = 0; k < slats; ++k) {
             const double x = x0 + 31 + k * 62;
-            rbox(b, V(x, (yf - 290) / 2, zp - 78), V(56, 330, 8), 3, cDark);
-            if (k % 4 == 0) rbox(b, V(x + 22, (yf - 290) / 2, zp - 64), V(8, 320, 26), 2, cSteel);
+            rbox(under, V(x, (yf - 290) / 2, zp - 78), V(56, 330, 8), 3, cDark);
+            if (k % 4 == 0) rbox(under, V(x + 22, (yf - 290) / 2, zp - 64), V(8, 320, 26), 2, cSteel);
         }
         // ön: camlı sürgülü kapı
         front(x0, zp - 120, len, zt - zp + 120, 0, cPanel);
@@ -926,8 +940,8 @@ LatheMachine buildLathe(const lathe::Stock &s, const std::vector<lathe::Tool> &t
             }
         }
     }
-    latheTurretMeshes(tools, active, M.parts[LatheMachine::Turret], M.parts[LatheMachine::LiveCutter]);
-    for (int i : {LatheMachine::Body, LatheMachine::Chuck, LatheMachine::Carriage, LatheMachine::Cabin}) fixWinding(M.parts[size_t(i)]);
+    latheTurretMeshes(tools, active, M.parts[LatheMachine::Turret], M.parts[LatheMachine::LiveCutter], M.parts[LatheMachine::TurretBody]);
+    for (int i : {LatheMachine::Body, LatheMachine::Bed, LatheMachine::Chuck, LatheMachine::Carriage, LatheMachine::Cabin}) fixWinding(M.parts[size_t(i)]);
     // sığdırma: ayna, kütük, takım bölgesi
     M.fit.expand(V(cf - 60, -Rb, -Rb * 0.8));
     M.fit.expand(V(s.faceAllow + 260, Rb, Rb + 130));
@@ -940,7 +954,7 @@ std::vector<QMatrix4x4> latheTransforms(const LatheMachine &, double z, double r
     QMatrix4x4 tur;
     tur.rotate(-45, 1, 0, 0);  // eğik yatak: taret arkadan-üstten gelir
     tur.translate(float(z), 0, float(r));
-    x[LatheMachine::Turret] = tur;
+    x[LatheMachine::Turret] = x[LatheMachine::TurretBody] = tur;
     QMatrix4x4 live = tur;
     if (t && t->kind == lathe::ToolKind::LiveAxial) live.rotate(float(liveDeg), 1, 0, 0);
     else live.rotate(float(liveDeg), 0, 0, 1);
