@@ -20,12 +20,15 @@
 #include <QPainterPath>
 #include <QProcess>
 #include <QPushButton>
+#include <QEventLoop>
+#include <QScrollBar>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStyledItemDelegate>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <cstdio>
 #include <cmath>
 
 namespace {
@@ -286,7 +289,7 @@ Launcher::Launcher(QWidget *parent) : QWidget(parent) {
     m_files->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_files->setMouseTracking(true);
     m_files->setCursor(Qt::PointingHandCursor);
-    m_files->viewport()->installEventFilter(this);
+    m_files->installEventFilter(this);
     connect(m_files, &QListWidget::itemClicked, this, [this](QListWidgetItem *it) {
         const QString path = it->data(Qt::UserRole).toString();
         if (path.isEmpty()) return;
@@ -367,14 +370,57 @@ void Launcher::refresh() {
     }
 }
 
-// Son dosyalar her zaman iki eşit sütun
+// Son dosyalar her zaman iki eşit sütun. Genişlik listenin dış ölçüsünden ve kaydırma çubuğunun yeri hep ayrılarak hesaplanır:
+// iç alana bakılırsa çubuk görünüp kayboldukça dizilim değişir, dizilim değiştikçe çubuk görünüp kaybolur ve liste durmadan oynar.
 bool Launcher::eventFilter(QObject *o, QEvent *e) {
-    if (e->type() == QEvent::Resize && m_files && o == m_files->viewport()) {
-        const int w = std::max(1, (m_files->viewport()->width() - 2) / 2);
-        m_files->setGridSize(QSize(w, kThumbSize + 10));
-        QTimer::singleShot(0, m_files, [this] { m_files->doItemsLayout(); });
+    if (m_files && o == m_files && (e->type() == QEvent::Resize || e->type() == QEvent::StyleChange)) {
+        const int bar = m_files->verticalScrollBar()->sizeHint().width();
+        const QSize g(std::max(1, (m_files->contentsRect().width() - bar - 4) / 2), kThumbSize + 10);
+        if (g != m_files->gridSize()) m_files->setGridSize(g);
     }
     return QWidget::eventFilter(o, e);
+}
+
+int Launcher::testFileList() {
+    // Boyutlanma ve yeniden dizilim olaylarını sayar: pencere durağanken hiç olmamalı
+    struct Counter : QObject {
+        int n = 0;
+        bool eventFilter(QObject *, QEvent *e) override {
+            if (e->type() == QEvent::Resize) ++n;
+            return false;
+        }
+    } moves;
+    m_files->viewport()->installEventFilter(&moves);
+    const auto spin = [](int ms) {
+        QEventLoop l;
+        QTimer::singleShot(ms, &l, &QEventLoop::quit);
+        l.exec();
+    };
+    int bad = 0;
+    show();
+    for (int count : {1, 2, 3, 4, 5, 6, 8, 11, 20}) {
+        m_files->clear();
+        for (int i = 0; i < count; ++i) {
+            auto *it = new QListWidgetItem(modeIcon(0), QString());
+            it->setData(kRoleName, QStringLiteral("parca %1.step").arg(i));
+            m_files->addItem(it);
+        }
+        for (const QSize &sz : {QSize(1280, 700), QSize(1280, 760), QSize(1280, 820), QSize(1400, 900), QSize(1600, 860), QSize(1920, 1040)}) {
+            resize(sz);
+            spin(25);
+            moves.n = 0;
+            spin(35);
+            const bool two = count < 2 || (m_files->visualItemRect(m_files->item(1)).left() > m_files->visualItemRect(m_files->item(0)).left() &&
+                                           m_files->visualItemRect(m_files->item(1)).right() <= m_files->viewport()->width());
+            if (moves.n > 0 || !two) {
+                ++bad;
+                fprintf(stderr, "son dosyalar: %d dosya, pencere %dx%d: %d oynama, iki sutun %s\n", count, sz.width(), sz.height(), moves.n, two ? "evet" : "HAYIR");
+            }
+        }
+    }
+    m_files->viewport()->removeEventFilter(&moves);
+    refresh();
+    return bad;
 }
 
 // Parça önizlemesi: dosya değişmedikçe diskteki kopyası kullanılır. Yoksa ayrı süreçte (FurCam --onizleme) sırayla
