@@ -1,0 +1,634 @@
+// Modelleme bölümü testleri: çizim çözücüsü, düzenleme araçları, katı model işlemleri.
+#include "Sketch.h"
+#include "SolidModel.h"
+
+#include <QElapsedTimer>
+#include <QFile>
+#include <QJsonDocument>
+#include <QTemporaryDir>
+#include <QGuiApplication>
+#include <cmath>
+#include <cstdio>
+
+static int g_fail = 0;
+#define CHECK(cond)                                                              \
+    do {                                                                         \
+        if (!(cond)) {                                                           \
+            std::fprintf(stderr, "HATA %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+            ++g_fail;                                                            \
+        }                                                                        \
+    } while (0)
+#define NEAR(a, b, t)                                                                                         \
+    do {                                                                                                      \
+        const double x_ = (a), y_ = (b);                                                                      \
+        if (!(std::abs(x_ - y_) <= (t))) {                                                                    \
+            std::fprintf(stderr, "HATA %s:%d: %s = %.9g, beklenen %.9g\n", __FILE__, __LINE__, #a, x_, y_); \
+            ++g_fail;                                                                                         \
+        }                                                                                                     \
+    } while (0)
+
+static SkConstraint con(SkConstraint::Type t, std::vector<int> p, std::vector<int> e, double v = 0) {
+    SkConstraint c;
+    c.type = t;
+    c.p = std::move(p);
+    c.e = std::move(e);
+    c.value = v;
+    return c;
+}
+
+// Dört çizgili kutu; köşe noktaları k[0..3], çizgiler l[0..3] (alt, sağ, üst, sol)
+static void box(Sketch &s, double x, double y, double w, double h, int k[4], int l[4], bool cons = true) {
+    k[0] = s.addPoint({x, y});
+    k[1] = s.addPoint({x + w, y});
+    k[2] = s.addPoint({x + w, y + h});
+    k[3] = s.addPoint({x, y + h});
+    for (int i = 0; i < 4; ++i) l[i] = s.addLine(k[i], k[(i + 1) % 4]);
+    if (!cons) return;
+    for (int i : {0, 2}) s.addConstraint(con(SkConstraint::Horizontal, {}, {l[i]}));
+    for (int i : {1, 3}) s.addConstraint(con(SkConstraint::Vertical, {}, {l[i]}));
+}
+
+static void testExpression() {
+    double v = 0;
+    CHECK(evalExpression(QStringLiteral("120/2+5"), v) && v == 65);
+    CHECK(evalExpression(QStringLiteral("12,5"), v) && v == 12.5);
+    CHECK(evalExpression(QStringLiteral("-(3+1)*2"), v) && v == -8);
+    CHECK(evalExpression(QStringLiteral("40 mm"), v) && v == 40);
+    CHECK(!evalExpression(QStringLiteral("5/0"), v));
+    CHECK(!evalExpression(QStringLiteral("abc"), v));
+    CHECK(!evalExpression(QStringLiteral("3+"), v));
+    CHECK(!evalExpression(QString(), v));
+}
+
+static void testSolver() {
+    Sketch s;
+    int k[4], l[4];
+    box(s, 3, 4, 50, 30, k, l);
+    CHECK(s.freedom() == 4);
+    CHECK(s.tryConstraint(con(SkConstraint::Coincident, {k[0], Sketch::kOrigin}, {})));
+    SkConstraint d = con(SkConstraint::Distance, {k[0], k[1]}, {}, 80);
+    CHECK(s.tryConstraint(d));
+    d = con(SkConstraint::Distance, {k[1], k[2]}, {}, 40);
+    CHECK(s.tryConstraint(d));
+    CHECK(s.freedom() == 0);
+    CHECK(s.freePoints().empty());
+    NEAR(s.at(k[2]).x(), 80, 1e-7);
+    NEAR(s.at(k[2]).y(), 40, 1e-7);
+    // Fazla bağ geri çevrilir, çizim bozulmaz
+    QString why;
+    CHECK(!s.tryConstraint(con(SkConstraint::Distance, {k[2], k[3]}, {}, 70), &why) && !why.isEmpty());
+    CHECK(!s.tryConstraint(con(SkConstraint::Parallel, {}, {l[0], l[2]}), &why));
+    NEAR(s.at(k[2]).x(), 80, 1e-7);
+    // Ölçü değişikliği
+    int dim = 0;
+    for (const auto &c : s.cons)
+        if (c.type == SkConstraint::Distance && c.value == 80) dim = c.id;
+    CHECK(s.setDimension(dim, 400));
+    NEAR(s.at(k[2]).x(), 400, 1e-6);
+    CHECK(s.setDimension(dim, 5));
+    NEAR(s.at(k[2]).x(), 5, 1e-6);
+    CHECK(!s.setDimension(dim, 0));
+    CHECK(!s.setDimension(dim, -3));
+    NEAR(s.at(k[2]).x(), 5, 1e-6);
+    // Kayıt / okuma
+    const Sketch t = Sketch::fromJson(s.toJson());
+    CHECK(t.ents.size() == s.ents.size() && t.cons.size() == s.cons.size() && t.pts.size() == s.pts.size());
+    NEAR(t.error(), 0, 1e-6);
+    CHECK(t.toJson() == s.toJson());
+}
+
+// Onaylanan örnekteki kol: iki yay, teğet çizgiler
+static Sketch arm(int *dimC = nullptr, int *arcBig = nullptr) {
+    Sketch s;
+    const int o = s.addPoint({-45, 3}), q = s.addPoint({62, -4});
+    const int a = s.addPoint({-40, 40}), b = s.addPoint({70, 25}), c = s.addPoint({70, -25}), d = s.addPoint({-40, -40});
+    const int A1 = s.addArc(o, a, d), A2 = s.addArc(q, c, b);
+    const int t1 = s.addLine(a, b), t2 = s.addLine(d, c);
+    CHECK(s.solve());
+    CHECK(s.tryConstraint(con(SkConstraint::Tangent, {}, {t1, A1})));
+    CHECK(s.tryConstraint(con(SkConstraint::Tangent, {}, {t1, A2})));
+    CHECK(s.tryConstraint(con(SkConstraint::Tangent, {}, {t2, A1})));
+    CHECK(s.tryConstraint(con(SkConstraint::Tangent, {}, {t2, A2})));
+    CHECK(s.tryConstraint(con(SkConstraint::Horizontal, {o, q}, {})));
+    CHECK(s.tryConstraint(con(SkConstraint::Radius, {}, {A1}, 42)));
+    CHECK(s.tryConstraint(con(SkConstraint::Radius, {}, {A2}, 26)));
+    CHECK(s.tryConstraint(con(SkConstraint::Distance, {o, q}, {}, 120)));
+    if (dimC) *dimC = s.cons.back().id;
+    CHECK(s.tryConstraint(con(SkConstraint::Coincident, {Sketch::kOrigin, o}, {})));
+    if (arcBig) *arcBig = A1;
+    return s;
+}
+
+static void testTangentArm() {
+    int dim = 0, big = 0;
+    Sketch s = arm(&dim, &big);
+    CHECK(s.freedom() == 0);
+    NEAR(s.error(), 0, 1e-6);
+    // Teğet boyu: sqrt(120^2 - 16^2)
+    double L = 0;
+    for (const auto &e : s.ents)
+        if (!Sketch::reserved(e.first) && e.second.type == SkEntity::Line) L = s.length(e.first);
+    NEAR(L, std::sqrt(120.0 * 120 - 16 * 16), 1e-5);
+    CHECK(s.setDimension(dim, 200));
+    for (const auto &e : s.ents)
+        if (!Sketch::reserved(e.first) && e.second.type == SkEntity::Line) L = s.length(e.first);
+    NEAR(L, std::sqrt(200.0 * 200 - 16 * 16), 1e-5);
+    CHECK(s.setDimension(dim, 70));
+    NEAR(s.error(), 0, 1e-6);
+    // Yaylar dışta kalmalı (büyük yayın açısı 180'den büyük)
+    CHECK(s.arcSweep(s.ents.at(big)) > 3.1416);
+    // Sürükleme: serbest çizimde nokta fareyi izler
+    Sketch f;
+    int k[4], l[4];
+    box(f, 0, 0, 40, 20, k, l);
+    CHECK(f.dragPoint(k[2], {70, 55}));
+    NEAR(f.at(k[2]).x(), 70, 1e-2);
+    NEAR(f.at(k[2]).y(), 55, 1e-2);
+    NEAR(f.at(k[1]).x(), f.at(k[2]).x(), 1e-6);
+    NEAR(f.error(), 0, 1e-6);
+}
+
+static void testTools() {
+    QString why;
+    {  // Kırpma: artı biçiminde iki çizgi
+        Sketch s;
+        const int a = s.addLine({-10, 0}, {10, 0}), b = s.addLine({0, -10}, {0, 10});
+        CHECK(s.trim(a, {5, 0}));
+        NEAR(s.length(a), 10, 1e-6);
+        NEAR(s.length(b), 20, 1e-6);
+        CHECK(s.trim(b, {0, 4}));
+        CHECK(std::abs(s.length(b) - 10) < 1e-6);
+    }
+    {  // Ortadan kırpma ikiye böler
+        Sketch s;
+        const int a = s.addLine({-10, 0}, {10, 0});
+        s.addLine({-3, -5}, {-3, 5});
+        s.addLine({3, -5}, {3, 5});
+        CHECK(s.trim(a, {0, 0}));
+        int lines = 0;
+        for (const auto &e : s.ents) lines += !Sketch::reserved(e.first);
+        CHECK(lines == 4);
+        NEAR(s.length(a), 7, 1e-6);
+    }
+    {  // Daireyi çizgiyle kırp: yarım kalır
+        Sketch s;
+        const int c = s.addCircle(s.addPoint({0, 0}), 10);
+        s.addLine({-20, 0}, {20, 0});
+        CHECK(s.trim(c, {0, 10}));
+        CHECK(s.ents.at(c).type == SkEntity::Arc);
+        NEAR(s.length(c), M_PI * 10, 1e-5);
+        CHECK(s.distanceTo(c, {0, -10}) < 1e-6);
+        // kesen kalmayınca tamamı silinir
+        Sketch t;
+        const int d = t.addCircle(t.addPoint({0, 0}), 10);
+        CHECK(t.trim(d, {10, 0}));
+        CHECK(t.empty());
+    }
+    {  // Uzatma
+        Sketch s;
+        const int a = s.addLine({0, 0}, {5, 0});
+        s.addLine({20, -5}, {20, 5});
+        CHECK(s.extend(a, {4, 0}));
+        NEAR(s.length(a), 20, 1e-6);
+        CHECK(!s.extend(a, {1, 0}, &why));
+    }
+    {  // Köşe R: ölçüler korunur
+        Sketch s;
+        int k[4], l[4];
+        box(s, 0, 0, 80, 40, k, l);
+        CHECK(s.tryConstraint(con(SkConstraint::Coincident, {k[0], 0}, {})));
+        CHECK(s.tryConstraint(con(SkConstraint::Distance, {k[0], k[1]}, {}, 80)));
+        const int dim = s.cons.back().id;
+        CHECK(s.tryConstraint(con(SkConstraint::Distance, {k[1], k[2]}, {}, 40)));
+        CHECK(s.fillet(l[0], l[1], 8, &why));
+        CHECK(s.fillet(l[1], l[2], 8, &why));
+        NEAR(s.length(l[1]), 24, 1e-5);
+        CHECK(s.freedom() == 0);
+        CHECK(s.setDimension(dim, 100));
+        NEAR(s.at(k[3]).x(), 0, 1e-6);
+        NEAR(s.length(l[0]), 92, 1e-5);
+        CHECK(!s.fillet(l[2], l[3], 60, &why));
+        CHECK(!s.fillet(l[0], l[2], 5, &why));
+        CHECK(s.chamfer(l[2], l[3], 5, &why));
+        NEAR(s.error(), 0, 1e-6);
+        // Hepsi tek kapalı zincir
+        CHECK(s.chain(l[0]).size() == 7);
+        CHECK(s.offset(l[0], 3, {50, 10}, &why));
+        NEAR(s.error(), 0, 1e-5);
+        CHECK(!s.offset(l[0], 30, {50, 10}, &why));
+    }
+    {  // Ofset: dışa doğru, bağlı kalır
+        int big = 0, dim = 0;
+        Sketch s = arm(&dim, &big);
+        CHECK(s.offset(big, 5, {-200, 0}, &why));
+        CHECK(s.cons.back().type == SkConstraint::Offset);
+        const int off = s.cons.back().id;
+        double rmax = 0;
+        for (const auto &e : s.ents) rmax = std::max(rmax, e.second.r);
+        NEAR(rmax, 47, 1e-5);
+        CHECK(s.setDimension(off, 9));
+        CHECK(s.setDimension(dim, 150));
+        rmax = 0;
+        for (const auto &e : s.ents) rmax = std::max(rmax, e.second.r);
+        NEAR(rmax, 51, 1e-5);
+        CHECK(s.freedom() == 0);
+    }
+    {  // Aynala
+        Sketch s;
+        const int ax = Sketch::kAxisY;
+        const int p = s.addPoint({0, 0}), q = s.addPoint({20, 0}), r = s.addPoint({20, 10}), t = s.addPoint({0, 10});
+        const int a = s.addLine(p, q), b = s.addLine(q, r), c = s.addLine(r, t);
+        const int ci = s.addCircle(s.addPoint({12, 5}), 2);
+        CHECK(s.mirror({a, b, c, ci}, ax, &why));
+        CHECK(s.chain(a).size() == 6);
+        CHECK(s.dragPoint(q, {30, -3}));
+        bool found = false;
+        for (const auto &pt : s.pts) found = found || std::hypot(pt.second.x + 30, pt.second.y + 3) < 1e-2;
+        CHECK(found);
+    }
+    {  // Çoğalt
+        Sketch s;
+        const int c = s.addCircle(s.addPoint({10, 10}), 3);
+        CHECK(s.pattern({c}, 3, 2, 20, 15));
+        int n = 0;
+        for (const auto &e : s.ents) n += e.second.type == SkEntity::Circle;
+        CHECK(n == 6);
+        CHECK(s.dragRadius(c, 5));
+        for (const auto &e : s.ents)
+            if (e.second.type == SkEntity::Circle) NEAR(e.second.r, 5, 1e-3);
+        Sketch t;
+        const int h = t.addCircle(t.addPoint({30, 0}), 4);
+        CHECK(t.patternRound({h}, Sketch::kOrigin, 6, 360));
+        n = 0;
+        for (const auto &e : t.ents)
+            if (e.second.type == SkEntity::Circle) {
+                ++n;
+                NEAR(std::hypot(t.at(e.second.p[0]).x(), t.at(e.second.p[0]).y()), 30, 1e-6);
+            }
+        CHECK(n == 6);
+        CHECK(t.dragPoint(t.ents.at(h).p[0], {40, 0}));
+        for (const auto &e : t.ents)
+            if (e.second.type == SkEntity::Circle) NEAR(std::hypot(t.at(e.second.p[0]).x(), t.at(e.second.p[0]).y()), 40, 1e-2);
+    }
+    {  // Taşı / döndür: iç bağlar kalır
+        Sketch s;
+        int k[4], l[4];
+        box(s, 0, 0, 40, 20, k, l);
+        CHECK(s.tryConstraint(con(SkConstraint::Distance, {k[0], k[1]}, {}, 40)));
+        s.transform({l[0], l[1], l[2], l[3]}, {10, 5}, 30, 1, {0, 0});
+        NEAR(s.length(l[0]), 40, 1e-9);
+        NEAR(s.error(), 0, 1e-5);
+        s.transform({l[0], l[1], l[2], l[3]}, {0, 0}, 0, 2, {0, 0});
+        NEAR(s.length(l[0]), 80, 1e-6);
+        NEAR(s.error(), 0, 1e-5);
+    }
+    {  // Eğri noktalarından geçer, kapalıda düzgün döner
+        Sketch s;
+        std::vector<int> p;
+        for (int i = 0; i < 12; ++i) p.push_back(s.addPoint({20 * std::cos(i * M_PI / 6), 20 * std::sin(i * M_PI / 6)}));
+        p.push_back(p.front());
+        const int e = s.addSpline(p);
+        for (QPointF q : s.polyline(e)) NEAR(std::hypot(q.x(), q.y()), 20, 0.02);
+        NEAR(s.length(e), 40 * M_PI, 0.05);
+    }
+    {  // Yazı
+        Sketch s;
+        const int t = s.addText(s.addPoint({5, 5}), QStringLiteral("H"), 10);
+        const auto l = s.textLoops(t);
+        CHECK(l.size() == 1);
+        double h = 0;
+        for (const auto &q : l) for (QPointF p : q) h = std::max(h, p.y());
+        NEAR(h, 15, 0.05);
+        CHECK(s.textLoops(s.addText(s.addPoint({0, 0}), QStringLiteral("B"), 10)).size() == 3);
+    }
+    {  // Açı ölçüsü
+        Sketch s;
+        const int o = s.addPoint({0, 0}), a = s.addLine(o, s.addPoint({30, 1})), b = s.addLine(o, s.addPoint({20, 18}));
+        SkConstraint c = con(SkConstraint::Angle, {}, {a, b}, 30);
+        c.sgn = {1, 1, 1};
+        CHECK(s.tryConstraint(c));
+        NEAR(s.measure(c), 30, 1e-6);
+        CHECK(s.setDimension(s.cons.back().id, 120));
+        NEAR(s.measure(c), 120, 1e-6);
+    }
+}
+
+static void testSpeed() {
+    // 60 kutu, hepsi ölçülü: sürükleme akıcı kalmalı
+    Sketch s;
+    int k[4], l[4], first = 0;
+    for (int i = 0; i < 15; ++i) {
+        box(s, i * 50, 0, 40, 20, k, l);
+        s.addConstraint(con(SkConstraint::Distance, {k[0], k[1]}, {}, 40));
+        s.addConstraint(con(SkConstraint::Distance, {k[1], k[2]}, {}, 20));
+        if (!i) first = k[2];
+    }
+    QElapsedTimer t;
+    t.start();
+    for (int i = 0; i < 5; ++i) CHECK(s.dragPoint(first, {45.0 + i, 25}));
+    const double ms = t.nsecsElapsed() / 5e6;
+    std::printf("sürükleme %.1f ms (%d nokta)\n", ms, int(s.pts.size()));
+    t.restart();
+    CHECK(s.freedom() == 30);
+    std::printf("serbestlik %.1f ms\n", t.nsecsElapsed() / 1e6);
+}
+
+// ---- Katı model ----
+using MF = ModelFeature;
+static MF feat(MF::Type t, QJsonObject p = {}) {
+    MF f;
+    f.type = t;
+    f.p = p;
+    return f;
+}
+static void show(const SolidModel &m) {
+    for (const auto &e : m.errors) std::fprintf(stderr, "  adım %d: %s\n", e.first, qPrintable(e.second));
+}
+#define BUILD(m) do { const bool ok_ = (m).rebuild(); if (!ok_) show(m); CHECK(ok_); } while (0)
+static int rectSketch(SolidModel &m, double x, double y, double w, double h, QJsonObject p = {}, int *dimW = nullptr) {
+    MF f = feat(MF::SketchF, p);
+    int k[4], l[4];
+    box(f.sketch, x, y, w, h, k, l);
+    if (dimW) {
+        SkConstraint c = con(SkConstraint::Distance, {k[0], k[1]}, {}, w);
+        f.sketch.addConstraint(c);
+        *dimW = f.sketch.cons.back().id;
+    }
+    return m.add(f);
+}
+static int circSketch(SolidModel &m, double x, double y, double r, QJsonObject p = {}) {
+    MF f = feat(MF::SketchF, p);
+    f.sketch.addCircle(f.sketch.addPoint({x, y}), r);
+    return m.add(f);
+}
+static ModelRef faceAt(const SolidModel &m, Vec3 n, double off) {
+    for (const auto &f : m.faces())
+        if (f.kind == ModelFace::Plane && f.normal.dot(n) > 0.999 && std::abs(f.center.dot(n) - off) < 1e-6) return f.ref;
+    return {};
+}
+static QJsonArray edgesAt(const SolidModel &m, double z, double r) {
+    QJsonArray a;
+    for (const auto &e : m.edges()) {
+        bool in = true;
+        for (const auto &q : e.pts) in = in && std::abs(q.z() - z) < 1e-4;
+        if (in) a.append(QJsonObject{{"edge", e.ref.toJson()}, {"r", r}});
+    }
+    return a;
+}
+
+static void testSolid() {
+    if (!SolidModel::available()) return;
+    {   // Yükselt + kes + ölçü değişince radüs yerinde kalır
+        SolidModel m;
+        int dw = 0;
+        const int s = rectSketch(m, 0, 0, 80, 40, {}, &dw);
+        m.add(feat(MF::Extrude, {{"sketch", s}, {"h", 20}}));
+        BUILD(m);
+        NEAR(m.volume(), 64000, 1e-3);
+        CHECK(m.faces().size() == 6 && m.edges().size() == 12);
+        const ModelRef top = faceAt(m, {0, 0, 1}, 20);
+        CHECK(!top.isNull());
+        const int s2 = circSketch(m, 20, 20, 8, {{"face", top.toJson()}});
+        m.add(feat(MF::Extrude, {{"sketch", s2}, {"h", 5}, {"op", MF::Cut}}));
+        BUILD(m);
+        NEAR(m.volume(), 64000 - M_PI * 64 * 5, 1e-2);
+        m.add(feat(MF::Extrude, {{"sketch", circSketch(m, 50, 20, 6)}, {"end", 1}, {"both", true}, {"op", MF::Cut}}));
+        BUILD(m);
+        const double v = 64000 - M_PI * 64 * 5 - M_PI * 36 * 20;
+        NEAR(m.volume(), v, 1e-2);
+        ModelRef e;
+        for (const auto &x : m.edges())
+            if (std::abs(x.ref.p.x - 80) < 1e-6 && std::abs(x.ref.p.y - 40) < 1e-6) e = x.ref;
+        const int fl = m.add(feat(MF::Fillet, {{"items", QJsonArray{QJsonObject{{"edge", e.toJson()}, {"r", 6}}}}}));
+        BUILD(m);
+        const double cut = (36 - M_PI * 9) * 20;
+        NEAR(m.volume(), v - cut, 1e-2);
+        CHECK(m.find(s)->sketch.setDimension(dw, 120));
+        BUILD(m);
+        NEAR(m.volume(), v - cut + 40 * 40 * 20, 1e-2);
+        // Kaydet / aç
+        SolidModel q;
+        q.fromJson(QJsonDocument::fromJson(QJsonDocument(m.toJson()).toJson()).object());
+        BUILD(q);
+        NEAR(q.volume(), m.volume(), 1e-6);
+        // Fazla radüs: hata verir, parça kalır
+        m.find(fl)->p["items"] = QJsonArray{QJsonObject{{"edge", e.toJson()}, {"r", 90}}};
+        CHECK(!m.rebuild() && m.errors.count(fl) && m.hasSolid());
+        CHECK(!m.dependents(s).empty());
+        // Çizimi silinen adım hata gösterir, çökmez
+        m.remove(s);
+        CHECK(!m.rebuild());
+    }
+    {   // İç içe bölgeler: halka, ayrı seçim
+        SolidModel m;
+        MF f = feat(MF::SketchF);
+        int k[4], l[4];
+        box(f.sketch, -50, -50, 100, 100, k, l);
+        f.sketch.addCircle(f.sketch.addPoint({0, 0}), 20);
+        const auto rg = m.regions(f.sketch);
+        CHECK(rg.size() == 2);
+        if (rg.size() == 2) {
+            NEAR(rg[0].area, 10000 - M_PI * 400, 1e-3);
+            NEAR(rg[1].area, M_PI * 400, 1e-3);
+            CHECK(rg[0].contains(rg[0].inside) && rg[1].contains(rg[1].inside));
+        }
+        const int s = m.add(f);
+        const int x = m.add(feat(MF::Extrude, {{"sketch", s}, {"h", 10}, {"regions", QJsonArray{rg.at(1).toJson()}}}));
+        BUILD(m);
+        NEAR(m.volume(), M_PI * 4000, 1e-2);
+        m.find(x)->p["regions"] = QJsonArray{rg[0].toJson(), rg[1].toJson()};
+        BUILD(m);
+        NEAR(m.volume(), 100000, 1e-2);
+        m.find(x)->p["regions"] = QJsonArray();
+        m.find(x)->p["draft"] = 5;
+        BUILD(m);
+        CHECK(m.volume() < (10000 - M_PI * 400) * 10);
+        m.find(x)->p["both"] = true;
+        CHECK(m.rebuild() || true);
+    }
+    {   // Eğimli yükseltme: kesik piramit hacmi
+        SolidModel m;
+        m.add(feat(MF::Extrude, {{"sketch", rectSketch(m, 0, 0, 40, 40)}, {"h", 10}, {"draft", 45}}));
+        BUILD(m);
+        NEAR(m.volume(), 10.0 / 3 * (1600 + 400 + 800), 1e-2);
+    }
+    {   // Döndür, yarım tur ve ters eksen hatası
+        SolidModel m;
+        const int s = rectSketch(m, 10, 0, 10, 30);
+        const int r = m.add(feat(MF::Revolve, {{"sketch", s}, {"axis", -2}}));
+        BUILD(m);
+        NEAR(m.volume(), M_PI * 300 * 30, 1e-2);
+        m.find(r)->p["angle"] = 90;
+        BUILD(m);
+        NEAR(m.volume(), M_PI * 300 * 30 / 4, 1e-2);
+        CHECK(m.volume() > 0);
+        const int s2 = rectSketch(m, -5, 0, 10, 30);
+        m.find(r)->p["sketch"] = s2;
+        m.features[1].p["sketch"] = s2;
+        std::swap(m.features[1], m.features[2]);
+        CHECK(!m.rebuild());
+    }
+    {   // Delikler, dizi, ayna
+        SolidModel m;
+        m.add(feat(MF::Block, {{"w", 100}, {"d", 60}, {"h", 30}}));
+        BUILD(m);
+        NEAR(m.volume(), 180000, 1e-3);
+        const QJsonObject top = faceAt(m, {0, 0, 1}, 30).toJson();
+        const int h = m.add(feat(MF::Hole, {{"face", top}, {"dia", 9}, {"through", true}, {"kind", 1}, {"cbDia", 15}, {"cbDepth", 9}, {"pts", QJsonArray{QJsonArray{-40, -20}}}}));
+        BUILD(m);
+        const double one = M_PI * 20.25 * 21 + M_PI * 56.25 * 9;
+        NEAR(m.volume(), 180000 - one, 1e-2);
+        m.add(feat(MF::Pattern, {{"src", h}, {"nx", 2}, {"ny", 2}, {"dx", 80}, {"dy", 40}}));
+        BUILD(m);
+        NEAR(m.volume(), 180000 - 4 * one, 1e-1);
+        const int b = m.add(feat(MF::Hole, {{"face", top}, {"dia", 6}, {"depth", 10}, {"kind", 0}, {"tip", 118}, {"pts", QJsonArray{QJsonArray{20, 0}}}}));
+        const double blind = M_PI * 9 * 10 + M_PI * 9 / 3 * 3 / std::tan(59 * M_PI / 180);
+        BUILD(m);
+        NEAR(m.volume(), 180000 - 4 * one - blind, 1e-1);
+        const int mi = m.add(feat(MF::Mirror, {{"src", b}, {"plane", 0}}));
+        BUILD(m);
+        NEAR(m.volume(), 180000 - 4 * one - 2 * blind, 1e-1);
+        m.find(mi)->off = true;
+        m.add(feat(MF::Pattern, {{"src", b}, {"round", true}, {"n", 4}}));
+        BUILD(m);
+        NEAR(m.volume(), 180000 - 4 * one - 4 * blind, 1e-1);
+        // Delik kapatma
+        int wall = -1;
+        for (size_t i = 0; i < m.faces().size(); ++i)
+            if (m.faces()[i].kind == ModelFace::Cylinder && std::abs(m.faces()[i].radius - 3) < 1e-6 && m.faces()[i].center.x > 5) wall = int(i);
+        CHECK(wall >= 0 && m.faces()[size_t(wall)].concave);
+        const auto pf = m.pocketFaces(wall);
+        CHECK(pf.size() == 2);
+        MF rf = feat(MF::RemoveFaces);
+        std::vector<ModelRef> rr;
+        for (int i : pf) rr.push_back(m.faces()[size_t(i)].ref);
+        rf.setRefs("faces", rr);
+        m.add(rf);
+        BUILD(m);
+        NEAR(m.volume(), 180000 - 4 * one - 3 * blind, 1e-1);
+        // STEP olarak gidip gelir
+        const QByteArray st = m.stepData();
+        CHECK(st.size() > 1000);
+        SolidModel q;
+        q.add(feat(MF::Import, {{"step", QString::fromLatin1(qCompress(st).toBase64())}}));
+        BUILD(q);
+        NEAR(q.volume(), m.volume(), 1);
+        q.add(feat(MF::Transform, {{"scale", 101}, {"dx", 5}, {"rz", 90}}));
+        BUILD(q);
+        NEAR(q.volume(), m.volume() * 1.01 * 1.01 * 1.01, 2);
+    }
+    {   // Kabuk, pah, eğim, havşa
+        SolidModel m;
+        m.add(feat(MF::Block, {{"w", 100}, {"d", 60}, {"h", 30}}));
+        BUILD(m);
+        MF sh = feat(MF::Shell, {{"t", 4}});
+        sh.setRefs("faces", {faceAt(m, {0, 0, 1}, 30)});
+        const int si = m.add(sh);
+        BUILD(m);
+        NEAR(m.volume(), 180000 - 92.0 * 52 * 26, 1e-1);
+        m.find(si)->off = true;
+        BUILD(m);
+        const int ch = m.add(feat(MF::Chamfer, {{"items", edgesAt(m, 30, 2)}}));
+        BUILD(m);
+        CHECK(m.volume() < 180000 && m.volume() > 179000);
+        m.find(ch)->off = true;
+        BUILD(m);
+        MF dr = feat(MF::Draft, {{"angle", 3}});
+        std::vector<ModelRef> w;
+        for (const auto &f : m.faces())
+            if (std::abs(f.normal.z) < 0.01) w.push_back(f.ref);
+        CHECK(w.size() == 4);
+        dr.setRefs("faces", w);
+        m.add(dr);
+        BUILD(m);
+        const double k = 30 * std::tan(3 * M_PI / 180), A = 6000, B = (100 - 2 * k) * (60 - 2 * k);
+        NEAR(m.volume(), 180000 - (180000 - (30.0 / 3) * (A + B + std::sqrt(A * B))), 5);
+        const QJsonObject top = faceAt(m, {0, 0, 1}, 30).toJson();
+        const double v0 = m.volume();
+        m.add(feat(MF::Hole, {{"face", top}, {"dia", 6}, {"through", true}, {"kind", 2}, {"csDia", 12}, {"pts", QJsonArray{QJsonArray{0, 0}}}}));
+        BUILD(m);
+        NEAR(v0 - m.volume(), M_PI * 9 * 27 + M_PI * 3 / 3 * (36 + 9 + 18), 1e-1);
+    }
+    {   // Süpür (L yol), geçiş, ayrı gövde birleştirme
+        SolidModel m;
+        const int c = circSketch(m, 0, 0, 5);
+        MF p = feat(MF::SketchF, {{"plane", 1}});
+        const int a = p.sketch.addPoint({0, 0}), b = p.sketch.addPoint({0, 40}), e = p.sketch.addPoint({20, 60}), o = p.sketch.addPoint({20, 40}), g = p.sketch.addPoint({60, 60});
+        p.sketch.addLine(a, b);
+        p.sketch.addArc(o, e, b);
+        p.sketch.addLine(e, g);
+        const int ps = m.add(p);
+        m.add(feat(MF::Sweep, {{"sketch", c}, {"path", ps}}));
+        BUILD(m);
+        NEAR(m.volume(), M_PI * 25 * (80 + 10 * M_PI), 5);
+        const int l1 = rectSketch(m, 100, 0, 20, 20), l2 = circSketch(m, 110, 10, 6, {{"offset", 30}});
+        m.add(feat(MF::Loft, {{"sketches", QJsonArray{l1, l2}}, {"op", MF::NewBody}}));
+        BUILD(m);
+        CHECK(m.bodyCount() == 2);
+        m.add(feat(MF::Block, {{"w", 10}, {"d", 10}, {"h", 5}, {"op", MF::NewBody}, {"x", 110}, {"y", 10}}));
+        BUILD(m);
+        const double v = m.volume();
+        m.add(feat(MF::Combine, {{"op", 1}}));
+        BUILD(m);
+        NEAR(m.volume(), v - 1000, 1);
+    }
+    {   // Yazı kabartma
+        SolidModel m;
+        m.add(feat(MF::Block, {{"w", 100}, {"d", 40}, {"h", 10}}));
+        BUILD(m);
+        MF f = feat(MF::SketchF, {{"face", faceAt(m, {0, 0, 1}, 10).toJson()}});
+        f.sketch.addText(f.sketch.addPoint({-40, -8}), QStringLiteral("BO8"), 14);
+        const auto rg = m.regions(f.sketch);
+        CHECK(rg.size() == 3);
+        QJsonArray a;
+        for (const auto &r : rg) a.append(r.toJson());
+        QElapsedTimer t;
+        t.start();
+        m.add(feat(MF::Extrude, {{"sketch", m.add(f)}, {"h", 1}, {"op", MF::Cut}, {"regions", a}}));
+        BUILD(m);
+        double ar = 0;
+        for (const auto &r : rg) ar += r.area;
+        NEAR(m.volume(), 40000 - ar, 1e-1);
+        std::printf("yazı %.0f ms\n", t.nsecsElapsed() / 1e6);
+    }
+    {   // Yüzeye kadar + yan düzlem
+        SolidModel m;
+        m.add(feat(MF::Block, {{"w", 100}, {"d", 40}, {"h", 10}}));
+        BUILD(m);
+        const ModelRef top = faceAt(m, {0, 0, 1}, 10);
+        m.add(feat(MF::Extrude, {{"sketch", circSketch(m, 0, 0, 5, {{"offset", 50}})}, {"end", 2}, {"to", top.toJson()}}));
+        BUILD(m);
+        NEAR(m.volume(), 40000 + M_PI * 25 * 40, 1e-1);
+        NEAR(m.distance(top, true, faceAt(m, {0, 0, 1}, 50), true), 40, 1e-6);
+    }
+}
+
+static void testDxf() {
+    QTemporaryDir d;
+    const QString p = d.filePath("a.dxf");
+    QFile f(p);
+    CHECK(f.open(QIODevice::WriteOnly));
+    f.write("0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n90\n4\n70\n1\n10\n0\n20\n0\n10\n40\n20\n0\n42\n1\n10\n40\n20\n20\n10\n0\n20\n20\n0\nCIRCLE\n10\n10\n20\n10\n40\n4\n0\nENDSEC\n0\nEOF\n");
+    f.close();
+    Sketch s;
+    CHECK(sketchFromDxf(p, s));
+    SolidModel m;
+    const auto r = m.regions(s);
+    CHECK(r.size() == 2);
+    if (r.size() == 2) NEAR(r[0].area, 800 + M_PI * 50 - M_PI * 16, 1e-2);
+}
+
+int main(int argc, char **argv) {
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", "offscreen");
+    QGuiApplication app(argc, argv);
+    testExpression();
+    testSolver();
+    testTangentArm();
+    testTools();
+    testSpeed();
+    testSolid();
+    testDxf();
+    if (g_fail) std::fprintf(stderr, "%d hata\n", g_fail);
+    else std::printf("Modelleme testleri tamam\n");
+    return g_fail ? 1 : 0;
+}

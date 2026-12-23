@@ -51,6 +51,10 @@ add_library(furcamcore STATIC
   src/CadImport.cpp
   src/CadImport.h
   src/Snap.cpp
+  src/Sketch.cpp
+  src/Sketch.h
+  src/SolidModel.cpp
+  src/SolidModel.h
   src/Adaptive.cpp
   src/Checks.cpp
   src/Features.cpp
@@ -94,9 +98,9 @@ if(FURCAM_WITH_OCCT)
 endif()
 if(OpenCASCADE_FOUND)
   if(TARGET TKDESTEP)   # OCCT 7.8 ve sonrası
-    set(FURCAM_OCCT_LIBS TKDESTEP TKDEIGES TKXSBase TKMesh TKBO TKPrim TKTopAlgo TKGeomAlgo TKGeomBase TKBRep TKG3d TKMath TKernel)
+    set(FURCAM_OCCT_LIBS TKDESTEP TKDEIGES TKXSBase TKFillet TKOffset TKBool TKShHealing TKMesh TKBO TKPrim TKTopAlgo TKGeomAlgo TKGeomBase TKBRep TKG3d TKMath TKernel)
   else()
-    set(FURCAM_OCCT_LIBS TKSTEP TKIGES TKXSBase TKMesh TKBO TKPrim TKTopAlgo TKGeomAlgo TKGeomBase TKBRep TKG3d TKMath TKernel)
+    set(FURCAM_OCCT_LIBS TKSTEP TKIGES TKXSBase TKFillet TKOffset TKBool TKShHealing TKMesh TKBO TKPrim TKTopAlgo TKGeomAlgo TKGeomBase TKBRep TKG3d TKMath TKernel)
   endif()
   target_link_libraries(furcamcore PUBLIC ${FURCAM_OCCT_LIBS})
   target_include_directories(furcamcore PRIVATE ${OpenCASCADE_INCLUDE_DIR})
@@ -257,6 +261,10 @@ if(OpenCASCADE_FOUND)
   target_include_directories(furcam_tests PRIVATE ${OpenCASCADE_INCLUDE_DIR})
 endif()
 add_test(NAME furcam_tests COMMAND furcam_tests)
+# Modelleme bölümü (çizim çözücüsü, katı model)
+add_executable(furcam_model_tests tests/test_model.cpp)
+target_link_libraries(furcam_model_tests PRIVATE furcamcore)
+add_test(NAME furcam_model_tests COMMAND furcam_model_tests)
 
 install(TARGETS FurCam FurCamFreze FurCamTorna FurCamTel RUNTIME DESTINATION .)
 
