@@ -1,4 +1,5 @@
 #pragma once
+#include <QJsonObject>
 #include <QPointF>
 #include <QString>
 #include <QStringList>
@@ -136,6 +137,18 @@ bool drawingFromMesh(const Mesh &mesh, Drawing2D &out, double *height = nullptr,
 // Kapalı çokgenin Z düzlemiyle kesiti: kapalı halkalar (yalnız test ve STL içe aktarma için)
 // onPlaneAbove: düzlemdeki köşeler üstte sayılır (parçanın üst yüzü için true, alt yüzü için false)
 std::vector<std::vector<QPointF>> sliceMesh(const Mesh &mesh, double z, bool onPlaneAbove = true);
+
+// ---- Proje dosyası (.telcam) ----
+// Çizim (dönüştürülmüş konturlar), kesim ayarları, seçilen konturlar ve başlangıç delikleri. "FURCAMTL" + sürüm + sıkıştırılmış JSON.
+// Ayarlar arayüzün verdiği JSON'dur (tezgah, pasolar, koşullar, seçim); açınca aynı NC programı çıkar.
+struct ProjectFile {
+    Drawing2D drawing;
+    QJsonObject state;
+};
+QJsonObject drawingToJson(const Drawing2D &d);
+Drawing2D drawingFromJson(const QJsonObject &o);
+bool saveProjectFile(const QString &path, const ProjectFile &p, QString *error = nullptr);
+bool loadProjectFile(const QString &path, ProjectFile &p, QString *error = nullptr);
 
 // ---- Kesme koşulu veritabanı ----
 // tel-kosul-aktar.ps1 ile .mdb'den aktarılan CSV (her paso bir satır). Veri tezgah/CAM üreticisine

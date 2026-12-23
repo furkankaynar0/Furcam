@@ -115,6 +115,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     });
 
     loadDepot();
+    buildGuard();
 
     buildSetupPanel();
     buildMenus();

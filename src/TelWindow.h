@@ -21,6 +21,15 @@ public:
     void showRibbonPage(int page);
     void selectFeatureGroup(int group);  // ekran görüntüsü için: ağaçta grup seç
     int selfTest();
+    // Proje (.telcam): çizim, seçilen konturlar, başlangıç delikleri, pasolar ve bütün ayarlar
+    bool openProject(const QString &path);
+    bool saveProjectTo(const QString &path);
+    class ProjectGuard *guard() const { return m_guard; }
+
+protected:
+    void closeEvent(QCloseEvent *e) override;
+
+public:
 
     // Unsur grupları (ağacın ana düğümleri)
     enum Group { GroupInner = 0, GroupHoles, GroupOuter, GroupOpen, GroupCount };
@@ -50,4 +59,11 @@ private:
     QString m_path;
     std::vector<int> m_groups;
     bool m_filling = false;
+    QString m_projectPath;
+    class ProjectGuard *m_guard = nullptr;
+    bool m_recovering = false;
+    void buildGuard();
+    bool onSaveProject(bool saveAs);
+    void onOpenProject();
+    void newProject();
 };

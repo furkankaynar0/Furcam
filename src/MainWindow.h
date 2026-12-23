@@ -12,6 +12,7 @@
 
 #include <QMainWindow>
 #include <atomic>
+#include <functional>
 #include <QVector3D>
 #include <map>
 #include <set>
@@ -44,6 +45,7 @@ public:
     bool openDxf(const QString &path);
     bool openProject(const QString &path);   // .fcam (MainWindowProject.cpp)
     bool saveProjectTo(const QString &path);
+    class ProjectGuard *guard() const { return m_guard; }  // kaydedilmemiş iş uyarısı ve otomatik kayıt
     void loadTestPart(int index);
     // Fotoğraftan kabartma (MainWindowRelief.cpp). showDialog false: varsayılan ayarlarla, pencere açmadan
     bool openPhotoRelief(const QString &imagePath, bool showDialog);
@@ -59,10 +61,13 @@ public:
     // Adımı seç (0 Dosya, 1 Parça, 2 Unsurlar, 3 İşleme, 4 Simülasyon, 5 NC Kod); ekran görüntüsü ve testler için
     void showRibbonPage(int page);
 
+protected:
+    void closeEvent(QCloseEvent *e) override;
+
 private slots:
     void onOpen();
     void onOpenProject();
-    void onSaveProject(bool saveAs);
+    bool onSaveProject(bool saveAs);  // vazgeçilirse / yazılamazsa false
     void onImportDxf();
     void onPhotoRelief();
     void onStockChanged();
@@ -158,6 +163,10 @@ private:
     bool m_postInverseTime = false; // sürekli A'da G93
     bool m_showingSim = false;
     QString m_projectPath;  // açık / kaydedilmiş proje dosyası
+    class ProjectGuard *m_guard = nullptr;
+    bool m_recovering = false;  // otomatik kayıttan açılıyor: son dosyalara girmez
+    void buildGuard();
+    std::function<bool(const QString &, QString *)> projectWriter() const;  // verinin kopyasıyla dosyaya yazan iş
     void updateWindowTitle();
     // Simülasyon oynatma (MainWindowSim.cpp)
     void buildSimBar();

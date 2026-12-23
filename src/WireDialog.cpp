@@ -34,6 +34,7 @@
 #include <QPainterPath>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QJsonArray>
 #include <QSettings>
 #include <QSpinBox>
 #include <QSplitter>
@@ -643,6 +644,74 @@ void WireDialog::saveSettings() {
     rows << QStringLiteral("%1|%2|%3|%4").arg(s.condCut).arg(s.eCode).arg(s.feed, 0, 'g', 8).arg(s.offCut, 0, 'g', 8);
     for (const wire::Pass &p : s.skims) rows << QStringLiteral("%1|%2|%3|%4").arg(p.cond).arg(p.e).arg(p.feed, 0, 'g', 8).arg(p.off, 0, 'g', 8);
     q.setValue(key(mc, "passes"), rows);
+}
+
+QJsonObject WireDialog::state() const {
+    const wire::Settings s = settings();
+    QJsonObject o{{"machine", m_machine->currentIndex()}, {"name", m_name->text()}, {"kind", m_kind->currentIndex()}, {"dir", m_dir->currentIndex()},
+                  {"lead", m_lead->value()}, {"angle", m_angle->value()}, {"core", m_core->isChecked()}, {"adj", m_adj->value()},
+                  {"leadType", m_leadType->currentIndex()}, {"leadR", m_leadR->value()}, {"order", m_order->currentIndex()},
+                  {"noCore", m_noCore->isChecked()}, {"noCoreDia", m_noCoreDia->value()}, {"noCoreStep", m_noCoreStep->value()},
+                  {"axes", m_axes->currentIndex()}, {"taper", m_taper->value()}, {"uv", m_uv->currentIndex()}, {"height", m_height},
+                  {"c0", m_c0->text()}, {"h0", m_h0->value()}, {"tp", m_tp->value()}, {"tn", m_tn->value()},
+                  {"z1", m_z1->value()}, {"z2", m_z2->value()}, {"z5", m_z5->value()}, {"back", m_back->value()}, {"rate", m_rate->value()}};
+    QJsonArray passes{QJsonObject{{"cond", s.condCut}, {"e", s.eCode}, {"f", s.feed}, {"off", s.offCut}}};
+    for (const wire::Pass &p : s.skims) passes.append(QJsonObject{{"cond", p.cond}, {"e", p.e}, {"f", p.feed}, {"off", p.off}});
+    o["passes"] = passes;
+    QJsonArray items, starts;
+    for (int i : cutItems()) items.append(i);
+    for (const auto &[i, p] : m_starts) starts.append(QJsonArray{i, p.x(), p.y()});
+    o["items"] = items;
+    o["starts"] = starts;
+    return o;
+}
+
+void WireDialog::restoreState(const QJsonObject &o) {
+    m_loading = true;
+    auto combo = [&](QComboBox *c, const char *k) { if (o.contains(QLatin1String(k))) c->setCurrentIndex(std::clamp(o.value(QLatin1String(k)).toInt(), 0, c->count() - 1)); };
+    auto num = [&](QDoubleSpinBox *b, const char *k) { if (o.contains(QLatin1String(k))) b->setValue(o.value(QLatin1String(k)).toDouble()); };
+    combo(m_machine, "machine");
+    const int mc = m_machine->currentIndex();
+    m_sodick->setVisible(mc == 0);
+    m_fx->setVisible(mc == 1);
+    updatePassColumns();
+    loadDb();
+    m_loading = true;
+    m_name->setText(o.value("name").toString());
+    combo(m_kind, "kind"); combo(m_dir, "dir"); combo(m_leadType, "leadType"); combo(m_order, "order"); combo(m_axes, "axes"); combo(m_uv, "uv");
+    num(m_lead, "lead"); num(m_angle, "angle"); num(m_adj, "adj"); num(m_leadR, "leadR"); num(m_noCoreDia, "noCoreDia"); num(m_noCoreStep, "noCoreStep");
+    num(m_taper, "taper"); num(m_h0, "h0"); num(m_tp, "tp"); num(m_tn, "tn"); num(m_z1, "z1"); num(m_z2, "z2"); num(m_z5, "z5"); num(m_back, "back"); num(m_rate, "rate");
+    m_core->setChecked(o.value("core").toBool(true));
+    m_noCore->setChecked(o.value("noCore").toBool());
+    if (o.contains("c0")) m_c0->setText(o.value("c0").toString());
+    m_height = o.value("height").toDouble();
+    const QJsonArray passes = o.value("passes").toArray();
+    if (!passes.isEmpty()) {
+        wire::Settings s = settings();
+        s.skims.clear();
+        for (int i = 0; i < passes.size(); ++i) {
+            const QJsonObject p = passes[i].toObject();
+            const wire::Pass w{p.value("cond").toString(), p.value("e").toInt(), p.value("f").toDouble(), p.value("off").toDouble()};
+            if (i == 0) {
+                s.condCut = w.cond;
+                s.eCode = w.e;
+                s.feed = w.feed;
+                s.offCut = w.off;
+            } else {
+                s.skims.push_back(w);
+            }
+        }
+        setPasses(s);
+    }
+    m_starts.clear();
+    for (const QJsonValue &v : o.value("starts").toArray()) {
+        const QJsonArray a = v.toArray();
+        m_starts[a.at(0).toInt()] = QPointF(a.at(1).toDouble(), a.at(2).toDouble());
+    }
+    m_loading = false;
+    std::vector<int> items;
+    for (const QJsonValue &v : o.value("items").toArray()) items.push_back(v.toInt());
+    setCutItems(items);  // yeniden hesaplar
 }
 
 void WireDialog::machineChanged() {

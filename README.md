@@ -7,7 +7,8 @@ Kalıp işleme odaklı, Windows için C++ ile yazılmış CAM programı. İki ay
 - **FurCam** (`FurCam.exe`, v0.58): tek kısayol. Açılınca yalnız başlangıç ekranı gelir; Freze, Torna veya Tel Erozyon seçilir, seçilen program bütün özellikleriyle açılır. Son kullanılan dosyalar üç programdan birlikte listelenir.
 - **FurCam Freze** (`FurCamFreze.exe`): 3 eksen freze, proje dosyası `.fcam`
 - **FurCam Torna** (`FurCamTorna.exe`): CNC torna (C ekseni dahil), proje dosyası `.tcam`
-- **FurCam Tel Erozyon** (`FurCamTel.exe`, v0.59): DXF / DWG çiziminden ya da STL modelden Sodick VZ300L / Mitsubishi FX30 programı. Solda Unsur Ağacı: matris (iç konturlar), delikler (çapa göre gruplu), dış konturlar (zımba), açık konturlar. İşaretli unsurlar kesilir; seçilen unsur önizlemede sarı görünür.
+- **FurCam Tel Erozyon** (`FurCamTel.exe`, v0.59): DXF / DWG çiziminden ya da STL modelden Sodick VZ300L / Mitsubishi FX30 programı. Solda Unsur Ağacı: matris (iç konturlar), delikler (çapa göre gruplu), dış konturlar (zımba), açık konturlar. İşaretli unsurlar kesilir; seçilen unsur önizlemede sarı görünür. Proje dosyası `.telcam` (v0.73): çizim, seçilen konturlar, başlangıç delikleri, pasolar ve ayarlar.
+- **Kaydedilmemiş iş koruması (v0.73):** üç program da kapatırken ya da başka iş açarken sorar. 2 dakikada bir otomatik kayıt alınır (dişli menüsünden 1-10 dk ya da kapalı); program kaydetmeden kapanırsa sonraki açılışta iş geri yüklenir. FurCam Torna'da geri al / yinele (Ctrl+Z / Ctrl+Y).
 
 Hedef makine: **Wellon VMC 1160, Mitsubishi M80 kontrol**, takım tutucu **BT40 ER32 pens**.
 
@@ -17,7 +18,7 @@ Hedef makine: **Wellon VMC 1160, Mitsubishi M80 kontrol**, takım tutucu **BT40 
 
 En son sürüm GitHub'daki **Releases (Yayınlar)** bölümündedir.
 
-- **Kurulum sihirbazı (önerilen):** `FurCAM-Setup-vX.Y.Z.exe` dosyasını indirip çalıştırın. FurCam Freze, Torna ve Tel Erozyon birlikte kurulur; Başlat menüsünde ve (isteğe bağlı) masaüstünde tek **FurCam** kısayolu oluşur (eski iki kısayol silinir). `.fcam` dosyaları FurCam Freze, `.tcam` dosyaları FurCam Torna ile açılır. Denetim Masası'ndan kaldırılabilir. Eski FurCAM kuruluysa üzerine güncellenir.
+- **Kurulum sihirbazı (önerilen):** `FurCAM-Setup-vX.Y.Z.exe` dosyasını indirip çalıştırın. FurCam Freze, Torna ve Tel Erozyon birlikte kurulur; Başlat menüsünde ve (isteğe bağlı) masaüstünde tek **FurCam** kısayolu oluşur (eski iki kısayol silinir). `.fcam` dosyaları FurCam Freze, `.tcam` dosyaları FurCam Torna, `.telcam` dosyaları FurCam Tel Erozyon ile açılır. Denetim Masası'ndan kaldırılabilir. Eski FurCAM kuruluysa üzerine güncellenir.
 - **Taşınabilir sürüm:** `FurCAM-vX.Y.Z-windows-x64.zip` dosyasını bir klasöre çıkarıp `FurCam.exe`yi çalıştırın.
 
 Windows SmartScreen "tanınmayan uygulama" uyarısı verirse "Ek bilgi > Yine de çalıştır" deyin (program dijital olarak imzalı değil).

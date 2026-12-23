@@ -1,6 +1,11 @@
 #include "WireEdm.h"
 #include "PathFit.h"
 #include "Mesh.h"
+#include <QDataStream>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QSaveFile>
 #include <unordered_map>
 #include <QFile>
 #include <QTextStream>
@@ -990,6 +995,99 @@ bool drawingFromMesh(const Mesh &mesh, Drawing2D &out, double *height, QString *
         out.items.push_back(std::move(pl));
     }
     out.name = mesh.name;
+    return true;
+}
+
+// ============================================================================
+// Proje dosyası
+// ============================================================================
+namespace {
+constexpr char kTelMagic[] = "FURCAMTL";
+constexpr qint32 kTelVersion = 1;
+QJsonArray ptsJson(const std::vector<QPointF> &v) {
+    QJsonArray a;
+    for (const QPointF &p : v) { a.append(p.x()); a.append(p.y()); }
+    return a;
+}
+std::vector<QPointF> ptsFrom(const QJsonValue &v) {
+    const QJsonArray a = v.toArray();
+    std::vector<QPointF> out;
+    out.reserve(size_t(a.size() / 2));
+    for (int i = 0; i + 1 < a.size(); i += 2) out.emplace_back(a[i].toDouble(), a[i + 1].toDouble());
+    return out;
+}
+}  // namespace
+
+QJsonObject drawingToJson(const Drawing2D &d) {
+    QJsonArray items;
+    for (const Polyline2D &p : d.items) {
+        QJsonObject o{{"closed", p.closed}, {"pts", ptsJson(p.pts)}};
+        if (p.isCircle) {
+            o["circle"] = true;
+            o["center"] = QJsonArray{p.center.x(), p.center.y()};
+            o["dia"] = p.diameter;
+        }
+        if (!p.upper.empty()) o["upper"] = ptsJson(p.upper);
+        if (!p.layer.isEmpty()) o["layer"] = p.layer;
+        items.append(o);
+    }
+    return QJsonObject{{"name", d.name}, {"items", items}};
+}
+
+Drawing2D drawingFromJson(const QJsonObject &o) {
+    Drawing2D d;
+    d.name = o.value("name").toString();
+    for (const QJsonValue &v : o.value("items").toArray()) {
+        const QJsonObject it = v.toObject();
+        Polyline2D p;
+        p.closed = it.value("closed").toBool();
+        p.pts = ptsFrom(it.value("pts"));
+        p.isCircle = it.value("circle").toBool();
+        if (p.isCircle) {
+            const QJsonArray c = it.value("center").toArray();
+            p.center = QPointF(c.at(0).toDouble(), c.at(1).toDouble());
+            p.diameter = it.value("dia").toDouble();
+        }
+        p.upper = ptsFrom(it.value("upper"));
+        p.layer = it.value("layer").toString();
+        d.items.push_back(std::move(p));
+    }
+    return d;
+}
+
+bool saveProjectFile(const QString &path, const ProjectFile &p, QString *error) {
+    QJsonObject o = p.state;
+    o["program"] = QStringLiteral("FurCam Tel Erozyon");
+    o["drawing"] = drawingToJson(p.drawing);
+    QSaveFile f(path);
+    if (f.open(QIODevice::WriteOnly)) {
+        QDataStream out(&f);
+        out.writeRawData(kTelMagic, 8);
+        out << kTelVersion << qCompress(QJsonDocument(o).toJson(QJsonDocument::Compact), 6);
+        if (out.status() == QDataStream::Ok && f.commit()) return true;
+    }
+    if (error) *error = QStringLiteral("Dosya yazılamadı: %1").arg(path);
+    return false;
+}
+
+bool loadProjectFile(const QString &path, ProjectFile &p, QString *error) {
+    auto fail = [error](const QString &t) {
+        if (error) *error = t;
+        return false;
+    };
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return fail(QStringLiteral("Dosya açılamadı: %1").arg(path));
+    QDataStream in(&f);
+    char magic[8];
+    if (in.readRawData(magic, 8) != 8 || QByteArray(magic, 8) != QByteArray(kTelMagic, 8)) return fail(QStringLiteral("Bu dosya bir FurCam Tel Erozyon projesi değil."));
+    qint32 ver = 0;
+    QByteArray z;
+    in >> ver >> z;
+    if (ver > kTelVersion) return fail(QStringLiteral("Proje daha yeni bir FurCam sürümüyle kaydedilmiş (biçim %1). Programı güncelleyin.").arg(ver));
+    const QJsonDocument doc = QJsonDocument::fromJson(qUncompress(z));
+    if (!doc.isObject()) return fail(QStringLiteral("Proje dosyası bozuk."));
+    p.state = doc.object();
+    p.drawing = drawingFromJson(p.state.take("drawing").toObject());
     return true;
 }
 
