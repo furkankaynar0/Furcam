@@ -11,6 +11,10 @@ Kalıp işleme odaklı, Windows için C++ ile yazılmış CAM programı. İki ay
 - **Kaydedilmemiş iş koruması (v0.73):** üç program da kapatırken ya da başka iş açarken sorar. 2 dakikada bir otomatik kayıt alınır (dişli menüsünden 1-10 dk ya da kapalı); program kaydetmeden kapanırsa sonraki açılışta iş geri yüklenir. FurCam Torna'da geri al / yinele (Ctrl+Z / Ctrl+Y).
 - **NC Kontrol (v0.74):** üç programda NC Kod > Kontrol. Yazılan, elle değiştirilen ya da dosyadan açılan eski bir NC programını okuyup takım hareketlerini çizer, satır satır oynatır; eksik F / devir / G43, bozuk yay, noktasız ölçü gibi şüpheli satırları listeler. Freze ve Torna'da kodun kaldırdığı talaşı ve çarpmaları da gösterir.
 - **Torna simülasyonu (v0.74):** C ekseni freze ve deliklerin kaldırdığı talaş kütükte görünür (2D kesit ve 3B); kesme kateriyle çubuk çekme oynatılır.
+- **Mengene / bağlama ve ikinci bağlama (v0.75):** FurCam Freze'de kendi mengenenin ölçüleri (çene genişliği, yüksekliği, açıklık, tutma boyu), pabuç ya da bağlamasız seçimi; simülasyon ve çarpışma kontrolü bu ölçülerle çalışır. "Parçayı Çevir" aynı projede ikinci bağlamayı açar (G55, G56...); bağlamalar ayrı ayrı ya da arada M00 ile tek programa yazılır.
+- **İşlem şablonu (v0.76):** Freze ve Torna'da İşleme > Araçlar > İşlem şablonları. Beğenilen işlemler ayarları ve takımlarıyla saklanır; yeni parçada unsurlar (cep, aynı çapta delik, diş, kanal) yeniden eşleşir, derinlikler parçaya göre ayarlanır.
+- **Kesme değerlerim (v0.76):** işleme sağ tık > "Kesme değerlerini sakla". Aynı takım, malzeme ve işlem türünde yeni işlem bu devir ve ilerlemeyle açılır (yıldız işareti). Tornada kesme hızı saklanır, devir çapa göre hesaplanır.
+- **Tezgah başı kağıdı (v0.76):** NC Kod > Tezgah kağıdı. Resim, sıfır yeri, bağlama, takımlar, işlemler ve süre A4 PDF olarak; her bağlama ayrı sayfa.
 
 Hedef makine: **Wellon VMC 1160, Mitsubishi M80 kontrol**, takım tutucu **BT40 ER32 pens**.
 

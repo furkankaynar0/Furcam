@@ -13,6 +13,14 @@
 // FurCAM proje dosyası (.fcam): STL modeli, DXF çizimi, ham parça / sıfır ayarı, takımlar,
 // işlemler (tüm ayarlar) ve hesaplanmış takım yolları tek dosyada. Açınca yeniden hesaplamadan G-kod alınabilir.
 // Biçim: "FURCAMPJ" + sürüm + sıkıştırılmış ikili veri (QDataStream). Ayarlar JSON olarak gömülü.
+// Etkin olmayan bağlama (ikinci yüz): kendi kütüğü, çizimi, işlemleri. Model etkin bağlamanınkinin dönmüş hali (info["xf"])
+struct ProjectSetup {
+    QJsonObject info;
+    Drawing2D drawing;
+    Stock stock;
+    std::vector<Operation> ops;
+};
+
 struct ProjectData {
     Mesh mesh;
     Drawing2D drawing;
@@ -24,6 +32,7 @@ struct ProjectData {
     int material = 0;      // MaterialGroup
     int maxRpm = 12000;
     QJsonObject settings;  // Arayüz / post ayarları (serbest)
+    std::vector<ProjectSetup> others;  // öbür bağlamalar (eski sürümler bunları okumadan geçer)
 };
 
 bool saveProject(const QString &path, const ProjectData &d, QString *error = nullptr);

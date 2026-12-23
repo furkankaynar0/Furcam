@@ -1,4 +1,6 @@
 // Torna işlem ve takım pencereleri, strateji simgeleri
+#include "OpMemoryDialogs.h"
+#include "OpMemoryLathe.h"
 #include "LatheDialogs.h"
 #include "OpForm.h"
 #include "OpShell.h"
@@ -1251,6 +1253,9 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
         showVc(p.rpm);
         connect(rpm, qOverload<int>(&QSpinBox::valueChanged), this, showVc);
         fr->addRow(QString(), vcL);
+        if (const Tool *ct = job.tool(p.station))
+            if (const opmem::CutRecord *r = opmem::findCut(QStringLiteral("torna"), opmem::toolKey(*ct), job.material, int(k)))
+                markOwnCut(rpm, nullptr, std::abs(r->vc - p.vc) < 1.5);
         B->apply.push_back([rpm, refD, &p] { p.vc = std::round(3.14159265358979 * refD * rpm->value() / 1000.0); });
     }
     tabs->addTab(OpForm::page(OpForm::take(gen), true), QStringLiteral("Kesme"));

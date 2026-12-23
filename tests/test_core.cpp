@@ -3,6 +3,8 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <functional>
+#include "OpMemoryLathe.h"
+#include "OpMemoryMill.h"
 #include "NcReader.h"
 #include "Adaptive.h"
 #include "Checks.h"
@@ -672,6 +674,30 @@ static void testPocketContourDrill() {
         CHECK(dev < 0.03);
         CHECK(pr.count(nc::Issue::Error) == 0 && pr.count(nc::Issue::Warning) == 0);
         CHECK(pr.tools.size() == 2);
+    }
+    // İki bağlama tek programda: arada M00, ikincisi kendi sıfırına göre; iş milindeki takım yeniden çağrılmaz
+    {
+        PostOptions p2 = po;
+        PostSetup s1, s2;
+        s1.origin = po.workOrigin; s1.name = QStringLiteral("Üst yüz");
+        s2.wcs = 55; s2.origin = po.workOrigin + QVector3D(10, 0, 0); s2.name = QStringLiteral("Alt yüz");
+        p2.setups = {s1, s2};
+        p2.setupOf = {0, 1};
+        const QString d = postMitsubishiM80({&pocket, &contour}, lib, p2);
+        const int m00 = int(d.indexOf(QStringLiteral("M00")));
+        CHECK(d.count(QStringLiteral("M00")) == 1 && d.contains(QStringLiteral("BAGLAMA 2: ALT YUZ - SIFIR G55")));
+        CHECK(d.count(QStringLiteral("T2 M06")) == 1 && d.indexOf(QStringLiteral("\nG54\n")) < m00 && d.indexOf(QStringLiteral("\nG55\n")) > m00);
+        CHECK(d.indexOf(QStringLiteral("G43"), m00) > 0 && d.indexOf(QStringLiteral(" M3"), m00) > 0);
+        CHECK(d.lastIndexOf(QStringLiteral("G28 G91 Z0"), m00) > 0);
+        PostOptions o2 = po;
+        o2.wcs = 55;
+        o2.workOrigin = s2.origin;
+        const QString only = postMitsubishiM80({&contour}, lib, o2);
+        const auto tail = [](const QString &c) { return c.mid(c.lastIndexOf(QStringLiteral("G43"))); };
+        CHECK(tail(only) == tail(d));  // ikinci bağlamanın hareketleri tek başına yazılanla aynı
+        CHECK(!only.contains(QStringLiteral("G54")));
+        const nc::Program pr = nc::read(d, nc::Dialect::Mill);
+        CHECK(pr.count(nc::Issue::Error) == 0 && pr.count(nc::Issue::Warning) == 0);
     }
     CHECK(g.startsWith("%\nO0001"));
     CHECK(g.contains("T2 M06"));
@@ -5338,6 +5364,34 @@ static void testMachineSim() {
     CHECK(near(mm.tableTop, -30 + 12 - 150, 1e-6));
     CHECK(machine::millHits(mm, {0, 0, 5}, t).isEmpty());
     CHECK(machine::millHits(mm, {0, 0, -25}, t).isEmpty());  // kütüğün içinde ama mengene dışında
+    // Kendi mengenen: ölçüler çizime ve çarpışmaya girer
+    {
+        machine::Fixture f;
+        f.kind = machine::Fixture::Vise;
+        f.bodyHeight = 60; f.jawHeight = 30; f.grip = 8; f.jawWidth = 100;
+        const machine::MillMachine m1 = machine::buildMill(sb, f);
+        CHECK(near(m1.tableTop, -30 + 8 - 30 - 60, 1e-6));
+        CHECK(machine::millHits(m1, {0, 45, -20}, t).filter(QStringLiteral("Mengene")).isEmpty());   // çene ucu Z-22
+        CHECK(!machine::millHits(m1, {0, 45, -24}, t).filter(QStringLiteral("Mengene çenesi")).isEmpty());
+        CHECK(machine::millHits(m1, {75, 45, -24}, t).filter(QStringLiteral("Mengene çenesi")).isEmpty());  // çene genişliği dışında
+        CHECK(machine::fixtureIssues(sb, f).isEmpty());
+        f.turned = true;  // X yönünde sıkar: çeneler X ±50'nin dışında
+        const machine::MillMachine m2 = machine::buildMill(sb, f);
+        CHECK(machine::millHits(m2, {0, 48, -24}, t).filter(QStringLiteral("çenesi")).isEmpty());
+        CHECK(!machine::millHits(m2, {56, 0, -24}, t).filter(QStringLiteral("çenesi")).isEmpty());
+        f.count = 2; f.spacing = 60; f.jawWidth = 30;  // iki mengene Y ±30'da: ortada boşluk
+        const machine::MillMachine m3 = machine::buildMill(sb, f);
+        CHECK(machine::millHits(m3, {56, 0, -24}, t).filter(QStringLiteral("çenesi")).isEmpty());
+        CHECK(!machine::millHits(m3, {56, 30, -24}, t).filter(QStringLiteral("çenesi")).isEmpty());
+        f.maxOpen = 90;
+        CHECK(machine::fixtureIssues(sb, f).size() == 1);
+        f.grip = 40;
+        CHECK(machine::fixtureIssues(sb, f).size() == 3);
+        CHECK(machine::Fixture::fromJson(f.toJson()) == f);
+        f = machine::Fixture();
+        f.kind = machine::Fixture::None;
+        CHECK(near(machine::buildMill(sb, f).tableTop, -30, 1e-6) && !machine::buildMill(sb, f).vise);
+    }
     const QStringList jaw = machine::millHits(mm, {0, 45, -25}, t);
     CHECK(jaw.contains(QStringLiteral("Kesici – Mengene çenesi")));
     CHECK(!machine::millHits(mm, {700, 0, 50}, t).filter(QStringLiteral("X stroku")).isEmpty());
@@ -6336,6 +6390,124 @@ static void testLatheZRange() {
     }
 }
 
+// Saklanan kesme değerleri ve işlem şablonları
+static void testOpMemory(const QString &dir) {
+    const QByteArray old = qgetenv("FURCAM_DATA_DIR");
+    qputenv("FURCAM_DATA_DIR", dir.toUtf8());
+    opmem::reload();
+    CHECK(opmem::cuts().empty());
+    Tool t;
+    t.number = 4;
+    t.name = QStringLiteral("D10");
+    t.diameter = 10;
+    Operation op;
+    op.type = OpType::Pocket2D;
+    op.p.toolNumber = 4;
+    op.p.rpm = 4000;
+    op.p.feed = 900;
+    op.p.plungeFeed = 200;
+    opmem::rememberCut(opmem::millCut(op, t, MaterialGroup::Aluminium));
+    op.p.feed = 1000;
+    opmem::rememberCut(opmem::millCut(op, t, MaterialGroup::Aluminium));  // üzerine yazar
+    opmem::reload();
+    CHECK(opmem::cuts().size() == 1);
+    bool mine = false;
+    Tool moved = t;
+    moved.number = 9;  // T numarası değişse de aynı takım
+    CuttingData c = opmem::suggest(moved, MaterialGroup::Aluminium, 12000, OpType::Pocket2D, &mine);
+    CHECK(mine && c.rpm == 4000 && c.feed == 1000 && c.plungeFeed == 200);
+    c = opmem::suggest(t, MaterialGroup::Aluminium, 2000, OpType::Pocket2D, &mine);
+    CHECK(mine && c.rpm == 2000 && c.feed == 500);  // devir sınırında diş başı ilerleme aynı
+    opmem::suggest(t, MaterialGroup::Aluminium, 12000, OpType::Contour2D, &mine);
+    CHECK(!mine);
+    Tool d12 = t;
+    d12.number = 6;
+    d12.diameter = 12;
+    opmem::suggest(d12, MaterialGroup::Aluminium, 12000, OpType::Pocket2D, &mine);
+    CHECK(!mine);
+
+    // Şablon: unsurlar türüne / çapına, derinlikler parçaya göre
+    auto hole = [](double d, double top, double bottom) {
+        Feature f;
+        f.type = Feature::Hole;
+        f.diameter = d;
+        f.topZ = top;
+        f.bottomZ = bottom;
+        return f;
+    };
+    Feature pocket;
+    pocket.type = Feature::Pocket;
+    Bounds m1, s1, m2, s2;
+    m1.expand({0, 0, 0}); m1.expand({100, 80, 30});
+    s1.expand({-2, -2, 0}); s1.expand({102, 82, 31});
+    m2.expand({0, 0, 0}); m2.expand({200, 80, 20});
+    s2.expand({-2, -2, 0}); s2.expand({202, 82, 23});
+    Operation drill, face, cont, thru;
+    drill.type = OpType::Drilling;
+    drill.p.toolNumber = 4;
+    drill.p.features = {1};
+    drill.p.topZ = 30; drill.p.bottomZ = 5;
+    face.type = OpType::Facing;
+    face.p.toolNumber = 5;
+    face.p.topZ = 31; face.p.bottomZ = 30;
+    cont.type = OpType::Contour2D;
+    cont.p.toolNumber = 4;
+    cont.p.geometry = {0};
+    cont.p.topZ = 30; cont.p.bottomZ = 2;
+    thru.type = OpType::Contour2D;
+    thru.p.toolNumber = 4;
+    thru.p.topZ = 30; thru.p.bottomZ = -1;
+    thru.p.xfMode = 2; thru.p.xfCx = 50; thru.p.xfCy = 40;
+    ToolLibrary lib;
+    Tool t5 = t;
+    t5.number = 5;
+    t5.name = QStringLiteral("D50");
+    lib.tools = {t, t5, d12};
+    const std::vector<Feature> f1 = {pocket, hole(8.5, 30, 0), hole(12, 30, 0)}, f2 = {hole(12, 20, 0), hole(8.52, 20, 0), pocket, hole(8.5, 20, 0)};
+    const QJsonObject tpl = opmem::millTemplate(QStringLiteral("deneme"), {&drill, &face, &cont, &thru}, lib, f1, m1, s1, MaterialGroup::Copper);
+    CHECK(opmem::saveTemplate(tpl) && opmem::saveTemplate(tpl));
+    CHECK(opmem::templates(QStringLiteral("freze")).size() == 1 && opmem::templates(QStringLiteral("torna")).empty());
+    CHECK(opmem::millTools(tpl).size() == 2 && opmem::sameTool(opmem::millTools(tpl)[0], moved));
+    const std::vector<opmem::MillRow> rows = opmem::planMill(opmem::templates(QStringLiteral("freze"))[0], f2, m2, s2);
+    CHECK(rows.size() == 4);
+    if (rows.size() == 4) {
+        CHECK(rows[0].ok && rows[0].op.p.features == std::vector<int>({1, 3}));
+        CHECK(rows[1].ok && std::abs(rows[1].op.p.topZ - 23) < 1e-6 && std::abs(rows[1].op.p.bottomZ - 20) < 1e-6);
+        CHECK(!rows[2].ok && rows[2].op.p.geometry.empty() && rows[2].op.p.bottomZ == 0 && !rows[2].note.isEmpty());  // 28 mm derinlik 20 mm parçada durur
+        CHECK(rows[3].ok && std::abs(rows[3].op.p.bottomZ + 1) < 1e-6 && std::abs(rows[3].op.p.xfCx - 100) < 1e-6);
+    }
+    const auto none = opmem::planMill(tpl, {pocket}, m2, s2);
+    CHECK(!none[0].ok && none[0].op.p.features.empty());
+    opmem::removeTemplate(QStringLiteral("freze"), QStringLiteral("deneme"));
+    CHECK(opmem::templates(QStringLiteral("freze")).empty());
+
+    // Torna: kesme hızı saklanır, devir çapa göre; aynı çapta yazılan devir aynen
+    lathe::Job job;
+    job.stock.diameter = 50;
+    lathe::Tool lt;
+    lt.station = 3;
+    lt.name = QStringLiteral("CNMG");
+    job.tools = {lt};
+    lathe::Operation lo;
+    lo.kind = lathe::OpKind::RoughOD;
+    lo.p.station = 3;
+    lo.p.rpm = 1234;
+    lo.p.feed = 0.31;
+    lo.p.doc = 1.7;
+    opmem::rememberCut(opmem::latheCut(lo, lt, job));
+    lathe::Operation ln;
+    ln.kind = lathe::OpKind::RoughOD;
+    ln.p.station = 3;
+    CHECK(opmem::applyCut(ln, job) && ln.p.rpm == 1234 && ln.p.feed == 0.31 && ln.p.doc == 1.7);
+    job.stock.diameter = 100;
+    CHECK(opmem::applyCut(ln, job) && std::abs(ln.p.rpm - 617) <= 5);
+    ln.kind = lathe::OpKind::FinishOD;
+    CHECK(!opmem::applyCut(ln, job));
+    if (old.isEmpty()) qunsetenv("FURCAM_DATA_DIR");
+    else qputenv("FURCAM_DATA_DIR", old);
+    opmem::reload();
+}
+
 int main() {
     testFastClMapExact();
 #ifndef _WIN32
@@ -6348,6 +6520,7 @@ int main() {
 #endif
     QTemporaryDir tmp;
     if (!tmp.isValid()) return 2;
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_MEM")) { testOpMemory(tmp.path()); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_A4")) { testAxis4(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_NC")) { testNcReader(); testPocketContourDrill(); testLathe(); testLatheCMill(); testWireEdm(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_WIRE")) { testWireEdm(); testWireV059(); return g_fail ? 1 : 0; }
@@ -6355,6 +6528,7 @@ int main() {
     if (qEnvironmentVariableIsSet("FURCAM_TEST_ZRANGE")) { testLatheZRange(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LATHE")) { testLathe(); testLatheInternalExit(); testLatheFeatures(); testLatheCycles(); testLatheV038(); testLatheHolders(); testLatheCMill(); testLatheZRange(); if (qEnvironmentVariableIsEmpty("FURCAM_TEST_LATHE_ONLY")) testCadImport(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_TOOLS")) { testToolsPerProject(tmp.path()); return g_fail ? 1 : 0; }
+    testOpMemory(tmp.path());
     testToolsPerProject(tmp.path());
     testNcReader();
     testAsciiStl(tmp.path());

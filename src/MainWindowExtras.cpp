@@ -1,0 +1,456 @@
+// Freze: işlem şablonları, saklanan kesme değerleri, tezgah başı kağıdı
+#include "MainWindow.h"
+#include "Art.h"
+#include "Checks.h"
+#include "Material.h"
+#include "OpDialogBase.h"
+#include "OpMemoryDialogs.h"
+#include "OpMemoryMill.h"
+#include "RibbonIcons.h"
+#include "SetupSheet.h"
+
+#include "DialogCheck.h"
+
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
+#include <QFileInfo>
+#include <QMenu>
+#include <QMessageBox>
+#include <QStatusBar>
+#include <algorithm>
+#include <cmath>
+#include <set>
+
+namespace {
+QString useName(int type) {
+    Operation o;
+    o.type = static_cast<OpType>(type);
+    return o.typeName();
+}
+
+QString mm(double v, int digits = 1) { return QString::number(std::round(v * std::pow(10, digits)) / std::pow(10, digits), 'g', 10); }
+
+// Sıfır noktasının kütükteki yeri, sözle
+QString zeroText(const Bounds &b, const Bounds &part, const QVector3D &o) {
+    auto along = [](double v, const Bounds &s, const Bounds &m, int a, const QString &lo, const QString &hi) {
+        const double c = 0.5 * (s.min[a] + s.max[a]), mc = 0.5 * (m.min[a] + m.max[a]);
+        if (std::abs(v - s.min[a]) < 0.01) return QStringLiteral("kütük ") + lo;
+        if (std::abs(v - s.max[a]) < 0.01) return QStringLiteral("kütük ") + hi;
+        if (std::abs(v - c) < 0.01) return QStringLiteral("kütük ortası");
+        if (std::abs(v - m.min[a]) < 0.01) return QStringLiteral("parça ") + lo;
+        if (std::abs(v - m.max[a]) < 0.01) return QStringLiteral("parça ") + hi;
+        if (std::abs(v - mc) < 0.01) return QStringLiteral("parça ortası");
+        return QStringLiteral("kütük %1 +%2").arg(lo, mm(v - s.min[a], 2));
+    };
+    return QStringLiteral("X %1\nY %2\nZ %3")
+        .arg(along(o.x(), b, part, 0, QStringLiteral("solu"), QStringLiteral("sağı")), along(o.y(), b, part, 1, QStringLiteral("önü"), QStringLiteral("arkası")),
+             along(o.z(), b, part, 2, QStringLiteral("altı"), QStringLiteral("üstü")));
+}
+}  // namespace
+
+// ============================================================================================
+// Kesme değerleri
+// ============================================================================================
+void MainWindow::rememberOpCut(int index) {
+    if (index < 0 || index >= int(m_ops.size())) return;
+    const Operation &op = m_ops[size_t(index)];
+    const Tool *t = m_tools.find(op.p.toolNumber);
+    if (!t) return;
+    opmem::rememberCut(opmem::millCut(op, *t, m_material));
+    statusBar()->showMessage(QStringLiteral("Saklandı: %1, %2, S%3 F%4. Aynı takım ve malzemede %2 açınca bu değerler gelir.")
+                                 .arg(t->name, op.typeName()).arg(op.p.rpm).arg(op.p.feed),
+                             8000);
+}
+
+void MainWindow::cutListDialog() {
+    CutListDialog d(QStringLiteral("freze"), materialNames(), useName, [](int) { return true; }, this);
+    d.exec();
+}
+
+// ============================================================================================
+// Şablonlar
+// ============================================================================================
+QMenu *MainWindow::makeTemplateMenu() {
+    auto *menu = new QMenu(this);
+    connect(menu, &QMenu::aboutToShow, this, [this, menu] {
+        menu->clear();
+        menu->addAction(art::line(QStringLiteral("plus")), QStringLiteral("Bu işlemleri şablon olarak sakla…"), this, [this] { saveTemplateDialog(); })->setEnabled(!m_ops.empty());
+        const std::vector<QJsonObject> list = opmem::templates(QStringLiteral("freze"));
+        if (!list.empty()) menu->addSeparator();
+        for (const QJsonObject &t : list) {
+            const QString n = t["name"].toString();
+            QString shown = n;
+            menu->addAction(art::line(QStringLiteral("layers")), shown.replace(QLatin1Char('&'), QStringLiteral("&&")) + QStringLiteral("…"), this, [this, n] { applyTemplateDialog(n); });
+        }
+    });
+    return menu;
+}
+
+void MainWindow::saveTemplateDialog() {
+    if (m_ops.empty()) {
+        QMessageBox::information(this, QStringLiteral("Şablon"), QStringLiteral("Önce saklanacak işlemleri ekleyin."));
+        return;
+    }
+    std::vector<TemplateSaveDialog::Row> rows;
+    for (const Operation &o : m_ops) {
+        const Tool *t = m_tools.find(o.p.toolNumber);
+        rows.push_back({o.name, QStringLiteral("T%1 %2").arg(o.p.toolNumber).arg(t ? t->name : QString()), QStringLiteral("S%1 F%2").arg(o.p.rpm).arg(o.p.feed)});
+    }
+    QStringList names;
+    for (const QJsonObject &t : opmem::templates(QStringLiteral("freze"))) names << t["name"].toString();
+    TemplateSaveDialog d(rows, names, QString(), this);
+    if (d.exec() != QDialog::Accepted) return;
+    std::vector<const Operation *> ops;
+    for (int i : d.selected()) ops.push_back(&m_ops[size_t(i)]);
+    const Bounds mb = modelBounds();
+    if (opmem::saveTemplate(opmem::millTemplate(d.name(), ops, m_tools, m_features, mb, m_stock.box(mb), m_material)))
+        statusBar()->showMessage(QStringLiteral("\"%1\" şablonu saklandı: %2 işlem").arg(d.name()).arg(ops.size()), 6000);
+    else
+        QMessageBox::warning(this, QStringLiteral("Şablon"), QStringLiteral("Şablon dosyası yazılamadı:\n%1").arg(opmem::dataFile(QStringLiteral("islem-sablonlari.json"))));
+}
+
+TemplateApplyDialog::Preview MainWindow::templatePreview(const QJsonObject &tpl) const {
+    TemplateApplyDialog::Preview pv;
+    const Bounds mb = modelBounds();
+    for (const opmem::MillRow &r : opmem::planMill(tpl, m_features, mb, m_stock.box(mb)))
+        pv.rows.push_back({r.op.name, r.target, r.note, r.op.p.toolNumber, r.ok});
+    pv.material = tpl["material"].toInt(-1);
+    std::set<int> taken;
+    for (const auto &u : usedTools()) taken.insert(u.first);
+    const std::vector<Tool> tools = opmem::millTools(tpl);
+    std::vector<char> done(tools.size(), 0);
+    pv.tools.resize(tools.size());
+    for (size_t i = 0; i < tools.size(); ++i) {  // önce programda zaten olanlar
+        pv.tools[i].number = pv.tools[i].given = tools[i].number;
+        pv.tools[i].name = tools[i].name.isEmpty() ? toolTypeName(tools[i].type) : tools[i].name;
+        for (const Tool &t : m_tools.tools)
+            if (opmem::sameTool(tools[i], t)) {
+                pv.tools[i].given = t.number;
+                pv.tools[i].inProgram = true;
+                taken.insert(t.number);
+                done[i] = 1;
+                break;
+            }
+    }
+    for (size_t i = 0; i < tools.size(); ++i) {
+        if (done[i]) continue;
+        int n = tools[i].number;
+        if (n <= 0 || taken.count(n))
+            for (n = 1; taken.count(n);) ++n;
+        taken.insert(n);
+        pv.tools[i].given = n;
+    }
+    return pv;
+}
+
+void MainWindow::applyTemplateDialog(const QString &name) {
+    if (!modelBounds().valid) {
+        QMessageBox::information(this, QStringLiteral("Şablon"), QStringLiteral("Önce şablonun uygulanacağı parçayı açın."));
+        return;
+    }
+    TemplateApplyDialog d(QStringLiteral("freze"), materialNames(), int(m_material), usedTools(), [this](const QJsonObject &t) { return templatePreview(t); }, name, this);
+    if (d.exec() != QDialog::Accepted) return;
+    applyTemplate(d.current(), d.selected(), d.numbers(), d.recalcCutting());
+}
+
+int MainWindow::applyTemplate(const QJsonObject &tpl, const std::vector<int> &rows, const std::map<int, int> &numbers, bool recalc) {
+    const Bounds mb = modelBounds();
+    std::vector<opmem::MillRow> plan = opmem::planMill(tpl, m_features, mb, m_stock.box(mb));
+    UndoState before = snapshot(QStringLiteral("\"%1\" şablonu uygulandı").arg(tpl["name"].toString()));
+    auto mapped = [&](int n) {
+        const auto it = numbers.find(n);
+        return it != numbers.end() ? it->second : n;
+    };
+    std::set<int> needed;
+    for (int i : rows) {
+        const Operation &o = plan[size_t(i)].op;
+        needed.insert(o.p.toolNumber);
+        if (o.type == OpType::RestRough) needed.insert(o.p.refToolNumber);
+    }
+    for (Tool t : opmem::millTools(tpl)) {
+        if (!needed.count(t.number)) continue;
+        const int to = mapped(t.number);
+        const Tool *cur = m_tools.find(to);
+        if (cur && opmem::sameTool(t, *cur)) continue;
+        if (t.offset == t.number) t.offset = 0;  // ofset T ile birlikte değişir
+        t.number = to;
+        auto &v = m_tools.tools;
+        v.erase(std::remove_if(v.begin(), v.end(), [&](const Tool &o) { return o.number == to; }), v.end());
+        v.push_back(t);
+        std::sort(v.begin(), v.end(), [](const Tool &a, const Tool &b) { return a.number < b.number; });
+    }
+    markToolChanges(before.tools);
+    int added = 0;
+    for (int i : rows) {
+        Operation op = std::move(plan[size_t(i)].op);
+        op.p.toolNumber = mapped(op.p.toolNumber);
+        op.p.refToolNumber = mapped(op.p.refToolNumber);
+        if (const Tool *t = recalc ? m_tools.find(op.p.toolNumber) : nullptr) {
+            const CuttingData c = opmem::suggest(*t, m_material, m_maxRpm, op.type);
+            op.p.rpm = c.rpm;
+            op.p.feed = std::round(c.feed);
+            op.p.plungeFeed = c.plungeFeed;
+        }
+        computeOp(op);
+        if (m_lastCancelled) break;
+        m_ops.push_back(std::move(op));
+        ++added;
+    }
+    if (added) {
+        commitUndo(std::move(before));
+        m_selectedOp = int(m_ops.size()) - 1;
+    } else {
+        m_tools = before.tools;
+    }
+    refreshTree();
+    refreshOverlay();
+    updateInfo();
+    int warned = 0;
+    for (int k = int(m_ops.size()) - added; k < int(m_ops.size()); ++k) warned += m_ops[size_t(k)].warnings.isEmpty() ? 0 : 1;
+    statusBar()->showMessage(QStringLiteral("\"%1\": %2 işlem eklendi%3").arg(tpl["name"].toString()).arg(added)
+                                 .arg(warned ? QStringLiteral(", %1 işlemde uyarı var").arg(warned) : QString()), 8000);
+    return added;
+}
+
+// ============================================================================================
+// Tezgah başı kağıdı
+// ============================================================================================
+sheet::Sheet MainWindow::buildSheet() {
+    sheet::Sheet s;
+    s.module = QStringLiteral("Freze");
+    s.part = m_mesh.empty() ? m_drawing.name : m_mesh.name;
+    s.part = QFileInfo(s.part).completeBaseName().isEmpty() ? s.part : QFileInfo(s.part).completeBaseName();
+    s.program = m_projectPath.isEmpty() ? QString() : QFileInfo(m_projectPath).fileName();
+    s.machine = m_machine.name.contains(QStringLiteral("M80")) ? m_machine.name : m_machine.name + QStringLiteral(" · Mitsubishi M80");
+    s.date = QDateTime::currentDateTime().toString(QStringLiteral("dd.MM.yyyy HH:mm"));
+    const int back = m_setup;
+    for (int i = 0; i < int(m_setups.size()); ++i) {
+        swapSetupData(i);
+        const MillSetup &st = m_setups[size_t(i)];
+        const Bounds mb = modelBounds();
+        sheet::Page pg;
+        pg.title = QStringLiteral("%1 · G%2").arg(st.name).arg(st.wcs);
+        if (mb.valid) {
+            const Bounds sb = m_stock.box(mb);
+            const QVector3D zero = m_stock.originPoint(mb);
+            if (!m_mesh.empty()) {
+                pg.picture = sheet::millPicture(m_mesh, sb, zero, false, 1000);
+                pg.picture2 = sheet::millPicture(m_mesh, sb, zero, true, 900);
+                pg.caption = QStringLiteral("Kesik çizgi: kütük");
+                pg.caption2 = QStringLiteral("Üstten, G%1 sıfırı").arg(st.wcs);
+            }
+            const QVector3D ss = sb.size(), ps = mb.size();
+            QPointF cc;
+            double cr = 0;
+            pg.info.push_back({QStringLiteral("Kütük"), m_stock.cylinder(mb, cc, cr) ? QStringLiteral("Ø%1 × %2 mm").arg(mm(2 * cr), mm(ss.z()))
+                                                                                    : QStringLiteral("%1 × %2 × %3").arg(mm(ss.x()), mm(ss.y()), mm(ss.z()))});
+            pg.info.push_back({QStringLiteral("Parça"), QStringLiteral("%1 × %2 × %3").arg(mm(ps.x()), mm(ps.y()), mm(ps.z()))});
+            pg.info.push_back({QStringLiteral("Malzeme"), materialNames().value(int(m_material)).section(QStringLiteral(" ("), 0, 0)});
+            const QStringList z = zeroText(sb, mb, zero).split(QLatin1Char('\n'));
+            for (int a = 0; a < z.size(); ++a) pg.info.push_back({a ? QString() : QStringLiteral("Sıfır G%1").arg(st.wcs), z[a]});
+            machine::Fixture f = st.fixture;
+            const machine::MillMachine mm0 = machine::buildMill(sb, f);
+            const QString hold = f.kind == machine::Fixture::None ? QStringLiteral("Mıknatıs / vakum") : mm0.vise ? (f.name.isEmpty() ? QStringLiteral("Mengene") : f.name) : QStringLiteral("Pabuç");
+            pg.info.push_back({QStringLiteral("Bağlama"), hold});
+            if (mm0.vise && f.kind != machine::Fixture::None) {
+                pg.info.push_back({QStringLiteral("Tutma boyu"), mm(f.gripFor(sb)) + QStringLiteral(" mm")});
+                pg.info.push_back({QStringLiteral("Çeneden dışarı"), mm(ss.z() - f.gripFor(sb)) + QStringLiteral(" mm")});
+            }
+            if (f.kind != machine::Fixture::Auto) pg.warnings << machine::fixtureIssues(sb, f);
+        }
+        std::vector<const Operation *> list;
+        std::set<int> seen;
+        std::map<int, double> deepest;
+        for (const Operation &o : m_ops) {
+            list.push_back(&o);
+            const double sec = o.dirty ? 0 : estimateSeconds(o.path, o.p, m_machine);
+            pg.ops.push_back({o.name, QStringLiteral("T%1").arg(o.p.toolNumber), QStringLiteral("S%1").arg(o.p.rpm), QStringLiteral("F%1").arg(mm(o.p.feed)),
+                              o.dirty ? QStringLiteral("hesaplanmadı") : formatDuration(sec)});
+            for (const QString &w : o.warnings) pg.warnings << QStringLiteral("%1: %2").arg(o.name, w);
+            if (!seen.insert(o.p.toolNumber).second) continue;
+            const Tool *t = m_tools.find(o.p.toolNumber);
+            sheet::ToolLine tl;
+            tl.t = QStringLiteral("T%1").arg(o.p.toolNumber);
+            tl.name = t ? (t->name.isEmpty() ? toolTypeName(t->type) : t->name) : QStringLiteral("programda yok");
+            if (t) {
+                tl.detail = QStringLiteral("Ø%1").arg(mm(t->diameter, 2)) + (t->cornerRadius > 0 ? QStringLiteral(" R%1").arg(mm(t->cornerRadius, 2)) : QString()) +
+                            QStringLiteral(" · H%1").arg(t->hOffset());
+                tl.stick = mm(t->stickout) + QStringLiteral(" mm");
+            }
+            pg.tools.push_back(tl);
+        }
+        if (!list.empty()) pg.total = QStringLiteral("Toplam süre: %1").arg(formatDuration(estimateProgramSeconds(list, m_machine)));
+        s.pages.push_back(std::move(pg));
+    }
+    swapSetupData(back);
+    return s;
+}
+
+void MainWindow::setupSheetDialog() {
+    if (!modelBounds().valid) {
+        QMessageBox::information(this, QStringLiteral("Tezgah başı kağıdı"), QStringLiteral("Önce bir parça açın."));
+        return;
+    }
+    const sheet::Sheet s = buildSheet();
+    const QString dir = m_projectPath.isEmpty() ? QString() : QFileInfo(m_projectPath).absolutePath() + QLatin1Char('/');
+    sheet::Dialog d(s, dir + (s.part.isEmpty() ? QStringLiteral("parca") : s.part) + QStringLiteral(" - tezgah kagidi.pdf"), this);
+    d.exec();
+}
+
+// ============================================================================================
+void MainWindow::extrasSelfTest(int &failures) {
+    auto check = [&failures](bool ok, const char *what) {
+        if (ok) return;
+        ++failures;
+        fprintf(stderr, "SELFTEST şablon / kağıt: %s\n", what);
+    };
+    auto view = [&failures](QDialog &d, const QString &shot) {
+        d.show();
+        for (int q = 0; q < 5; ++q) QCoreApplication::processEvents();
+        dialogcheck::shoot(&d, shot);
+        for (const QString &b : dialogcheck::clipped(&d)) {
+            ++failures;
+            fprintf(stderr, "SELFTEST kesik: %s\n", qPrintable(b));
+        }
+    };
+    QTemporaryDir tmp;  // kullanıcının dosyalarına dokunulmaz
+    const QByteArray old = qgetenv("FURCAM_DATA_DIR");
+    qputenv("FURCAM_DATA_DIR", tmp.path().toUtf8());
+    opmem::reload();
+    const bool quiet = m_quiet;
+    m_quiet = true;
+
+    loadTestPart(3);
+    m_ops.clear();
+    addFeatureDemo();
+    m_quiet = true;
+    const size_t n = m_ops.size();
+    check(n >= 3, "örnek işlemler");
+    // Kesme değeri: sakla, aynı takımla yeni işlemde gelsin, başka malzemede gelmesin
+    {
+        Operation &o = m_ops[0];
+        const Tool *t = m_tools.find(o.p.toolNumber);
+        o.p.rpm = 2345;
+        o.p.feed = 1111;
+        o.p.plungeFeed = 222;
+        rememberOpCut(0);
+        opmem::reload();
+        bool mine = false;
+        const CuttingData c = opmem::suggest(*t, m_material, m_maxRpm, o.type, &mine);
+        check(mine && c.rpm == 2345 && c.feed == 1111 && c.plungeFeed == 222, "saklı kesme değeri gelmedi");
+        const auto other = m_material == MaterialGroup::Aluminium ? MaterialGroup::Copper : MaterialGroup::Aluminium;
+        opmem::suggest(*t, other, m_maxRpm, o.type, &mine);
+        check(!mine, "başka malzemede saklı değer geldi");
+        Operation fresh;
+        fresh.type = o.type;
+        fresh.p = defaultParams(o.type, context());
+        fresh.p.toolNumber = t->number;
+        std::unique_ptr<OpDialogBase> d(createOpDialog(fresh, context(), m_material, m_maxRpm, this));
+        d->show();
+        for (int q = 0; q < 5; ++q) QCoreApplication::processEvents();
+        dialogcheck::shoot(d.get(), QStringLiteral("kesme-yildiz"));
+        const Operation r = d->result();
+        check(r.p.rpm == 2345 && r.p.feed == 1111, "pencerede saklı değer yok");
+        CutListDialog cl(QStringLiteral("freze"), materialNames(), useName, [](int) { return true; }, this);
+        view(cl, QStringLiteral("kesme-degerlerim"));
+        cl.accept();
+        check(opmem::cuts().size() == 1 && opmem::cuts()[0].rpm == 2345 && opmem::cuts()[0].feed == 1111, "liste değeri bozdu");
+        computeOp(o);
+    }
+    // Şablon: aynı parçaya uygulanınca aynı NC, başka parçada unsurlar yeniden eşleşir
+    {
+        std::vector<const Operation *> ops;
+        std::vector<TemplateSaveDialog::Row> rows;
+        for (const Operation &o : m_ops) {
+            ops.push_back(&o);
+            rows.push_back({o.name, QStringLiteral("T%1").arg(o.p.toolNumber), QStringLiteral("S%1 F%2").arg(o.p.rpm).arg(o.p.feed)});
+        }
+        TemplateSaveDialog sd(rows, {}, QStringLiteral("Cep + delikler"), this);
+        view(sd, QStringLiteral("sablon-sakla"));
+        const Bounds mb = modelBounds();
+        check(opmem::saveTemplate(opmem::millTemplate(sd.name(), ops, m_tools, m_features, mb, m_stock.box(mb), m_material)), "şablon yazılamadı");
+        const std::vector<Operation> first = m_ops;
+        loadTestPart(3);
+        m_ops.clear();
+        m_tools = ToolLibrary();
+        m_quiet = true;
+        const QJsonObject tpl = opmem::templates(QStringLiteral("freze")).at(0);
+        TemplateApplyDialog ad(QStringLiteral("freze"), materialNames(), int(m_material), usedTools(), [this](const QJsonObject &t) { return templatePreview(t); }, QString(), this);
+        view(ad, QStringLiteral("sablon-uygula"));
+        check(ad.selected().size() == n, "aynı parçada eşleşmeyen işlem");
+        check(applyTemplate(tpl, ad.selected(), ad.numbers(), false) == int(n), "şablon uygulanmadı");
+        bool same = m_ops.size() == first.size();
+        for (size_t i = 0; same && i < n; ++i)
+            same = m_ops[i].p.features == first[i].p.features && m_ops[i].p.rpm == first[i].p.rpm && m_ops[i].path.moves.size() == first[i].path.moves.size() && !m_ops[i].dirty;
+        check(same, "aynı parçada takım yolu farklı");
+        undo();
+        check(m_ops.empty() && m_tools.tools.empty(), "şablon tek adımda geri alınmadı");
+        redo();
+        check(m_ops.size() == n, "şablon yinelenmedi");
+        // Dolu T numarası: başka takım varsa yeni numara önerilir
+        const int busy = first[0].p.toolNumber;
+        m_ops.clear();
+        m_tools = ToolLibrary();
+        Tool other;
+        other.number = busy;
+        other.name = QStringLiteral("Başka takım");
+        other.diameter = 33;
+        m_tools.tools.push_back(other);
+        m_activeTool = busy;
+        const auto pv = templatePreview(tpl);
+        for (const auto &r : pv.tools) check(r.given != busy, "dolu T numarası verildi");
+        std::map<int, int> nums;
+        for (const auto &r : pv.tools) nums[r.number] = r.given;
+        applyTemplate(tpl, {0}, nums, false);
+        check(m_ops.size() == 1 && m_ops[0].p.toolNumber == nums[busy] && m_tools.find(busy)->diameter == 33, "T eşlemesi");
+        m_activeTool = 0;
+        for (int part : {0, 1}) {  // farklı parçalar: çökmemeli, uymayanlar işaretsiz kalmalı
+            loadTestPart(part);
+            m_ops.clear();
+            m_quiet = true;
+            const auto p2 = templatePreview(tpl);
+            std::vector<int> sel;
+            std::map<int, int> num2;
+            for (int i = 0; i < int(p2.rows.size()); ++i) {
+                check(p2.rows[size_t(i)].ok || !p2.rows[size_t(i)].note.isEmpty(), "uymayan işlemde açıklama yok");
+                if (p2.rows[size_t(i)].ok) sel.push_back(i);
+            }
+            for (const auto &r : p2.tools) num2[r.number] = r.given;
+            check(applyTemplate(tpl, sel, num2, true) == int(sel.size()), "başka parçada uygulama");
+        }
+    }
+    // Tezgah başı kağıdı: iki bağlama iki sayfa, PDF yazılır
+    {
+        loadTestPart(3);
+        m_ops.clear();
+        m_tools = ToolLibrary();
+        addFeatureDemo();
+        m_quiet = true;
+        setupDemo();
+        const size_t active = m_ops.size();
+        sheet::Sheet s = buildSheet();
+        check(m_setup == 1 && m_ops.size() == active, "kağıt etkin bağlamayı değiştirdi");
+        check(s.pages.size() == 2 && s.pages[0].ops.size() == n && !s.pages[0].tools.empty() && !s.pages[1].picture.isNull(), "kağıt içeriği");
+        const QString pdf = tmp.filePath(QStringLiteral("kağıt.pdf"));
+        check(sheet::writePdf(s, pdf) && QFileInfo(pdf).size() > 20000, "PDF yazılamadı");
+        if (const QString dir = qEnvironmentVariable("FURCAM_DLGSHOT"); !dir.isEmpty()) {
+            QFile::remove(dir + QStringLiteral("/freze-kagit.pdf"));
+            QFile::copy(pdf, dir + QStringLiteral("/freze-kagit.pdf"));
+        }
+        sheet::Dialog d(s, QString(), this);
+        view(d, QStringLiteral("tezgah-kagidi"));
+        // Uzun liste devam sayfasına taşar, satır kaybolmaz
+        for (int i = 0; i < 70; ++i) s.pages[0].ops.push_back(s.pages[0].ops[0]);
+        check(sheet::pageCount(s) >= 4, "uzun liste taşmadı");
+        resetSetups();
+    }
+    m_ops.clear();
+    clearUndo();
+    m_quiet = quiet;
+    if (old.isEmpty()) qunsetenv("FURCAM_DATA_DIR");
+    else qputenv("FURCAM_DATA_DIR", old);
+    opmem::reload();
+}

@@ -61,6 +61,7 @@ bool MainWindow::applyPhotoRelief(const PhotoReliefSetup &s) {
     }
     m.name = QFileInfo(s.path).completeBaseName();
     if (m.name.isEmpty()) m.name = QStringLiteral("Kabartma");
+    resetSetups();
     m_mesh = std::move(m);
     m_cadSnaps.clear();
     m_cadData.clear();

@@ -1,3 +1,5 @@
+#include "OpMemoryDialogs.h"
+#include "OpMemoryMill.h"
 #include "EcDialog.h"
 #include "Art.h"
 #include "Theme.h"
@@ -392,10 +394,12 @@ void EcDialog::suggest() {
     const int num = m_op.p.toolNumber;
     for (const Tool &tl : m_ctx.tools->tools)
         if (tl.number == num) {
-            const CuttingData c = suggestCutting(tl, m_material, m_maxRpm);
+            bool mine = false;
+            const CuttingData c = opmem::suggest(tl, m_material, m_maxRpm, m_op.type, &mine);
             m_rpm->setValue(std::min(c.rpm, m_maxRpm));
             m_feed->setValue(std::round(c.feed));
             m_plunge->setValue(c.plungeFeed);
+            markOwnCut(m_rpm, m_feed, mine);
             return;
         }
 }

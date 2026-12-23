@@ -115,9 +115,18 @@ public:
 
 }  // namespace
 
-QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolLibrary &tools, const PostOptions &opt, QStringList *warnings) {
+QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolLibrary &tools, const PostOptions &options, QStringList *warnings) {
+    PostOptions opt = options;  // bağlama değişince iş sıfırı ve döner eksen değişir
+    const bool multi = opt.setups.size() > 1 && opt.setupOf.size() == ops.size();
+    int setup = -1;
+    auto useSetup = [&](int i) {
+        setup = i;
+        const PostSetup &s = opt.setups[size_t(i)];
+        opt.wcs = s.wcs; opt.workOrigin = s.origin; opt.aAxis = s.aAxis; opt.aY = s.aY; opt.aZ = s.aZ;
+    };
+    if (multi && !ops.empty()) useSetup(std::clamp(opt.setupOf.front(), 0, int(opt.setups.size()) - 1));
     Writer w(opt);
-    const QVector3D o = opt.workOrigin;
+    const QVector3D &o = opt.workOrigin;
     auto toWork = [&](const QVector3D &p) { return p - o; };
 
     // Program başı: EdgeCAM "Mitsubishi 3 Eksen" postuyla aynı düzen
@@ -143,7 +152,7 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
     }
     w.line(QStringLiteral("G21 G49 G80 G90 G40"));
     if (opt.aAxis) {
-        w.line(QStringLiteral("(4. EKSEN A - G54 Y0 Z0 DONER EKSEN MERKEZINDE)"));
+        w.line(QStringLiteral("(4. EKSEN A - G%1 Y0 Z0 DONER EKSEN MERKEZINDE)").arg(opt.wcs));
         bool anyVar = false;
         for (const Operation *op : ops)
             for (const Move &m : op->path.moves)
@@ -159,7 +168,9 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
 
     // Yazılabilir (hesaplanmış, takımı bulunan) işlemler; bir sonraki takımı önceden hazırlamak için gerekli
     std::vector<std::pair<const Operation *, const Tool *>> jobs;
-    for (const Operation *opp : ops) {
+    std::vector<int> jobSetup;
+    for (size_t oi = 0; oi < ops.size(); ++oi) {
+        const Operation *opp = ops[oi];
         if (opp->path.empty()) {
             if (warnings) *warnings << QStringLiteral("%1 hesaplanmamış, programa eklenmedi.").arg(opp->name);
             continue;
@@ -172,9 +183,16 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
             continue;
         }
         jobs.emplace_back(opp, tool);
+        jobSetup.push_back(multi ? std::clamp(opt.setupOf[oi], 0, int(opt.setups.size()) - 1) : 0);
     }
 
-    int currentTool = -1;
+    if (multi) {
+        for (size_t i = 0; i < opt.setups.size(); ++i)
+            if (std::find(jobSetup.begin(), jobSetup.end(), int(i)) != jobSetup.end())
+                w.line(QStringLiteral("(BAGLAMA %1: G%2 - %3)").arg(i + 1).arg(opt.setups[i].wcs).arg(asciiComment(opt.setups[i].name)));
+        if (!jobSetup.empty()) useSetup(jobSetup.front());
+    }
+    int currentTool = -1, spindleTool = -1;  // spindleTool: bağlama değişince de iş milinde kalan takım
     bool coolantOn = false, highSpeedOn = false;
     QString subText;  // Yerel altprogramlar (M98 H), M30'dan sonra
     for (size_t idx = 0; idx < jobs.size(); ++idx) {
@@ -186,6 +204,28 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
             rpm = opt.maxRpm;
         }
 
+        if (multi && jobSetup[idx] != setup) {
+            // Parça çevrilecek: takım yukarı, tabla öne, program durur
+            w.line(QString());
+            if (highSpeedOn) w.line(QStringLiteral("G5 P0"));
+            highSpeedOn = false;
+            w.line(QStringLiteral("M9"));
+            w.line(QStringLiteral("G28 G91 Z0"));
+            w.line(QStringLiteral("M5"));
+            if (opt.aAxis && std::abs(w.aPos) > 1e-6) {
+                w.unclampA();
+                w.line(QStringLiteral("G90 G0 A0."));
+                w.aPos = 0;
+            }
+            w.line(QStringLiteral("G28 G91 Y0"));
+            w.line(QStringLiteral("G90"));
+            useSetup(jobSetup[idx]);
+            w.line(QStringLiteral("(*** BAGLAMA %1: %2 - SIFIR G%3 ***)").arg(setup + 1).arg(asciiComment(opt.setups[size_t(setup)].name)).arg(opt.wcs));
+            w.line(QStringLiteral("M00 (PARCAYI CEVIR, G%1 SIFIRINI AL)").arg(opt.wcs));
+            currentTool = -1;
+            coolantOn = false;
+            w.resetModal();
+        }
         w.line(QString());
         w.line(ncOpHeader(op));
         // Açıklama (işlem penceresi > Genel > Açıklama): her satır ayrı yorum
@@ -211,8 +251,10 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
                 coolantOn = false;
             }
             w.line(QStringLiteral("G90 G94"));
-            w.line(QStringLiteral("T%1 M06 (%2)").arg(tool->number).arg(asciiComment(tool->name)));
-            w.line(QStringLiteral("G54"));
+            if (tool->number != spindleTool) w.line(QStringLiteral("T%1 M06 (%2)").arg(tool->number).arg(asciiComment(tool->name)));
+            else w.line(QStringLiteral("(T%1 IS MILINDE)").arg(tool->number));
+            spindleTool = tool->number;
+            w.line(QStringLiteral("G%1").arg(opt.wcs));
             if (opt.toolPrestage) {
                 // Sıradaki farklı takımı magazinde hazırla
                 for (size_t k = idx + 1; k < jobs.size(); ++k)
