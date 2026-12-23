@@ -90,6 +90,7 @@ public:
     void layoutDialog();                       // Çoklu parça
     class PathEditDialog *m_pathEdit = nullptr;  // açıkken yol bu pencereden çizilir
     int m_pathEditOp = -1;
+    QAction *m_aMeasure = nullptr;
     void showCopies();                         // öbür parçalar 3B görünümde
     double extraPartSeconds(bool all) const;   // ilk parçadan sonrakilerin kesme süresi (all: bütün bağlamalar)
     void setFixtureShown(bool on);  // simülasyonda mengeneli / mengenesiz görünüm (çarpışma da buna uyar)

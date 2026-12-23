@@ -477,6 +477,12 @@ LatheWorkspace::LatheWorkspace(QWidget *parent) : QWidget(parent) {
         viewBtn(QStringLiteral("Üst"), QStringLiteral("Üstten"), [this] { m_view3d->setView(Viewer::View::Top); });
         viewBtn(QStringLiteral("Alın"), QStringLiteral("Alından (punta tarafından) bakış"), [this] { m_view3d->setView(Viewer::View::Right); });
         viewBtn(QStringLiteral("Sığdır"), QStringLiteral("Tümünü göster"), [this] { m_view3d->fitAll(); });
+        auto *ruler = new QToolButton;
+        ruler->setText(QStringLiteral("Ölç"));
+        ruler->setCheckable(true);
+        ruler->setToolTip(QStringLiteral("Parçada iki yer arası uzaklık, çap, radüs, açı ve et kalınlığı"));
+        connect(ruler, &QToolButton::toggled, this, [this](bool on) { m_view3d->setMeasure(on); });
+        v3->addWidget(ruler);
         m_view3dBar->setVisible(false);
         vb->addWidget(m_view3dBar);
         vb->addStretch(1);
@@ -492,6 +498,7 @@ LatheWorkspace::LatheWorkspace(QWidget *parent) : QWidget(parent) {
         m_view3d = new Viewer;
         m_view3d->setLatheMode(true);
         m_view3d->setSnapEnabled(false);
+        connect(m_view3d, &Viewer::measureChanged, ruler, &QToolButton::setChecked);
         m_viewStack->addWidget(m_view);
         m_viewStack->addWidget(m_view3d);
         v->addWidget(m_viewStack, 1);

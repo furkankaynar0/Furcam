@@ -40,6 +40,7 @@
 #include "StockBody.h"
 #include "PartLayout.h"
 #include "PathEdit.h"
+#include "Measure.h"
 #include "Thumbnail.h"
 #include "Stock.h"
 #include "TestParts.h"
@@ -1115,6 +1116,60 @@ static void testFaz4() {
 
 // Kademeli delikler: havuzlu, havşalı, pahlı cıvata delikleri tek unsur, otomatik programda matkap + havuz + havşa
 // Tablada çoklu parça: G52 dizisi ve ayrı sıfırlar; NC okuyucuyla geri okunur
+// Ölçme aracı: düz yüzey, et kalınlığı, delik çapı, eksenler arası, açı
+void testMeasure() {
+    using namespace measure;
+    const Mesh m = makeTestPart(TestPart::BoltPlate);  // 160x100x30 plaka
+    Finder f;
+    f.setMesh(&m);
+    auto at = [&](QVector3D o, QVector3D d) { QVector3D h; const int t = hitMesh(m, o, d.normalized(), h); return t < 0 ? Element() : f.at(t, h); };
+    const Bounds b = m.bounds();
+    const Element top = at({80, 50, 200}, {0, 0, -1}), bottom = at({80, 50, -200}, {0, 0, 1}), side = at({-50, 50, 15}, {1, 0, 0});
+    CHECK(top.kind == Element::Plane && std::abs(top.thickness - 30) < 1e-3 && side.kind == Element::Plane);
+    CHECK(between(top, bottom).title == QStringLiteral("30 mm"));
+    CHECK(between(top, side).title == QStringLiteral("90°"));
+    CHECK(describe(top, b.max).lines.first() == QStringLiteral("Z 0"));
+    // Delikler: iç yüzeye eğik ışın
+    const std::vector<Feature> feats = recognizeFeatures(m);
+    std::vector<std::pair<Element, const Feature *>> holes;
+    for (const Feature &h : feats) {
+        if (h.type != Feature::Hole) continue;
+        const float r = float(h.diameter / 2);
+        const QVector3D c(float(h.center.x()), float(h.center.y()), float((h.topZ + h.bottomZ) / 2));
+        const Element e = at(c, {1, 0.03f, 0});
+        if (qEnvironmentVariableIsSet("FURCAM_TEST_MEASURE")) std::fprintf(stderr, "delik %s: tür %d r %.3f boy %.2f\n", qPrintable(h.describe()), int(e.kind), e.r, e.length);
+        CHECK(e.kind == Element::Cylinder && e.inner && e.r < r + 0.02 && r - e.r < 0.52);  // pahlı delikte unsur çapı ağız çapıdır
+        CHECK(std::hypot(e.center.x() - c.x(), e.center.y() - c.y()) < 0.01);
+        holes.push_back({e, &h});
+    }
+    CHECK(holes.size() >= 2);
+    if (holes.size() >= 2) {
+        const Result r = between(holes.front().first, holes.back().first);
+        const QPointF d = holes.back().second->center - holes.front().second->center;
+        const double want = std::hypot(d.x(), d.y());
+        CHECK(!r.marks.empty() && std::abs((r.marks[0].second - r.marks[0].first).length() - want) < 0.02);
+        const Result w = between(holes.front().first, side);  // eksenden duvara
+        CHECK(!w.marks.empty() && std::abs((w.marks[0].second - w.marks[0].first).length() - holes.front().second->center.x()) < 0.02);
+    }
+    // Yarım küre boşluk: R35
+    const Mesh s = makeTestPart(TestPart::HemisphereCavity);
+    f.setMesh(&s);
+    QVector3D h;
+    const int t = hitMesh(s, {70, 65, 100}, {0, 0, -1}, h);
+    const Element ball = f.at(t, h);
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_MEASURE")) std::fprintf(stderr, "küre: tür %d r %.3f, %zu üçgen\n", int(ball.kind), ball.r, ball.tris.size());
+    CHECK(ball.kind == Element::Sphere && ball.inner && std::abs(ball.r - 35) < 0.1);
+    // 2B çizim
+    Drawing2D dr;
+    Polyline2D sq; sq.closed = true; sq.pts = {{0, 0}, {40, 0}, {40, 30}, {0, 30}};
+    Polyline2D ci; ci.closed = true; ci.isCircle = true; ci.center = {20, 15}; ci.diameter = 10;
+    for (int i = 0; i < 64; ++i) ci.pts.push_back(ci.center + QPointF(5 * std::cos(i * 0.09817477), 5 * std::sin(i * 0.09817477)));
+    dr.items = {sq, ci};
+    const Pick2D e1 = pick2D(dr, {0.2, 12}, 1), e2 = pick2D(dr, {39.7, 9}, 1), k = pick2D(dr, {24.9, 15.2}, 1), v = pick2D(dr, {39.6, 29.8}, 1), e3 = pick2D(dr, {15, 0.1}, 1);
+    CHECK(between2D(e1, e2).title == QStringLiteral("40 mm") && between2D(e1, e3).title == QStringLiteral("90°"));
+    CHECK(describe2D(k).title == QStringLiteral("Ø10") && between2D(k, e1).title == QStringLiteral("20 mm") && between2D(k, v).title == QStringLiteral("25 mm"));
+}
+
 // Yolu elle düzeltme: silme, bölme, kırpma, geçiş yüksekliği; yol kopuk olmaz, hızlı hareket malzemeye girmez
 void testPathEdit() {
     using namespace pathedit;
@@ -7170,6 +7225,7 @@ int main() {
     if (qEnvironmentVariableIsSet("FURCAM_TEST_A4")) { testAxis4(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_NC")) { testNcReader(); testPocketContourDrill(); testLathe(); testLatheCMill(); testWireEdm(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LTAP")) { testLatheTap(); testLatheAuto(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_MEASURE")) { testMeasure(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_UNDER")) { testUndercut(); testPathEdit(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LAYOUT")) { testPartLayout(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_STOCK")) { testStockBody(); return g_fail ? 1 : 0; }
@@ -7204,6 +7260,7 @@ int main() {
     testStockBody();
     testUndercut();
     testPathEdit();
+    testMeasure();
     testPartLayout();
     testFaz5();
     testFaz6();

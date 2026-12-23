@@ -322,6 +322,20 @@ void MainWindow::buildMenus() {
         });
         vt->addAction(aSnap);
         addAction(aSnap);
+        QAction *aMeasure = new QAction(art::line(QStringLiteral("ruler")), QStringLiteral("Ölç"), this);
+        aMeasure->setCheckable(true);
+        aMeasure->setToolTip(QStringLiteral("Ölç: parçada iki yer arası uzaklık, çap, radüs, açı ve et kalınlığı"));
+        bindKey(aMeasure, QStringLiteral("M"), QStringLiteral("Görünüm"));
+        connect(aMeasure, &QAction::toggled, this, [this](bool on) { activeView()->setMeasure(on); });
+        m_aMeasure = aMeasure;
+        connect(m_viewer, &Viewer::measureChanged, aMeasure, &QAction::setChecked);
+        if (m_modeler) connect(m_modeler->view(), &Viewer::measureChanged, aMeasure, &QAction::setChecked);
+        if (m_centerStack) connect(m_centerStack, &QStackedWidget::currentChanged, this, [this] {
+            m_viewer->setMeasure(false);
+            if (m_modeler) m_modeler->view()->setMeasure(false);
+        });
+        vt->addAction(aMeasure);
+        addAction(aMeasure);
     }
     // Kısayollar sekme gizliyken de çalışsın; hepsi Kısayollar sekmesinde listelenir
     {

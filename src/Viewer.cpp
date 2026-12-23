@@ -6,6 +6,9 @@
 #include <QtMath>
 #include <QVector4D>
 #include <QPainter>
+#include "Theme.h"
+#include <QPainterPath>
+#include <QKeyEvent>
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
@@ -284,11 +287,15 @@ void Viewer::setMesh(const Mesh &mesh) {
     m_edgesDirty = true;
     m_meshDirty = true;
     m_linesDirty = true;
+    m_finder.setMesh(&m_mesh);
+    m_picks.clear();
     update();
 }
 
 void Viewer::replaceMesh(const Mesh &mesh) {
     m_mesh = mesh;
+    m_finder.setMesh(&m_mesh);
+    m_picks.clear();
     m_edges.clear();
     m_edgesDirty = true;
     m_meshDirty = true;
@@ -1097,6 +1104,7 @@ void Viewer::paintGL() {
     }
 
     if (m_triad) m_triad->update();
+    if (m_measureLayer && m_measure) m_measureLayer->update();
     if (m_hoverValid || !m_hint.isEmpty()) {
         QPainter pa(this);
         pa.setRenderHint(QPainter::Antialiasing);
@@ -1143,7 +1151,169 @@ void Viewer::mousePressEvent(QMouseEvent *e) {
     m_dragged = false;
 }
 
+// ---- Ölçme ----
+class MeasureLayer : public QWidget {
+public:
+    explicit MeasureLayer(Viewer *v) : QWidget(v), m_v(v) {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setAttribute(Qt::WA_NoSystemBackground);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        m_v->paintMeasure(p);
+    }
+
+private:
+    Viewer *m_v;
+};
+
+void Viewer::setMeasure(bool on) {
+    if (m_measure == on) return;
+    m_measure = on;
+    m_picks.clear();
+    if (on && !m_measureLayer) m_measureLayer = new MeasureLayer(this);
+    if (m_measureLayer) {
+        m_measureLayer->setGeometry(rect());
+        m_measureLayer->setVisible(on);
+        m_measureLayer->raise();
+    }
+    if (on) setFocus();
+    setCursor(on ? Qt::CrossCursor : Qt::ArrowCursor);
+    m_hoverValid = false;
+    update();
+    emit measureChanged(on);
+}
+
+void Viewer::addMeasure(const measure::Element &e) {
+    if (m_picks.size() >= 2) m_picks.clear();
+    m_picks.push_back(e);
+    update();
+}
+
+void Viewer::measureAt(const QVector3D &o, const QVector3D &d) {
+    QVector3D hit;
+    const int tri = m_meshVisible ? measure::hitMesh(m_mesh, o, d, hit) : -1;
+    if (tri >= 0) addMeasure(m_finder.at(tri, hit));
+}
+
+measure::Result Viewer::measured() const {
+    if (m_picks.empty()) return {};
+    return m_picks.size() == 1 ? measure::describe(m_picks[0], m_origin, m_lathe) : measure::between(m_picks[0], m_picks[1], m_lathe);
+}
+
+void Viewer::paintMeasure(QPainter &p) {
+    const QMatrix4x4 view = viewMatrix(), mvp = projMatrix() * view;
+    auto S = [&](const QVector3D &q) {
+        const QVector3D c = mvp.map(q);
+        return QPointF((c.x() * 0.5 + 0.5) * width(), (0.5 - c.y() * 0.5) * height());
+    };
+    const RibbonColors &c = currentTheme().ribbon;
+    const QColor cols[2] = {QColor(0xE0218A), QColor(0x1F7AE0)};
+    for (size_t k = 0; k < m_picks.size(); ++k) {
+        const measure::Element &e = m_picks[k];
+        QPainterPath face;
+        face.setFillRule(Qt::WindingFill);
+        for (size_t i = 0; i < e.tris.size() && i < 6000; ++i) {
+            const Triangle &t = m_mesh.triangles[size_t(e.tris[i])];
+            if (view.mapVector(QVector3D::crossProduct(t.v[1] - t.v[0], t.v[2] - t.v[0])).z() <= 0) continue;  // arkaya bakan
+            QPolygonF poly{S(t.v[0]), S(t.v[1]), S(t.v[2])};
+            const double a = (poly[1].x() - poly[0].x()) * (poly[2].y() - poly[0].y()) - (poly[1].y() - poly[0].y()) * (poly[2].x() - poly[0].x());
+            if (a < 0) std::swap(poly[1], poly[2]);
+            face.addPolygon(poly);
+            face.closeSubpath();
+        }
+        QColor f = cols[k];
+        f.setAlpha(90);
+        p.fillPath(face, f);
+        p.setPen(QPen(Qt::white, 2));
+        p.setBrush(cols[k]);
+        p.drawEllipse(S(e.p), 5, 5);
+    }
+    const measure::Result r = measured();
+    p.setPen(QPen(QColor(0xD2, 0x4A, 0x00), 2.4));
+    p.setBrush(QColor(0xD2, 0x4A, 0x00));
+    for (const auto &[a, b] : r.marks) {
+        const QPointF x = S(a), y = S(b);
+        p.drawLine(x, y);
+        for (const QPointF &q : {x, y}) p.drawEllipse(q, 3, 3);
+    }
+    QFont f = p.font();
+    if (!r.label.isEmpty() && !r.marks.empty()) {
+        f.setPointSizeF(11);
+        f.setBold(true);
+        p.setFont(f);
+        const QPointF m = (S(r.marks[0].first) + S(r.marks[0].second)) / 2 + QPointF(12, -12);
+        const QRectF tr = QRectF(p.fontMetrics().boundingRect(r.label)).adjusted(-7, -4, 7, 4).translated(m);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0xD2, 0x4A, 0x00));
+        p.drawRoundedRect(tr, 5, 5);
+        p.setPen(Qt::white);
+        p.drawText(tr, Qt::AlignCenter, r.label);
+    }
+    // Sol üst köşede sonuç
+    QStringList lines = r.lines;
+    if (m_picks.empty()) lines << QStringLiteral("Yüzeye, deliğe ya da köşeye tıklayın.");
+    else if (m_picks.size() == 1) lines << QStringLiteral("Uzaklık için ikinci yere tıklayın.");
+    else lines << QStringLiteral("Yeni ölçü için tekrar tıklayın. Esc: temizle");
+    const QString title = r.title.isEmpty() ? QStringLiteral("Ölçme") : r.title;
+    QFont big = p.font(), small = p.font();
+    big.setPointSizeF(17);
+    big.setBold(true);
+    small.setPointSizeF(10);
+    small.setBold(false);
+    const QFontMetricsF fb(big), fs(small);
+    double w = fb.horizontalAdvance(title);
+    for (const QString &l : lines) w = std::max(w, fs.horizontalAdvance(l));
+    const QRectF box(14, 14, w + 28, fb.height() + lines.size() * (fs.height() + 3) + 20);
+    p.setPen(QPen(c.border, 1));
+    p.setBrush(c.field);
+    p.drawRoundedRect(box, 10, 10);
+    p.setFont(big);
+    p.setPen(c.text);
+    p.drawText(QPointF(box.left() + 14, box.top() + 9 + fb.ascent()), title);
+    p.setFont(small);
+    double y = box.top() + 12 + fb.height();
+    for (int i = 0; i < lines.size(); ++i, y += fs.height() + 3) {
+        p.setPen(i + 1 == lines.size() ? c.dim : c.text);
+        p.drawText(QPointF(box.left() + 14, y + fs.ascent()), lines[i]);
+    }
+}
+
+void Viewer::keyPressEvent(QKeyEvent *e) {
+    if (m_measure && e->key() == Qt::Key_Escape) {
+        if (m_picks.empty()) setMeasure(false);
+        else m_picks.clear(), update();
+        return;
+    }
+    QOpenGLWidget::keyPressEvent(e);
+}
+
+void Viewer::resizeEvent(QResizeEvent *e) {
+    QOpenGLWidget::resizeEvent(e);
+    if (m_measureLayer) m_measureLayer->setGeometry(rect());
+}
+
 void Viewer::mouseReleaseEvent(QMouseEvent *e) {
+    if (m_measure && !m_dragged) {
+        if (e->button() == Qt::RightButton) m_picks.clear(), update();
+        if (e->button() != Qt::LeftButton || width() <= 0 || height() <= 0) return;
+        updateHover(e->position().toPoint());
+        if (m_hoverValid) {
+            measure::Element el;
+            el.kind = measure::Element::Point;
+            el.p = m_hover.p;
+            addMeasure(el);
+            return;
+        }
+        const QMatrix4x4 inv = (projMatrix() * viewMatrix()).inverted();
+        const float nx = 2.0f * float(e->position().x()) / width() - 1.0f, ny = 1.0f - 2.0f * float(e->position().y()) / height();
+        const QVector3D o = inv.map(QVector3D(nx, ny, -1.0f));
+        measureAt(o, (inv.map(QVector3D(nx, ny, 1.0f)) - o).normalized());
+        return;
+    }
     if (e->button() != Qt::LeftButton || m_dragged) return;
     const bool add = e->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier);
     if (m_rayPick && width() > 0 && height() > 0) {

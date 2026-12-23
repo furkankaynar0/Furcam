@@ -65,6 +65,7 @@ add_library(furcamcore STATIC
   src/CadImport.cpp
   src/CadImport.h
   src/Snap.cpp
+  src/Measure.cpp
   src/Sketch.cpp
   src/Sketch.h
   src/SolidModel.cpp
