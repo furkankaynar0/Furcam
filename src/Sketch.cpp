@@ -158,14 +158,15 @@ int Sketch::addText(int p, const QString &text, double height, double angle, con
 
 int Sketch::addConstraint(SkConstraint c) {
     c.id = newId();
-    if (c.isDimension() && c.name.isEmpty()) c.name = nextDimName();
+    if (c.isDimension() && c.name.isEmpty()) c.name = nextDimName(c.type);
     cons.push_back(c);
     return c.id;
 }
 
-QString Sketch::nextDimName() const {
+QString Sketch::nextDimName(SkConstraint::Type t) const {
+    const char *base = t == SkConstraint::Diameter ? "Çap" : t == SkConstraint::Radius ? "Yarıçap" : t == SkConstraint::Angle ? "Açı" : t == SkConstraint::Offset ? "Ofset" : t == SkConstraint::PointLine || t == SkConstraint::LineLine ? "Aralık" : "Boy";
     for (int i = 1;; ++i) {
-        const QString n = QStringLiteral("Ölçü %1").arg(i);
+        const QString n = QStringLiteral("%1 %2").arg(QString::fromUtf8(base)).arg(i);
         if (std::none_of(cons.begin(), cons.end(), [&](const SkConstraint &c) { return c.name == n; })) return n;
     }
 }

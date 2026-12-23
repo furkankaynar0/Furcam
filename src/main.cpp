@@ -60,6 +60,10 @@ int main(int argc, char *argv[]) {
         // Unsur tanıtımı: kalıp plakası, cebe adaptif kaba + deliklere otomatik delik programı
         w.loadTestPart(3);
         w.addFeatureDemo();
+    } else if (args.size() >= 3 && args[1] == QLatin1String("--demo-model")) {
+        // Modelleme tanıtımı: 1 çizim, 2 yükseltme, 3 bitmiş parça, 0 boş sayfa
+        if (const QStringList wh = qEnvironmentVariable("FURCAM_WIN").split(QLatin1Char('x')); wh.size() == 2) w.resize(wh[0].toInt(), wh[1].toInt());
+        w.openModeler(args[2].toInt());
     } else if (args.size() >= 2 && args[1] == QLatin1String("--yeni")) {
         // FurCam başlangıç ekranında Freze seçildi: doğrudan boş çalışma alanı
         w.showWorkspace();
@@ -83,6 +87,7 @@ int main(int argc, char *argv[]) {
     const int shot = args.indexOf(QStringLiteral("--shot"));
     if (shot >= 0 && shot + 2 < args.size()) {
         const QString file = args[shot + 1];
+        if (const QStringList wh = qEnvironmentVariable("FURCAM_WIN").split(QLatin1Char('x')); wh.size() == 2) w.resize(wh[0].toInt(), wh[1].toInt());
         w.showRibbonPage(args[shot + 2].toInt());
         if (qEnvironmentVariableIsSet("FURCAM_SNAPDEMO")) w.snapDemo();
         if (qEnvironmentVariableIsSet("FURCAM_STRATSHOT")) w.strategyManager();

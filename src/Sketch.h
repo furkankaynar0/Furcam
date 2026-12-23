@@ -113,7 +113,7 @@ public:
     bool bounds(QPointF &mn, QPointF &mx) const;
     // Ölçünün şu anki değeri (ölçü eklemeden önce kutuya yazılır)
     double measure(const SkConstraint &c) const;
-    QString nextDimName() const;
+    QString nextDimName(SkConstraint::Type t) const;  // "Çap 1", "Boy 2"...
 
     QJsonObject toJson() const;
     static Sketch fromJson(const QJsonObject &o);

@@ -2,7 +2,10 @@
 // Proje dosyası (.fcam): model, çizim, kütük / sıfır, takımlar, işlemler ve takım yolları tek dosyada.
 #include "MainWindow.h"
 #include "CadImport.h"
+#include "ModelWorkspace.h"
 #include <QCheckBox>
+#include <QCryptographicHash>
+#include <QJsonDocument>
 #include <QDoubleSpinBox>
 #include <QFile>
 #include <QTemporaryDir>
@@ -46,8 +49,13 @@ void MainWindow::updateWindowTitle() {
 void MainWindow::buildGuard() {
     ProjectGuard::Hooks h;
     h.fingerprint = [this] {
-        if (m_ops.empty() && m_projectPath.isEmpty()) return QByteArray();
-        return projectFingerprint(m_mesh, m_drawing, m_stock, m_machine, m_featOpts, static_cast<int>(m_material), m_maxRpm, m_tools, m_ops);
+        const bool model = m_modeler && !m_modeler->isEmpty();
+        if (m_ops.empty() && m_projectPath.isEmpty() && !model) return QByteArray();
+        if (m_modelerDirty) {
+            m_modelerDirty = false;
+            m_modelerHash = model ? QCryptographicHash::hash(QJsonDocument(m_modeler->toJson()).toJson(QJsonDocument::Compact), QCryptographicHash::Md5) : QByteArray();
+        }
+        return projectFingerprint(m_mesh, m_drawing, m_stock, m_machine, m_featOpts, static_cast<int>(m_material), m_maxRpm, m_tools, m_ops) + m_modelerHash;
     };
     h.writer = [this] {
         auto w = projectWriter();
@@ -102,6 +110,8 @@ std::function<bool(const QString &, QString *)> MainWindow::projectWriter() cons
     // Programdaki takımlar T numaralarıyla dosyada kalır; depo dosyaya karışmaz
     d.tools = m_tools;
     d.settings[QStringLiteral("activeTool")] = m_activeTool;
+    if (m_modeler && !m_modeler->isEmpty()) d.settings[QStringLiteral("model")] = m_modeler->toJson();
+    if (!m_modelerName.isEmpty()) d.settings[QStringLiteral("modelName")] = m_modelerName;
     if (!m_cadSnaps.empty()) {
         // STEP/IGES tam yakalama noktaları: x y z tür, float dizisi (base64)
         QByteArray b;
@@ -144,7 +154,8 @@ bool MainWindow::saveProjectTo(const QString &path) {
 }
 
 bool MainWindow::onSaveProject(bool saveAs) {
-    if (m_mesh.empty() && m_drawing.empty() && m_ops.empty()) {
+    if (m_modeler && !m_modeler->isSketching()) m_modeler->accept();  // açık ayar penceresi de kaydedilsin
+    if (m_mesh.empty() && m_drawing.empty() && m_ops.empty() && (!m_modeler || m_modeler->isEmpty())) {
         QMessageBox::information(this, QStringLiteral("Proje"), QStringLiteral("Kaydedilecek bir şey yok: önce model ya da çizim açın."));
         return false;
     }
@@ -299,8 +310,17 @@ bool MainWindow::openProject(const QString &path) {
     refreshOverlay();
     updateInfo();
     m_projectPath = path;
+    // Modelleme bölümünün çizimleri ve adımları
+    const QJsonObject model = d.settings.value(QStringLiteral("model")).toObject();
+    if (m_modeler) {
+        m_modeler->load(model);
+        m_modelerDirty = true;
+        m_modelerName = d.settings.value(QStringLiteral("modelName")).toString();
+    }
+    const bool onlyModel = m_modeler && !model.isEmpty() && m_mesh.empty() && m_drawing.empty();
     updateWindowTitle();
     if (m_guard) m_guard->markSaved();
+    if (onlyModel) openModeler();
     if (!m_recovering) QSettings().setValue(QStringLiteral("project/lastDir"), QFileInfo(path).absolutePath());
     int ready = 0;
     for (const Operation &op : m_ops)

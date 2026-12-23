@@ -168,6 +168,7 @@ add_library(furcamui STATIC
   src/MainWindowRibbon.cpp
   src/MainWindowSim.cpp
   src/MainWindowProject.cpp
+  src/MainWindowModel.cpp
   src/MainWindowRelief.cpp
   src/MainWindowEdit.cpp
   src/MainWindowPanels.cpp
@@ -202,6 +203,10 @@ add_library(furcamui STATIC
   src/Pictograms.cpp
   src/Pictograms.h
   src/Viewer.cpp
+  src/ModelView.cpp
+  src/ModelView.h
+  src/ModelWorkspace.cpp
+  src/ModelWorkspace.h
   src/ToolLibraryDialog.cpp
   src/ToolEditDialog.cpp
   src/ToolEditDialog.h

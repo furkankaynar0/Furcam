@@ -425,7 +425,7 @@ void Viewer::rebuildLines() {
     const float gx0 = std::floor((c.x() - ext) / step) * step, gy0 = std::floor((c.y() - ext) / step) * step;
     const QVector3D bg(m_bgBottom.redF(), m_bgBottom.greenF(), m_bgBottom.blueF());
     const QVector3D grid = lightBackground() ? bg * 0.945f : bg * 1.35f + QVector3D(0.03f, 0.03f, 0.03f);
-    if (!m_lathe && m_parts.empty()) {  // tezgah gösterilirken zemin ızgarası yok (tabla var)
+    if (m_gridOn && !m_lathe && m_parts.empty()) {  // tezgah gösterilirken zemin ızgarası yok (tabla var)
         for (float x = gx0; x <= c.x() + ext; x += step) line({x, gy0, gz}, {x, c.y() + ext, gz}, grid);
         for (float y = gy0; y <= c.y() + ext; y += step) line({gx0, y, gz}, {c.x() + ext, y, gz}, grid);
     }

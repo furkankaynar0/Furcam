@@ -118,6 +118,7 @@ public:
     const Mesh &mesh() const { return m_mesh; }     // Triangle::face -> faces()
     const std::vector<ModelFace> &faces() const { return m_faces; }
     const std::vector<ModelEdge> &edges() const { return m_edges; }
+    Bounds exactBounds() const;                      // gerçek yüzeylerden (üçgen hatası yok), bir kez hesaplanır
     double volume() const { return m_volume; }      // mm3
     double area() const { return m_area; }
     int bodyCount() const { return m_bodies; }
@@ -146,6 +147,7 @@ private:
     std::vector<ModelFace> m_faces;
     std::vector<ModelEdge> m_edges;
     double m_volume = 0, m_area = 0;
+    mutable Bounds m_exact;
     int m_bodies = 0;
     int m_next = 1;
 };

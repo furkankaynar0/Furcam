@@ -1,4 +1,5 @@
 #include "Art.h"
+#include "Theme.h"
 
 #include <QApplication>
 #include <QFile>
@@ -28,7 +29,10 @@ public:
         const QPalette pal = QApplication::palette();
         QColor c = m_color.isValid() ? m_color : pal.color(QPalette::Active, QPalette::ButtonText);
         if (mode == QIcon::Disabled) c = pal.color(QPalette::Disabled, QPalette::ButtonText);
-        const QString key = QStringLiteral("cizgi:%1:%2x%3:%4:%5").arg(m_name).arg(size.width()).arg(size.height()).arg(c.name()).arg(dpr);
+        // m_*: iki renkli simge (kırmızı kısımlar programın vurgu rengi olur)
+        const bool duo = m_name.startsWith(QLatin1String("m_")) && !m_color.isValid();
+        const QColor c2 = duo && mode != QIcon::Disabled ? currentTheme().ribbon.accentBright : c;
+        const QString key = QStringLiteral("cizgi:%1:%2x%3:%4:%5:%6").arg(m_name).arg(size.width()).arg(size.height()).arg(c.name()).arg(dpr).arg(c2.name());
         QPixmap pm;
         if (QPixmapCache::find(key, &pm)) return pm;
         const QImage src(QStringLiteral(":/ikon/%1.png").arg(m_name));
@@ -38,8 +42,21 @@ public:
             const QImage s = src.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
             QPainter p(&out);
             p.drawImage((size.width() - s.width()) / 2, (size.height() - s.height()) / 2, s);
-            p.setCompositionMode(QPainter::CompositionMode_SourceIn);
-            p.fillRect(out.rect(), c);
+            if (!duo) {
+                p.setCompositionMode(QPainter::CompositionMode_SourceIn);
+                p.fillRect(out.rect(), c);
+            }
+            p.end();
+            for (int y = 0; duo && y < out.height(); ++y) {
+                QRgb *l = reinterpret_cast<QRgb *>(out.scanLine(y));
+                for (int x = 0; x < out.width(); ++x) {
+                    const int a = qAlpha(l[x]);
+                    if (!a) continue;
+                    const double k = std::min(1.0, double(qRed(l[x])) / a);
+                    auto ch = [&](int u, int v) { return int((u * (1 - k) + v * k) * a / 255.0 + 0.5); };
+                    l[x] = qRgba(ch(c.red(), c2.red()), ch(c.green(), c2.green()), ch(c.blue(), c2.blue()), a);
+                }
+            }
         }
         pm = QPixmap::fromImage(out);
         pm.setDevicePixelRatio(dpr);

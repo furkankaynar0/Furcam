@@ -46,6 +46,7 @@ public:
     bool openProject(const QString &path);   // .fcam (MainWindowProject.cpp)
     class NcCheckDialog *openNcCheck(const QString &file = QString());  // NC Kontrol: kodu oku, çiz, talaş kaldır
     bool saveProjectTo(const QString &path);
+    void openModeler(int demo = 0);              // Modelleme bölümünü aç; demo 1-3: tanıtım parçası
     class ProjectGuard *guard() const { return m_guard; }  // kaydedilmemiş iş uyarısı ve otomatik kayıt
     void loadTestPart(int index);
     // Fotoğraftan kabartma (MainWindowRelief.cpp). showDialog false: varsayılan ayarlarla, pencere açmadan
@@ -98,6 +99,10 @@ private:
     void selectFeatureTypes(std::initializer_list<int> types);  // Feature::Type listesi
     void onFeatureTreeSelection();
     void onRibbonPage(int page);
+    void buildModelPage();                       // Modelleme bölümünün şeridi
+    void modelToPart();                          // biten modeli Parça adımına aktar
+    bool modelActive() const;                    // Modelleme ekranı açık
+    Viewer *activeView() const;
     void setActiveTool(int number);             // 0 = otomatik takım seçimi
     void pickToolFromStore();  // takım deposundan seç, T numarasını ver, etkin takım yap
     // --- Depo ve programdaki takımlar (MainWindowTools.cpp) ---
@@ -318,6 +323,10 @@ private:
     void setTrackPosition(const QVector3D &world, const QString &what);
     class QMenu *makeWindowsMenu();
     class QStackedWidget *m_centerStack = nullptr;
+    class ModelWorkspace *m_modeler = nullptr;   // Modelleme: serbest çizim ve katı model
+    QString m_modelerName;                       // Parça adımına aktarılan modelin adı
+    QByteArray m_modelerHash;                    // belgenin özeti (kaydedilmedi mi?)
+    bool m_modelerDirty = true;
     class QListWidget *m_recentList = nullptr, *m_recentDirs = nullptr, *m_infoList = nullptr;
     QDockWidget *m_layersDock = nullptr, *m_trackDock = nullptr, *m_infoDock = nullptr;
     // Simülasyon: hareket listesi, işlem işlem oynatma, kesit

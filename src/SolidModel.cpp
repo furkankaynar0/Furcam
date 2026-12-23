@@ -1408,6 +1408,25 @@ SolidModel::~SolidModel() = default;
 bool SolidModel::available() { return true; }
 bool SolidModel::hasSolid() const { return !d->result.s.IsNull(); }
 
+Bounds SolidModel::exactBounds() const {
+    if (m_exact.valid || d->result.s.IsNull()) return m_exact;
+    m_exact = m_mesh.bounds();
+    if (m_faces.size() > 600) return m_exact;  // çok yüzeyli parçada uzun sürer
+    try {
+        Bnd_Box b;
+        b.SetGap(0);
+        BRepBndLib::AddOptimal(d->result.s, b, Standard_False, Standard_False);
+        if (!b.IsVoid()) {
+            double x0, y0, z0, x1, y1, z1;
+            b.Get(x0, y0, z0, x1, y1, z1);
+            m_exact.min = QVector3D(float(x0), float(y0), float(z0));
+            m_exact.max = QVector3D(float(x1), float(y1), float(z1));
+        }
+    } catch (const Standard_Failure &) {
+    }
+    return m_exact;
+}
+
 bool SolidModel::rebuild() {
     errors.clear();
     const size_t n = upTo >= 0 ? std::min(features.size(), size_t(upTo) + 1) : features.size();
@@ -1455,6 +1474,7 @@ bool SolidModel::rebuild() {
     d->faceMap.Clear();
     d->edgeMap.Clear();
     m_volume = m_area = 0;
+    m_exact = Bounds();
     m_bodies = 0;
     const TopoDS_Shape &s = d->result.s;
     if (s.IsNull()) return errors.empty();
