@@ -73,6 +73,8 @@ public:
     bool snapEnabled() const { return m_snapOn; }
     // Model yoksa (yalnız çizim) tıklama bu Z düzleminde bir nokta verir
     void setPickPlane(bool on, double z = 0);
+    // Açıkken tıklama model yerine bakış ışınını verir (takım yolu seçme)
+    void setRayPick(bool on) { m_rayPick = on; }
     // Görünümün üstünde gösterilen yönerge (boş = yok)
     void setHint(const QString &text);
     // Torna görünümü: açık arka plan, ızgara ve G54 eksenleri yok; sol altta X / Z eksen işareti,
@@ -93,6 +95,7 @@ signals:
     void pointPicked(QVector3D point, bool additive);
     // Boş alana tıklandı
     void emptyPicked(bool additive);
+    void rayPicked(QVector3D origin, QVector3D dir, double mmPerPixel, bool additive);
 
 public slots:
     void setView(Viewer::View v);
@@ -129,6 +132,7 @@ protected:  // modelleme görünümü (ModelView) kamerayı ve seçimi kullanır
     bool m_hoverValid = false;
     SnapPoint m_hover;
     bool m_planeOn = false;
+    bool m_rayPick = false;
     double m_planeZ = 0;
     QString m_hint;
     void updateHover(const QPoint &p);

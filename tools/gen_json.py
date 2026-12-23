@@ -22,6 +22,7 @@ def fields(path, struct):
             continue
         if not s or '(' in s.split('=')[0] or not s.endswith(';'): continue
         if s.startswith(('static ', 'enum ', 'using ')): continue
+        if struct == 'Stock' and re.search(r'\bbody(Name|Key)?;$', s): continue  # gerçek kütük ProjectIO.cpp'de ayrıca yazılır
         body.append(s[:-1])
     out = []
     for decl in body:

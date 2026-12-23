@@ -95,6 +95,7 @@ Pic opPic(OpType t) {
     case OpType::SurfaceForm: return Pic::IsoLines;
     case OpType::RotaryRough: return Pic::RotRough;
     case OpType::RotaryFinish: return Pic::RotFinish;
+    case OpType::Undercut: return Pic::Undercut;
     }
     return Pic::Contour;
 }
@@ -549,7 +550,7 @@ void MainWindow::buildMenus() {
               {{OpType::ZConstFinish, "Z seviye"}, {OpType::ParallelFinish, "Paralel"}, {OpType::Scallop, "Sabit aralık"},
                {OpType::FloorFinish, "Taban finiş"}, {OpType::CornerClean, "Köşe temizleme"}, {OpType::SpringPass, "Son paso"},
                {OpType::SurfaceForm, "Yüzey formu"}, {OpType::ProjectCurve, "Eğri yansıtma"}, {OpType::ProjectBoundary, "Sınır yansıtma"},
-               {OpType::ProjectFlow, "Akış yansıtma"}, {OpType::ProjectCircular, "Daire yansıtma"}});
+               {OpType::ProjectFlow, "Akış yansıtma"}, {OpType::ProjectCircular, "Daire yansıtma"}, {OpType::Undercut, "Ters açı"}});
         cards(pg->addTab(QStringLiteral("2D")),
               {{OpType::Contour2D, "Kontur"}, {OpType::Pocket2D, "Cep"}, {OpType::Slot, "Kanal"}, {OpType::TrochoidalSlot, "Trokoidal kanal"},
                {OpType::Chamfer2D, "Pah kırma"}, {OpType::Engrave, "Gravür"}, {OpType::TextEngrave, "Yazı"}});
@@ -609,6 +610,10 @@ void MainWindow::buildMenus() {
             g->addLarge(act(Cmd::Move, QStringLiteral("Taşı / Döndür / Aynala"),
                             QStringLiteral("Seçili işlemin takım yolunu kopyalarla taşı, merkez etrafında döndür ya da aynala"), [this] { transformSelectedOp(); }),
                         QStringLiteral("İşlemi taşı /\ndöndür"));
+            QAction *aEdit = new QAction(art::line(QStringLiteral("scissors")), QStringLiteral("Yolu Düzelt"), this);
+            aEdit->setToolTip(QStringLiteral("Seçili işlemin yolunu elle düzelt: paso sil, böl, kırp, geçiş yüksekliğini değiştir"));
+            connect(aEdit, &QAction::triggered, this, [this] { editPath(); });
+            g->addLarge(aEdit, QStringLiteral("Yolu\ndüzelt"));
         }
         pg->addSide(aAutoDrill, QStringLiteral("Unsurları otomatik işle"));
         pg->addSide(aRecompute, QStringLiteral("Tümünü hesapla"));

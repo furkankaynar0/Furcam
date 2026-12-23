@@ -243,6 +243,7 @@ QString pictureName(Pic k) {
     case Pic::IsoLines: return QStringLiteral("form");
     case Pic::RotRough: return QStringLiteral("dkaba");
     case Pic::RotFinish: return QStringLiteral("dbitir");
+    case Pic::Undercut: return QStringLiteral("tersaci");
     case Pic::RotIndex: return QStringLiteral("cokyuz");
     case Pic::RotWrap: return QStringLiteral("sar");
     case Pic::Trochoidal: return QStringLiteral("troko");
@@ -322,6 +323,11 @@ QIcon strategyIcon(Pic kind, int size) {
     case Pic::Adaptive:
         pline({{4, 20}, {9, 10}, {14, 22}, {19, 10}, {24, 22}, {28, 12}});
         rect(3, 5, 26, 22);
+        break;
+    case Pic::Undercut:
+        pline({{3, 6}, {12, 6}, {12, 14}, {7, 14}, {7, 24}, {25, 24}, {25, 14}, {20, 14}, {20, 6}, {29, 6}}, false);
+        rect(9, 16, 14, 6);
+        line(16, 3, 16, 16, true);
         break;
     case Pic::PlungeRough:
         for (int k = 0; k < 4; ++k) {

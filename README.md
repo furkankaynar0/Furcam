@@ -18,6 +18,11 @@ Kalıp işleme odaklı, Windows için C++ ile yazılmış CAM programı. İki ay
 - **Tezgah başı kağıdı (v0.76):** NC Kod > Tezgah kağıdı. Resim, sıfır yeri, bağlama, takımlar, işlemler ve süre A4 PDF olarak; her bağlama ayrı sayfa.
 - **Tornada kılavuz (v0.82):** eksende (G84), C ekseninde alından (G84) ve yandan (G88) kılavuz. Rijit kılavuz kodu M29 yazılır, Tezgah Ayarı'ndan değiştirilir ya da boş bırakılır (yüzer tutucu). İlerleme adımdan gelir; ön delik yoksa, çapı uymuyorsa ya da kısa kalıyorsa uyarır. Depoya M4 - M20 kılavuzlar eklendi.
 - **Tornada Unsur İşle (v0.82):** bulunan unsurlardan alın, punta, delik, kaba, bitirme, kanal, C ekseni ve kesme işlemlerini takımlarıyla kendiliğinden hazırlar. Liste eklenmeden önce gösterilir, takım numaraları orada verilir. Diş ve kılavuz modelden kesin anlaşılmadığı için işaretsiz gelir.
+- **Kademeli delik (v0.83):** aynı eksendeki delik, silindir başlı cıvata havuzu ve havşa tek unsur olarak bulunur; Unsurları otomatik işle hepsini doğru sırayla programlar.
+- **Gerçek kütük (v0.83):** kütük kutu yerine STL / STEP dosyasından (döküm, kaba kesilmiş parça) ya da önceki bağlamanın simülasyonundan alınır. Kaba işleme boşta kesmez, simülasyon gerçek kütükten başlar.
+- **Çoklu parça (v0.83):** tablaya aynı parçadan birden çok bağlanır: dizi (G52, tek sıfır) ya da her parçaya ayrı sıfır (G54-G59, G54.1 P). Her takım bütün parçaları işler, sonra değişir.
+- **Ters açı (v0.83):** İşleme > Bitirme > Ters açı. T kanal, lolipop ya da kırlangıç frezesiyle üstten görünmeyen duvarlar (T kanal, yan yuva) işlenir; takımın boynu ve tutucusu modele göre denetlenir. Simülasyon yükseklik haritası olduğu için çıkıntının altında kalkan talaş görünmez.
+- **Yolu düzelt (v0.83):** İşleme > Araçlar > Yolu düzelt. Hesaplanan yolda paso silinir, bölünür, kutuyla kırpılır, geçiş yüksekliği ve ilerleme değiştirilir. Düzeltme projede saklanır; yol değişirse uygulanmaz ve uyarır.
 
 Hedef makine: **Wellon VMC 1160, Mitsubishi M80 kontrol**, takım tutucu **BT40 ER32 pens**.
 

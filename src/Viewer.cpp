@@ -1146,6 +1146,14 @@ void Viewer::mousePressEvent(QMouseEvent *e) {
 void Viewer::mouseReleaseEvent(QMouseEvent *e) {
     if (e->button() != Qt::LeftButton || m_dragged) return;
     const bool add = e->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier);
+    if (m_rayPick && width() > 0 && height() > 0) {
+        const QMatrix4x4 inv = (projMatrix() * viewMatrix()).inverted();
+        const float nx = 2.0f * float(e->position().x()) / width() - 1.0f, ny = 1.0f - 2.0f * float(e->position().y()) / height();
+        const QVector3D o = inv.map(QVector3D(nx, ny, -1.0f)), far = inv.map(QVector3D(nx, ny, 1.0f));
+        const double px = (inv.map(QVector3D(nx + 2.0f / width(), ny, -1.0f)) - o).length();
+        emit rayPicked(o, (far - o).normalized(), px, add);
+        return;
+    }
     updateHover(e->position().toPoint());
     QVector3D hit;
     if (m_hoverValid) emit pointPicked(m_hover.p, add);

@@ -1,4 +1,5 @@
 #include "Operations.h"
+#include "PathEdit.h"
 #include "Strategies.h"
 
 #include "Adaptive.h"
@@ -1267,7 +1268,7 @@ QStringList opTypeNames() {
             QStringLiteral("Sınır yansıtma"),      QStringLiteral("İki eğri akışında yansıtma"),
             QStringLiteral("Dairesel yansıtma"),   QStringLiteral("Yüzey formunda işleme"),
             QStringLiteral("Kanal işleme"),
-            QStringLiteral("4 eksen döner kaba"),   QStringLiteral("4 eksen döner bitirme")};
+            QStringLiteral("4 eksen döner kaba"),   QStringLiteral("4 eksen döner bitirme"), QStringLiteral("Ters açı işleme")};
 }
 
 QString Operation::typeName() const { return opTypeNames().value(static_cast<int>(type)); }
@@ -1472,6 +1473,12 @@ OpParams defaultParams(OpType type, const MachiningContext &ctx) {
         p.rotStyle = 0;
         p.safeZ = 5;
         break;
+    case OpType::Undercut:
+        p.stepDown = 5;
+        p.stepOverPct = 20;
+        p.allowance = 0;
+        p.safeZ = 5;
+        break;
     }
     // Ortak ayar varsayılanları (işlem penceresi): eski davranışla aynı sonuç verecek şekilde
     switch (pathopt::familyOf(type)) {
@@ -1489,6 +1496,7 @@ OpParams defaultParams(OpType type, const MachiningContext &ctx) {
         break;
     case pathopt::Family::Rough: break;
     }
+    if (type == OpType::Undercut) p.useStockTop = true, p.limitBottom = false;  // bütün model
     return p;
 }
 
@@ -2563,9 +2571,10 @@ std::vector<Feature> indexedFaceFeatures(const Mesh &mesh, double aDeg, double a
     return filterFeatures(all, FeatureSearchOptions{});
 }
 
-bool computeOperation(Operation &op, const MachiningContext &ctx) {
+static bool computePath(Operation &op, const MachiningContext &ctx) {
     if (op.type == OpType::RotaryFinish) return computeRotaryFinish(op, ctx);
     if (op.type == OpType::RotaryRough) return computeRotaryRough(op, ctx);
+    if (op.type == OpType::Undercut) return computeUndercut(op, ctx);
     const int mode = ctx.aAxis ? op.p.axis4Mode : 0;
     if (op.p.axis4Mode != 0 && !ctx.aAxis) {
         const bool ok = computeOperation3(op, ctx);
@@ -2658,4 +2667,10 @@ bool computeOperation(Operation &op, const MachiningContext &ctx) {
     op.path.levelStarts.clear();
     op.path.notes.prepend(QStringLiteral("4. eksen silindire sarma: cap %1").arg(2 * R, 0, 'f', 3));
     return true;
+}
+
+bool computeOperation(Operation &op, const MachiningContext &ctx) {
+    const bool ok = computePath(op, ctx);
+    if (ok) pathedit::reapply(op);
+    return ok;
 }

@@ -14,4 +14,5 @@ bool computeScallop(Operation &op, const MachiningContext &ctx, const Tool &tool
 bool computePlungeRough(Operation &op, const MachiningContext &ctx, const Tool &tool);   // Çürüterek (dalarak) kaba
 bool computeThreadMill(Operation &op, const MachiningContext &ctx, const Tool &tool);    // Diş açma (helis)
 bool computeProjected(Operation &op, const MachiningContext &ctx, const Tool &tool);     // Yansıtma stratejileri
+bool computeUndercut(Operation &op, const MachiningContext &ctx);                        // Ters açı (T kanal, lolipop)
 bool computeTextEngrave(Operation &op, const MachiningContext &ctx, const Tool &tool);   // Yazı (gravür)

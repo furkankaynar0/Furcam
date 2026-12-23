@@ -8,7 +8,8 @@
 QStringList testPartNames() {
     return {QStringLiteral("Yarım küre boşluk (120x120x40)"), QStringLiteral("Eğimli cep (150x100x40)"),
             QStringLiteral("Derin kaburgalı cep (160x100x50)"), QStringLiteral("Delikli kalıp plakası (200x150x40)"),
-            QStringLiteral("Maça / erkek kalıp (160x120x50)"), QStringLiteral("Cıvata delikli plaka (160x100x30)")};
+            QStringLiteral("Maça / erkek kalıp (160x120x50)"), QStringLiteral("Cıvata delikli plaka (160x100x30)"),
+            QStringLiteral("T kanallı plaka (120x80x40)")};
 }
 
 namespace {
@@ -194,6 +195,39 @@ void addConeWall(Mesh &m, double cx, double cy, double r0, double z0, double r1,
 }
 
 // 160x100x30 plaka: 4 M8 havuzlu (Ø9 / Ø15 x 8,6), 2 M6 havşalı (Ø6,6 / Ø12 90°), 2 pahlı kör Ø10 x 20
+// X boyunca uzatılmış kesit: her Z bandında dolu Y aralıkları
+Mesh tSlotPlate() {
+    Mesh m;
+    const float L = 120, W = 80, H = 40;
+    auto quad = [&](QVector3D a, QVector3D b, QVector3D c, QVector3D d) {
+        m.triangles.push_back({{a, b, c}, {}});
+        m.triangles.push_back({{a, c, d}, {}});
+    };
+    struct Band { float z0, z1, y0, y1; };  // [0, y0] ve [y1, W] dolu
+    const Band bands[] = {{0, 15, 40, 40}, {15, 25, 29, 51}, {25, H, 34, 46}};
+    for (const Band &b : bands) {
+        const bool whole = b.y0 == b.y1;
+        for (const auto &[a, c] : whole ? std::vector<std::pair<float, float>>{{0, W}} : std::vector<std::pair<float, float>>{{0, b.y0}, {b.y1, W}}) {
+            quad({0, a, b.z0}, {0, a, b.z1}, {0, c, b.z1}, {0, c, b.z0});
+            quad({L, a, b.z0}, {L, c, b.z0}, {L, c, b.z1}, {L, a, b.z1});
+            quad({0, a, b.z0}, {L, a, b.z0}, {L, a, b.z1}, {0, a, b.z1});
+            quad({0, c, b.z0}, {0, c, b.z1}, {L, c, b.z1}, {L, c, b.z0});
+        }
+    }
+    auto flat = [&](float y0, float y1, float z, bool up) {
+        if (up) quad({0, y0, z}, {L, y0, z}, {L, y1, z}, {0, y1, z});
+        else quad({0, y0, z}, {0, y1, z}, {L, y1, z}, {L, y0, z});
+    };
+    flat(0, W, 0, false);
+    flat(29, 51, 15, true);
+    flat(29, 34, 25, false);
+    flat(46, 51, 25, false);
+    flat(0, 34, H, true);
+    flat(46, W, H, true);
+    m.recomputeNormals();
+    return m;
+}
+
 Mesh boltPlate() {
     Mesh m;
     const double W = 160, D = 100, H = 30;
@@ -267,6 +301,7 @@ Mesh makeTestPart(TestPart part, double res) {
         m = moldPlate();
         m.name = QStringLiteral("test_kalip_plakasi");
         break;
+    case TestPart::TSlotPlate: m = tSlotPlate(); m.name = QStringLiteral("test_t_kanal"); break;
     case TestPart::BoltPlate: m = boltPlate(); m.name = QStringLiteral("test_civata_plakasi"); break;
     case TestPart::Core: {
         // 15 mm taban plakası üstünde 7° eğimli, R8 köşeli maça; üstü kubbe, yanında 25 mm'lik basamak

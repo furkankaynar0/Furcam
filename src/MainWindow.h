@@ -86,13 +86,18 @@ public:
     void removeSetup(int i);
     void newSetupDialog();
     void fixtureDialog();
+    void editPath(int index = -1);             // Yolu Düzelt (MainWindowExtras.cpp)
     void layoutDialog();                       // Çoklu parça
+    class PathEditDialog *m_pathEdit = nullptr;  // açıkken yol bu pencereden çizilir
+    int m_pathEditOp = -1;
     void showCopies();                         // öbür parçalar 3B görünümde
     double extraPartSeconds(bool all) const;   // ilk parçadan sonrakilerin kesme süresi (all: bütün bağlamalar)
     void setFixtureShown(bool on);  // simülasyonda mengeneli / mengenesiz görünüm (çarpışma da buna uyar)
     int setupCount() const { return int(m_setups.size()); }
     void setPartLayout(const PartLayout &l);
     void setupDemo();  // ekran görüntüsü
+    void undercutDemo();
+    void pathEditDemo(int pass);
 
 private slots:
     void onOpen();

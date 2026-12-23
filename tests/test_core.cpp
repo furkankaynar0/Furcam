@@ -39,6 +39,7 @@
 #include "ProjectIO.h"
 #include "StockBody.h"
 #include "PartLayout.h"
+#include "PathEdit.h"
 #include "Thumbnail.h"
 #include "Stock.h"
 #include "TestParts.h"
@@ -1114,6 +1115,195 @@ static void testFaz4() {
 
 // Kademeli delikler: havuzlu, havşalı, pahlı cıvata delikleri tek unsur, otomatik programda matkap + havuz + havşa
 // Tablada çoklu parça: G52 dizisi ve ayrı sıfırlar; NC okuyucuyla geri okunur
+// Yolu elle düzeltme: silme, bölme, kırpma, geçiş yüksekliği; yol kopuk olmaz, hızlı hareket malzemeye girmez
+void testPathEdit() {
+    using namespace pathedit;
+    auto mv = [](Move::Type t, float x, float y, float z) { Move m; m.type = t; m.p = QVector3D(x, y, z); return m; };
+    Toolpath tp;  // üç düz paso, Y 0 / 10 / 20, Z -1, güvenli 10
+    for (int k = 0; k < 3; ++k) {
+        const float y = 10.f * k;
+        tp.moves.push_back(mv(Move::Rapid, 0, y, 10));
+        tp.moves.push_back(mv(Move::Rapid, 0, y, 2));
+        tp.moves.push_back(mv(Move::Plunge, 0, y, -1));
+        tp.moves.push_back(mv(Move::Feed, 100, y, -1));
+        tp.moves.push_back(mv(Move::Rapid, 100, y, 10));
+    }
+    CHECK(passes(tp).size() == 3 && std::abs(passes(tp)[1].length - 103) < 1e-3);
+    // Boştaki hareket hiçbir zaman kütük üstünün (0) altında yana gitmez, inişte 0'ın altına hızlı inmez
+    auto sane = [](const Toolpath &t) {
+        for (size_t i = 1; i < t.moves.size(); ++i)
+            if (t.moves[i].type == Move::Rapid && (t.moves[i].p.z() < 0 || (t.moves[i - 1].p.z() < 0 && std::hypot(t.moves[i].p.x() - t.moves[i - 1].p.x(), t.moves[i].p.y() - t.moves[i - 1].p.y()) > 1e-3))) return false;
+        return t.moves.back().type == Move::Rapid && t.moves.back().p.z() >= 9.9f;
+    };
+    for (int k = 0; k < 3; ++k) {
+        Toolpath t = tp;
+        Edit e; e.passes = {k};
+        CHECK(apply(t, e) && passes(t).size() == 2 && sane(t));
+        CHECK(std::abs(passes(t)[0].length - 103) < 1e-3 && std::abs(t.moves[passes(t)[0].from].p.y() - (k == 0 ? 10 : 0)) < 1e-3);
+    }
+    {   // bölme + yarısını silme
+        Toolpath t = tp;
+        const Hit h = pick(t, QVector3D(40, 10.2f, 100), QVector3D(0, 0, -1), 1.0);
+        CHECK(h.pass == 1 && std::abs(h.p.x() - 40) < 0.01);
+        CHECK(pick(t, QVector3D(40, 5, 100), QVector3D(0, 0, -1), 1.0).pass == -1);
+        Edit e; e.kind = Edit::Split; e.move = h.move; e.v[0] = h.t; e.enterZ = 1;
+        CHECK(apply(t, e) && passes(t).size() == 4 && sane(t));
+        CHECK(std::abs(passes(t)[1].length - 43) < 0.02 && std::abs(passes(t)[2].length - 62) < 0.02);
+        Edit d; d.passes = {2};
+        CHECK(apply(t, d) && passes(t).size() == 3 && sane(t));
+    }
+    for (bool in : {true, false}) {  // kırpma: X 30-60
+        Toolpath t = tp;
+        Edit e; e.kind = Edit::Crop; e.enterZ = 1; e.keepInside = in;
+        const double box[6] = {30, 60, -5, 25, -5, 5};
+        std::copy(box, box + 6, e.v);
+        CHECK(apply(t, e) && passes(t).size() == (in ? 3u : 6u) && sane(t));
+        double cut = 0;
+        for (const Pass &p : passes(t))
+            for (size_t i = p.from; i <= p.to; ++i) if (t.moves[i].type == Move::Feed) cut += t.segLength(i);
+        CHECK(std::abs(cut - (in ? 90 : 210)) < 0.05);
+        CHECK(!apply(t, e) || !in);  // ikinci kez kırpınca değişen yok
+    }
+    {   // geçiş yüksekliği ve ilerleme
+        Toolpath t = tp;
+        Edit e; e.kind = Edit::Retract; e.passes = {1}; e.v[0] = 3;
+        CHECK(apply(t, e) && passes(t).size() == 3);
+        const size_t f = passes(t)[1].from;
+        float top = -1e9f;
+        for (size_t i = passes(t)[0].to + 1; i < f; ++i) top = std::max(top, t.moves[i].p.z());
+        CHECK(std::abs(top - 3) < 1e-4);
+        Edit s; s.kind = Edit::Feed; s.passes = {0}; s.v[0] = 50;
+        CHECK(apply(t, s) && std::abs(t.moves[passes(t)[0].to].feedPct - 50) < 1e-3 && std::abs(t.moves[passes(t)[1].to].feedPct - 100) < 1e-3);
+        QByteArray k;
+        const std::vector<Edit> back = fromText(toText({e, s}, "abc"), &k);
+        CHECK(k == "abc" && back.size() == 2 && back[0].kind == Edit::Retract && back[0].v[0] == 3 && back[1].passes == std::vector<int>{0});
+    }
+    // Gerçek işlem: düzeltme yeniden hesapta sürer, ayar değişince uygulanmaz ve uyarır
+    const Mesh m = makeTestPart(TestPart::SlopedPocket);
+    ToolLibrary lib;
+    Tool tool; tool.number = 1; tool.type = ToolType::FlatEndMill; tool.diameter = 12; tool.fluteLength = 40; tool.stickout = 60; tool.shankDiameter = 12;
+    lib.tools.push_back(tool);
+    MachiningContext ctx;
+    ctx.mesh = &m; ctx.tools = &lib; ctx.model = m.bounds();
+    ctx.stock = ctx.model;
+    ctx.stock.max += QVector3D(0, 0, 1);
+    Operation op;
+    op.type = OpType::ZLevelRough;
+    op.p = defaultParams(op.type, ctx);
+    op.p.toolNumber = 1; op.p.stepDown = 4;
+    CHECK(computeOperation(op, ctx) && blocked(op).isEmpty());
+    const size_t n = passes(op.path).size();
+    CHECK(n > 3);
+    Edit crop; crop.kind = Edit::Crop; crop.enterZ = ctx.stock.max.z() + 1; crop.keepInside = false;
+    const double box[6] = {60, 90, 30, 70, -100, 100};
+    std::copy(box, box + 6, crop.v);
+    Edit del; del.passes = {1};
+    for (Edit *e : {&crop, &del}) e->enterZ = ctx.stock.max.z() + 1, e->reach = tool.diameter + 1;
+    op.p.pathEdits = toText({del, crop}, key(op.path));
+    CHECK(computeOperation(op, ctx));
+    const QByteArray k1 = key(op.path);
+    CHECK(op.warnings.isEmpty() && passes(op.path).size() != n);
+    const SimResult r = simulate({&op}, ctx, 0.5);
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_UNDER")) {
+        Operation raw = op;
+        raw.p.pathEdits.clear();
+        computeOperation(raw, ctx);
+        const SimResult r0 = simulate({&raw}, ctx, 0.5);
+        std::fprintf(stderr, "düzeltilen yol: oyma %.3f G0 %d, asıl: oyma %.3f G0 %d %s\n", r.maxGouge, r.rapidCollisions, r0.maxGouge, r0.rapidCollisions, qPrintable(r.messages.join('|')));
+    }
+    CHECK(r.rapidCollisions == 0 && r.maxGouge < 0.1);
+    CHECK(computeOperation(op, ctx) && key(op.path) == k1);
+    op.p.stepDown = 3;
+    CHECK(computeOperation(op, ctx) && op.warnings.join(' ').contains(QStringLiteral("uygulanmadı")));
+}
+
+// Ters açı: T kanal frezesiyle T kanal; takım modele girmez, iki duvara ve tabana değer
+void testUndercut() {
+    Mesh m = makeTestPart(TestPart::TSlotPlate);
+    ToolLibrary lib;
+    auto tool = [&](int n, ToolType type, double d, double flute, double neck) {
+        Tool t;
+        t.number = n; t.type = type; t.diameter = d; t.fluteLength = flute; t.smallDiameter = neck; t.shankDiameter = 12; t.stickout = 60;
+        lib.tools.push_back(t);
+    };
+    tool(1, ToolType::TSlot, 16, 6, 5);
+    tool(2, ToolType::TSlot, 22, 10, 10);
+    tool(3, ToolType::Lollipop, 8, 8, 3);
+    tool(4, ToolType::TSlot, 30, 6, 8);
+    tool(5, ToolType::FlatEndMill, 10, 30, 0);
+    MachiningContext ctx;
+    ctx.mesh = &m; ctx.tools = &lib; ctx.model = m.bounds();
+    ctx.stock.min = ctx.model.min; ctx.stock.max = ctx.model.max;
+    auto run = [&](int n, double step, double allow = 0) {
+        Operation op;
+        op.type = OpType::Undercut;
+        op.p = defaultParams(OpType::Undercut, ctx);
+        op.p.useStockTop = true; op.p.limitBottom = false;
+        op.p.toolNumber = n; op.p.stepDown = step; op.p.allowance = allow;
+        CHECK(computeOperation(op, ctx) == (n < 4));
+        return op;
+    };
+    // Dikdörtgen kesit: takım merkezi y'de ±(11 - R - pay) dışına çıkamaz, kanal içindeyken
+    for (int n : {1, 2, 3}) {
+        const double mouth = n == 3 ? 9 : 6;
+        if (n == 3)  // lolipop için ağzı genişlet: 12 -> 18
+            for (Triangle &t : m.triangles)
+                for (QVector3D &v : t.v) if (std::abs(std::abs(v.y() - 40) - 6) < 0.01f) v.setY(v.y() < 40 ? 31 : 49);
+        for (double allow : {0.0, 0.3}) {
+            if (n == 2 && allow > 0) continue;
+            const Tool &t = *lib.find(n);
+            const Operation op = run(n, n == 3 ? 1.0 : 5.0, allow);
+            double yLo = 1e9, yHi = -1e9, zLo = 1e9, zHi = -1e9;
+            bool bad = false, rapidIn = false;
+            QVector3D prev;
+            for (size_t i = 0; i < op.path.moves.size(); ++i) {
+                const Move &mv = op.path.moves[i];
+                if (mv.p.z() < 40) {
+                    if (mv.type == Move::Feed && i && (prev.x() - 60) * (mv.p.x() - 60) <= 0) {  // kanal ortasından geçerken
+                        const double u = std::abs(mv.p.x() - prev.x()) > 1e-6 ? (60 - prev.x()) / (mv.p.x() - prev.x()) : 0.0;
+                        const double y = prev.y() + u * (mv.p.y() - prev.y());
+                        yLo = std::min(yLo, y), yHi = std::max(yHi, y);
+                        zLo = std::min(zLo, double(mv.p.z())), zHi = std::max(zHi, double(mv.p.z()));
+                    }
+                    const bool over = mv.p.x() > 0.5 && mv.p.x() < 119.5;
+                    if (over && std::abs(mv.p.y() - 40) > 11 - t.diameter / 2 - allow + 0.03) bad = true;
+                    if (over && std::abs(mv.p.y() - 40) > mouth - t.smallDiameter / 2) bad = true;
+                    if (over && (mv.p.z() < 15 + allow - 0.01)) bad = true;
+                    if (over && mv.type != Move::Feed && i && (mv.p - prev).z() != 0) rapidIn = true;  // kapalı yerde dikey hareket
+                }
+                prev = mv.p;
+            }
+            if (qEnvironmentVariableIsSet("FURCAM_TEST_UNDER"))
+                std::fprintf(stderr, "T%d pay %.1f: %zu hareket y %.3f..%.3f z %.3f..%.3f %s\n", n, allow, op.path.moves.size(), yLo, yHi, zLo, zHi, qPrintable(op.warnings.join(QLatin1Char('|'))));
+            CHECK(!bad && !rapidIn);
+            const double reach = std::min(11 - t.diameter / 2 - allow, mouth - t.smallDiameter / 2 - 0.2);
+            CHECK(std::abs(yLo - (40 - reach)) < 0.05 && std::abs(yHi - (40 + reach)) < 0.05);
+            CHECK(std::abs(zLo - (15 + allow)) < 0.02);
+            CHECK(op.warnings.isEmpty());
+        }
+    }
+    CHECK(!run(4, 5).warnings.isEmpty());
+    // Simülasyon: ağız önce Ø12 ile açılır, ters açı takımı çıkıntıya oyma saymaz, boynu ağza sığar
+    const Mesh slot = makeTestPart(TestPart::TSlotPlate);
+    ctx.mesh = &slot;
+    Operation mouth;
+    mouth.type = OpType::Contour2D;
+    mouth.p.toolNumber = 6;
+    tool(6, ToolType::FlatEndMill, 12, 40, 0);
+    auto add = [&](Move::Type t, float x, float z) { Move q; q.type = t; q.p = QVector3D(x, 40, z); mouth.path.moves.push_back(q); };
+    add(Move::Rapid, -10, 60);
+    add(Move::Rapid, -10, 42);
+    for (float z : {30.f, 20.f, 15.f}) {
+        add(Move::Plunge, -10, z); add(Move::Feed, 130, z); add(Move::Rapid, 130, 60); add(Move::Rapid, -10, 60);
+    }
+    mouth.dirty = false;
+    const Operation under = run(1, 5);
+    const SimResult sr = simulate({&mouth, &under}, ctx, 0.5);
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_UNDER")) std::fprintf(stderr, "ters açı sim: oyma %.3f, G0 %d, sap %d, tutucu %d\n", sr.maxGouge, sr.rapidCollisions, sr.shankCollisions, sr.holderCollisions);
+    CHECK(sr.maxGouge < 0.1 && sr.rapidCollisions == 0 && sr.shankCollisions == 0 && sr.holderCollisions == 0);
+    CHECK(!run(5, 5).warnings.isEmpty());
+}
+
 static void testPartLayout() {
     ToolLibrary lib;
     for (int n : {1, 2}) {
@@ -6980,6 +7170,7 @@ int main() {
     if (qEnvironmentVariableIsSet("FURCAM_TEST_A4")) { testAxis4(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_NC")) { testNcReader(); testPocketContourDrill(); testLathe(); testLatheCMill(); testWireEdm(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LTAP")) { testLatheTap(); testLatheAuto(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_UNDER")) { testUndercut(); testPathEdit(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LAYOUT")) { testPartLayout(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_STOCK")) { testStockBody(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V083")) { testStepHoles(); testFaz5(); return g_fail ? 1 : 0; }
@@ -7011,6 +7202,8 @@ int main() {
     testFaz4();
     testStepHoles();
     testStockBody();
+    testUndercut();
+    testPathEdit();
     testPartLayout();
     testFaz5();
     testFaz6();

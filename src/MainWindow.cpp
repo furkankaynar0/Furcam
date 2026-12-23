@@ -1,5 +1,6 @@
 #include "Pictograms.h"
 #include "MainWindow.h"
+#include "PathEditDialog.h"
 #include "ModelWorkspace.h"
 #include "NcCheckDialog.h"
 #include "FixtureDialog.h"
@@ -549,6 +550,17 @@ void MainWindow::onAddOperation(OpType type) {
     case OpType::ParallelFinish:
     case OpType::RotaryFinish:
     case OpType::ZConstFinish: op.p.toolNumber = pick({ToolType::BallEndMill}); break;
+    case OpType::Undercut:
+        op.p.toolNumber = 0;
+        if (const Tool *t = m_tools.find(m_activeTool); t && (t->type == ToolType::TSlot || t->type == ToolType::Lollipop || t->type == ToolType::Dovetail)) op.p.toolNumber = t->number;
+        else m_activeTool = 0;  // seçili takım bu işe uymuyor
+        if (!op.p.toolNumber) op.p.toolNumber = pick({ToolType::TSlot, ToolType::Lollipop, ToolType::Dovetail});
+        if (const Tool *t = m_tools.find(op.p.toolNumber)) {
+            const bool ball = t->type == ToolType::Lollipop;
+            op.p.stepDown = ball ? std::max(0.1, std::round(t->diameter) / 20) : std::max(0.5, 0.9 * t->fluteLength);
+            op.p.stepOverPct = ball ? 10 : 20;
+        }
+        break;
     case OpType::RotaryRough: op.p.toolNumber = pick({ToolType::FlatEndMill, ToolType::BullNose}); break;
     case OpType::Chamfer2D: op.p.toolNumber = pick({ToolType::Chamfer, ToolType::Countersink, ToolType::Engraver}); break;
     case OpType::RestRough: {
@@ -688,6 +700,7 @@ void MainWindow::onTreeContextMenu(const QPoint &pos) {
     m_selectedOp = idx;
     menu.addAction(QStringLiteral("Kopyala\tCtrl+D"), this, [this] { duplicateSelectedOp(); });
     menu.addAction(QStringLiteral("Taşı / Döndür / Aynala…"), this, [this] { transformSelectedOp(); });
+    menu.addAction(QStringLiteral("Yolu Düzelt…"), this, [this, idx] { editPath(idx); });
     menu.addAction(QStringLiteral("4. Eksen (A)…"), this, [this] { axis4SelectedOp(); });
     menu.addSeparator();
     QAction *up = menu.addAction(QStringLiteral("Yukarı taşı\tCtrl+Yukarı"), this, [this] { moveSelectedOp(-1); });
@@ -1402,7 +1415,7 @@ void MainWindow::refreshOverlay() {
     for (int k = 0; k < static_cast<int>(m_ops.size()); ++k) {
         const Operation &op = m_ops[static_cast<size_t>(k)];
         if (!layerOn(QStringLiteral("tool:%1").arg(op.p.toolNumber))) continue;
-        const bool selected = (m_selectedOp < 0) || k == m_selectedOp;
+        const bool selected = m_pathEdit ? k == m_pathEditOp : (m_selectedOp < 0) || k == m_selectedOp;
         // Kesme: programın vurgu rengi, hızlı: mavi, dalış: yeşil. Seçili olmayan yollar arka plana karışır.
         auto tone = [&](const QColor &c) {
             const QColor bg = currentTheme().view2;
@@ -1412,12 +1425,16 @@ void MainWindow::refreshOverlay() {
         const QVector3D cRapid = tone(currentTheme().dark ? QColor(0x6FB2FF) : QColor(0x1F7AE0));
         const QVector3D cFeed = tone(currentTheme().ribbon.accentBright);
         const QVector3D cPlunge = tone(currentTheme().dark ? QColor(0x5CCB8F) : QColor(0x1B7F4B));
-        const auto &mv = op.path.moves;
+        const bool editing = m_pathEdit && k == m_pathEditOp;
+        const Toolpath &shown = editing ? m_pathEdit->path() : op.path;
+        const auto &mv = shown.moves;
+        const std::vector<char> hot = editing ? m_pathEdit->selectedMoves() : std::vector<char>();
+        const QVector3D cHot = currentTheme().dark ? QVector3D(1.0f, 0.25f, 0.85f) : QVector3D(0.85f, 0.0f, 0.55f);
         // 4. eksen: yol makine koordinatında; parça üzerinde göstermek için A açısı geri alınır
         double ay = 0, az = 0;
         m_stock.rotaryCenter(modelBounds(), ay, az);
         for (size_t i = 1; i < mv.size(); ++i) {
-            const QVector3D c = mv[i].type == Move::Rapid ? cRapid : (mv[i].type == Move::Plunge ? cPlunge : cFeed);
+            const QVector3D c = i < hot.size() && hot[i] ? cHot : mv[i].type == Move::Rapid ? cRapid : (mv[i].type == Move::Plunge ? cPlunge : cFeed);
             if (mv[i].a != 0.f || mv[i - 1].a != 0.f) segs.push_back({partPoint(mv[i - 1], ay, az), partPoint(mv[i], ay, az), c});
             else segs.push_back({mv[i - 1].p, mv[i].p, c});
         }
@@ -1832,6 +1849,7 @@ void MainWindow::populateStrategyMenu(QMenu *menu, QToolBar *tb) {
     add(gf, OpType::CornerClean, Pic::Corner);
     add(gf, OpType::SpringPass, Pic::Spring);
     add(gf, OpType::SurfaceForm, Pic::IsoLines);
+    add(gf, OpType::Undercut, Pic::Undercut);
     QMenu *gp = menu->addMenu(QStringLiteral("Yansıtma"));
     add(gp, OpType::ProjectCurve, Pic::ProjCurve);
     add(gp, OpType::ProjectBoundary, Pic::ProjBoundary);

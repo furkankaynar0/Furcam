@@ -94,6 +94,8 @@ int main(int argc, char *argv[]) {
         if (qEnvironmentVariableIsSet("FURCAM_STRATSHOT")) w.strategyManager();
         if (qEnvironmentVariableIsSet("FURCAM_AUTOPROG")) w.onAutoDrillHoles();
         if (qEnvironmentVariableIsSet("FURCAM_ROTDEMO")) w.rotaryDemo(qEnvironmentVariableIntValue("FURCAM_ROTDEMO"));
+        if (qEnvironmentVariableIsSet("FURCAM_UNDERCUT")) w.undercutDemo();
+        if (qEnvironmentVariableIsSet("FURCAM_PATHEDIT")) w.pathEditDemo(qEnvironmentVariableIntValue("FURCAM_PATHEDIT"));
         if (qEnvironmentVariableIsSet("FURCAM_SETUP2")) w.setupDemo();  // ikinci bağlama örneği
         if (const QStringList g = qEnvironmentVariable("FURCAM_LAYOUT").split('x'); g.size() == 4) {  // çoklu parça: 3x2x240x190
             PartLayout l;

@@ -11,6 +11,9 @@ struct ToolShape {
     double R = 5, rc = 0, flat = 5;
     double shankR = 5, flute = 20, stickout = 40, holderR = 25;
     // Takım ucunun bu yarıçapta ne kadar yukarıda olduğu
+    // T kanal / lolipop / kırlangıç: kesen kısmın boyu. Bunun üstünde kalan malzeme (çıkıntı) yalnız boyunla kesilir
+    double cap = -1, neckR = 0;
+    bool passes(double rho, double h, double tipZ) const { return cap > 0 && rho > neckR && h > tipZ + cap + 0.05; }
     double vTipR = -1, vCot = 0;  // Gravür (V uç): vTipR >= 0 ise koni profili
     double up(double rho) const {
         if (vTipR >= 0) return rho <= vTipR ? 0.0 : (rho - vTipR) * vCot;
@@ -31,6 +34,13 @@ ToolShape shapeOf(const Tool &t) {
     }
     s.shankR = t.shankDiameter / 2.0;
     s.flute = t.fluteLength;
+    if (t.type == ToolType::TSlot || t.type == ToolType::Lollipop || t.type == ToolType::Dovetail) {
+        s.neckR = std::min(s.R, t.smallDiameter > 0.05 ? t.smallDiameter / 2.0 : s.shankR);
+        if (t.type == ToolType::Lollipop) s.rc = s.R, s.flat = 0;
+        s.cap = t.type == ToolType::Lollipop ? s.R + std::sqrt(std::max(0.0, s.R * s.R - s.neckR * s.neckR)) : std::max(0.2, t.fluteLength);
+        s.shankR = s.neckR;
+        s.flute = s.cap;
+    }
     s.stickout = t.stickout;
     s.holderR = t.holder.noseDiameter / 2.0;
     return s;
@@ -79,7 +89,7 @@ struct Cutter {
                     if (d2 > R2) continue;
                     const float zc = static_cast<float>(z0 + ts.up(std::sqrt(d2)));
                     float &h = row[i];
-                    if (h > zc + 1e-4f) {
+                    if (h > zc + 1e-4f && !ts.passes(std::sqrt(d2), h, z0)) {
                         if (rapid && h > zc + 0.02f) rapidHit = true;
                         h = zc;
                     }
@@ -107,7 +117,7 @@ struct Cutter {
                         const double d2 = ex * ex + ey * ey;
                         if (d2 > R2) continue;
                         const float zc = static_cast<float>(pz + ts.up(std::sqrt(d2)));
-                        if (h > zc + 1e-4f) {
+                        if (h > zc + 1e-4f && !ts.passes(std::sqrt(d2), h, pz)) {
                             if (rapid && h > zc + 0.02f) rapidHit = true;
                             h = zc;
                         }
