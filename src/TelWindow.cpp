@@ -1,5 +1,6 @@
 #include "TelWindow.h"
 #include "NcCompareDialog.h"
+#include "WireSimDialog.h"
 #include "Updater.h"
 
 #include "DialogCheck.h"
@@ -326,6 +327,10 @@ void TelWindow::buildRibbon() {
         k->addLarge(act(Cmd::FeatFlat, QStringLiteral("Dik Kesim"), QStringLiteral("2 eksen, dik kesim"), QString(), [this] { if (m_wire) m_wire->setAxes(0); }), QStringLiteral("Dik\nkesim"));
         k->addCard(card(QStringLiteral("w_konik"), QStringLiteral("Konik"), QStringLiteral("Sabit açı (G51 / G52 A)"), [this] { if (m_wire) m_wire->setAxes(1); }));
         k->addCard(card(QStringLiteral("w_4eks"), QStringLiteral("4 eksen"), QStringLiteral("Üst / alt farklı profil (XYUV, STL)"), [this] { if (m_wire) m_wire->setAxes(2); }));
+        RibbonGroup *n = pg->addGroup(QStringLiteral("Gece ve simülasyon"));
+        n->addLarge(act(Cmd::Machine, QStringLiteral("Tutma Bağı"), QStringLiteral("Göbekler küçük bağla tutulur: gece bütün konturlar kesilir, bağlar en sona kalır"), QString(), [this] { if (m_wire) m_wire->setTabs(!m_wire->currentSettings().tabs); }),
+                    QStringLiteral("Tutma\nbağı"));
+        n->addLarge(act(Cmd::Simulate, QStringLiteral("3B Simülasyon"), QStringLiteral("Telin kesmesi, düşen göbek ve konik duvar"), QStringLiteral("F8"), [this] { openSim(); }), QStringLiteral("3B\nsimülasyon"));
         RibbonGroup *c = pg->addGroup(QStringLiteral("Koşullar"));
         c->addLarge(act(Cmd::StockDb, QStringLiteral("Koşul Tablosu"), QStringLiteral("Tezgah koşul veritabanı, pasolar ve ofsetler"), QString(), [this] { if (m_wire) m_wire->showConditions(); }),
                     QStringLiteral("Koşul\ntablosu"));
@@ -523,6 +528,17 @@ void TelWindow::closeEvent(QCloseEvent *e) {
     }
     m_guard->closed();
     e->accept();
+}
+
+WireSimDialog *TelWindow::openSim() {
+    if (!m_wire || m_wire->cuts().empty()) {
+        QMessageBox::information(this, QStringLiteral("3B Simülasyon"), QStringLiteral("Önce soldan kesilecek konturları seçin."));
+        return nullptr;
+    }
+    auto *d = new WireSimDialog(m_drawing, m_wire->cuts(), m_wire->currentSettings(), this);
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    d->show();
+    return d;
 }
 
 cost::Job TelWindow::costJob() const {
@@ -878,6 +894,20 @@ int TelWindow::selfTest() {
             fprintf(stderr, "SELFTEST kesik: %s\n", qPrintable(b));
         }
         delete nd;
+    }
+    // 3B simülasyon: düşen her göbek plakadan eksilir
+    {
+        m_wire->setTabs(true);
+        WireSimDialog *sd = openSim();
+        check(sd && sd->sim().pieces() == int(m_wire->cuts().size()), QStringLiteral("simülasyonda düşen parça sayısı"));
+        if (sd) {
+            sd->setTime(sd->total() * 0.93);
+            for (int k = 0; k < 6; ++k) QCoreApplication::processEvents();
+            dialogcheck::shoot(sd, QStringLiteral("tel-simulasyon"));
+            for (const QString &b : dialogcheck::clipped(sd)) check(false, QStringLiteral("kesik: ") + b);
+            delete sd;
+        }
+        m_wire->setTabs(false);
     }
     {
         cost::Dialog cd(costJob(), this);

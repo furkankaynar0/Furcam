@@ -2,6 +2,7 @@
 #include "CrashGuard.h"
 #include "ProjectGuard.h"
 #include "TelWindow.h"
+#include "WireDialog.h"
 
 #include <QApplication>
 #include <QIcon>
@@ -47,6 +48,8 @@ int main(int argc, char *argv[]) {
         const QString file = args[shot + 1];
         w.showRibbonPage(args[shot + 2].toInt());
         if (shot + 3 < args.size()) w.selectFeatureGroup(args[shot + 3].toInt());
+        if (qEnvironmentVariableIsSet("FURCAM_TABS")) w.wire()->setTabs(true);
+        if (qEnvironmentVariableIsSet("FURCAM_TAPER")) w.wire()->setAxes(1);
         if (const QString nc = qEnvironmentVariable("FURCAM_NCCHECK"); !nc.isEmpty()) w.openNcCheck(nc == QLatin1String("1") ? QString() : nc);
         QTimer::singleShot(qEnvironmentVariableIsSet("FURCAM_NCCHECK") ? 7000 : 1200, &w, [&w, file] {
             w.grab().save(file);

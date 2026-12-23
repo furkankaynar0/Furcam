@@ -45,6 +45,9 @@
 #include "ToolLife.h"
 #include "Costing.h"
 #include "NcDiff.h"
+#include "WireSim.h"
+#include <QPolygonF>
+#include <QLineF>
 #include "Thumbnail.h"
 #include "Stock.h"
 #include "TestParts.h"
@@ -1131,6 +1134,110 @@ void testUpdateInfo() {
     CHECK(!parseRelease(QByteArray(good).replace("sha256:97BC", "md5:97BC"), r));
     CHECK(!parseRelease("{}", r) && !parseRelease("<html>", r));
     CHECK(isNewer("0.90.0", "0.83.0") && isNewer("0.100.0", "0.99.1") && !isNewer("0.83.0", "0.83.0") && !isNewer("0.82.9", "0.83.0") && !isNewer("", "0.83.0"));
+}
+
+// Tutma bağı: gece bağa kadar, gündüz bağlar; yol konturun üstünde, çıkışlar atık tarafında
+void testWireTabs() {
+    using namespace wire;
+    Drawing2D d;
+    {
+        Polyline2D p;  // köşeleri yuvarlatılmış dikdörtgen
+        p.closed = true;
+        const double w = 40, h = 24, r = 5;
+        const QPointF c[4] = {{w - r, h - r}, {r, h - r}, {r, r}, {w - r, r}};
+        for (int k = 0; k < 4; ++k) appendArc(p.pts, c[k], r, k * 3.14159265358979 / 2, (k + 1) * 3.14159265358979 / 2, true, 0.01);
+        p.pts.push_back(p.pts.front());
+        d.items.push_back(p);
+        Polyline2D q;
+        q.closed = q.isCircle = true;
+        q.center = QPointF(70, 12);
+        q.diameter = 10;
+        appendArc(q.pts, q.center, 5, 0, 2 * 3.14159265358979, true, 0.01);
+        d.items.push_back(q);
+    }
+    for (Machine m : {Machine::Sodick, Machine::MitsubishiFx})
+        for (CutKind kind : {CutKind::Die, CutKind::Punch})
+            for (int skims : {0, 1, 2, 3})
+                for (bool night : {true, false})
+                    for (bool cw : {true, false}) {
+                        Settings s = defaults(m);
+                        s.kind = kind;
+                        s.cw = cw;
+                        s.skims.assign(size_t(skims), Pass{s.condCut, 1232, 4.0, 0.135});
+                        const auto plain = post(plan(d, s), s);
+                        s.tabs = true;
+                        s.tabSkims = night;
+                        const std::vector<Cut> cuts = plan(d, s);
+                        CHECK(cuts.size() == 2);
+                        const Program pr = schedule(cuts, s);
+                        CHECK(pr.day == 2 * (night ? 1 + skims : 1) && int(pr.runs.size()) == pr.day + 2 * (1 + skims));
+                        std::map<int, double> rough;
+                        for (size_t i = 0; i < pr.runs.size(); ++i) {
+                            const Run &r = pr.runs[i];
+                            const Polyline2D &pl = d.items[size_t(cuts[size_t(r.cut)].item)];
+                            CHECK(r.thread == (i == 0 || pr.runs[i - 1].cutWire));
+                            if (!r.thread) CHECK(QLineF(r.from, pr.runs[i - 1].out).length() < 1e-9);
+                            CHECK((int(i) < pr.day) == !(r.tab || (!night && r.pass > 1)) && r.release == (r.tab && r.pass == 1));
+                            for (const QPointF &p : tessellateSegs(r.on, r.segs, 0.01)) {
+                                double dd = 1e9;
+                                for (size_t k = 1; k < pl.pts.size(); ++k) {
+                                    const QPointF a = pl.pts[k - 1], b = pl.pts[k] - a;
+                                    const double u = std::clamp(QPointF::dotProduct(p - a, b) / std::max(1e-12, QPointF::dotProduct(b, b)), 0.0, 1.0);
+                                    dd = std::min(dd, QLineF(p, a + b * u).length());
+                                }
+                                CHECK(dd < 0.03);
+                            }
+                            CHECK(QPolygonF(QList<QPointF>(pl.pts.begin(), pl.pts.end())).containsPoint(r.out, Qt::OddEvenFill) == (kind == CutKind::Die));
+                            if (r.pass == 1) rough[r.cut] += pathLength(r.on, r.segs);
+                            // Telafi hep atık tarafında
+                            const QPointF q = tessellateSegs(r.on, r.segs, 0.01)[1] - r.on;
+                            const QPointF side = (r.right ? QPointF(q.y(), -q.x()) : QPointF(-q.y(), q.x())) / std::hypot(q.x(), q.y());
+                            CHECK(QPolygonF(QList<QPointF>(pl.pts.begin(), pl.pts.end())).containsPoint(r.on + q * 0.5 + side * 0.3, Qt::OddEvenFill) == (kind == CutKind::Die));
+                        }
+                        for (const auto &[c, L] : rough) {
+                            const double full = pathLength(cuts[size_t(c)].entry, cuts[size_t(c)].segs);
+                            CHECK(std::abs(L - full - 0.5) < 1e-6);
+                        }
+                        const QString nc = post(cuts, s);
+                        CHECK(nc != plain && nc.count(QStringLiteral("(TUTMA BAGLARI)")) == 1);
+                        CHECK(nc.section(QStringLiteral("(TUTMA BAGLARI)"), 0, 0).count(QStringLiteral("M00")) == 1 && !nc.section(QStringLiteral("(TUTMA BAGLARI)"), 0, 0).contains(QStringLiteral("M01")));
+                        CHECK(nc.count(QStringLiteral("G40 ")) == int(pr.runs.size()));
+                        if (qEnvironmentVariableIsSet("FURCAM_PRINT_TABS") && kind == CutKind::Die && skims == 1 && night && cw) printf("%s\n", qPrintable(nc));
+                        const ::nc::Program rd = ::nc::read(nc, nc::Dialect::Wire);
+                        CHECK(rd.count(::nc::Issue::Error) == 0);
+                    }
+    // 3B simülasyon: hacimler, konik duvar, telin yeri
+    for (CutKind kind : {CutKind::Die, CutKind::Punch, CutKind::OnLine})
+        for (double angle : {0.0, 2.0})
+            for (bool tabs : {false, true}) {
+                Settings s = defaults(Machine::MitsubishiFx);
+                s.kind = kind;
+                s.tabs = tabs;
+                s.axes = angle > 0 ? Axes::Taper : Axes::Two;
+                s.taperAngle = angle;
+                const double H = 30;
+                const Sim sim(d, plan(d, s), s, H);
+                CHECK(sim.pieces() == 2 && sim.total() > 0);
+                const double kerf = 2 * s.offCut;
+                for (int k = 0; k < 2; ++k) {
+                    CHECK(sim.piece(k).bounds().size().z() > H - 0.01);
+                    const double hole = sim.plateVolume(k) - sim.plateVolume(k + 1), body = sim.pieceVolume(k);
+                    CHECK(hole > body && hole - body < kerf * H * 130 + 3.2 * H);  // aradaki fark: tel boşluğu + başlangıç deliği
+                    if (kind == CutKind::Punch && body < 5000) {  // Ø10: konikte üst 30 tan2 kadar dar
+                        const double r1 = 5 - (angle > 0 ? H * std::tan(angle * 3.14159265358979 / 180) : 0);
+                        CHECK(std::abs(body - 3.14159265358979 * H / 3 * (25 + 5 * r1 + r1 * r1)) < 8);
+                    }
+                }
+                const SimPose p = sim.at(sim.total() * 0.4);
+                CHECK(p.step > 0 && std::abs(p.up.z() - H) < 1e-3 && p.low.z() == 0);
+                if (angle == 0) CHECK((p.up - p.low).toVector2D().length() < 1e-4);
+            }
+    // 4 eksen / çizgi üstü: bağ yok, kesim yine tam
+    Settings s = defaults(Machine::Sodick);
+    s.tabs = true;
+    s.kind = CutKind::OnLine;
+    const Program pr = schedule(plan(d, s), s);
+    CHECK(pr.day == 0 && pr.runs.size() == 2 && !pr.runs[0].tab);
 }
 
 // Takım ömrü, maliyet, NC karşılaştırma
@@ -7323,7 +7430,7 @@ int main() {
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LAYOUT")) { testPartLayout(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_STOCK")) { testStockBody(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V083")) { testStepHoles(); testFaz5(); return g_fail ? 1 : 0; }
-    if (qEnvironmentVariableIsSet("FURCAM_TEST_WIRE")) { testWireEdm(); testWireV059(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_WIRE")) { testWireEdm(); testWireV059(); testWireTabs(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_ROUGH")) { testRoughV042(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_ZRANGE")) { testLatheZRange(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LATHE")) { testLathe(); testLatheInternalExit(); testLatheFeatures(); testLatheCycles(); testLatheV038(); testLatheHolders(); testLatheCMill(); testLatheZRange(); if (qEnvironmentVariableIsEmpty("FURCAM_TEST_LATHE_ONLY")) testCadImport(); return g_fail ? 1 : 0; }
@@ -7356,6 +7463,7 @@ int main() {
     testMeasure();
     testUpdateInfo();
     testShopTools();
+    testWireTabs();
     testPartLayout();
     testFaz5();
     testFaz6();

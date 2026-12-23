@@ -23,6 +23,8 @@ public:
     void selectFeatureGroup(int group);  // ekran görüntüsü için: ağaçta grup seç
     int selfTest();
     cost::Job costJob() const;
+    class WireSimDialog *openSim();
+    WireDialog *wire() const { return m_wire; }
     class NcCheckDialog *openNcCheck(const QString &file = QString());
     // Proje (.telcam): çizim, seçilen konturlar, başlangıç delikleri, pasolar ve bütün ayarlar
     bool openProject(const QString &path);

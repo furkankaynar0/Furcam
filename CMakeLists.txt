@@ -84,6 +84,8 @@ add_library(furcamcore STATIC
   src/PathOptions.cpp
   src/PathTransform.cpp
   src/WireEdm.cpp
+  src/WireProgram.cpp
+  src/WireSim.cpp
   src/StrategyRules.cpp
   src/ImageRelief.cpp
   src/ImageRelief.h
@@ -222,6 +224,7 @@ add_library(furcamui STATIC
   src/NcPanel.h
   src/NcCheckDialog.cpp
   src/NcCompareDialog.cpp
+  src/WireSimDialog.cpp
   src/CostDialog.cpp
   src/ToolLifeDialog.cpp
   src/NcCheckDialog.h
