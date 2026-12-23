@@ -342,6 +342,12 @@ static MF feat(MF::Type t, QJsonObject p = {}) {
     f.p = p;
     return f;
 }
+// Tek noktalı liste. QJsonArray{QJsonArray{x, y}} yazma: MSVC bunu kopya sayar, liste düzleşir
+static QJsonArray pts1(double x, double y) {
+    QJsonArray a;
+    a.append(QJsonArray{x, y});
+    return a;
+}
 static void show(const SolidModel &m) {
     for (const auto &e : m.errors) std::fprintf(stderr, "  adım %d: %s\n", e.first, qPrintable(e.second));
 }
@@ -470,20 +476,19 @@ static void testSolid() {
         CHECK(!m.rebuild());
     }
     {   // Delikler, dizi, ayna
-        qputenv("FURCAM_BOOLDIAG", "1");
         SolidModel m;
         m.add(feat(MF::Block, {{"w", 100}, {"d", 60}, {"h", 30}}));
         BUILD(m);
         NEAR(m.volume(), 180000, 1e-3);
         const QJsonObject top = faceAt(m, {0, 0, 1}, 30).toJson();
-        const int h = m.add(feat(MF::Hole, {{"face", top}, {"dia", 9}, {"through", true}, {"kind", 1}, {"cbDia", 15}, {"cbDepth", 9}, {"pts", QJsonArray{QJsonArray{-40, -20}}}}));
+        const int h = m.add(feat(MF::Hole, {{"face", top}, {"dia", 9}, {"through", true}, {"kind", 1}, {"cbDia", 15}, {"cbDepth", 9}, {"pts", pts1(-40, -20)}}));
         BUILD(m);
         const double one = M_PI * 20.25 * 21 + M_PI * 56.25 * 9;
         NEAR(m.volume(), 180000 - one, 1e-2);
         m.add(feat(MF::Pattern, {{"src", h}, {"nx", 2}, {"ny", 2}, {"dx", 80}, {"dy", 40}}));
         BUILD(m);
         NEAR(m.volume(), 180000 - 4 * one, 1e-1);
-        const int b = m.add(feat(MF::Hole, {{"face", top}, {"dia", 6}, {"depth", 10}, {"kind", 0}, {"tip", 118}, {"pts", QJsonArray{QJsonArray{20, 0}}}}));
+        const int b = m.add(feat(MF::Hole, {{"face", top}, {"dia", 6}, {"depth", 10}, {"kind", 0}, {"tip", 118}, {"pts", pts1(20, 0)}}));
         const double blind = M_PI * 9 * 10 + M_PI * 9 / 3 * 3 / std::tan(59 * M_PI / 180);
         BUILD(m);
         NEAR(m.volume(), 180000 - 4 * one - blind, 1e-1);
@@ -494,7 +499,6 @@ static void testSolid() {
         m.add(feat(MF::Pattern, {{"src", b}, {"round", true}, {"n", 4}}));
         BUILD(m);
         NEAR(m.volume(), 180000 - 4 * one - 4 * blind, 1e-1);
-        qunsetenv("FURCAM_BOOLDIAG");
         // Delik kapatma
         int wall = -1;
         for (size_t i = 0; i < m.faces().size(); ++i)
@@ -548,7 +552,7 @@ static void testSolid() {
         NEAR(m.volume(), 180000 - (180000 - (30.0 / 3) * (A + B + std::sqrt(A * B))), 5);
         const QJsonObject top = faceAt(m, {0, 0, 1}, 30).toJson();
         const double v0 = m.volume();
-        m.add(feat(MF::Hole, {{"face", top}, {"dia", 6}, {"through", true}, {"kind", 2}, {"csDia", 12}, {"pts", QJsonArray{QJsonArray{0, 0}}}}));
+        m.add(feat(MF::Hole, {{"face", top}, {"dia", 6}, {"through", true}, {"kind", 2}, {"csDia", 12}, {"pts", pts1(0, 0)}}));
         BUILD(m);
         NEAR(v0 - m.volume(), M_PI * 9 * 27 + M_PI * 3 / 3 * (36 + 9 + 18), 1e-1);
     }
