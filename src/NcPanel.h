@@ -34,6 +34,9 @@ private:
     bool m_jump = false;
 };
 
+// Düzenlenebilir görünüme NC renklerini verir (salt okunur paneldekiyle aynı)
+void colorizeNc(NcView *view);
+
 // Kodda bir satıra kadar okununca takımın durduğu yer (G54'e göre)
 struct NcPosition {
     double x = 0, y = 0, z = 0, a = 0, c = 0;

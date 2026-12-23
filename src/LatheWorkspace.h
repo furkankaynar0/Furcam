@@ -3,6 +3,7 @@
 // Torna modu ekranı: solda Parça / İşlemler / Takımlar, ortada 2D torna görünümü ve simülasyon,
 // sağda NC kod (Fanuc 0i-TF Plus, SMEC SL2500BM).
 #include "Lathe.h"
+#include "LatheMilled.h"
 #include "LatheFeatures.h"
 
 #include <QJsonObject>
@@ -34,7 +35,9 @@ public:
     explicit LatheView(QWidget *parent = nullptr);
     void setJob(const lathe::Job *job);
     void setSelectedOp(int i) { m_sel = i; update(); }
-    void setRemaining(const lathe::Region *r) { m_remaining = r; update(); }
+    // Kalan malzeme kesiti (nullptr: yok). bothSides: iki yarı da verilmiş (C ekseni freze: kesit simetrik değil)
+    void setRemaining(const lathe::Region *r, bool bothSides = false) { m_remaining = r; m_bothSides = bothSides; update(); }
+    void setPartShift(double dz) { m_shift = dz; update(); }  // Çubuk çekilince parça ve yollar aynadan bu kadar uzakta
     void setTool(const lathe::Tool *t, double z, double r, double c = 0);  // t = nullptr: gizle
     void setPathLimit(int op, int move) { m_limOp = op; m_limMove = move; update(); }
     void setShowAllPaths(bool on) { m_allPaths = on; update(); }
@@ -56,6 +59,8 @@ private:
     QPointF toWorld(const QPointF &p) const { return QPointF((p.x() - m_ox) / m_s, (m_oy - p.y()) / m_s); }
     const lathe::Job *m_job = nullptr;
     const lathe::Region *m_remaining = nullptr;
+    bool m_bothSides = false;
+    double m_shift = 0;
     const lathe::Tool *m_tool = nullptr;
     double m_tz = 0, m_tr = 0, m_tc = 0;
     int m_sel = -1, m_limOp = -1, m_limMove = -1;
@@ -138,6 +143,7 @@ public:
     void settleUndo();                        // bekleyen değişikliği hemen geçmişe yazar
     QString undoLabel() const { return m_undo.empty() ? QString() : m_undo.back().label; }
     QString redoLabel() const { return m_redo.empty() ? QString() : m_redo.back().label; }
+    class NcCheckDialog *openNcCheck(const QString &file = QString());  // NC Kontrol: kodu oku, çiz, talaş kaldır
     void selectOp(int i);
     void deleteSelected();
 
@@ -263,11 +269,25 @@ private:
     // Tezgah görünümü (SMEC SL2500BM: ayna, taret, Akko kalemleri) ve oynatma ara kaydı
     QToolButton *m_simMachineBtn = nullptr;
     std::shared_ptr<lathe::SimCache> m_simCache;
+    // C ekseni frezenin kaldırdığı hacim ve çubuk çekme
+    lathe::MilledStock m_milled;
+    lathe::Region m_simRaw;                 // kalan malzeme, çubuk çekilmeden önceki konumda
+    lathe::BarPullInfo m_pull;
+    int m_pullAt = -1, m_pullStep = 0;      // çekmenin olduğu genel hareket no; oynatmada çekme karesi
+    double m_simShift = 0;
+    std::shared_ptr<const lathe::Region> m_pullRegion;  // kater kanaldayken kalan malzeme
+    void simReset();
+public:
+    void showMachine(bool on);
+    double showBarPull(int frame);  // simülasyonu çubuk çekmenin bu karesine getirir, çekilen boyu verir (sınama, resim)
+    const lathe::MilledStock &milledStock() const { return m_milled; }
+private:
     std::shared_ptr<struct LatheMachineHolder> m_machine3d;
     int m_machineStation = -2;
     bool m_machineShown = false;
     double m_chuckSpin = 0, m_liveSpin = 0;
     bool machineView() const;
+    double chuckDeg() const;
     void updateMachine3D();
     QStringList m_machineHits;
 };
