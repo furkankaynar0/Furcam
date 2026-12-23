@@ -608,6 +608,7 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
         } else {
             e.add(QStringLiteral("N%1 (%2)").arg(++nBlock).arg(up(op.title())));
         }
+        if (p.zRange && opHasZRange(op.kind)) e.add(QStringLiteral("(YALNIZ Z%1 / Z%2 ARASI)").arg(num(p.zrFrom - dz), num(p.zrTo - dz)));
         if (!p.comment.isEmpty()) e.add(QStringLiteral("(%1)").arg(up(p.comment)));
         if (!contTool) {
             e.add(QStringLiteral("(%1 %2)").arg(t->tCode(), up(t->name)));
@@ -822,12 +823,12 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
             const double P = p.pitch;
             const int mm = std::clamp(1 + p.springPasses, 1, 99);
             const int rr = std::clamp(int(std::lround(p.chamferOut * 10)), 0, 99);
-            const double zs = p.threadZ0 + std::max(3 * P, 2.0);
+            const double zs = p.threadStartZ();
             const double xStart = outside ? 2 * (op.threadMajorR + 1) : 2 * (op.threadMajorR - op.threadHeight - 1);
             if (std::abs(xStart - 2 * first.r) > 1e-3 || std::abs(zs - first.z) > 1e-3) e.lines << QStringLiteral("G00 X%1 Z%2").arg(num(xStart), num(zs));
             e.add(QStringLiteral("G76 P%1%2%3 Q%4 R%5").arg(mm, 2, 10, QChar('0')).arg(rr, 2, 10, QChar('0')).arg(p.infeedAngle, 2, 10, QChar('0'))
                       .arg(int(std::lround(p.minCut * 1000))).arg(num(p.finishAllow)));
-            e.add(QStringLiteral("G76 X%1 Z%2 P%3 Q%4 F%5").arg(num(2 * op.threadRootR), num(p.threadZ1))
+            e.add(QStringLiteral("G76 X%1 Z%2 P%3 Q%4 F%5").arg(num(2 * op.threadRootR), num(p.threadEndZ()))
                       .arg(int(std::lround(op.threadHeight * 1000))).arg(int(std::lround(p.firstCut * 1000))).arg(num(P, 4)));
             e.lines << QStringLiteral("G00 X%1").arg(num(xStart));
             e.lines << QStringLiteral("Z%1").arg(num(zs + 5));
@@ -838,14 +839,14 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
             // Delme çevrimleri: G74 (gagalama, talaş kırma), G83 (gagalama / tek dalış), G81 (tek dalış)
             double zEnd = 1e30;
             for (const Move &m : op.moves) zEnd = std::min(zEnd, m.z);
-            const double zInit = job.stock.faceAllow + p.clearance;  // başlangıç noktası
+            const double zInit = op.moves.size() > 1 ? op.moves[1].z : job.stock.faceAllow + p.clearance;  // başlangıç noktası
             e.add(QStringLiteral("Z%1").arg(num(zInit)));
             if (p.drillCycle == 0) {
                 e.add(QStringLiteral("G74 R0.5"));
                 e.add(QStringLiteral("G74 Z%1 Q%2 F%3").arg(num(zEnd)).arg(int(std::lround(p.peck * 1000))).arg(F));
             } else {
                 // R: başlangıç noktasından R noktasına (alının 1 mm önü) artımsal mesafe
-                const double rInc = job.stock.faceAllow + std::min(1.0, p.clearance) - zInit;
+                const double rInc = std::min(1.0, p.clearance) - p.clearance;
                 QString w = (p.drillCycle == 3 ? QStringLiteral("G81") : QStringLiteral("G83")) + QStringLiteral(" X0. Z") + num(zEnd);
                 if (std::abs(rInc) > 1e-4) w += QStringLiteral(" R") + num(rInc);
                 if (p.drillCycle == 1 && p.peck > 0) w += QStringLiteral(" Q%1").arg(int(std::lround(p.peck * 1000)));
@@ -854,10 +855,10 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
                 e.add(w);
                 e.add(QStringLiteral("G80"));
             }
-            e.add(QStringLiteral("G00 Z%1").arg(num(zInit + 10)));
+            e.add(QStringLiteral("G00 Z%1").arg(num(op.moves.back().z)));
             e.lastG = QStringLiteral("G00");
             e.lastX = 0;
-            e.lastZ = zInit + 10;
+            e.lastZ = op.moves.back().z;
             e.lastF.clear();
         } else if ((op.kind == OpKind::RoughOD || op.kind == OpKind::RoughID || op.kind == OpKind::RoughProfile) && p.useCycle &&
                    op.cycleContour.size() >= 2) {
@@ -869,6 +870,7 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
             const double W = p.useConstOffset ? p.constOffset : p.allowZ;
             double sx = outside ? job.stock.diameter + 2 * p.clearance : std::max(0.0, 2 * (op.moves.front().r));
             double sz = job.stock.faceAllow + p.clearance;
+            if (p.zRange && p.zrFrom < 0) sz = std::min(sz, p.zrFrom + p.clearance);  // Z aralığı: çevrim aralığın önünden başlar
             if (g73) {
                 double rx = outside ? -1e30 : 1e30, zx = -1e30;
                 for (const QPointF &q : op.cycleContour) { rx = outside ? std::max(rx, q.y()) : std::min(rx, q.y()); zx = std::max(zx, q.x()); }

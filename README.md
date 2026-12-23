@@ -109,6 +109,12 @@ Gereksinim: Windows 10/11 64 bit, OpenGL 3.3 destekli ekran kartı sürücüsü.
 
 ## FurCam Torna (v0.34, ayrı program v0.37, v0.38, v0.39)
 
+### v0.72: yalnız seçilen Z aralığını işleme
+
+- Strateji penceresi, Kesme sayfası: **Yalnız seçilen aralığı işle** açılınca başlangıç Z, işlenecek boy ve bitiş Z girilir ya da resimdeki sınırlar sürüklenir. Takım yolu, çevrimler ve NC kod bu aralıkta kalır; NC'de `(YALNIZ Z0. / Z-20. ARASI)` yazar. Kapalıyken yol değişmez.
+- Kaba, finish, düz, dalgaformu, kaba profil, dış / iç kanal, diş, delik, alından ve yandan frezede vardır. Alın tornalama, kesme ve radyal delik tek Z'de çalışır; punta, C eksenel delik ve alın kanalında boyu derinlik ayarı belirler.
+- Aralık dolu malzemenin ortasında başlarsa takım ucun açısı kadar dalar: giriş konik kalır, program uyarır. Tezgahta denenmedi.
+
 ### v0.65: kesme kateriyle çubuk çekme (seri)
 
 - **Kesme > Çubuk Çekme:** kater parçanın arkasına girer (varsayılan 2,5 mm), ayna durur ve açılır (M11), kater çubuğu Z0.5'e çeker, ayna kapanır (M10), devir verilir ve kesme biter. Program `WHILE[#101LE#100]DO1` ile adet kadar döner. Kesme programın son işlemi olmalı.

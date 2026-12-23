@@ -251,6 +251,21 @@ void LatheView::paintEvent(QPaintEvent *) {
         p.drawEllipse(o, 4, 4);
     }
 
+    // seçili işlemin Z aralığı
+    if (m_sel >= 0 && m_sel < int(m_job->ops.size()) && m_job->ops[size_t(m_sel)].p.zRange && opHasZRange(m_job->ops[size_t(m_sel)].kind)) {
+        const OpParams &q = m_job->ops[size_t(m_sel)].p;
+        const double R = st.diameter / 2 + 6;
+        const double za = q.zrFrom >= -1e-6 ? std::max(q.zrFrom, st.faceAllow) : q.zrFrom;
+        QColor band = th.ribbon.accentBright;
+        band.setAlpha(34);
+        p.fillRect(QRectF(S(q.zrTo, R), S(za, -R)), band);
+        p.setPen(QPen(th.ribbon.accentBright, 1.6, Qt::DashLine));
+        for (double z : {q.zrTo, za}) p.drawLine(S(z, R + 8), S(z, -R));
+        p.setPen(textC);
+        const QString t = QStringLiteral("Z%1 / Z%2").arg(q.zrFrom).arg(q.zrTo);
+        p.drawText(QRectF(S((q.zrTo + za) / 2, R + 8) - QPointF(80, 22), QSizeF(160, 20)), Qt::AlignCenter, t);
+    }
+
     // takım yolları (üst yarı)
     for (int oi = 0; oi < int(m_job->ops.size()); ++oi) {
         const Operation &op = m_job->ops[oi];
@@ -994,6 +1009,11 @@ void LatheWorkspace::refreshOps() {
         it->setData(0, oplist::RoleTag, QStringLiteral("%1.").arg(i + 1));
         it->setData(0, oplist::RoleState, int(op.dirty ? oplist::Dirty : op.warnings.isEmpty() ? oplist::Ready : oplist::Warning));
         QString tip = op.title();
+        if (op.p.zRange && opHasZRange(op.kind)) {
+            const QString zr = QStringLiteral("Z%1 / Z%2").arg(op.p.zrFrom).arg(op.p.zrTo);
+            it->setText(0, op.title() + QStringLiteral(" · Z%1/%2").arg(op.p.zrFrom).arg(op.p.zrTo));
+            tip += QStringLiteral("\nYalnız ") + zr + QStringLiteral(" arası işlenir");
+        }
         if (op.dirty) tip += QStringLiteral("\nHesaplanmadı: Tümünü hesapla (F5)");
         else if (!op.moves.empty()) {
             double feedLen = 0;
@@ -1051,6 +1071,7 @@ void LatheWorkspace::updateCard() {
     }
     const Operation &op = m_job.ops[size_t(m_sel)];
     QList<QPair<QString, QString>> v = {{QStringLiteral("S"), QString::number(op.p.rpm)}, {QStringLiteral("F"), QString::number(op.p.feed)}};
+    if (op.p.zRange && opHasZRange(op.kind)) v.push_back({QStringLiteral("Z"), QStringLiteral("%1 / %2").arg(op.p.zrFrom).arg(op.p.zrTo)});
     if (!op.dirty && !op.moves.empty()) {
         Job one = m_job;
         one.ops.assign(1, op);
@@ -1757,6 +1778,37 @@ void LatheWorkspace::demo(double frac) {
             }
             return;
         }
+    }
+    // FURCAM_LATHE_ZRANGE=<baş>:<bitiş>[:<kaba|finish|sivri>]: 100 mm mil, yalnız seçilen Z aralığı
+    const QStringList zr = qEnvironmentVariable("FURCAM_LATHE_ZRANGE").split(':');
+    if (zr.size() >= 2) {
+        Mesh mesh = revolve(Poly{{0, 18}, {-2, 20}, {-100, 20}}, Poly{}, 96);
+        mesh.name = QStringLiteral("mil-100.step");
+        m_job.setup = ProfileSetup();
+        m_job.setup.axis = 2;
+        useModel(mesh);
+        m_job.stock.diameter = 50; m_job.stock.length = 140; m_job.stock.faceAllow = 1; m_job.stock.grip = 30; m_job.stock.boreDia = 0;
+        syncStockToUi();
+        m_job.ops.clear();
+        const bool sharp = zr.value(2) == QLatin1String("sivri");
+        if (sharp)
+            for (Tool &t : m_job.tools)
+                if (t.station == makeOperation(OpKind::RoughOD, m_job).p.station) { t.applyIsoInsert(QStringLiteral("VNMG 160404")); t.kappa = 93; t.name = QStringLiteral("Dış VNMG"); }
+        for (OpKind k : {OpKind::Face, OpKind::RoughOD, OpKind::FinishOD}) {
+            Operation op = makeOperation(k, m_job);
+            if (k != OpKind::Face) { op.p.zRange = true; op.p.zrFrom = zr[0].toDouble(); op.p.zrTo = zr[1].toDouble(); }
+            if (sharp) op.p.station = makeOperation(OpKind::RoughOD, m_job).p.station;
+            m_job.ops.push_back(op);
+        }
+        computeAll();
+        generateNc();
+        showTab(PanelOps);
+        if (frac >= 0) {
+            startSimulation();
+            m_simSlider->setValue(int(frac * m_simSlider->maximum()));
+        } else
+            m_sel = 1, refreshOps();
+        return;
     }
     // FURCAM_LATHE_FLANS=1: flanş, alında 5 mm derin yuva; iç kaba alından (+X) ile yuva tabanı
     if (qEnvironmentVariableIntValue("FURCAM_LATHE_FLANS") == 1) {

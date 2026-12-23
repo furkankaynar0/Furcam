@@ -20,6 +20,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QTimer>
 #include <QLineEdit>
 #include <QPainter>
@@ -767,6 +768,109 @@ protected:
     }
 };
 
+// Z aralığı resmi: parçanın yarım kesiti, işlenecek aralık boyalı. İki sınır fareyle sürüklenir
+class ZRangePicture : public QWidget {
+public:
+    std::function<void(double, double)> changed;  // (başlangıç, bitiş)
+    ZRangePicture(const Job &job, bool internal, QWidget *parent = nullptr) : QWidget(parent), m_job(job), m_in(internal) {
+        setFixedHeight(150);
+        setMinimumWidth(300);
+        setMouseTracking(true);
+        setToolTip(QStringLiteral("Sınır çizgilerini fareyle sürükleyin"));
+    }
+    void setRange(double a, double b) { m_a = a; m_b = b; update(); }
+
+protected:
+    double zMin() const { return m_job.profile.valid() ? m_job.profile.zMin : m_job.stock.faceAllow - m_job.stock.length; }
+    double zMax() const { return std::max(0.0, m_job.stock.faceAllow); }
+    double sc() const { return (width() - 56) / std::max(1.0, zMax() - zMin()); }
+    double X(double z) const { return 28 + (z - zMin()) * sc(); }
+    double Z(double x) const { return zMin() + (x - 28) / sc(); }
+    int hit(double x) const {
+        const double da = std::abs(x - X(std::min(m_a, zMax()))), db = std::abs(x - X(m_b));
+        return std::min(da, db) > 9 ? 0 : da <= db ? 1 : 2;
+    }
+    void mousePressEvent(QMouseEvent *e) override { m_grab = hit(e->position().x()); }
+    void mouseReleaseEvent(QMouseEvent *) override { m_grab = 0; }
+    void mouseMoveEvent(QMouseEvent *e) override {
+        const double x = e->position().x();
+        setCursor(m_grab || hit(x) ? Qt::SplitHCursor : Qt::ArrowCursor);
+        if (!m_grab) return;
+        double z = std::round(std::clamp(Z(x), zMin(), 0.0) * 2) / 2;  // 0.5 mm adım
+        if (m_grab == 1) m_a = std::max(z, m_b + 0.5);
+        else m_b = std::min(z, m_a - 0.5);
+        update();
+        if (changed) changed(m_a, m_b);
+    }
+    void paintEvent(QPaintEvent *) override {
+        const RibbonColors &c = currentTheme().ribbon;
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(c.border, 1));
+        p.setBrush(c.page);
+        p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8);
+        const double yAx = height() - 14, R = std::max(1.0, m_job.stock.diameter / 2), sr = std::min((height() - 62) / R, sc());
+        auto P = [&](double z, double r) { return QPointF(X(z), yAx - r * sr); };
+        QPolygonF st;
+        st << P(zMin(), m_job.stock.boreDia / 2) << P(zMin(), R) << P(zMax(), R) << P(zMax(), m_job.stock.boreDia / 2);
+        QColor stock(214, 178, 120, 90);
+        p.setPen(Qt::NoPen);
+        p.setBrush(stock);
+        p.drawPolygon(st);
+        QPolygonF part;
+        for (const QPointF &q : m_job.profile.section()) part << P(q.x(), q.y());
+        p.setBrush(QColor(150, 160, 175));
+        p.setPen(QPen(QColor(70, 80, 95), 1.2));
+        p.drawPolygon(part);
+        // aralık
+        const double xa = X(std::min(m_a, zMax())), xb = X(m_b), yt = yAx - R * sr - 8;
+        QColor band = c.accentBright;
+        band.setAlpha(isEnabled() ? 70 : 25);
+        p.fillRect(QRectF(QPointF(xb, yt), QPointF(xa, yAx)), band);
+        // işlenecek profil parçası
+        const Poly &prof = m_in && !m_job.profile.inner.empty() ? m_job.profile.inner : m_job.profile.outer;
+        QPolygonF line;
+        for (const QPointF &q : prof) line << P(q.x(), q.y());
+        p.save();
+        p.setClipRect(QRectF(QPointF(xb, 0), QPointF(xa, height())));
+        p.setPen(QPen(c.accentBright, 3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawPolyline(line);
+        p.restore();
+        p.setPen(QPen(QColor(200, 60, 60), 1, Qt::DashDotLine));
+        p.drawLine(QPointF(14, yAx), QPointF(width() - 14, yAx));
+        QFont f = font();
+        f.setBold(true);
+        p.setFont(f);
+        const QFontMetricsF fm(f);
+        auto edge = [&](double x, double z, bool right) {
+            p.setPen(QPen(c.accentBright, 2));
+            p.drawLine(QPointF(x, yt - 4), QPointF(x, yAx + 5));
+            p.setPen(Qt::NoPen);
+            p.setBrush(c.accentBright);
+            p.drawRoundedRect(QRectF(x - 4, (yt + yAx) / 2 - 11, 8, 22), 3, 3);
+            const QString t = QStringLiteral("Z") + QString::number(z, 'g', 6);
+            const double w = fm.horizontalAdvance(t) + 6;
+            // yazılar dar aralıkta üst üste binmesin: başlangıç sağa, bitiş sola
+            const double tx = std::clamp(right ? x - 2 : x - w + 2, 4.0, width() - w - 4.0);
+            p.setPen(c.text);
+            p.drawText(QRectF(tx, 4, w, 18), Qt::AlignCenter, t);
+        };
+        edge(xb, m_b, false);
+        edge(xa, m_a, true);
+        p.setPen(c.text);
+        const QString len = QStringLiteral("%1 mm").arg(QString::number(m_a - m_b, 'g', 6));
+        const double lw = fm.horizontalAdvance(len) + 4;
+        const double lx = std::clamp((xa + xb) / 2 - lw / 2, 4.0, width() - lw - 4.0);
+        p.drawText(QRectF(lx, yt - 21, lw, 18), Qt::AlignCenter, len);
+    }
+
+private:
+    const Job &m_job;
+    bool m_in;
+    double m_a = 0, m_b = -20;
+    int m_grab = 0;
+};
+
 void editSub(QWidget *parent, const QString &title, const std::function<void(QFormLayout *, Binder *)> &fill) {
     QDialog d(parent);
     d.setWindowTitle(title);
@@ -1070,6 +1174,46 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
         df->addRow(QStringLiteral("İşlem Adı"), name);
         df->addRow(QStringLiteral("Açıklama"), desc);
         right->addLayout(df);
+    }
+    // ---- yalnız seçilen Z aralığı ----
+    if (opHasZRange(k)) {
+        gv->addWidget(sectionLine(QStringLiteral("Z aralığı")));
+        auto *zf = newForm();
+        gv->addLayout(zf);
+        const double back = job.profile.valid() ? job.profile.zMin : job.stock.faceAllow - job.stock.length;
+        if (!p.zRange && p.zrTo < back) p.zrTo = back;
+        auto *on = B->checkL(zf, QStringLiteral("Yalnız Seçilen Aralığı İşle"), p.zRange,
+                             QStringLiteral("Kapalı: unsurun tamamı işlenir. Açık: takım yolu ve NC kod yalnız Başlangıç Z ile Bitiş Z arasında çıkar.\n"
+                                            "Aralığın dışında kalan malzemeye girilmez."));
+        auto *len = new QDoubleSpinBox;
+        len->setRange(0.1, 2000);
+        len->setDecimals(3);
+        len->setSuffix(QStringLiteral(" mm"));
+        len->setToolTip(QStringLiteral("İşlenecek boy. Değişince Bitiş Z ona göre yazılır"));
+        auto *za = B->dbl(zf, QStringLiteral("Başlangıç Z"), p.zrFrom, -2000, 100, 3, QStringLiteral("mm"), QStringLiteral("Aralığın alın tarafı. 0: alından başlar"));
+        zf->addRow(QStringLiteral("İşlenecek Boy"), len);
+        auto *zb = B->dbl(zf, QStringLiteral("Bitiş Z"), p.zrTo, -2000, 100, 3, QStringLiteral("mm"), QStringLiteral("Aralığın ayna tarafı"));
+        for (QDoubleSpinBox *s : {za, len, zb}) s->setSingleStep(1);
+        auto *pic = new ZRangePicture(job, internal);
+        gv->addWidget(pic);
+        len->setValue(za->value() - zb->value());
+        // Başlangıç ya da boy değişince bitiş, bitiş değişince boy güncellenir
+        auto setAll = [za, len, zb, pic](double a, double b) {
+            const QSignalBlocker b1(za), b2(len), b3(zb);
+            za->setValue(a);
+            zb->setValue(b);
+            len->setValue(a - b);
+            pic->setRange(a, b);
+        };
+        connect(za, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [=](double a) { setAll(a, a - len->value()); });
+        connect(len, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [=](double l) { setAll(za->value(), za->value() - l); });
+        connect(zb, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [=](double b) { setAll(za->value(), std::min(b, za->value() - 0.1)); });
+        pic->changed = setAll;
+        setAll(p.zrFrom, std::min(p.zrTo, p.zrFrom - 0.1));
+        const QList<QWidget *> parts{za, len, zb, pic};
+        auto sync = [on, parts] { for (QWidget *w : parts) w->setVisible(on->isChecked()); };
+        connect(on, &QCheckBox::toggled, pic, sync);
+        for (QWidget *w : parts) if (!p.zRange) w->hide();
     }
     // ---- İlerleme ----
     gv->addWidget(sectionLine(QStringLiteral("İlerleme")));

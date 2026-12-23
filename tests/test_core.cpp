@@ -4687,14 +4687,25 @@ static void testLatheCMill() {
     job.tools.push_back(mill(14, ToolKind::LiveAxial, 6));
     job.tools.push_back(mill(15, ToolKind::LiveRadial, 6));
     job.tools.push_back(mill(16, ToolKind::LiveRadial, 8));
-    struct Case { const LatheFeature *f; OpKind k; int st; int mode = 0; };
-    for (const Case &c : {Case{hexF, OpKind::CMillFace, 13}, Case{slotF, OpKind::CMillFace, 14}, Case{keyF, OpKind::CMillSide, 15}, Case{keyF, OpKind::CMillSide, 16}, Case{keyF, OpKind::CMillSide, 15, 1}}) {
+    struct Case { const LatheFeature *f; OpKind k; int st; int mode = 0; double from = 0, to = 0; };  // from / to: unsur önünden mm, yalnız bu Z aralığı
+    for (const Case &c : {Case{hexF, OpKind::CMillFace, 13}, Case{slotF, OpKind::CMillFace, 14}, Case{keyF, OpKind::CMillSide, 15}, Case{keyF, OpKind::CMillSide, 16}, Case{keyF, OpKind::CMillSide, 15, 1},
+                          Case{keyF, OpKind::CMillSide, 15, 0, 0, 10}, Case{keyF, OpKind::CMillSide, 15, 0, 9, 19}, Case{keyF, OpKind::CMillSide, 15, 0, 1, 27}, Case{keyF, OpKind::CMillSide, 15, 0, 18, 28},
+                          Case{keyF, OpKind::CMillSide, 15, 1, 0, 10}, Case{keyF, OpKind::CMillSide, 15, 1, 9, 19}, Case{keyF, OpKind::CMillSide, 15, 1, 1, 27}, Case{keyF, OpKind::CMillSide, 16, 0, 9, 19}}) {
         lathe::Operation op = makeOperation(c.k, job);
         op.p.station = c.st;
         op.p.millSideMode = c.mode;
         applyFeature(op, *c.f, job);
+        const bool part = c.to > c.from;
+        if (part) { op.p.zRange = true; op.p.zrFrom = c.f->zFront - c.from; op.p.zrTo = c.f->zFront - c.to; }
         CHECK(compute(op, job, 0));
         const lathe::Tool *t = job.tool(c.st);
+        if (part) {
+            // takım kenarı seçilen aralığın dışına taşmaz
+            double lo = 1e9, hi = -1e9;
+            for (const lathe::Move &m : op.moves) if (m.type != lathe::Move::Rapid) { lo = std::min(lo, m.z - t->dia / 2); hi = std::max(hi, m.z + t->dia / 2); }
+            std::printf("  aralık %.3f / %.3f, kesilen %.3f / %.3f\n", op.p.zrFrom, op.p.zrTo, hi, lo);
+            CHECK(hi < op.p.zrFrom + 0.05 && lo > op.p.zrTo - 0.05);
+        }
         std::printf("  %s: %zu hareket, uyarı: %s\n", qPrintable(op.title()), op.moves.size(), qPrintable(op.warnings.join("; ")));
         // oyma denetimi: takım tabanı çevresi ve gövdesi parçaya girmemeli (0.05 tolerans)
         int gouge = 0, samples = 0;
@@ -5938,6 +5949,195 @@ static void testToolsPerProject(const QString &dir) {
     }
 }
 
+// Tornada "yalnız seçilen Z aralığı": aralığın dışından talaş kalkmaz, parçaya dalınmaz, hızlı hareket malzemeye girmez
+static double latheAreaZ(const lathe::Region &r, double zLo, double zHi) {
+    // dilim dilim (0.05 mm) kesit alanı; delikli bölgeler tek-çift kuralıyla
+    double a = 0;
+    for (double z = zLo + 0.025; z < zHi; z += 0.05) {
+        std::vector<double> xs;
+        for (const auto &q : r)
+            for (size_t i = 0; i < q.size(); ++i) {
+                const QPointF u = q[i], v = q[(i + 1) % q.size()];
+                if ((u.x() <= z) == (v.x() <= z)) continue;
+                xs.push_back(u.y() + (v.y() - u.y()) * (z - u.x()) / (v.x() - u.x()));
+            }
+        std::sort(xs.begin(), xs.end());
+        for (size_t i = 0; i + 1 < xs.size(); i += 2) a += 0.05 * (xs[i + 1] - xs[i]);
+    }
+    return a;
+}
+
+static void testLatheZRange() {
+    using namespace lathe;
+    using lathe::Operation;
+    using lathe::Tool;
+    using lathe::OpParams;
+    using lathe::SimResult;
+    const bool say = qEnvironmentVariableIsSet("FURCAM_TEST_ZRANGE_LOG");
+    Poly bore{{0, 14}, {-100, 14}};
+    auto baseJob = [&bore] {
+        Job j;
+        j.setup.axis = 2;
+        const Mesh m = revolve(Poly{{0, 20}, {-60, 20}, {-60, 17}, {-66, 17}, {-66, 20}, {-80, 20}, {-80, 25}, {-100, 25}}, bore, 96);
+        extractProfile(m, j.setup, j.profile);
+        j.stock.diameter = 55; j.stock.length = 140; j.stock.faceAllow = 1; j.stock.grip = 25;
+        j.tools = standardTools();
+        for (Tool c : standardCatalog())
+            if (c.kind == ToolKind::IDGroove) { c.station = 21; c.dia = 16; c.deriveHolder(); j.tools.push_back(c); break; }
+        for (Tool &t : j.tools) if (t.kind == ToolKind::IDTurn || t.kind == ToolKind::IDGroove) t.dia = std::min(t.dia, 16.0);
+        return j;
+    };
+    // pre: önceki işlemler (tam boy); k: denenen işlem
+    auto run = [&](const char *name, std::vector<OpKind> pre, OpKind k, double z0, double z1, const std::function<void(Operation &, Job &)> &set = {}) {
+        Job j = baseJob();
+        for (OpKind q : pre) {
+            Operation o = makeOperation(q, j);
+            if (q == OpKind::Drill) { o.p.depth = 105; for (Tool &t : j.tools) if (t.station == o.p.station) t.dia = 20; }
+            j.ops.push_back(o);
+            compute(j.ops.back(), j, int(j.ops.size()) - 1);
+        }
+        Operation o = makeOperation(k, j);
+        o.p.zRange = true; o.p.zrFrom = z0; o.p.zrTo = z1;
+        if (set) set(o, j);
+        const int i = int(j.ops.size());
+        const Region before = i ? simulate(j, i - 1).remaining : stockRegion(j.stock);
+        const QStringList w0 = i ? simulate(j, i - 1).warnings : QStringList();
+        const double g0 = i ? simulate(j, i - 1).gougeArea : 0;
+        j.ops.push_back(o);
+        const bool ok = compute(j.ops.back(), j, i);
+        const SimResult s = simulate(j);
+        const double front = latheAreaZ(before, z0 + 0.02, 5) - latheAreaZ(s.remaining, z0 + 0.02, 5);
+        const double back = latheAreaZ(before, -139, z1 - 0.02) - latheAreaZ(s.remaining, -139, z1 - 0.02);
+        const double in = latheAreaZ(before, z1, z0) - latheAreaZ(s.remaining, z1, z0);
+        if (say) {
+            std::printf("%-22s ok %d in %.2f front %.3f back %.3f gouge %.3f moves %zu\n", name, ok, in, front, back, s.gougeArea - g0, j.ops.back().moves.size());
+            for (const QString &w : j.ops.back().warnings) std::printf("      ! %s\n", w.toUtf8().constData());
+            for (const QString &w : s.warnings) if (!w0.contains(w)) std::printf("      sim %s\n", w.toUtf8().constData());
+            if (qEnvironmentVariable("FURCAM_TEST_ZRANGE_LOG") == QLatin1String(name)) {
+                PostSettings ps;
+                std::printf("%s\n", postFanuc(j, ps).toUtf8().constData());
+            }
+        }
+        CHECK(ok);
+        CHECK(in > 1.0);
+        if (z0 < 0) CHECK(front < 0.06);
+        CHECK(back < 0.06);
+        CHECK(s.gougeArea - g0 < 0.05);
+        for (const QString &w : s.warnings) CHECK(w0.contains(w));
+        return j;
+    };
+    using K = OpKind;
+    auto cyc = [](Operation &o, Job &) { o.p.useCycle = true; };
+    auto sharp = [](Operation &o, Job &j) { for (Tool &t : j.tools) if (t.station == o.p.station) { t.applyIsoInsert(QStringLiteral("VNMG 160404")); t.kappa = 93; } };
+    run("kaba-alindan", {}, K::RoughOD, 0, -20);
+    run("kaba-orta-dolu", {}, K::RoughOD, -20, -40);
+    run("kaba-orta-sivri", {}, K::RoughOD, -20, -45, sharp);
+    run("finish-orta", {K::RoughOD}, K::FinishOD, -20, -40);
+    run("finish-orta-sivri", {K::RoughOD}, K::FinishOD, -20, -40, sharp);
+    run("finish-alindan", {K::RoughOD}, K::FinishOD, 0, -20);
+    run("dalga", {}, K::WaveTurn, 0, -20);
+    run("kaba-profil", {K::Face}, K::RoughProfile, 0, -20);
+    run("duz-alindan", {}, K::StraightTurn, 0, -20, [](Operation &o, Job &) { o.p.straightDia = 45; });
+    run("duz-orta-dolu", {}, K::StraightTurn, -20, -60, [&](Operation &o, Job &j) { o.p.straightDia = 50; sharp(o, j); });
+    run("duz-pay", {}, K::StraightTurn, 0, -20, [](Operation &o, Job &) { o.p.straightDia = 45; o.p.allowZ = 0.5; });
+    run("ic-kaba", {K::Drill}, K::RoughID, 0, -20);
+    run("ic-kaba-orta", {K::Drill}, K::RoughID, -20, -60);
+    run("ic-finish-orta", {K::Drill, K::RoughID}, K::FinishID, -20, -60);
+    run("ic-dolu", {}, K::RoughID, 0, -20, [](Operation &o, Job &) { o.p.idFromSolid = true; });
+    run("kanal-kismi", {K::RoughOD, K::FinishOD}, K::GrooveOD, -61, -65);
+    run("delik", {}, K::Drill, 0, -20, [](Operation &o, Job &j) { o.p.depth = 105; for (Tool &t : j.tools) if (t.station == o.p.station) t.dia = 20; });
+    run("alindan-orta", {}, K::RoughOD, -20, -60, [&](Operation &o, Job &j) { o.p.cutDir = 2; sharp(o, j); });
+    run("finish-G42", {K::RoughOD}, K::FinishOD, 0, -20, [](Operation &o, Job &) { o.p.compMode = 1; });
+    run("kanal-finish", {K::RoughOD, K::FinishOD, K::GrooveOD}, K::GrooveOD, -60, -66, [](Operation &o, Job &j) { j.ops.pop_back(); o.p.grooveFinishAllow = 0; });
+    bore = {{0, 14}, {-40, 14}, {-40, 17}, {-48, 17}, {-48, 14}, {-100, 14}};
+    run("ic-kanal", {K::Drill, K::RoughID, K::FinishID}, K::GrooveID, -40, -44);
+    run("ic-kanal-orta", {K::Drill, K::RoughID, K::FinishID}, K::GrooveID, -41, -46);
+    bore = {{0, 14}, {-100, 14}};
+    // diş: NC'de G76 ve G32 yalnız aralığın sonuna kadar
+    for (K k : {K::ThreadOD, K::ThreadID, K::ThreadProfile}) {
+        Job j = baseJob();
+        Operation o = makeOperation(k, j);
+        o.p.threadDia = k == K::ThreadID ? 30 : 40; o.p.threadZ0 = 0; o.p.threadZ1 = -50;
+        o.p.zRange = true; o.p.zrFrom = 0; o.p.zrTo = -20;
+        j.ops.push_back(o);
+        CHECK(compute(j.ops[0], j, 0));
+        const QString nc = postFanuc(j, PostSettings());
+        CHECK(nc.contains(QRegularExpression(k != K::ThreadProfile ? QStringLiteral("G76 X[0-9.]+ Z-20\\. ") : QStringLiteral("G32 X[0-9.]+ Z-20\\. "))));
+        CHECK(!nc.contains(QStringLiteral("Z-50.")));
+        j.ops[0].p.zrFrom = -20; j.ops[0].p.zrTo = -40;  // önü dolu: uyarı
+        compute(j.ops[0], j, 0);
+        CHECK(!j.ops[0].warnings.isEmpty());
+    }
+    // C ekseni alından freze: unsurun yalnız ilk 2 mm'si; unsur olduğu gibi kalır
+    {
+        Job j = baseJob();
+        Operation o = makeOperation(K::CMillFace, j);
+        for (const Tool &c : standardCatalog())
+            if (c.endMill && c.kind == ToolKind::LiveAxial && std::abs(c.dia - 6) < 1e-6)
+                for (Tool &t : j.tools) if (t.station == o.p.station) { const int st = t.station; t = c; t.station = st; }
+        o.mill.type = 0;
+        o.mill.zs = {0, -5};
+        o.mill.remove = {{Poly{{-10, -6}, {10, -6}, {10, 6}, {-10, 6}}}};
+        o.mill.keepOut = {{Poly{{-25, -25}, {25, -25}, {25, 25}, {-25, 25}}, Poly{{-10, -6}, {-10, 6}, {10, 6}, {10, -6}}}};
+        for (auto [a, b] : {std::pair<double, double>{0, -2}, {-2, -5}}) {
+            o.p.zRange = true; o.p.zrFrom = a; o.p.zrTo = b;
+            CHECK(compute(o, j, 0));
+            double lo = 1e9, hiCut = -1e9;
+            for (const lathe::Move &m : o.moves) { lo = std::min(lo, m.z); if (m.type == lathe::Move::Feed) hiCut = std::max(hiCut, m.z); if (m.type == lathe::Move::Rapid) CHECK(m.z > 0.4); }
+            CHECK(std::abs(lo - b) < 1e-6);
+            CHECK(hiCut <= a + 1e-6);
+            CHECK(o.mill.zs.size() == 2 && o.mill.zBottom() == -5);
+        }
+    }
+    // iki yarım aralık: ikincisi birincinin bittiği yerden, önü açık
+    for (bool cy : {false, true}) {
+        Job j = baseJob();
+        for (int n = 0; n < 2; ++n) {
+            Operation o = makeOperation(K::RoughOD, j);
+            o.p.zRange = true; o.p.useCycle = cy; o.p.zrFrom = -20.0 * n; o.p.zrTo = -20.0 * (n + 1);
+            j.ops.push_back(o);
+            CHECK(compute(j.ops.back(), j, n));
+            CHECK(j.ops.back().warnings.isEmpty());
+            if (say) for (const QString &w : j.ops.back().warnings) std::printf("ardisik %d ! %s\n", n, w.toUtf8().constData());
+        }
+        const SimResult s = simulate(j);
+        // arada halka kalmaz: iki aralık tek seferde 0..-40 ile aynı malzemeyi bırakır
+        Job one = baseJob();
+        Operation w = makeOperation(K::RoughOD, one);
+        w.p.zRange = true; w.p.zrTo = -40;
+        one.ops.push_back(w);
+        CHECK(compute(one.ops.back(), one, 0));
+        const double d = latheAreaZ(s.remaining, -40, 0) - latheAreaZ(simulate(one).remaining, -40, 0);
+        if (say) std::printf("ardisik fark %.3f\n", d);
+        CHECK(std::abs(d) < 0.1);
+        CHECK(s.warnings.isEmpty());
+        CHECK(s.gougeArea < 0.05);
+        const QString nc = postFanuc(j, PostSettings());
+        CHECK(nc.contains(QStringLiteral("(YALNIZ Z-20. / Z-40. ARASI)")));
+        CHECK(nc.count(QStringLiteral("G71 U")) == (cy ? 2 : 0));
+        if (say) std::printf("ardisik cevrim %d\n%s\n", cy, nc.toUtf8().constData());
+    }
+    // kapalıyken yol eskisiyle aynı, kayıt gidiş-dönüş
+    {
+        Job j = baseJob();
+        Operation a = makeOperation(K::RoughOD, j), b = a;
+        b.p.zrFrom = -30; b.p.zrTo = -35;
+        compute(a, j, 0); compute(b, j, 0);
+        CHECK(a.moves.size() == b.moves.size());
+        b.p.zRange = true;
+        OpParams q;
+        q.fromJson(b.p.toJson());
+        CHECK(q.zRange && std::abs(q.zrFrom + 30) < 1e-9 && std::abs(q.zrTo + 35) < 1e-9);
+        // diş: aralıktan başlayan diş, tam boy dişle aynı adımda tutar
+        q.threadZ0 = 0; q.threadZ1 = -50; q.pitch = 1.5;
+        OpParams full = q; full.zRange = false;
+        const double d = (full.threadStartZ() - q.threadStartZ()) / 1.5;
+        CHECK(std::abs(d - std::round(d)) < 1e-9);
+        CHECK(q.threadStartZ() >= -30 + 4.5 - 1e-9 && std::abs(q.threadEndZ() + 35) < 1e-9);
+        (void)cyc;
+    }
+}
+
 int main() {
     testFastClMapExact();
 #ifndef _WIN32
@@ -5953,7 +6153,8 @@ int main() {
     if (qEnvironmentVariableIsSet("FURCAM_TEST_A4")) { testAxis4(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_WIRE")) { testWireEdm(); testWireV059(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_ROUGH")) { testRoughV042(); return g_fail ? 1 : 0; }
-    if (qEnvironmentVariableIsSet("FURCAM_TEST_LATHE")) { testLathe(); testLatheInternalExit(); testLatheFeatures(); testLatheCycles(); testLatheV038(); testLatheHolders(); testLatheCMill(); if (qEnvironmentVariableIsEmpty("FURCAM_TEST_LATHE_ONLY")) testCadImport(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_ZRANGE")) { testLatheZRange(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_LATHE")) { testLathe(); testLatheInternalExit(); testLatheFeatures(); testLatheCycles(); testLatheV038(); testLatheHolders(); testLatheCMill(); testLatheZRange(); if (qEnvironmentVariableIsEmpty("FURCAM_TEST_LATHE_ONLY")) testCadImport(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_TOOLS")) { testToolsPerProject(tmp.path()); return g_fail ? 1 : 0; }
     testToolsPerProject(tmp.path());
     testAsciiStl(tmp.path());
@@ -5996,6 +6197,7 @@ int main() {
     testLatheFeatures();
     testLatheCycles();
     testLatheV038();
+    testLatheZRange();
     testLatheHolders();
     testLatheCMill();
     testLatheProjectFile();

@@ -775,7 +775,7 @@ static void computeSideIndexed(Operation &op, const Job &job, const Tool &t, int
     }
 }
 
-void computeCMill(Operation &op, const Job &job, const Tool &t) {
+void computeCMill(Operation &op, const Job &job, const Tool &t, double openTop) {
     const OpParams &p = op.p;
     const MillGeom &g = op.mill;
     if (!t.isLive()) {
@@ -857,7 +857,8 @@ void computeCMill(Operation &op, const Job &job, const Tool &t) {
                 polar(q.front(), r0, c0);
                 if (first) { mk(Move::Rapid, zSafe + 5, r0, c0); first = false; }
                 mk(Move::Rapid, zSafe, r0, c0);
-                mk(Move::Rapid, z + std::max(0.5, doc) + 0.5 < zSafe ? z + doc + 0.5 : zSafe, r0, c0);
+                const double zNear = std::max(z + doc, openTop) + 0.5;
+                mk(Move::Rapid, z + std::max(0.5, doc) + 0.5 < zSafe && zNear < zSafe ? zNear : zSafe, r0, c0);
                 plunge(z, r0, c0);
                 for (size_t i = 1; i < q.size(); ++i) {
                     double r, c;
@@ -997,14 +998,24 @@ void computeCMill(Operation &op, const Job &job, const Tool &t) {
                 fl.push_back({PointD(t0, g.zs[size_t(bd.s + 1)]), PointD(t1, g.zs[size_t(bd.s + 1)]), PointD(t1, g.zs[size_t(bd.s)]), PointD(t0, g.zs[size_t(bd.s)])});
             }
             fl = SimplifyPaths(Union(fl, FillRule::NonZero, kPrec), 0.02);
-            const PathsD dom = offset(fl, -(tr - tol - 0.05));  // taban bandı yaklaşık (hücre yarım adımı)
+            // taban bandı yaklaşık (hücre yarım adımı). Z aralığında kesilen uç düzdür: takım sınırı ve yan duvarı aşmasın
+            const PathsD dom = offset(fl, p.zRange ? -(tr + 0.05) : -(tr - tol - 0.05));
             if (!dom.empty()) {
                 const RectD bb = boundsOf(dom);
                 std::vector<double> ts;
-                const double w = bb.right - bb.left;
+                double left = bb.left, right = bb.right;
+                if (p.zRange) {
+                    // eğik duran takımın gövdesi dış çapta da yan duvara değmesin: r sin(C - C0) + takım yarıçapı <= duvar
+                    auto lim = [&](double v) { return d * std::tan(std::asin(std::clamp(v / roMax, -0.9, 0.9))); };
+                    if (left < 0) left = std::min(0.0, std::max(left, lim(left)));
+                    if (right > 0) right = std::max(0.0, std::min(right, lim(right)));
+                    const double in = std::min(0.01, 0.25 * (right - left));  // çizgi bölge kenarına denk gelmesin
+                    left += in; right -= in;
+                }
+                const double w = right - left;
                 const int np = std::max(1, int(std::ceil(w / step - 1e-9)) + 1);
-                if (w < 0.02) ts.push_back(0.5 * (bb.left + bb.right));
-                else for (int i = 0; i < np; ++i) ts.push_back(bb.left + w * i / (np - 1));
+                if (w < 0.02) ts.push_back(0.5 * (left + right));
+                else for (int i = 0; i < np; ++i) ts.push_back(left + w * i / (np - 1));
                 double scallop = 0;
                 for (double tv : ts) {
                     // t konumundaki z aralıkları
