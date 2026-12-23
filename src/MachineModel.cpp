@@ -58,7 +58,42 @@ void fluted(MeshBuild &b, double R, double z0, double z1, int flutes, double hel
 }  // namespace
 
 // ===================================================================== Freze
-MillMachine buildMill(const Bounds &sbIn) {
+double Fixture::gripFor(const Bounds &stock) const { return grip > 0 ? grip : std::clamp(double(stock.size().z()) * 0.4, 5.0, 30.0); }
+
+QJsonObject Fixture::toJson() const {
+    return {{"kind", int(kind)}, {"name", name}, {"jawWidth", jawWidth}, {"jawHeight", jawHeight}, {"jawThick", jawThick}, {"maxOpen", maxOpen},
+            {"bodyHeight", bodyHeight}, {"bodyLength", bodyLength}, {"grip", grip}, {"turned", turned}, {"count", count}, {"spacing", spacing},
+            {"clampHeight", clampHeight}, {"clampLength", clampLength}, {"clampWidth", clampWidth}, {"tableGap", tableGap}};
+}
+
+Fixture Fixture::fromJson(const QJsonObject &o) {
+    Fixture f;
+    auto d = [&](const char *k, double &v, double lo, double hi) { v = std::clamp(o.value(QLatin1String(k)).toDouble(v), lo, hi); };
+    f.kind = Kind(std::clamp(o.value("kind").toInt(0), 0, 3));
+    f.name = o.value("name").toString();
+    d("jawWidth", f.jawWidth, 10, 1000); d("jawHeight", f.jawHeight, 5, 300); d("jawThick", f.jawThick, 3, 150); d("maxOpen", f.maxOpen, 10, 1200);
+    d("bodyHeight", f.bodyHeight, 10, 400); d("bodyLength", f.bodyLength, 50, 1500); d("grip", f.grip, 0, 300); d("spacing", f.spacing, 20, 1000);
+    d("clampHeight", f.clampHeight, 3, 200); d("clampLength", f.clampLength, 10, 300); d("clampWidth", f.clampWidth, 10, 200); d("tableGap", f.tableGap, 0, 300);
+    f.turned = o.value("turned").toBool();
+    f.count = std::clamp(o.value("count").toInt(1), 1, 4);
+    return f;
+}
+
+QStringList fixtureIssues(const Bounds &sb, const Fixture &f) {
+    QStringList out;
+    if (!sb.valid || f.kind != Fixture::Vise) return out;
+    const QVector3D s = sb.size();
+    const double open = f.turned ? s.x() : s.y(), along = f.turned ? s.y() : s.x(), g = f.gripFor(sb);
+    const auto n = [](double v) { return QString::number(v, 'f', std::abs(v - std::round(v)) < 0.05 ? 0 : 1); };
+    if (open > f.maxOpen + 1e-6) out << QStringLiteral("Kütük mengeneye sığmıyor: ağız %1 mm açılıyor, kütük %2 mm.").arg(n(f.maxOpen), n(open));
+    if (g > f.jawHeight + 1e-6) out << QStringLiteral("Tutma derinliği (%1 mm) çene yüksekliğinden (%2 mm) fazla: kütük raya oturur.").arg(n(g), n(f.jawHeight));
+    if (g < 3) out << QStringLiteral("Tutma derinliği çok az (%1 mm).").arg(n(g));
+    if (g >= s.z() - 1e-6) out << QStringLiteral("Çeneler kütüğün üst yüzünü geçiyor (kütük %1 mm).").arg(n(s.z()));
+    if (f.count > 1 && (f.count - 1) * f.spacing > along) out << QStringLiteral("Dıştaki mengeneler kütüğün dışında kalıyor: ara %1 mm, kütük %2 mm.").arg(n(f.spacing), n(along));
+    return out;
+}
+
+MillMachine buildMill(const Bounds &sbIn, const Fixture &fixture) {
     MillMachine M;
     M.parts.resize(MillMachine::PartCount);
     Bounds sb = sbIn;
@@ -67,15 +102,19 @@ MillMachine buildMill(const Bounds &sbIn) {
         sb.expand({50, 50, 0});
     }
     const QVector3D sc = sb.center(), ss = sb.size();
-    M.vise = ss.y() <= 330 && ss.x() <= 700;
+    Fixture fx = fixture;
+    if (fx.kind == Fixture::Auto) {
+        const Fixture std;
+        fx = Fixture();
+        fx.kind = ss.y() <= std.maxOpen && ss.x() <= 700 ? Fixture::Vise : Fixture::Clamps;
+    }
+    M.vise = fx.kind == Fixture::Vise;
     double TT, jawTop = 0;
-    const double open = ss.y();
     if (M.vise) {
-        const double grip = std::clamp(ss.z() * 0.4, 5.0, 30.0);
-        jawTop = sb.min.z() + grip;
-        TT = jawTop - 150;
+        jawTop = sb.min.z() + fx.gripFor(sb);
+        TT = jawTop - fx.jawHeight - fx.bodyHeight;
     } else
-        TT = sb.min.z();
+        TT = sb.min.z() - (fx.kind == Fixture::Clamps ? fx.tableGap : 0);
     M.tableTop = TT;
     M.tableCenter = V(sc.x(), sc.y(), TT);
     const double tx = sc.x(), ty = sc.y();
@@ -94,44 +133,68 @@ MillMachine buildMill(const Bounds &sbIn) {
         for (int s = -1; s <= 1; s += 2) b.cbox(V(tx + s * 660, ty, TT - 20), V(60, 600, 40), 5, cCast);
         M.fixed.push_back({QStringLiteral("Tabla"), bx(V(tx, ty, TT - 31), V(1380, 600, 62))});
         if (M.vise) {
-            const double VB = TT, baseLen = std::max(430.0, open + 2 * 70 + 160);
-            b.cbox(V(tx, ty, VB + 47.5), V(176, baseLen, 95), 6, cVise);
-            b.box(V(tx, ty, VB + 97), V(150, baseLen - 50, 4), cGround);
-            M.fixed.push_back({QStringLiteral("Mengene gövdesi"), bx(V(tx, ty, VB + 47.5), V(176, baseLen, 95))});
-            for (int s = -1; s <= 1; s += 2) {
-                const double yb = ty + s * (open / 2 + 25 + 22.5), yj = ty + s * (open / 2 + 12.5);
-                b.cbox(V(tx, yb, VB + 122.5), V(176, 45, 55), 5, cVise);
-                b.box(V(tx, yj, jawTop - 29), V(170, 25, 58), cSteel);
-                for (int k = 0; k < 9; ++k) b.box(V(tx, yj - s * 12.6, jawTop - 4 - k * 5.8), V(170, 0.6, 1.2), cGrey);  // çene dişleri
-                for (int k = -1; k <= 1; k += 2) b.box(V(tx + k * 50, yb - s * 22.7, VB + 132), V(14, 1, 14), cBlack);
-                M.fixed.push_back({QStringLiteral("Mengene çenesi"), bx(V(tx, yj, jawTop - 29), V(170, 25, 58))});
-                M.fixed.push_back({QStringLiteral("Mengene çenesi"), bx(V(tx, yb, VB + 122.5), V(176, 45, 55))});
+            // Yerel eksenler: x = çene genişliği, y = ağız açıklığı. turned: 90° döner
+            const double open = fx.turned ? ss.x() : ss.y(), along = fx.turned ? ss.y() : ss.x();
+            const double railZ = TT + fx.bodyHeight, W = fx.jawWidth, bodyH = fx.bodyHeight - 4;
+            const double back = 45, baseLen = std::max(fx.bodyLength, open + 2 * (fx.jawThick + back));
+            const QMatrix4x4 world = b.xf;
+            for (int v = 0; v < fx.count; ++v) {
+                const double off = (v - (fx.count - 1) / 2.0) * fx.spacing;
+                b.xf = world;
+                b.xf.translate(float(tx), float(ty), 0);
+                if (fx.turned) b.xf.rotate(90, 0, 0, 1);
+                b.xf.translate(float(off), 0, 0);
+                auto block = [&](const QString &name, const QVector3D &c, const QVector3D &s) {
+                    const QVector3D cw = fx.turned ? V(tx - c.y(), ty + c.x() + off, c.z()) : V(tx + c.x() + off, ty + c.y(), c.z());
+                    M.fixed.push_back({name, bx(cw, fx.turned ? V(s.y(), s.x(), s.z()) : s)});
+                };
+                b.cbox(V(0, 0, TT + bodyH / 2), V(W, baseLen, bodyH), 6, cVise);
+                b.box(V(0, 0, railZ - 2), V(W * 0.85, baseLen - 50, 4), cGround);
+                block(QStringLiteral("Mengene gövdesi"), V(0, 0, TT + bodyH / 2), V(W, baseLen, bodyH));
+                const double jh = fx.jawHeight + std::min(7.0, bodyH / 2);
+                for (int s = -1; s <= 1; s += 2) {
+                    const double yj = s * (open / 2 + fx.jawThick / 2), yb = s * (open / 2 + fx.jawThick + back / 2);
+                    b.cbox(V(0, yb, (railZ - 4 + jawTop) / 2), V(W, back, jawTop - railZ + 4), 5, cVise);
+                    b.box(V(0, yj, jawTop - jh / 2), V(W - 6, fx.jawThick, jh), cSteel);
+                    for (double z = jawTop - 4; z > railZ + 2; z -= 5.8) b.box(V(0, yj - s * (fx.jawThick / 2 + 0.1), z), V(W - 6, 0.6, 1.2), cGrey);  // çene dişleri
+                    for (int k = -1; k <= 1; k += 2) b.box(V(k * W * 0.28, yb - s * (back / 2 + 0.2), railZ + fx.jawHeight * 0.65), V(14, 1, 14), cBlack);
+                    block(QStringLiteral("Mengene çenesi"), V(0, yj, jawTop - jh / 2), V(W - 6, fx.jawThick, jh));
+                    block(QStringLiteral("Mengene çenesi"), V(0, yb, (railZ - 4 + jawTop) / 2), V(W, back, jawTop - railZ + 4));
+                }
+                // paraleller
+                const double ph = sb.min.z() - railZ;
+                if (ph > 1)
+                    for (int s = -1; s <= 1; s += 2) b.box(V(0, s * open * 0.3, railZ + ph / 2), V(std::min(along, W - 6), 8, ph), cGround);
+                // mil, kol (operatör tarafı)
+                const QMatrix4x4 keep = b.xf;
+                const double zs = TT + bodyH * 0.53;
+                b.xf.translate(0, float(-baseLen / 2), float(zs));
+                b.xf.rotate(90, 1, 0, 0);
+                b.cyl(18, 0, 60, 24, cGround);
+                b.cyl(28, 60, 90, 6, cDark);
+                b.xf = keep;
+                b.box(V(60, -baseLen / 2 - 80, zs), V(220, 16, 16), cGround);
+                b.xf.translate(165, float(-baseLen / 2 - 80), float(zs));
+                b.xf.rotate(90, 1, 0, 0);
+                b.cyl(12, 0, 60, 16, cBlack);
+                b.xf = keep;
+                for (int s = -1; s <= 1; s += 2) b.box(V(s * (W / 2 + 32), 0, TT + 10), V(60, 100, 20), cDark);
             }
-            // paraleller
-            const double ph = sb.min.z() - (VB + 99);
-            if (ph > 1)
-                for (int s = -1; s <= 1; s += 2) b.box(V(tx, ty + s * open * 0.3, VB + 99 + ph / 2), V(std::min(double(ss.x()), 170.0), 8, ph), cGround);
-            // mil, kol (operatör tarafı, -Y)
-            QMatrix4x4 keep = b.xf;
-            b.xf.translate(float(tx), float(ty - baseLen / 2), float(VB + 50));
-            b.xf.rotate(90, 1, 0, 0);
-            b.cyl(18, 0, 60, 24, cGround);
-            b.cyl(28, 60, 90, 6, cDark);
-            b.xf = keep;
-            b.box(V(tx + 60, ty - baseLen / 2 - 80, VB + 50), V(220, 16, 16), cGround);
-            keep = b.xf;
-            b.xf.translate(float(tx + 165), float(ty - baseLen / 2 - 80), float(VB + 50));
-            b.xf.rotate(90, 1, 0, 0);
-            b.cyl(12, 0, 60, 16, cBlack);
-            b.xf = keep;
-            for (int s = -1; s <= 1; s += 2) b.box(V(tx + s * 120, ty, VB + 10), V(60, 100, 20), cDark);
-        } else {
-            // büyük kütük: yanlardan pabuçlar
+            b.xf = world;
+        } else if (fx.kind == Fixture::Clamps) {
+            // yanlardan pabuçlar: kütüğün alt kenarına basar
+            const double ch = std::min(ss.z() * 0.5 + fx.tableGap, fx.clampHeight + fx.tableGap);
             for (int s = -1; s <= 1; s += 2) {
-                const double x = s > 0 ? sb.max.x() + 35 : sb.min.x() - 35;
-                b.box(V(x, ty, TT + std::min(ss.z() * 0.5, 30.0) / 2), V(60, 40, std::min(ss.z() * 0.5, 30.0)), cDark);
-                b.cyl(8, TT, TT + 60, 12, cGround);
+                const double x = s > 0 ? sb.max.x() + fx.clampLength / 2 + 5 : sb.min.x() - fx.clampLength / 2 - 5;
+                b.box(V(x, ty, TT + ch / 2), V(fx.clampLength, fx.clampWidth, ch), cDark);
+                const QMatrix4x4 keep = b.xf;
+                b.xf.translate(float(x), float(ty), 0);
+                b.cyl(8, TT + ch, TT + ch + 22, 12, cGround);
+                b.xf = keep;
+                M.fixed.push_back({QStringLiteral("Pabuç"), bx(V(x, ty, TT + (ch + 22) / 2), V(fx.clampLength, fx.clampWidth, ch + 22))});
             }
+            if (fx.tableGap > 1)
+                for (int s = -1; s <= 1; s += 2) b.box(V(tx + s * ss.x() * 0.35, ty, TT + fx.tableGap / 2), V(30, std::max(10.0, double(ss.y())), fx.tableGap), cGround);
         }
     }
     // --- Kızak (Y'de tablayla, X'te iş miliyle): yerel x iş mili, y tabla ortası

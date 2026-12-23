@@ -144,6 +144,64 @@ QByteArray projectFingerprint(const Mesh &mesh, const Drawing2D &drawing, const 
     return h.result();
 }
 
+namespace {
+constexpr quint32 kSetupMagic = 0x53455455;  // "SETU": takım yollarından sonra öbür bağlamalar
+
+QJsonArray opsToJson(const std::vector<Operation> &list) {
+    QJsonArray ops;
+    for (const Operation &op : list) {
+        ops.append(QJsonObject{{"type", int(op.type)},
+                               {"name", op.name},
+                               {"dirty", op.dirty},
+                               {"warnings", QJsonArray::fromStringList(op.warnings)},
+                               {"params", paramsToJson(op.p)}});
+    }
+    return ops;
+}
+
+std::vector<Operation> opsFromJson(const QJsonArray &a) {
+    std::vector<Operation> list;
+    for (const auto &v : a) {
+        const QJsonObject o = v.toObject();
+        Operation op;
+        op.type = static_cast<OpType>(o["type"].toInt());
+        op.name = o["name"].toString();
+        op.dirty = o["dirty"].toBool();
+        for (const auto &w : o["warnings"].toArray()) op.warnings << w.toString();
+        paramsFromJson(o["params"].toObject(), op.p);
+        list.push_back(std::move(op));
+    }
+    return list;
+}
+
+void writeDrawing(QDataStream &s, const Drawing2D &d) {
+    s << quint32(d.items.size());
+    for (const Polyline2D &pl : d.items) {
+        s << quint32(pl.pts.size());
+        for (const QPointF &p : pl.pts) s << p;
+        s << pl.closed << pl.isCircle << pl.center << pl.diameter << pl.layer;
+    }
+}
+
+void readDrawing(QDataStream &s, Drawing2D &d) {
+    quint32 n = 0;
+    s >> n;
+    d.items.clear();
+    for (quint32 i = 0; i < n && s.status() == QDataStream::Ok; ++i) {
+        Polyline2D pl;
+        quint32 np = 0;
+        s >> np;
+        for (quint32 k = 0; k < np && s.status() == QDataStream::Ok; ++k) {
+            QPointF p;
+            s >> p;
+            pl.pts.push_back(p);
+        }
+        s >> pl.closed >> pl.isCircle >> pl.center >> pl.diameter >> pl.layer;
+        d.items.push_back(std::move(pl));
+    }
+}
+}  // namespace
+
 bool saveProject(const QString &path, const ProjectData &d, QString *error) {
     // Ayarlar (okunabilir JSON)
     QJsonObject head;
@@ -159,15 +217,7 @@ bool saveProject(const QString &path, const ProjectData &d, QString *error) {
     QJsonArray tools;
     for (const Tool &t : d.tools.tools) tools.append(t.toJson());
     head["tools"] = tools;
-    QJsonArray ops;
-    for (const Operation &op : d.ops) {
-        ops.append(QJsonObject{{"type", int(op.type)},
-                               {"name", op.name},
-                               {"dirty", op.dirty},
-                               {"warnings", QJsonArray::fromStringList(op.warnings)},
-                               {"params", paramsToJson(op.p)}});
-    }
-    head["ops"] = ops;
+    head["ops"] = opsToJson(d.ops);
 
     QByteArray body;
     {
@@ -179,15 +229,18 @@ bool saveProject(const QString &path, const ProjectData &d, QString *error) {
         s << quint32(d.mesh.triangles.size());
         for (const Triangle &t : d.mesh.triangles) s << t.v[0] << t.v[1] << t.v[2];
         // Çizim
-        s << quint32(d.drawing.items.size());
-        for (const Polyline2D &pl : d.drawing.items) {
-            s << quint32(pl.pts.size());
-            for (const QPointF &p : pl.pts) s << p;
-            s << pl.closed << pl.isCircle << pl.center << pl.diameter << pl.layer;
-        }
+        writeDrawing(s, d.drawing);
         // Takım yolları
         s << quint32(d.ops.size());
         for (const Operation &op : d.ops) writeToolpath(s, op.path);
+        if (!d.others.empty()) {
+            s << kSetupMagic << quint32(d.others.size());
+            for (const ProjectSetup &o : d.others) {
+                s << QJsonDocument(QJsonObject{{"info", o.info}, {"stock", stockToJson(o.stock)}, {"drawingName", o.drawing.name}, {"ops", opsToJson(o.ops)}}).toJson(QJsonDocument::Compact);
+                writeDrawing(s, o.drawing);
+                for (const Operation &op : o.ops) writeToolpath(s, op.path);
+            }
+        }
     }
     QSaveFile f(path);
     if (!f.open(QIODevice::WriteOnly)) {
@@ -249,36 +302,36 @@ bool loadProject(const QString &path, ProjectData &d, QString *error) {
     r.mesh.name = head["meshName"].toString();
     r.drawing.name = head["drawingName"].toString();
     for (const auto &t : head["tools"].toArray()) r.tools.tools.push_back(Tool::fromJson(t.toObject()));
-    for (const auto &v : head["ops"].toArray()) {
-        const QJsonObject o = v.toObject();
-        Operation op;
-        op.type = static_cast<OpType>(o["type"].toInt());
-        op.name = o["name"].toString();
-        op.dirty = o["dirty"].toBool();
-        for (const auto &w : o["warnings"].toArray()) op.warnings << w.toString();
-        paramsFromJson(o["params"].toObject(), op.p);
-        r.ops.push_back(std::move(op));
-    }
+    r.ops = opsFromJson(head["ops"].toArray());
     quint32 n = 0;
     s >> n;
     r.mesh.triangles.resize(n);
     for (Triangle &t : r.mesh.triangles) s >> t.v[0] >> t.v[1] >> t.v[2];
     r.mesh.recomputeNormals();
-    s >> n;
-    r.drawing.items.resize(n);
-    for (Polyline2D &pl : r.drawing.items) {
-        quint32 np;
-        s >> np;
-        pl.pts.resize(np);
-        for (QPointF &p : pl.pts) s >> p;
-        s >> pl.closed >> pl.isCircle >> pl.center >> pl.diameter >> pl.layer;
-    }
+    readDrawing(s, r.drawing);
     s >> n;
     if (n != r.ops.size()) {
         if (error) *error = QStringLiteral("Proje dosyası bozuk (takım yolu sayısı).");
         return false;
     }
     for (Operation &op : r.ops) readToolpath(s, op.path, ver);
+    if (!s.atEnd()) {
+        quint32 magic = 0;
+        s >> magic >> n;
+        for (quint32 i = 0; magic == kSetupMagic && i < n && s.status() == QDataStream::Ok; ++i) {
+            QByteArray js;
+            s >> js;
+            const QJsonObject o = QJsonDocument::fromJson(js).object();
+            ProjectSetup p;
+            p.info = o["info"].toObject();
+            stockFromJson(o["stock"].toObject(), p.stock);
+            p.drawing.name = o["drawingName"].toString();
+            p.ops = opsFromJson(o["ops"].toArray());
+            readDrawing(s, p.drawing);
+            for (Operation &op : p.ops) readToolpath(s, op.path, ver);
+            r.others.push_back(std::move(p));
+        }
+    }
     if (s.status() != QDataStream::Ok) {
         if (error) *error = QStringLiteral("Proje dosyası eksik ya da bozuk.");
         return false;

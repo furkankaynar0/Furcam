@@ -386,7 +386,7 @@ void MainWindow::onSimulate(bool uptoSelected) {
     m_simBar->show();
     m_simModes->show();
     m_simMachine = std::make_shared<MillMachineHolder>();
-    m_simMachine->m = machine::buildMill(ctx.stock);
+    m_simMachine->m = machine::buildMill(ctx.stock, m_setups[size_t(m_setup)].fixture);
     m_simMachine->m.travelX = m_machine.travelX;
     m_simMachine->m.travelY = m_machine.travelY;
     if (m_simMachineBtn->isChecked()) simApplyMachine(true);
@@ -543,7 +543,7 @@ QStringList MainWindow::simMachineHits(const std::vector<const Operation *> &lis
     // Tüm hareketlerde tezgah çarpışması / strok: her hareketin uçları ve ara noktaları
     QStringList out;
     const MachiningContext ctx = context();
-    machine::MillMachine mm = machine::buildMill(ctx.stock);
+    machine::MillMachine mm = machine::buildMill(ctx.stock, m_setups[size_t(m_setup)].fixture);
     mm.travelX = m_machine.travelX;
     mm.travelY = m_machine.travelY;
     for (const Operation *op : list) {
@@ -707,7 +707,7 @@ NcCheckDialog *MainWindow::openNcCheck(const QString &file) {
     for (const auto &o : m_ops) ready = ready && !o.dirty;
     if (ready) {
         QStringList warnings;
-        generateGcode(s.code, warnings, s.baseName);
+        generateGcode(s.code, warnings, s.baseName, false);  // yalnız etkin bağlama: çizim tek konumda anlamlı
     }
     const MachiningContext c = context();
     const bool hasPart = c.model.valid;

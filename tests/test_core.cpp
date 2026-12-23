@@ -673,6 +673,30 @@ static void testPocketContourDrill() {
         CHECK(pr.count(nc::Issue::Error) == 0 && pr.count(nc::Issue::Warning) == 0);
         CHECK(pr.tools.size() == 2);
     }
+    // İki bağlama tek programda: arada M00, ikincisi kendi sıfırına göre; iş milindeki takım yeniden çağrılmaz
+    {
+        PostOptions p2 = po;
+        PostSetup s1, s2;
+        s1.origin = po.workOrigin; s1.name = QStringLiteral("Üst yüz");
+        s2.wcs = 55; s2.origin = po.workOrigin + QVector3D(10, 0, 0); s2.name = QStringLiteral("Alt yüz");
+        p2.setups = {s1, s2};
+        p2.setupOf = {0, 1};
+        const QString d = postMitsubishiM80({&pocket, &contour}, lib, p2);
+        const int m00 = int(d.indexOf(QStringLiteral("M00")));
+        CHECK(d.count(QStringLiteral("M00")) == 1 && d.contains(QStringLiteral("BAGLAMA 2: ALT YUZ - SIFIR G55")));
+        CHECK(d.count(QStringLiteral("T2 M06")) == 1 && d.indexOf(QStringLiteral("\nG54\n")) < m00 && d.indexOf(QStringLiteral("\nG55\n")) > m00);
+        CHECK(d.indexOf(QStringLiteral("G43"), m00) > 0 && d.indexOf(QStringLiteral(" M3"), m00) > 0);
+        CHECK(d.lastIndexOf(QStringLiteral("G28 G91 Z0"), m00) > 0);
+        PostOptions o2 = po;
+        o2.wcs = 55;
+        o2.workOrigin = s2.origin;
+        const QString only = postMitsubishiM80({&contour}, lib, o2);
+        const auto tail = [](const QString &c) { return c.mid(c.lastIndexOf(QStringLiteral("G43"))); };
+        CHECK(tail(only) == tail(d));  // ikinci bağlamanın hareketleri tek başına yazılanla aynı
+        CHECK(!only.contains(QStringLiteral("G54")));
+        const nc::Program pr = nc::read(d, nc::Dialect::Mill);
+        CHECK(pr.count(nc::Issue::Error) == 0 && pr.count(nc::Issue::Warning) == 0);
+    }
     CHECK(g.startsWith("%\nO0001"));
     CHECK(g.contains("T2 M06"));
     CHECK(g.contains("T6 M06"));
@@ -5338,6 +5362,34 @@ static void testMachineSim() {
     CHECK(near(mm.tableTop, -30 + 12 - 150, 1e-6));
     CHECK(machine::millHits(mm, {0, 0, 5}, t).isEmpty());
     CHECK(machine::millHits(mm, {0, 0, -25}, t).isEmpty());  // kütüğün içinde ama mengene dışında
+    // Kendi mengenen: ölçüler çizime ve çarpışmaya girer
+    {
+        machine::Fixture f;
+        f.kind = machine::Fixture::Vise;
+        f.bodyHeight = 60; f.jawHeight = 30; f.grip = 8; f.jawWidth = 100;
+        const machine::MillMachine m1 = machine::buildMill(sb, f);
+        CHECK(near(m1.tableTop, -30 + 8 - 30 - 60, 1e-6));
+        CHECK(machine::millHits(m1, {0, 45, -20}, t).filter(QStringLiteral("Mengene")).isEmpty());   // çene ucu Z-22
+        CHECK(!machine::millHits(m1, {0, 45, -24}, t).filter(QStringLiteral("Mengene çenesi")).isEmpty());
+        CHECK(machine::millHits(m1, {75, 45, -24}, t).filter(QStringLiteral("Mengene çenesi")).isEmpty());  // çene genişliği dışında
+        CHECK(machine::fixtureIssues(sb, f).isEmpty());
+        f.turned = true;  // X yönünde sıkar: çeneler X ±50'nin dışında
+        const machine::MillMachine m2 = machine::buildMill(sb, f);
+        CHECK(machine::millHits(m2, {0, 48, -24}, t).filter(QStringLiteral("çenesi")).isEmpty());
+        CHECK(!machine::millHits(m2, {56, 0, -24}, t).filter(QStringLiteral("çenesi")).isEmpty());
+        f.count = 2; f.spacing = 60; f.jawWidth = 30;  // iki mengene Y ±30'da: ortada boşluk
+        const machine::MillMachine m3 = machine::buildMill(sb, f);
+        CHECK(machine::millHits(m3, {56, 0, -24}, t).filter(QStringLiteral("çenesi")).isEmpty());
+        CHECK(!machine::millHits(m3, {56, 30, -24}, t).filter(QStringLiteral("çenesi")).isEmpty());
+        f.maxOpen = 90;
+        CHECK(machine::fixtureIssues(sb, f).size() == 1);
+        f.grip = 40;
+        CHECK(machine::fixtureIssues(sb, f).size() == 3);
+        CHECK(machine::Fixture::fromJson(f.toJson()) == f);
+        f = machine::Fixture();
+        f.kind = machine::Fixture::None;
+        CHECK(near(machine::buildMill(sb, f).tableTop, -30, 1e-6) && !machine::buildMill(sb, f).vise);
+    }
     const QStringList jaw = machine::millHits(mm, {0, 45, -25}, t);
     CHECK(jaw.contains(QStringLiteral("Kesici – Mengene çenesi")));
     CHECK(!machine::millHits(mm, {700, 0, 50}, t).filter(QStringLiteral("X stroku")).isEmpty());
