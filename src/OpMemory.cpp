@@ -68,7 +68,8 @@ QString toolKey(const ::Tool &t) {
 
 QString toolKey(const lathe::Tool &t) {
     return QStringList{t.name.trimmed(), QString::number(int(t.kind)), t.insert.trimmed(), num(t.noseR), num(t.dia), num(t.width), QString::number(int(t.endMill))}
-        .join(QLatin1Char('|'));
+        .join(QLatin1Char('|')) +
+           (t.tap ? QStringLiteral("|kilavuz") + num(t.pitch) : QString());
 }
 
 void reload() {
@@ -157,7 +158,7 @@ CutRecord millCut(const Operation &op, const ::Tool &t, MaterialGroup m) {
     return r;
 }
 
-bool usesLiveTool(lathe::OpKind k) { return k == lathe::OpKind::CDrillAxial || k == lathe::OpKind::CDrillRadial || lathe::isCMill(k); }
+bool usesLiveTool(lathe::OpKind k) { return lathe::isCDrill(k) || lathe::isCMill(k); }
 
 CutRecord latheCut(const lathe::Operation &op, const lathe::Tool &t, const lathe::Job &job) {
     CutRecord r;
@@ -472,7 +473,7 @@ std::vector<LatheRow> planLathe(const QJsonObject &tpl, const lathe::Job &job, c
         // Ölçüsünü unsurdan alan işlemler: aynı türden i'inci işlem i'inci unsura
         const bool groove = (k == OpKind::GrooveOD || k == OpKind::GrooveID || k == OpKind::FinishGroove) && !p.autoGroove;
         const bool thread = k == OpKind::ThreadOD || k == OpKind::ThreadID || k == OpKind::ThreadProfile;
-        const bool cAxis = usesLiveTool(k), drill = k == OpKind::Drill;
+        const bool cAxis = usesLiveTool(k), drill = k == OpKind::Drill || k == OpKind::Tap;
         r.target = QStringLiteral("Profil");
         if (groove || thread || cAxis || drill) {
             std::vector<const lathe::LatheFeature *> fit;

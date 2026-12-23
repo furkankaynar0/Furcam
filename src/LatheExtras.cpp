@@ -1,15 +1,19 @@
 // Torna: işlem şablonları, saklanan kesme değerleri, tezgah başı kağıdı
 #include "LatheWorkspace.h"
 #include "Art.h"
+#include "LatheAutoDialog.h"
+#include "LatheDialogs.h"
 #include "OpMemoryDialogs.h"
 #include "SetupSheet.h"
 
 #include <QDateTime>
 #include <QFileInfo>
+#include <QJsonDocument>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPainterPath>
+#include <QSettings>
 #include <algorithm>
 #include <cmath>
 #include <set>
@@ -258,6 +262,72 @@ int LatheWorkspace::applyTemplate(const QJsonObject &tpl, const std::vector<int>
     for (int k = int(m_job.ops.size()) - added; k < int(m_job.ops.size()); ++k) warned += m_job.ops[size_t(k)].warnings.isEmpty() ? 0 : 1;
     emit message(QStringLiteral("\"%1\": %2 işlem eklendi%3").arg(tpl["name"].toString()).arg(added).arg(warned ? QStringLiteral(", %1 işlemde uyarı var").arg(warned) : QString()));
     return added;
+}
+
+// ============================================================================================
+// Unsur İşle
+// ============================================================================================
+AutoRules LatheWorkspace::autoRules() {
+    AutoRules r;
+    r.fromJson(QJsonDocument::fromJson(QSettings().value(QStringLiteral("lathe/autoRules")).toByteArray()).object());
+    return r;
+}
+
+AutoPlan LatheWorkspace::autoPlan(const AutoRules &rules) const { return planLatheAuto(m_job, m_features, loadLatheLibrary(), rules); }
+
+void LatheWorkspace::autoProgram(bool showDialog) {
+    if (!m_job.profile.valid()) {
+        if (showDialog) QMessageBox::information(this, QStringLiteral("Unsur İşle"), QStringLiteral("Önce programlanacak parçayı açın."));
+        return;
+    }
+    if (m_features.empty()) findFeatures(false);
+    AutoRules rules = autoRules();
+    if (!showDialog) {
+        const AutoPlan plan = autoPlan(rules);
+        std::vector<int> rows;
+        for (int i = 0; i < int(plan.rows.size()); ++i)
+            if (plan.rows[size_t(i)].ok) rows.push_back(i);
+        applyAutoPlan(plan, rows, {}, false);
+        return;
+    }
+    LatheAutoDialog d(rules, [this](const AutoRules &r) { return autoPlan(r); }, usedTools(), int(m_job.ops.size()), this);
+    if (d.exec() != QDialog::Accepted) return;
+    QSettings().setValue(QStringLiteral("lathe/autoRules"), QJsonDocument(d.rules().toJson()).toJson(QJsonDocument::Compact));
+    applyAutoPlan(d.plan(), d.selected(), d.numbers(), d.replaceExisting());
+}
+
+int LatheWorkspace::applyAutoPlan(const AutoPlan &plan, const std::vector<int> &rows, const std::map<int, int> &numbers, bool replace) {
+    auto mapped = [&](int n) {
+        const auto it = numbers.find(n);
+        return it != numbers.end() ? it->second : n;
+    };
+    if (rows.empty()) return 0;
+    const std::vector<Tool> before = m_job.tools;
+    std::set<int> needed;
+    for (int i : rows) needed.insert(plan.rows[size_t(i)].op.p.station);
+    for (Tool t : plan.tools) {
+        if (!needed.count(t.station) || std::find(plan.fromDepot.begin(), plan.fromDepot.end(), t.station) == plan.fromDepot.end()) continue;
+        t.station = mapped(t.station);
+        putTool(t);
+    }
+    if (replace) m_job.ops.clear();
+    const size_t start = m_job.ops.size();
+    for (int i : rows) {
+        Operation op = plan.rows[size_t(i)].op;
+        op.p.station = mapped(op.p.station);
+        opmem::applyCut(op, m_job);
+        m_job.ops.push_back(std::move(op));
+        compute(m_job.ops.back(), m_job, int(m_job.ops.size()) - 1);  // işaretlenmeyen satırlar sonrakileri etkiler
+    }
+    int warned = 0;
+    for (size_t k = start; k < m_job.ops.size(); ++k) warned += m_job.ops[k].warnings.isEmpty() ? 0 : 1;
+    m_sel = int(m_job.ops.size()) - 1;
+    m_activeTool = 0;
+    toolsUpdated(before);
+    showTab(PanelOps);
+    opsChanged();
+    emit message(QStringLiteral("Unsur İşle: %1 işlem eklendi%2").arg(rows.size()).arg(warned ? QStringLiteral(", %1 işlemde uyarı var").arg(warned) : QString()));
+    return int(rows.size());
 }
 
 // ============================================================================================

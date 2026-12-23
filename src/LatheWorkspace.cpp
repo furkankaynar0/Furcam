@@ -86,7 +86,7 @@ QLabel *infoBox() {
     return l;
 }
 
-bool cAxisOp(OpKind k) { return k == OpKind::CDrillAxial || k == OpKind::CDrillRadial || isCMill(k); }
+bool cAxisOp(OpKind k) { return isCDrill(k) || isCMill(k); }
 }
 
 namespace {
@@ -765,7 +765,7 @@ QWidget *LatheWorkspace::buildOpsTab() {
             const Operation &op = m_job.ops[size_t(idx)];
             QMenu *tm = m.addMenu(QStringLiteral("Takımını değiştir"));
             for (const Tool &t : m_job.tools) {
-                if (!toolFits(op.kind, t.kind) && !toolFits(sideVariant(op.kind, t.isInternal()), t.kind)) continue;
+                if (!toolFits(op.kind, t) && !toolFits(sideVariant(op.kind, t.isInternal()), t)) continue;
                 const int st = t.station;
                 QAction *a = tm->addAction(QStringLiteral("%1  %2").arg(t.tCode(), t.name), this, [this, idx, st] { setOpTool(idx, st); });
                 a->setCheckable(true);
@@ -1209,7 +1209,7 @@ void LatheWorkspace::addOperation(OpKind k, bool showDialog) {
     // Genel (dış) torna işlemi + seçili iç takım (bara) -> iç eşi (EdgeCAM "Kaba Tornalama" gibi).
     // Açıkça iç işlem (İç Kaba, İç Bitirme ...) seçildiyse dış takım yüzünden dışa çevrilmez
     if (const Tool *t = m_activeTool > 0 ? m_job.tool(m_activeTool) : nullptr)
-        if (opIsOutside(k, nullptr) && !toolFits(k, t->kind) && toolFits(sideVariant(k, t->isInternal()), t->kind)) k = sideVariant(k, t->isInternal());
+        if (opIsOutside(k, nullptr) && !toolFits(k, *t) && toolFits(sideVariant(k, t->isInternal()), *t)) k = sideVariant(k, t->isInternal());
     if (!ensureToolFor(k, showDialog)) return;
     Operation op = makeOperation(k, m_job);
     applyActiveTool(op);
@@ -1249,13 +1249,17 @@ void LatheWorkspace::applyActiveTool(Operation &op) const {
     const Tool *t = m_activeTool > 0 ? m_job.tool(m_activeTool) : nullptr;
     if (!t || op.p.station == t->station) return;
     // seçili takım bu işleme uymuyorsa (ör. iç kabada dış kater) işlemin kendi uygun takımı kalır
-    if (!toolFits(op.kind, t->kind)) return;
+    if (!toolFits(op.kind, *t)) return;
     OpParams &p = op.p;
     p.station = t->station;
     const bool thread = op.kind == OpKind::ThreadOD || op.kind == OpKind::ThreadID || op.kind == OpKind::ThreadProfile;
     if (!thread && t->vc > 0) p.vc = std::round(t->vc * materialVcFactor(m_job.material));
     if (t->feed > 0) p.feed = t->feed;
-    if (t->doc > 0 && op.kind != OpKind::CDrillAxial && op.kind != OpKind::CDrillRadial) p.doc = t->doc;
+    if (isTap(op.kind)) {
+        p.pitch = t->pitch;
+        p.liveRpm = rpmFromVc(t->vc * materialVcFactor(m_job.material), t->dia, 6000);
+    }
+    if (t->doc > 0 && !isCDrill(op.kind)) p.doc = t->doc;
     p.rpm = rpmFromVc(p.vc, rpmRefDia(op, m_job), 4000);
 }
 
@@ -1361,11 +1365,11 @@ void LatheWorkspace::changeProgramTool(int station, const Tool &t) {
 bool LatheWorkspace::ensureToolFor(OpKind k, bool ask) {
     auto fitting = [&] {
         for (const Tool &t : m_job.tools)
-            if (toolFits(k, t.kind)) return true;
+            if (toolFits(k, t)) return true;
         return false;
     };
     if (fitting()) return true;
-    const QString text = QStringLiteral("%1 için uygun takım yok: Takım Deposu'ndan %2 ekleyin").arg(opKindName(k), toolKindName(defaultToolKind(k)));
+    const QString text = QStringLiteral("%1 için uygun takım yok: Takım Deposu'ndan %2 ekleyin").arg(opKindName(k), isTap(k) ? toolKindName(defaultToolKind(k)) + QStringLiteral(" (kılavuz)") : toolKindName(defaultToolKind(k)));
     emit message(text);
     if (!ask) return true;  // komut satırı / sınama: işlem uyarıyla eklenir
     addFromLibrary();       // depodan seçtir, T numarasını orada kullanıcı verir
@@ -1379,11 +1383,11 @@ void LatheWorkspace::setOpTool(int index, int station) {
     if (index < 0 || index >= int(m_job.ops.size()) || !t) return;
     Operation &op = m_job.ops[size_t(index)];
     const OpKind k = sideVariant(op.kind, t->isInternal());
-    if (!toolFits(op.kind, t->kind) && !toolFits(k, t->kind)) {
+    if (!toolFits(op.kind, *t) && !toolFits(k, *t)) {
         QMessageBox::information(this, QStringLiteral("Takım"), QStringLiteral("%1 %2 bu işleme uymuyor, işlemin takımı değişmedi.").arg(t->tCode(), t->name));
         return;
     }
-    if (!toolFits(op.kind, t->kind)) op.kind = k;
+    if (!toolFits(op.kind, *t)) op.kind = k;
     m_activeTool = station;
     applyActiveTool(op);  // takımın kesme değerleri de gelir
     opmem::applyCut(op, m_job);
@@ -1651,6 +1655,11 @@ void LatheWorkspace::postSettingsDialog() {
     auto *con = new QLineEdit(m_post.cAxisOn); con->setPlaceholderText(QStringLiteral("boş: yazılmaz (ör. M18 / M45)"));
     auto *coff = new QLineEdit(m_post.cAxisOff); coff->setPlaceholderText(QStringLiteral("boş: yazılmaz"));
     auto *live = new QComboBox; live->addItems({QStringLiteral("M13 (saat yönü)"), QStringLiteral("M14 (saat yönü tersi)")}); live->setCurrentIndex(m_post.liveDir == 14 ? 1 : 0);
+    auto *tapM = new QLineEdit(m_post.tapM), *liveTapM = new QLineEdit(m_post.liveTapM);
+    for (QLineEdit *e : {tapM, liveTapM}) {
+        e->setPlaceholderText(QStringLiteral("boş: yazılmaz (yüzer tutucu)"));
+        e->setToolTip(QStringLiteral("G84 / G88 öncesi S ile yazılan rijit kılavuz kodu"));
+    }
     f->addRow(QStringLiteral("Program no (O)"), prog);
     f->addRow(QStringLiteral("Program adı"), name);
     f->addRow(QStringLiteral("Firma adı"), shop);
@@ -1726,6 +1735,8 @@ void LatheWorkspace::postSettingsDialog() {
     m_post.cAxisOn = con->text().trimmed();
     m_post.cAxisOff = coff->text().trimmed();
     m_post.liveDir = live->currentIndex() == 1 ? 14 : 13;
+    m_post.tapM = tapM->text().trimmed().toUpper();
+    m_post.liveTapM = liveTapM->text().trimmed().toUpper();
     m_post.workOffset = 54 + wo->currentIndex();
     m_post.barFeed = bar->isChecked();
     m_post.barStopStation = barSt->value();
@@ -2143,6 +2154,33 @@ void LatheWorkspace::demo(double frac) {
             }
             return;
         }
+    }
+    // FURCAM_LATHE_AUTO=<step | 1>: takımsız boş program, unsurlardan otomatik programlama
+    if (const QString file = qEnvironmentVariable("FURCAM_LATHE_AUTO"); !file.isEmpty()) {
+        m_job.tools.clear();
+        m_job.ops.clear();
+        if (file != QLatin1String("1")) {
+            QString err;
+            Mesh mesh;
+            if (!QFileInfo::exists(file)) cadimport::makeCAxisTestPart(file, &err);
+            if (cadimport::load(file, mesh, 0.01, &err)) {
+                mesh.name = QFileInfo(file).fileName();
+                m_job.setup = ProfileSetup();
+                useModel(mesh);
+            }
+        } else loadTestPart();
+        m_job.stock.diameter = 55; m_job.stock.length = 130; m_job.stock.faceAllow = 1; m_job.stock.grip = 30; m_job.stock.boreDia = 0;
+        syncStockToUi();
+        findFeatures(false);
+        if (qEnvironmentVariableIsSet("FURCAM_LATHE_DLG")) return;  // pencere boş programda açılır
+        autoProgram(false);
+        generateNc();
+        showTab(PanelOps);
+        if (frac >= 0) {
+            startSimulation();
+            m_simSlider->setValue(int(frac * m_simSlider->maximum()));
+        }
+        return;
     }
     // FURCAM_LATHE_ZRANGE=<baş>:<bitiş>[:<kaba|finish|sivri>]: 100 mm mil, yalnız seçilen Z aralığı
     const QStringList zr = qEnvironmentVariable("FURCAM_LATHE_ZRANGE").split(':');
@@ -2736,6 +2774,7 @@ QWidget *LatheWorkspace::buildFeaturesTab() {
     auto *tb = new QToolBar;
     tb->addAction(QStringLiteral("Unsur Bul..."), this, [this] { findFeatures(true); });
     tb->addAction(QStringLiteral("Yeniden bul"), this, [this] { findFeatures(false); });
+    tb->addAction(QStringLiteral("Unsur İşle..."), this, [this] { autoProgram(true); })->setToolTip(QStringLiteral("Bulunan unsurlardan bütün işlemleri kurallarla kendiliğinden hazırla"));
     auto *opBtn = new QToolButton;
     opBtn->setText(QStringLiteral("İşlem ekle"));
     opBtn->setPopupMode(QToolButton::InstantPopup);

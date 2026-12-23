@@ -138,6 +138,9 @@ struct Tool {
     double headL = 32;      // Kafa boyu l2 (uçtan sapa)
     bool endMill = false;   // Tahrikli takım: parmak freze (değilse matkap)
     double fluteLen = 20;   // Parmak freze kesme boyu
+    bool tap = false;       // Kılavuz (Matkap ya da tahrikli takım türünde): çap = diş anma çapı
+    double pitch = 1.25;    // Kılavuz adımı (mm)
+    double tapDrillDia() const { return std::max(0.1, dia - pitch); }  // Diş altı matkabı (metrik)
     double vc = 200;        // Önerilen kesme hızı (m/dk)
     double feed = 0.25;     // Önerilen ilerleme (mm/dev)
     double doc = 2;         // Önerilen paso (yarıçap, mm)
@@ -192,6 +195,9 @@ enum class OpKind {
     FaceGrooveFinish,// Yan finish kanal
     CMillFace,      // C ekseni alından freze: cep / kontur (G12.1 kutupsal enterpolasyon, eksenel parmak freze)
     CMillSide,      // C ekseni yandan freze: kama kanalı / çevre cebi (G07.1 silindirik enterpolasyon, radyal parmak freze)
+    Tap,            // Eksende kılavuz (G84, ana mil)
+    CTapAxial,      // C ekseni alından kılavuz (G84, tahrikli takım)
+    CTapRadial,     // C ekseni yandan kılavuz (G88, tahrikli takım)
     Count
 };
 QStringList opKindNames();
@@ -202,6 +208,7 @@ OpKind sideVariant(OpKind k, bool internal);
 QString opKindName(OpKind k);
 ToolKind defaultToolKind(OpKind k);
 bool toolFits(OpKind op, ToolKind tool);
+bool toolFits(OpKind op, const Tool &t);  // kılavuz / matkap / parmak freze ayrımıyla
 // İşlem "Z aralığı" ayarını kullanır mı? Tek Z'de çalışan (alın, kesme, radyal delik) ya da derinliği zaten
 // kendi kutusunda olan (punta, eksenel delik, yan kanal) işlemlerde yoktur
 bool opHasZRange(OpKind k);
@@ -441,6 +448,8 @@ Operation makeOperation(OpKind k, const Job &job);
 // İşlemi hesaplar (moves, warnings). index: job.ops içindeki sırası (önceki işlemlere bakmak için)
 bool compute(Operation &op, const Job &job, int index);
 bool isCMill(OpKind k);
+bool isTap(OpKind k);
+bool isCDrill(OpKind k);  // tahrikli takımla delik ya da kılavuz
 // C ekseni freze takım yolu (LatheMill.cpp)
 // openTop: alından frezede takımın hızlı inebileceği en alt Z (Z aralığı seçiliyken üstte malzeme kalmış olabilir)
 void computeCMill(Operation &op, const Job &job, const Tool &t, double openTop = -1e30);
@@ -489,6 +498,8 @@ struct PostSettings {
     QString cAxisOn;             // C ekseni açma kodu (boşsa yazılmaz)
     QString cAxisOff;
     int liveDir = 13;            // Tahrikli takım yönü: 13 (M13) / 14 (M14)
+    // Rijit kılavuz kodu, G84 / G88 öncesi S ile yazılır. Boş: yazılmaz (yüzer tutucu)
+    QString tapM = QStringLiteral("M29"), liveTapM = QStringLiteral("M29");
     double polarRapidFeed = 3000;// G12.1 / G07.1 içinde G00 yazılamaz: boşta hareketler G01 bu ilerlemeyle (mm/dk)
     int workOffset = 54;         // İş koordinatı G54..G59 (program başında yazılır)
     // Çubuk sürücü (bar feed): program sonunda dayama takımıyla çubuk sürülür, program başa döner (M99)

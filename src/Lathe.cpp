@@ -710,11 +710,15 @@ Poly Tool::shape2D() const {
     case ToolKind::CenterDrill: {
         const double r = std::max(0.1, dia / 2), tip = r / std::tan(deg(std::clamp(pointAngle, 60.0, 179.0) / 2));
         const double L = 40;
+        if (tap) {  // diş modelde yok: kılavuz diş altı çapında, talaş kaldırmaz
+            const double rt = tapDrillDia() / 2, ch = std::min(2 * pitch, L / 4);
+            return {{0, rt * 0.7}, {ch, rt}, {L, rt}, {L, -rt}, {ch, -rt}, {0, -rt * 0.7}};
+        }
         s = {{0, 0}, {tip, r}, {L, r}, {L, -r}, {tip, -r}};
         return s;
     }
     default: {
-        const double r = std::max(0.1, dia / 2);
+        const double r = std::max(0.1, (tap ? tapDrillDia() : dia) / 2);
         s = {{0, -r}, {30, -r}, {30, r}, {0, r}};
         return s;
     }
@@ -856,7 +860,8 @@ QJsonObject Tool::toJson() const {
     o["orient"] = orient; o["orientAngle"] = orientAngle; o["handRight"] = handRight; o["flipped"] = flipped;
     o["centerline"] = centerline; o["feedPerMin"] = feedPerMin; o["clampDesc"] = clampDesc; o["groupCode"] = groupCode;
     o["codeNo"] = codeNo; o["library"] = library;
-    o["endMill"] = endMill; o["fluteLen"] = fluteLen; o["roundShank"] = roundShank; o["shankB"] = shankB; o["shankH"] = shankH; o["holderL"] = holderL;
+    o["endMill"] = endMill; if (tap) { o["tap"] = true; o["pitch"] = pitch; }
+    o["fluteLen"] = fluteLen; o["roundShank"] = roundShank; o["shankB"] = shankB; o["shankH"] = shankH; o["holderL"] = holderL;
     o["holderF"] = holderF; o["headL"] = headL;
     if (favorite) o["favorite"] = true;
     return o;
@@ -885,6 +890,8 @@ void Tool::fromJson(const QJsonObject &o) {
     clampDesc = o.value("clampDesc").toString(clampDesc); groupCode = o.value("groupCode").toString(groupCode);
     codeNo = o.value("codeNo").toString(codeNo); library = o.value("library").toString(library);
     endMill = o.value("endMill").toBool(endMill);
+    tap = o.value("tap").toBool(false);
+    pitch = o.value("pitch").toDouble(pitch);
     fluteLen = o.value("fluteLen").toDouble(fluteLen);
     if (!o.contains("shankB")) deriveHolder();  // eski kayıt: tutucu kodundan
     else {
@@ -1058,6 +1065,20 @@ std::vector<Tool> standardCatalog() {
     };
     for (double d : {3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 16.0}) mill(ToolKind::LiveAxial, d, d < 5 ? 3 : 4);
     for (double d : {3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0}) mill(ToolKind::LiveRadial, d, d < 5 ? 3 : 4);
+    // Makine kılavuzları (metrik kaba diş): eksende ve tahrikli
+    auto tap = [&](ToolKind k, double d, double pitch) {
+        Tool t;
+        t.kind = k; t.dia = d; t.tap = true; t.pitch = pitch; t.pointAngle = 179; t.shape = 'R'; t.noseR = 0; t.doc = 0; t.edgeLen = 0;
+        t.vc = 10; t.feed = pitch;
+        t.insert = QStringLiteral("HSS-E");
+        t.holder = k == ToolKind::LiveAxial ? QStringLiteral("Eksenel tahrikli ER20") : k == ToolKind::LiveRadial ? QStringLiteral("Radyal tahrikli ER20") : QStringLiteral("Kılavuz tutucu Ø32");
+        t.name = QStringLiteral("%1 M%2x%3").arg(k == ToolKind::LiveAxial ? QStringLiteral("Tahrikli eksenel kılavuz") : k == ToolKind::LiveRadial ? QStringLiteral("Tahrikli radyal kılavuz") : QStringLiteral("Kılavuz")).arg(d).arg(pitch);
+        v.push_back(t);
+    };
+    for (const auto &[d, pt] : std::initializer_list<std::pair<double, double>>{{4, 0.7}, {5, 0.8}, {6, 1}, {8, 1.25}, {10, 1.5}, {12, 1.75}, {16, 2}, {20, 2.5}})
+        tap(ToolKind::Drill, d, pt);
+    for (ToolKind k : {ToolKind::LiveAxial, ToolKind::LiveRadial})
+        for (const auto &[d, pt] : std::initializer_list<std::pair<double, double>>{{4, 0.7}, {5, 0.8}, {6, 1}, {8, 1.25}, {10, 1.5}}) tap(k, d, pt);
     int st = 1;
     for (Tool &t : v) t.station = st++ > 99 ? 99 : st - 1;
     for (Tool &t : v) t.station = 0;  // depoda istasyon yok: tarete eklerken verilir
@@ -1075,7 +1096,8 @@ QStringList opKindNames() {
             QStringLiteral("C ekseni eksenel delik"),  QStringLiteral("C ekseni radyal delik"), QStringLiteral("Düz Tornalama"),
             QStringLiteral("Dalgaformu Tornalama"),    QStringLiteral("Kaba Profil"),           QStringLiteral("Diş Profili"),
             QStringLiteral("Finish Kanal"),            QStringLiteral("Yan Kaba Kanal"),        QStringLiteral("Yan Finish Kanal"),
-            QStringLiteral("Alından Freze (G12.1)"),  QStringLiteral("Yandan Freze (C ekseni)")};
+            QStringLiteral("Alından Freze (G12.1)"),  QStringLiteral("Yandan Freze (C ekseni)"),
+            QStringLiteral("Kılavuz (eksende)"),       QStringLiteral("Alından Kılavuz (C ekseni)"), QStringLiteral("Yandan Kılavuz (C ekseni)")};
 }
 QString opKindName(OpKind k) { return opKindNames().value(int(k)); }
 
@@ -1088,10 +1110,10 @@ ToolKind defaultToolKind(OpKind k) {
     case OpKind::Part: return ToolKind::Parting;
     case OpKind::ThreadOD: return ToolKind::ODThread;
     case OpKind::ThreadID: return ToolKind::IDThread;
-    case OpKind::Drill: return ToolKind::Drill;
+    case OpKind::Drill: case OpKind::Tap: return ToolKind::Drill;
     case OpKind::CenterDrill: return ToolKind::CenterDrill;
-    case OpKind::CDrillAxial: return ToolKind::LiveAxial;
-    case OpKind::CDrillRadial: return ToolKind::LiveRadial;
+    case OpKind::CDrillAxial: case OpKind::CTapAxial: return ToolKind::LiveAxial;
+    case OpKind::CDrillRadial: case OpKind::CTapRadial: return ToolKind::LiveRadial;
     case OpKind::CMillFace: return ToolKind::LiveAxial;
     case OpKind::CMillSide: return ToolKind::LiveRadial;
     case OpKind::ThreadProfile: return ToolKind::ODThread;
@@ -1141,6 +1163,11 @@ bool toolFits(OpKind op, ToolKind t) {
     case OpKind::FaceGrooveRough: case OpKind::FaceGrooveFinish: return t == ToolKind::ODGroove;
     default: return false;
     }
+}
+
+bool toolFits(OpKind op, const Tool &t) {
+    if (!toolFits(op, t.kind)) return false;
+    return t.tap == isTap(op);
 }
 
 bool opHasZRange(OpKind k) {
@@ -2597,7 +2624,8 @@ void computeDrill(Operation &op, const Job &job, const Tool &t, const ZSpan &spa
     double depth = p.depth;
     const double r = t.dia / 2;
     const double tip = r / std::tan(deg(std::clamp(t.pointAngle, 60.0, 179.0) / 2));
-    if (p.fullDiaDepth) depth += tip;
+    const bool tapping = isTap(op.kind);
+    if (p.fullDiaDepth && !tapping) depth += tip;
     double zMat = job.stock.faceAllow;  // delinecek malzemenin başı
     double zEnd = -depth;
     if (span.on) {
@@ -2628,31 +2656,35 @@ void computeDrill(Operation &op, const Job &job, const Tool &t, const ZSpan &spa
         }
     }
     feed(op.moves, zEnd, 0);
-    rapid(op.moves, zTop, 0);
+    if (tapping) feed(op.moves, zTop, 0);  // kılavuz ters dönerek ilerlemede çıkar
+    else rapid(op.moves, zTop, 0);
     rapid(op.moves, zOut, 0);
 }
 
 void computeCDrill(Operation &op, const Job &job, const Tool &t) {
     const OpParams &p = op.p;
     const int n = std::max(1, p.holeCount);
+    const bool tapping = isTap(op.kind);
+    const double peck = tapping ? 0 : p.peck;
     (void)t;
     for (int i = 0; i < n; ++i) {
         const double c = p.startAngle + 360.0 * i / n;
         auto mk = [&](Move::Type ty, double z, double r) { Move m; m.type = ty; m.z = z; m.r = r; m.c = c; op.moves.push_back(m); };
-        if (op.kind == OpKind::CDrillAxial) {
+        if (op.kind == OpKind::CDrillAxial || op.kind == OpKind::CTapAxial) {
             const double rr = p.pcd / 2;
             const double top = job.stock.faceAllow + p.clearance;
             mk(Move::Rapid, top + 5, rr);
             mk(Move::Rapid, top, rr);
             double z = job.stock.faceAllow;
-            if (p.peck > 0)
-                while (z - p.peck > -p.depth + 1e-9) {
-                    z -= p.peck;
+            if (peck > 0)
+                while (z - peck > -p.depth + 1e-9) {
+                    z -= peck;
                     mk(Move::Feed, z, rr);
                     mk(Move::Rapid, top, rr);
                     mk(Move::Rapid, z + 0.5, rr);
                 }
             mk(Move::Feed, -p.depth, rr);
+            if (tapping) mk(Move::Feed, top, rr);
             mk(Move::Rapid, top + 5, rr);
         } else {
             const double surf = job.profile.valid() ? job.profile.outerAt(p.radialZ) : stockR(job);
@@ -2661,24 +2693,62 @@ void computeCDrill(Operation &op, const Job &job, const Tool &t) {
             mk(Move::Rapid, p.radialZ, stockR(job) + p.clearance + 5);
             mk(Move::Rapid, p.radialZ, top);
             double r = s;
-            if (p.peck > 0)
-                while (r - p.peck > s - p.depth + 1e-9) {
-                    r -= p.peck;
+            if (peck > 0)
+                while (r - peck > s - p.depth + 1e-9) {
+                    r -= peck;
                     mk(Move::Feed, p.radialZ, r);
                     mk(Move::Rapid, p.radialZ, top);
                     mk(Move::Rapid, p.radialZ, r + 0.5);
                 }
             mk(Move::Feed, p.radialZ, s - p.depth);
+            if (tapping) mk(Move::Feed, p.radialZ, top);
             mk(Move::Rapid, p.radialZ, stockR(job) + p.clearance + 5);
         }
     }
+}
+
+// Delik işleminin tam çapta derinliği (uç konisi hariç)
+double fullDepth(const Operation &op, const Tool &t) {
+    if (op.kind == OpKind::Drill && op.p.fullDiaDepth) return op.p.depth;
+    return op.p.depth - t.dia / 2 / std::tan(deg(std::clamp(t.pointAngle, 60.0, 179.0) / 2));
+}
+
+// Kılavuzdan önceki delik: çapı ve derinliği dişe uygun mu
+void checkTapHole(Operation &op, const Job &job, const Tool &t, int index) {
+    const OpParams &p = op.p;
+    const OpKind pre = op.kind == OpKind::Tap ? OpKind::Drill : op.kind == OpKind::CTapAxial ? OpKind::CDrillAxial : OpKind::CDrillRadial;
+    const QString want = QStringLiteral("M%1x%2 için Ø%3 matkap").arg(t.dia).arg(p.pitch).arg(std::round((t.dia - p.pitch) * 10) / 10);
+    double dia = op.kind == OpKind::Tap ? job.stock.boreDia : 0, depth = dia > 0 ? 1e9 : 0;
+    for (int i = 0; i < index && i < int(job.ops.size()); ++i) {
+        const Operation &o = job.ops[size_t(i)];
+        const Tool *d = o.kind == pre ? job.tool(o.p.station) : nullptr;
+        if (!d) continue;
+        if (pre == OpKind::CDrillAxial && std::abs(o.p.pcd - p.pcd) > 0.02) continue;
+        if (pre == OpKind::CDrillRadial && std::abs(o.p.radialZ - p.radialZ) > 0.02) continue;
+        if (pre != OpKind::Drill) {  // kılavuzun her açısında delik olmalı
+            bool all = true;
+            for (int a = 0; a < p.holeCount && all; ++a) {
+                const double turns = (p.startAngle + 360.0 * a / std::max(1, p.holeCount) - o.p.startAngle) * std::max(1, o.p.holeCount) / 360.0;
+                all = std::abs(turns - std::round(turns)) < 1e-3 * std::max(1, o.p.holeCount);
+            }
+            if (!all) continue;
+        }
+        if (d->dia > dia + 1e-6) { dia = d->dia; depth = fullDepth(o, *d); }
+        else if (std::abs(d->dia - dia) < 1e-6) depth = std::max(depth, fullDepth(o, *d));
+    }
+    if (dia <= 0) { op.warnings << QStringLiteral("Önce delik gerekli: %1").arg(want); return; }
+    if (dia < t.dia - 1.3 * p.pitch || dia > t.dia - 0.7 * p.pitch) op.warnings << QStringLiteral("Ön delik Ø%1: %2 gerekir").arg(dia).arg(want);
+    const bool through = op.kind == OpKind::Tap && job.profile.valid() && depth >= -job.profile.zMin - 0.01;
+    if (!through && p.depth > depth - 2 * p.pitch + 1e-6)
+        op.warnings << QStringLiteral("Kılavuz dibe çarpabilir: deliğin tam çaplı boyu %1 mm, diş boyu en çok %2 mm olmalı")
+                           .arg(depth, 0, 'f', 1).arg(std::max(0.0, depth - 2 * p.pitch), 0, 'f', 1);
 }
 
 // İlerleme yüzdesi ve dalma ilerlemesi yüzdesi
 void applyFeedRates(Operation &op, const Tool &t) {
     const OpParams &p = op.p;
     const OpKind k = op.kind;
-    if (k == OpKind::ThreadOD || k == OpKind::ThreadID || k == OpKind::ThreadProfile || k == OpKind::CDrillAxial || k == OpKind::CDrillRadial)
+    if (k == OpKind::ThreadOD || k == OpKind::ThreadID || k == OpKind::ThreadProfile || isCDrill(k) || isTap(k))
         return;
     const double fp = std::clamp(p.feedPct, 1.0, 1000.0) / 100.0;
     const bool turning = k == OpKind::RoughOD || k == OpKind::RoughID || k == OpKind::FinishOD || k == OpKind::FinishID ||
@@ -2710,7 +2780,7 @@ Operation makeOperation(OpKind k, const Job &job) {
     const ToolKind want = defaultToolKind(k);
     const Tool *best = nullptr;
     for (const Tool &t : job.tools) {
-        if (!toolFits(k, t.kind)) continue;
+        if (!toolFits(k, t)) continue;
         if (!best) best = &t;
         // C ekseni: frezede parmak freze, delikte matkap
         if (t.isLive() && best->isLive() && t.endMill == isCMill(k) && best->endMill != isCMill(k)) best = &t;
@@ -2797,6 +2867,27 @@ Operation makeOperation(OpKind k, const Job &job) {
         p.dwell = k == OpKind::CenterDrill ? 0.5 : 0;
         p.drillCycle = 0;
         break;
+    case OpKind::Tap: case OpKind::CTapAxial: case OpKind::CTapRadial: {
+        p.css = false;
+        p.clearance = 5;   // kılavuz devrini alıp dönsün diye alından açık başlar
+        p.peck = 0;
+        p.pitch = best ? best->pitch : 1.25;
+        p.depth = 15;
+        p.pcd = prof.valid() ? std::max(5.0, prof.outerAt(-0.01) + std::max(0.0, prof.innerAt(-0.01))) : 40;
+        p.radialZ = prof.valid() ? prof.zMin / 3 : -10;
+        if (best) p.liveRpm = rpmFromVc(best->vc, best->dia, 6000);
+        else p.vc = 10;  // takım yoksa da kılavuz hızı
+        // yerini ve boyunu diş altı matkabından alır
+        const OpKind pre = k == OpKind::Tap ? OpKind::Drill : k == OpKind::CTapAxial ? OpKind::CDrillAxial : OpKind::CDrillRadial;
+        for (auto it = job.ops.rbegin(); it != job.ops.rend(); ++it) {
+            const Tool *d = it->kind == pre ? job.tool(it->p.station) : nullptr;
+            if (!d || (best && std::abs(d->dia - best->tapDrillDia()) > 0.3 * best->pitch)) continue;
+            p.pcd = it->p.pcd; p.holeCount = it->p.holeCount; p.startAngle = it->p.startAngle; p.radialZ = it->p.radialZ;
+            p.depth = std::max(p.pitch, std::floor(fullDepth(*it, *d) - 3 * p.pitch));
+            break;
+        }
+        break;
+    }
     case OpKind::CMillFace: case OpKind::CMillSide:
         p.css = false;
         p.clearance = 2;
@@ -2819,7 +2910,7 @@ Operation makeOperation(OpKind k, const Job &job) {
     // malzemeye göre kesme hızı
     const double mf = materialVcFactor(job.material);
     p.vc = std::round(p.vc * mf);
-    if (k == OpKind::CDrillAxial || k == OpKind::CDrillRadial || isCMill(k)) p.liveRpm = int(std::round(p.liveRpm * mf));
+    if (isCDrill(k) || isCMill(k)) p.liveRpm = int(std::round(p.liveRpm * mf));
     // tüm işlemler G97 sabit devir (G50 / G96 yok): devir kesme hızı ve referans çaptan
     p.css = false;
     p.maxRpm = 10000;  // devir sınırı tezgah ayarından (İş mili en yüksek devir)
@@ -2830,6 +2921,8 @@ Operation makeOperation(OpKind k, const Job &job) {
 }
 
 bool isCMill(OpKind k) { return k == OpKind::CMillFace || k == OpKind::CMillSide; }
+bool isTap(OpKind k) { return k == OpKind::Tap || k == OpKind::CTapAxial || k == OpKind::CTapRadial; }
+bool isCDrill(OpKind k) { return k == OpKind::CDrillAxial || k == OpKind::CDrillRadial || k == OpKind::CTapAxial || k == OpKind::CTapRadial; }
 
 int rpmFromVc(double vc, double dia, int cap) {
     const double n = vc * 1000.0 / (3.14159265358979 * std::max(1.0, dia));
@@ -2846,7 +2939,7 @@ double rpmRefDia(const Operation &op, const Job &job) {
         break;
     case OpKind::FaceGrooveRough: case OpKind::FaceGrooveFinish: return std::max(1.0, p.fgOuterDia);
     case OpKind::StraightTurn: return std::max(p.straightDia, job.stock.diameter);
-    case OpKind::Drill: case OpKind::CenterDrill: return t ? std::max(1.0, t->dia) : 10.0;
+    case OpKind::Drill: case OpKind::CenterDrill: case OpKind::Tap: return t ? std::max(1.0, t->dia) : 10.0;
     case OpKind::ThreadOD: case OpKind::ThreadID: case OpKind::ThreadProfile: return std::max(1.0, p.threadDia);
     default: break;
     }
@@ -3037,9 +3130,14 @@ bool compute(Operation &op, const Job &job, int index) {
         op.warnings << QStringLiteral("T%1 istasyonunda takım yok").arg(op.p.station);
         return false;
     }
-    if (!toolFits(op.kind, t->kind)) op.warnings << QStringLiteral("Takım (%1) bu işleme uygun değil").arg(toolKindName(t->kind));
+    if (!toolFits(op.kind, *t)) op.warnings << QStringLiteral("Takım (%1) bu işleme uygun değil").arg(t->tap ? QStringLiteral("Kılavuz") : toolKindName(t->kind));
+    if (isTap(op.kind)) {  // kılavuzda ilerleme = adım
+        op.p.feed = op.p.pitch;
+        op.p.liveFeed = op.p.pitch * op.p.liveRpm;
+    }
     const bool needProfile = op.kind != OpKind::Face && op.kind != OpKind::Drill && op.kind != OpKind::CenterDrill &&
                              op.kind != OpKind::ThreadOD && op.kind != OpKind::ThreadID && op.kind != OpKind::CDrillAxial &&
+                             op.kind != OpKind::Tap && op.kind != OpKind::CTapAxial &&
                              op.kind != OpKind::StraightTurn && op.kind != OpKind::ThreadProfile &&
                              op.kind != OpKind::FaceGrooveRough && op.kind != OpKind::FaceGrooveFinish && !isCMill(op.kind);
     op.compContour.clear();
@@ -3073,6 +3171,8 @@ bool compute(Operation &op, const Job &job, int index) {
     case OpKind::ThreadOD: case OpKind::ThreadID: computeThread(op, job, *t, span); break;
     case OpKind::Drill: case OpKind::CenterDrill: computeDrill(op, job, *t, span); break;
     case OpKind::CDrillAxial: case OpKind::CDrillRadial: computeCDrill(op, job, *t); break;
+    case OpKind::Tap: computeDrill(op, job, *t, span); checkTapHole(op, job, *t, index); break;
+    case OpKind::CTapAxial: case OpKind::CTapRadial: computeCDrill(op, job, *t); checkTapHole(op, job, *t, index); break;
     case OpKind::CMillFace: case OpKind::CMillSide: computeMillSpan(op, job, *t, span); break;
     default: break;
     }

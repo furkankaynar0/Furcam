@@ -639,17 +639,19 @@ std::vector<OpKind> featureOps(const LatheFeature &f) {
     case LatheFeature::InnerProfile: return {K::RoughID, K::FinishID};
     case LatheFeature::InnerGroove: return {K::GrooveID, K::FinishGroove};
     case LatheFeature::InnerThread: return {K::ThreadID};
-    case LatheFeature::CenterHole: return {K::Drill, K::CenterDrill};
-    case LatheFeature::AxialHoles: return {K::CDrillAxial};
-    case LatheFeature::RadialHoles: return {K::CDrillRadial};
+    case LatheFeature::CenterHole: return {K::Drill, K::CenterDrill, K::Tap};
+    case LatheFeature::AxialHoles: return {K::CDrillAxial, K::CTapAxial};
+    case LatheFeature::RadialHoles: return {K::CDrillRadial, K::CTapRadial};
     case LatheFeature::FaceMill: return {K::CMillFace};
     case LatheFeature::SideMill: return {K::CMillSide};
     default: return {};
     }
 }
 
-void applyFeature(Operation &op, const LatheFeature &f, const Job &) {
+void applyFeature(Operation &op, const LatheFeature &f, const Job &job) {
     OpParams &p = op.p;
+    // kör delikte kılavuz dibe 3 adım kala durur, boydan boya delikte 3 adım taşar
+    auto tapDepth = [&](bool through) { return through ? f.depth + 3 * p.pitch : std::max(p.pitch, f.depth - 3 * p.pitch); };
     switch (f.type) {
     case LatheFeature::OuterProfile: case LatheFeature::InnerProfile:
         break;  // tüm profil (kısmi işleme v0.38'de kaldırıldı)
@@ -671,18 +673,19 @@ void applyFeature(Operation &op, const LatheFeature &f, const Job &) {
         break;
     case LatheFeature::CenterHole:
         if (op.kind == OpKind::Drill) { p.depth = f.depth; p.fullDiaDepth = true; }
+        if (op.kind == OpKind::Tap) p.depth = tapDepth(job.profile.valid() && f.depth >= -job.profile.zMin - 0.01);
         break;
     case LatheFeature::AxialHoles:
         p.pcd = f.pcd;
         p.holeCount = f.count;
         p.startAngle = f.angle;
-        p.depth = f.depth;
+        p.depth = isTap(op.kind) ? tapDepth(job.profile.valid() && f.depth >= -job.profile.zMin - 0.01) : f.depth;
         break;
     case LatheFeature::RadialHoles:
         p.radialZ = f.zFront;
         p.holeCount = f.count;
         p.startAngle = f.angle;
-        p.depth = f.depth;
+        p.depth = isTap(op.kind) ? tapDepth(false) : f.depth;
         break;
     case LatheFeature::FaceMill: case LatheFeature::SideMill:
         op.mill = f.mill;

@@ -5,6 +5,7 @@
 #include "Lathe.h"
 #include "LatheMilled.h"
 #include "LatheFeatures.h"
+#include "LatheStrategy.h"
 #include "OpMemoryDialogs.h"
 #include "OpMemoryLathe.h"
 #include "SetupSheet.h"
@@ -137,6 +138,11 @@ public:
     // Unsur Bul: pencere (showDialog) ve bulunan unsurlar
     void findFeatures(bool showDialog = true);
     const std::vector<lathe::LatheFeature> &features() const { return m_features; }
+    // Unsur İşle: unsurlardan kurallarla işlem listesi (LatheExtras.cpp). showDialog kapalıysa işaretli gelenler eklenir
+    void autoProgram(bool showDialog = true);
+    lathe::AutoPlan autoPlan(const lathe::AutoRules &rules) const;
+    static lathe::AutoRules autoRules();      // saklanan kurallar
+    int applyAutoPlan(const lathe::AutoPlan &plan, const std::vector<int> &rows, const std::map<int, int> &numbers, bool replace);
     void addOperationForFeature(int feature, lathe::OpKind k, bool showDialog = true);
     void selectFeature(int i);
     // Ayar paneli işlemleri

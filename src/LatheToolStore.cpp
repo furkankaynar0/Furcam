@@ -48,15 +48,15 @@ std::vector<Tool> loadLatheLibrary() {
         }
     }
     if (v.empty()) v = standardCatalog();
-    // v0.39: kayıtlı depoya standart tahrikli parmak frezeler bir kez eklenir
-    if (QSettings().value(QStringLiteral("lathe/libraryRev"), 0).toInt() < 2) {
+    // kayıtlı depoya sonradan gelen standart takımlar bir kez eklenir (v0.39 parmak frezeler, v0.82 kılavuzlar)
+    if (QSettings().value(QStringLiteral("lathe/libraryRev"), 0).toInt() < 3) {
         for (const Tool &c : standardCatalog()) {
-            if (!c.endMill) continue;
+            if (!c.endMill && !c.tap) continue;
             bool have = false;
             for (const Tool &t : v) have = have || (t.name == c.name && t.kind == c.kind);
             if (!have) v.push_back(c);
         }
-        QSettings().setValue(QStringLiteral("lathe/libraryRev"), 2);
+        QSettings().setValue(QStringLiteral("lathe/libraryRev"), 3);
         if (!b.isEmpty()) saveLatheLibrary(v);
     }
     return v;
@@ -538,7 +538,7 @@ void LatheToolStoreDialog::refresh() {
             setNum(12, t.holderL, num(t.holderL, 0));
             setNum(13, t.isInternal() ? t.dia : 0, t.isInternal() ? num(t.dia, 0) : QString());
         } else {
-            it->setText(1, toolKindName(t.kind) + (t.endMill ? QStringLiteral(" · parmak freze") : t.isLive() ? QStringLiteral(" · matkap") : QString()));
+            it->setText(1, toolKindName(t.kind) + (t.tap ? QStringLiteral(" · kılavuz x%1").arg(t.pitch) : t.endMill ? QStringLiteral(" · parmak freze") : t.isLive() ? QStringLiteral(" · matkap") : QString()));
             setNum(2, t.dia, num(t.dia, 2));
             setNum(3, t.pointAngle, QString::number(t.pointAngle));
             it->setText(4, t.holder);

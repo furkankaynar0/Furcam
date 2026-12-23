@@ -580,6 +580,7 @@ private:
             switch (m) {
             case 3: case 4: spindle = true; break;
             case 5: spindle = false; break;
+            case 29: if (!live) spindle = true; break;  // rijit kılavuz: iş milini G84 çevrimi döndürür
             case 13: case 14: if (m_d == Dialect::Lathe) live = true; else spindle = true; break;
             case 15: if (m_d == Dialect::Lathe) live = false; break;
             case 2: case 30: m_end = true; break;

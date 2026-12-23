@@ -18,7 +18,7 @@ constexpr double kPiM = 3.14159265358979323846;
 double rad(double deg) { return deg * kPiM / 180.0; }
 
 // Çalışma koordinatı: x, y = yarıçap bileşenleri (C = 0 yönü +x), z = torna Z
-bool isMilling(OpKind k) { return k == OpKind::CMillFace || k == OpKind::CMillSide || k == OpKind::CDrillAxial || k == OpKind::CDrillRadial; }
+bool isMilling(OpKind k) { return k == OpKind::CMillFace || k == OpKind::CMillSide || isCDrill(k); }
 
 int circleSegments(double r) { return std::clamp(int(std::ceil(2 * kPiM * std::sqrt(std::max(0.5, r)) * 2.2)), 20, 72); }
 
@@ -68,10 +68,10 @@ struct MilledStock::Impl {
     void add(const Job &job, const Operation &op, int from, int to) {
         const Tool *t = job.tool(op.p.station);
         if (!t || !isMilling(op.kind) || op.moves.empty()) return;
-        const bool axial = op.kind == OpKind::CMillFace || op.kind == OpKind::CDrillAxial;
+        const bool axial = op.kind == OpKind::CMillFace || op.kind == OpKind::CDrillAxial || op.kind == OpKind::CTapAxial;
         Cutter k;
-        k.r = std::max(0.05, t->dia / 2);
-        if (!t->endMill) k.tip = k.r / std::tan(rad(std::clamp(t->pointAngle, 30.0, 179.0) / 2));
+        k.r = std::max(0.05, (t->tap ? t->tapDrillDia() : t->dia) / 2);
+        if (!t->endMill && !t->tap) k.tip = k.r / std::tan(rad(std::clamp(t->pointAngle, 30.0, 179.0) / 2));
         const double outer = (axial ? job.stock.faceAllow : job.stock.diameter / 2) + 5;
         std::vector<Manifold> parts;
         // Alından freze: aynı Z'deki hareketler tek 2B alan olarak toplanır (kontur köşeleri tam çıkar)
