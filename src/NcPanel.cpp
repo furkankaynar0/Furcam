@@ -159,6 +159,8 @@ void NcView::paintGutter(QPaintEvent *e) {
     }
 }
 
+void colorizeNc(NcView *view) { new NcColors(view->document()); }
+
 // ---- Koddan takım konumu ----
 NcPosition ncPositionAt(const QString &code, int line) {
     static const QRegularExpression word(QStringLiteral("([A-Z])\\s*(-?\\d*\\.?\\d+)"));

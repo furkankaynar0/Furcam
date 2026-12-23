@@ -10,6 +10,7 @@
 #include "Viewer.h"
 #include "RibbonIcons.h"
 #include "Art.h"
+#include "NcCheckDialog.h"
 #include "NcPanel.h"
 #include "SimUi.h"
 #include "Theme.h"
@@ -119,7 +120,8 @@ void LatheView::setJob(const Job *job) {
 }
 
 void LatheView::setTool(const Tool *t, double z, double r, double c) {
-    m_tool = t;
+    if (t && t != &m_toolCopy) m_toolCopy = *t;
+    m_tool = t ? &m_toolCopy : nullptr;
     m_tz = z;
     m_tr = r;
     m_tc = c;
@@ -275,6 +277,7 @@ void LatheView::paintEvent(QPaintEvent *) {
         const Region reg = m_remaining ? *m_remaining : stockRegion(st);
         const QColor raw = m_remaining ? QColor(186, 194, 205) : kStock;
         for (int m : {1, -1}) {
+            if (m < 0 && m_remaining && m_bothSides) break;
             QPainterPath path;
             path.setFillRule(Qt::OddEvenFill);
             for (const Poly &q : reg) path.addPolygon(polyTo(q, S, m < 0));
@@ -285,11 +288,13 @@ void LatheView::paintEvent(QPaintEvent *) {
         }
     }
 
+    // parça ve yollar: çubuk çekildiyse onunla birlikte kayar
+    auto S2 = [this](double z, double r) { return toScreen(z + m_shift, r); };
     // parça kesiti
     if (pr.valid()) {
         const Poly sec = pr.section();
         for (int m : {1, -1}) {
-            QPolygonF poly = polyTo(sec, S, m < 0);
+            QPolygonF poly = polyTo(sec, S2, m < 0);
             if (!m_remaining) {
                 p.setPen(Qt::NoPen);
                 p.setBrush(cylinder(pr.maxR, QColor(188, 196, 207), 240));
@@ -344,14 +349,14 @@ void LatheView::paintEvent(QPaintEvent *) {
             c.setAlpha(alpha);
             QPen pen(c, b.type == Move::Rapid ? 1.0 : (selected ? 1.6 : 1.0), b.type == Move::Rapid ? Qt::DashLine : Qt::SolidLine);
             p.setPen(pen);
-            p.drawLine(S(a.z, a.r), S(b.z, b.r));
+            p.drawLine(S2(a.z, a.r), S2(b.z, b.r));
         }
     }
 
     // seçili unsur
     if (m_hl.size() >= 2) {
         QPolygonF hp;
-        for (const QPointF &q : m_hl) hp << S(q.x(), q.y());
+        for (const QPointF &q : m_hl) hp << S2(q.x(), q.y());
         p.setPen(QPen(QColor(230, 20, 160, 200), 5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p.drawPolyline(hp);
     }
@@ -416,6 +421,8 @@ void LatheView::paintEvent(QPaintEvent *) {
 // ============================================================================
 // LatheWorkspace
 // ============================================================================
+
+namespace { constexpr int kPullSteps = 25; }  // çubuk çekme animasyonu: 25 kare (1 sn)
 
 LatheWorkspace::LatheWorkspace(QWidget *parent) : QWidget(parent) {
     {
@@ -568,6 +575,13 @@ LatheWorkspace::LatheWorkspace(QWidget *parent) : QWidget(parent) {
             m_chuckSpin = std::fmod(m_chuckSpin + 37.0, 360.0);  // görsel ayna / tahrikli takım dönüşü
             m_liveSpin = std::fmod(m_liveSpin + 53.0, 360.0);
             const int v = m_simSlider->value() + step;
+            if (m_pullAt > 0 && m_simSlider->value() < m_pullAt && v >= m_pullAt && m_pullStep < kPullSteps) {
+                // çubuk çekme: kater kanalda beklerken çubuk adım adım gelir
+                if (m_simSlider->value() != m_pullAt - 1) { m_simSlider->setValue(m_pullAt - 1); return; }
+                ++m_pullStep;
+                simSeek(m_pullAt - 1);
+                return;
+            }
             if (v >= m_simSlider->maximum()) {
                 m_simSlider->setValue(m_simSlider->maximum());
                 m_simTimer->stop();
@@ -575,7 +589,7 @@ LatheWorkspace::LatheWorkspace(QWidget *parent) : QWidget(parent) {
             } else
                 m_simSlider->setValue(v);
         });
-        connect(m_simSlider, &QSlider::valueChanged, this, [this](int v) { simSeek(v); });
+        connect(m_simSlider, &QSlider::valueChanged, this, [this](int v) { m_pullStep = 0; simSeek(v); });
         connect(m_playBtn, &QToolButton::clicked, this, [this] {
             if (!m_simOn) startSimulation();
             if (m_simTimer->isActive()) { m_simTimer->stop(); setPlayIcon(m_playBtn, false); }
@@ -766,6 +780,7 @@ QWidget *LatheWorkspace::buildOpsTab() {
                 setOpTool(idx, st);
             });
         }
+        m.addAction(QStringLiteral("Kesme değerlerini sakla (denendi)"), this, [this] { rememberCut(m_sel); });
         m.addAction(QStringLiteral("Kopyala"), this, [this] {
             if (m_sel < 0) return;
             Operation c = m_job.ops[m_sel];
@@ -1175,6 +1190,7 @@ void LatheWorkspace::opsChanged() {
     if (m_simOn) { m_simOn = false; m_simTimer->stop(); m_view->setRemaining(nullptr); m_view->setTool(nullptr, 0, 0); m_view->setPathLimit(-1, -1); m_simTool = nullptr; m_3dMeshDirty = true;
         m_simCard->hide(); m_simTime->clear(); m_simSlider->setParts({}); m_simSlider->setEnabled(false); setPlayIcon(m_playBtn, false); }
     m_simCache.reset();
+    simReset();
     updateMachine3D();
     refreshOps();
     emit changed();
@@ -1197,6 +1213,7 @@ void LatheWorkspace::addOperation(OpKind k, bool showDialog) {
     if (!ensureToolFor(k, showDialog)) return;
     Operation op = makeOperation(k, m_job);
     applyActiveTool(op);
+    opmem::applyCut(op, m_job);
     if (showDialog && !(LatheOpDialog(op, m_job, this).exec() == QDialog::Accepted)) return;
     const int at = insertIndexFor(op.p.station);
     m_job.ops.insert(m_job.ops.begin() + at, op);
@@ -1336,6 +1353,8 @@ void LatheWorkspace::changeProgramTool(int station, const Tool &t) {
         for (Operation &o : m_job.ops)
             if (o.p.station == to) o.dirty = true;
     m_simCache.reset();
+    m_milled.clear();
+    m_pullRegion.reset();
     toolsUpdated(m_job.tools);
 }
 
@@ -1367,6 +1386,7 @@ void LatheWorkspace::setOpTool(int index, int station) {
     if (!toolFits(op.kind, t->kind)) op.kind = k;
     m_activeTool = station;
     applyActiveTool(op);  // takımın kesme değerleri de gelir
+    opmem::applyCut(op, m_job);
     m_sel = index;
     compute(op, m_job, index);
     for (int j = index + 1; j < int(m_job.ops.size()); ++j) m_job.ops[size_t(j)].dirty = true;  // sonrakiler buna bağlı olabilir
@@ -1453,7 +1473,13 @@ void LatheWorkspace::startSimulation() {
     m_ncToolShown = false;
     m_simOn = true;
     updateCard();
+    simReset();
     m_simCache = makeSimCache();
+    m_pull = barPullInfo(m_job, m_post);
+    if (m_pull.op >= 0) {
+        m_pullAt = m_pull.move;
+        for (int i = 0; i < m_pull.op; ++i) m_pullAt += int(m_job.ops[size_t(i)].moves.size());
+    }
     if (m_simMachineBtn && m_simMachineBtn->isChecked() && !is3D()) set3D(true);
     m_simSlider->blockSignals(true);
     m_simSlider->setRange(0, std::max(0, simTotal() - 1));
@@ -1464,6 +1490,17 @@ void LatheWorkspace::startSimulation() {
     simSeek(0);
 }
 
+void LatheWorkspace::simReset() {
+    m_milled.clear();
+    m_pull = BarPullInfo();
+    m_pullAt = -1;
+    m_pullStep = 0;
+    m_simShift = 0;
+    m_pullRegion.reset();
+    m_simRaw.clear();
+    m_view->setPartShift(0);
+}
+
 void LatheWorkspace::simSeek(int g) {
     if (!m_simOn) return;
     int oi = 0, mi = g;
@@ -1472,15 +1509,40 @@ void LatheWorkspace::simSeek(int g) {
     if (oi < 0) return;
     if (!m_simCache) m_simCache = makeSimCache();
     m_sim = simulate(m_job, oi, mi, m_simCache.get());
-    m_view->setRemaining(&m_sim.remaining);
+    m_milled.seek(m_job, oi, mi);
+    const bool pulling = m_pullStep > 0 && g == m_pullAt - 1;
+    m_simShift = m_pullAt < 0 ? 0 : g >= m_pullAt ? m_pull.dz : pulling ? m_pull.dz * m_pullStep / kPullSteps : 0;
+    if (pulling) {
+        if (!m_pullRegion) {
+            // kater çekme derinliğinde: hareketin o yarıçapa kadarki kısmı
+            Job j = m_job;
+            auto &mv = j.ops[size_t(m_pull.op)].moves;
+            mv.resize(size_t(m_pull.move) + 1);
+            mv.back().r = m_pull.r;
+            m_pullRegion = std::make_shared<const Region>(simulate(j, m_pull.op, m_pull.move).remaining);
+        }
+        m_sim.remaining = *m_pullRegion;
+    }
+    m_simRaw = m_sim.remaining;
+    const double simC = mi >= 0 && mi < int(m_job.ops[size_t(oi)].moves.size()) ? m_job.ops[size_t(oi)].moves[size_t(mi)].c : 0;
+    const bool milled = !m_milled.empty();
+    if (milled) m_sim.remaining = m_milled.section(m_simRaw, simC);
+    if (m_simShift != 0) {
+        const double back = m_job.stock.faceAllow - m_job.stock.length + 1e-3;  // çubuğun arkası aynanın içinde: yeri aynı kalır
+        for (Poly &q : m_sim.remaining)
+            for (QPointF &pt : q) if (pt.x() > back) pt.rx() += m_simShift;
+    }
+    m_view->setPartShift(m_simShift);
+    m_view->setRemaining(&m_sim.remaining, milled);
     m_view->setPathLimit(oi, mi);
     const Operation &op = m_job.ops[oi];
     const Tool *t = m_job.tool(op.p.station);
     if (mi >= 0 && mi < int(op.moves.size())) {
-        m_view->setTool(t, op.moves[mi].z, op.moves[mi].r, op.moves[mi].c);
-        m_simTool = t;
-        m_simZ = op.moves[mi].z;
-        m_simR = op.moves[mi].r;
+        if (t) m_simToolCopy = *t;
+        m_simTool = t ? &m_simToolCopy : nullptr;
+        m_simZ = (pulling ? op.moves[size_t(m_pull.move)].z : op.moves[mi].z) + m_simShift;
+        m_simR = pulling ? m_pull.r : op.moves[mi].r;
+        m_view->setTool(t, m_simZ, m_simR, op.moves[mi].c);
         m_simC = op.moves[mi].c;
     }
     m_simOp = oi;
@@ -1491,9 +1553,12 @@ void LatheWorkspace::simSeek(int g) {
     QList<QPair<QString, QString>> rows = {{QStringLiteral("Şu an"), QStringLiteral("%1. %2").arg(oi + 1).arg(op.title())},
                                            {QStringLiteral("Takım"), t ? QStringLiteral("%1 %2").arg(t->tCode(), t->name) : QStringLiteral("yok")}};
     if (mi >= 0 && mi < int(op.moves.size()))
-        rows.push_back({QStringLiteral("Konum"), QStringLiteral("X %1  Z %2%3").arg(2 * op.moves[mi].r, 0, 'f', 3).arg(op.moves[mi].z, 0, 'f', 3)
+        rows.push_back({QStringLiteral("Konum"), QStringLiteral("X %1  Z %2%3").arg(2 * m_simR, 0, 'f', 3).arg(m_simZ, 0, 'f', 3)
                                                      .arg(cAxisOp(op.kind) ? QStringLiteral("  C %1").arg(m_simC, 0, 'f', 3) : QString())});
     rows.push_back({QStringLiteral("Hareket"), QStringLiteral("%1 / %2").arg(g + 1).arg(simTotal())});
+    if (m_simShift != 0)
+        rows.push_back({QStringLiteral("Çubuk"), pulling ? QStringLiteral("ayna açık, çekiliyor: %1 / %2 mm").arg(m_simShift, 0, 'f', 1).arg(m_pull.dz, 0, 'f', 1)
+                                                         : QStringLiteral("%1 mm çekildi").arg(m_pull.dz, 0, 'f', 1)});
     const QStringList hits = m_machineHits + m_sim.warnings;
     for (int i = 0; i < std::min(3, int(hits.size())); ++i) rows.push_back({QStringLiteral("Dikkat"), hits[i].size() > 70 ? hits[i].left(68) + QStringLiteral("…") : hits[i]});
     if (hits.size() > 3) rows.push_back({QString(), QStringLiteral("ve %1 uyarı daha").arg(hits.size() - 3)});
@@ -1711,6 +1776,7 @@ void LatheWorkspace::closeSim() {
     m_simSlider->setEnabled(false);
     m_simTool = nullptr;
     m_simCache.reset();
+    simReset();
     m_machineHits.clear();
     m_3dMeshDirty = true;
     viewsChanged(true);
@@ -1837,6 +1903,82 @@ void LatheWorkspace::settleUndo() {
     m_redo.clear();
     m_base = std::move(now);
     emit undoChanged();
+}
+
+// NC Kontrol: yazılan / elle değiştirilen / eski torna programı
+NcCheckDialog *LatheWorkspace::openNcCheck(const QString &file) {
+    NcCheckSetup s;
+    s.dialect = nc::Dialect::Lathe;
+    s.control = QStringLiteral("Fanuc 0i-TF Plus");
+    s.options.maxRpm = m_post.maxRpm;
+    s.options.toolChangeSec = 3;
+    s.baseName = QFileInfo(m_job.source == 0 ? m_modelName : m_drawingName).completeBaseName();
+    bool ready = !m_job.ops.empty();
+    for (const Operation &o : m_job.ops) ready = ready && !o.dirty;
+    if (ready) s.code = postFanuc(m_job, m_post, nullptr);
+    if (!m_job.ops.empty())
+        for (const Tool &t : m_job.tools) s.options.knownTools.push_back(t.station);
+    const auto job = std::make_shared<Job>(m_job);
+    job->ops.clear();
+    const double dz = datumZ(m_job);
+    s.origin = QVector3D(float(dz), 0, 0);
+    const auto half = [](Viewer *v) { v->setSection(2, 0.02, true); };  // ön yarı kesik: iç işlemler de görünür
+    s.scene = [job, half](Viewer *v) {
+        v->setLatheMode(true);
+        Mesh m;
+        if (job->profile.valid()) appendColored(m, revolveRegion(partRegion(job->profile)), QVector3D(0.62f, 0.67f, 0.71f));
+        v->setMesh(m);
+        half(v);
+    };
+    s.material = [job, dz](const nc::Program &p, const std::function<bool(double)> &progress) {
+        NcMaterialResult r;
+        Job j = *job;
+        QStringList skipped;
+        bool live = false, later = false;
+        for (const nc::ToolUse &u : p.tools) {
+            if (u.lastStep <= u.firstStep) continue;
+            if (!j.tool(u.number)) {
+                const QString n = QStringLiteral("T%1").arg(u.number);
+                if (!skipped.contains(n)) skipped << n;
+                continue;
+            }
+            Operation o;
+            o.p.station = u.number;
+            o.name = QStringLiteral("T%1 (satır %2)").arg(u.number).arg(u.line + 1);
+            for (size_t i = u.firstStep; i < u.lastStep; ++i) {
+                const nc::Step &st = p.steps[i];
+                if (st.live) { live = true; continue; }
+                if (st.loop > 0) { later = true; continue; }  // seri işlemede ilk parça
+                const lathe::Move a{lathe::Move::Rapid, double(st.from.x()) + dz, double(st.from.z())}, b{st.type == nc::Step::Rapid ? lathe::Move::Rapid : st.type == nc::Step::Thread ? lathe::Move::Thread : lathe::Move::Feed, double(st.to.x()) + dz, double(st.to.z())};
+                if (st.type == nc::Step::Thread) o.kind = OpKind::ThreadOD;
+                if (o.moves.empty() || std::hypot(o.moves.back().z - a.z, o.moves.back().r - a.r) > 1e-3) o.moves.push_back(a);
+                o.moves.push_back(b);
+            }
+            if (!o.moves.empty()) j.ops.push_back(std::move(o));
+        }
+        if (j.ops.empty()) {
+            r.error = QStringLiteral("Programdaki takımlar bu işin taretinde yok (%1).").arg(skipped.join(QStringLiteral(", ")));
+            return r;
+        }
+        SimResult sim;
+        const auto cache = makeSimCache();
+        for (int i = 0; i < int(j.ops.size()); ++i) {
+            if (!progress(double(i) / double(j.ops.size()))) return r;
+            sim = simulate(j, i, -1, cache.get());
+        }
+        r.ok = true;
+        appendColored(r.mesh, revolveRegion(sim.remaining), QVector3D(0.86f, 0.66f, 0.36f));
+        r.messages = sim.warnings;
+        if (live) r.messages << QStringLiteral("Bilgi: tahrikli takım (C ekseni) hareketleri talaş kaldırmada yok, yalnız yolu çizilir");
+        if (later) r.messages << QStringLiteral("Bilgi: seri işlemede yalnız ilk parça hesaplandı");
+        if (!skipped.isEmpty()) r.messages << QStringLiteral("%1 bu işin takımlarında olmadığı için hesaba katılmadı").arg(skipped.join(QStringLiteral(", ")));
+        return r;
+    };
+    auto *d = new NcCheckDialog(std::move(s), this);
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    if (!file.isEmpty()) d->openFile(file);
+    d->show();
+    return d;
 }
 
 void LatheWorkspace::selectOp(int i) {
@@ -2075,6 +2217,8 @@ void LatheWorkspace::demo(double frac) {
             if (k == OpKind::FinishOD) { op.p.compMode = 1; op.p.leadInRadius = 1; }
             if (k == OpKind::GrooveOD) op.p.grooveFinishPass = false;
         }
+        // FURCAM_LATHE_PULL=<kare 0-25>: çubuk çekme açık, simülasyon çekmenin o karesinde
+        if (k == OpKind::Part && qEnvironmentVariableIsSet("FURCAM_LATHE_PULL")) op.p.barPull = true;
         m_job.ops.push_back(op);
     }
     computeAll();
@@ -2082,8 +2226,21 @@ void LatheWorkspace::demo(double frac) {
     showTab(PanelOps);
     if (frac >= 0) {
         startSimulation();
-        m_simSlider->setValue(int(frac * m_simSlider->maximum()));
+        if (m_pullAt > 0) showBarPull(qEnvironmentVariableIntValue("FURCAM_LATHE_PULL"));
+        else m_simSlider->setValue(int(frac * m_simSlider->maximum()));
     }
+}
+
+void LatheWorkspace::showMachine(bool on) {
+    if (m_simMachineBtn && m_simMachineBtn->isChecked() != on) m_simMachineBtn->click();
+}
+
+double LatheWorkspace::showBarPull(int frame) {
+    if (m_pullAt <= 0) return 0;
+    m_simSlider->setValue(frame >= kPullSteps ? m_pullAt : m_pullAt - 1);
+    m_pullStep = frame >= kPullSteps ? 0 : std::max(0, frame);
+    simSeek(m_simSlider->value());
+    return m_simShift;
 }
 
 // ---------------- 3D görünüm ----------------
@@ -2160,11 +2317,7 @@ void LatheWorkspace::updateMachine3D() {
         m_view3d->setPartMesh(machine::LatheMachine::Coolant, m_simTool ? machine::latheCoolant(*m_simTool) : Mesh());
         m_machineStation = st;
     }
-    bool cOp = false;
-    if (m_simOp >= 0 && m_simOp < int(m_job.ops.size())) cOp = cAxisOp(m_job.ops[size_t(m_simOp)].kind);
-    // C ekseni: parça (ayna) C açısına döner, takım hep taret yönünde (45°, eğik yatak)
-    const double chuckDeg = cOp ? m_simC - 45.0 : m_chuckSpin;
-    const auto xf = machine::latheTransforms(m_machine3d->m, m_simZ, m_simR, chuckDeg, m_liveSpin, m_simTool);
+    const auto xf = machine::latheTransforms(m_machine3d->m, m_simZ, m_simR, chuckDeg(), m_liveSpin, m_simTool);
     for (int i = 0; i < int(xf.size()); ++i) m_view3d->setPartTransform(i, xf[size_t(i)]);
     m_view3d->setPartVisible(machine::LatheMachine::Turret, m_simTool != nullptr);
     m_view3d->setPartVisible(machine::LatheMachine::TurretBody, m_simTool != nullptr);
@@ -2180,11 +2333,32 @@ void LatheWorkspace::updateMachine3D() {
     m_machineHits = m_simTool ? machine::latheHits(m_machine3d->m, *m_simTool, m_simZ, m_simR) : QStringList();
 }
 
+// Aynanın açısı. C ekseni: parça (ayna) C açısına döner, takım hep taret yönünde (45°, eğik yatak)
+double LatheWorkspace::chuckDeg() const {
+    if (m_simShift != 0 && m_pullStep > 0) return 0;  // çubuk çekilirken ayna durur
+    const bool cOp = m_simOp >= 0 && m_simOp < int(m_job.ops.size()) && cAxisOp(m_job.ops[size_t(m_simOp)].kind);
+    return cOp ? m_simC - 45.0 : m_chuckSpin;
+}
+
 void LatheWorkspace::rebuild3DMesh() {
     if (!m_view3d) return;
     Mesh scene;
     const QVector3D partCol(0.76f, 0.79f, 0.83f), stockCol(0.82f, 0.84f, 0.88f), chuckCol(0.52f, 0.55f, 0.60f);
-    if (m_simOn) appendColored(scene, revolveRegion(m_sim.remaining, 64), stockCol);
+    if (m_simOn) {
+        Mesh body = m_milled.empty() ? revolveRegion(m_simRaw, 64) : m_milled.mesh(m_simRaw);
+        if (m_simShift != 0) {
+            const float back = float(m_job.stock.faceAllow - m_job.stock.length + 1e-3);
+            for (Triangle &t : body.triangles)
+                for (QVector3D &v : t.v) if (v.x() > back) v.setX(v.x() + float(m_simShift));
+        }
+        // tezgah görünümünde frezelenen yerler aynayla birlikte döner
+        if (machineView() && !m_milled.empty()) {
+            QMatrix4x4 rot;
+            rot.rotate(float(chuckDeg()), 1, 0, 0);
+            body.transform(rot);
+        }
+        appendColored(scene, body, stockCol);
+    }
     else if (!m_partWorld.empty()) appendColored(scene, m_partWorld, partCol);
     if (!machineView()) appendColored(scene, chuckMesh(m_job.stock), chuckCol);
     scene.name = m_modelName;
@@ -2211,9 +2385,9 @@ void LatheWorkspace::rebuild3DOverlay() {
     // takım yolları: X yukarı düzleminde (C ekseni işlemlerinde C açısında)
     // tezgah görünümünde parça C açısına göre döner, takım 45° (eğik yatak) yönünde durur
     const double rotOff = machineView() ? 45.0 - m_simC : 0.0;
-    auto P = [rotOff](const Move &m) {
+    auto P = [rotOff, this](const Move &m) {
         const double c = (m.c + rotOff) * 3.14159265358979 / 180.0;
-        return latheToWorld(m.z, m.r * std::cos(c), m.r * std::sin(c));
+        return latheToWorld(m.z + m_simShift, m.r * std::cos(c), m.r * std::sin(c));
     };
     const int limOp = m_simOn ? m_simOp : -1, limMove = m_simOn ? m_simMove : -1;
     for (int oi = 0; oi < int(m_job.ops.size()); ++oi) {
@@ -2678,6 +2852,7 @@ void LatheWorkspace::addOperationForFeature(int fi, OpKind k, bool showDialog) {
     Operation op = makeOperation(k, m_job);
     applyActiveTool(op);
     applyFeature(op, f, m_job);
+    opmem::applyCut(op, m_job);
     if (m_featOpt.profileIncludesGrooves && f.type == LatheFeature::OuterProfile) op.p.ignoreUndercuts = false;
     if (m_featOpt.innerIncludesGrooves && f.type == LatheFeature::InnerProfile) op.p.ignoreUndercuts = false;
     if (showDialog && !(LatheOpDialog(op, m_job, this).exec() == QDialog::Accepted)) return;

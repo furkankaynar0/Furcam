@@ -2,6 +2,7 @@
 #include <QThread>
 #include <QProgressDialog>
 #include <QEventLoop>
+#include "NcCheckDialog.h"
 #include "RotarySim.h"
 // Simülasyon oynatma: takım + tutucu yol boyunca hareket eder, ham parça kademeli işlenir.
 #include "MainWindow.h"
@@ -155,6 +156,22 @@ void MainWindow::buildSimBar() {
     sl->addWidget(m_secAxis);
     sl->addWidget(m_secSlider);
     sl->addWidget(m_secFlip);
+    m_simVise = new QCheckBox(QStringLiteral("Mengene"));
+    makeSwitch(m_simVise);
+    m_simVise->setFocusPolicy(Qt::NoFocus);
+    m_simVise->setToolTip(QStringLiteral("Açık: mengene (ya da pabuç) çizilir ve çarpışmada kontrol edilir.\n"
+                                         "Kapalı: parça mengenesiz görünür, mengeneye çarpma kontrol edilmez. Ölçüler kaybolmaz."));
+    auto *viseBox = new QWidget;
+    auto *vl = new QHBoxLayout(viseBox);
+    vl->setContentsMargins(10, 0, 8, 0);
+    vl->addWidget(m_simVise);
+    m_simModes->addPanel(viseBox);
+    connect(m_simVise, &QCheckBox::toggled, this, &MainWindow::setFixtureShown);
+    connect(m_simMachineBtn, &QToolButton::toggled, viseBox, [this, viseBox](bool on) {
+        viseBox->setVisible(on);
+        m_simModes->place();
+    });
+    viseBox->setVisible(m_simMachineBtn->isChecked());
     m_simModes->addPanel(secPanel);
     secPanel->hide();
     connect(toolBtn, &QToolButton::clicked, this, [this, toolBtn] {
@@ -384,10 +401,7 @@ void MainWindow::onSimulate(bool uptoSelected) {
     simBuildParts();
     m_simBar->show();
     m_simModes->show();
-    m_simMachine = std::make_shared<MillMachineHolder>();
-    m_simMachine->m = machine::buildMill(ctx.stock);
-    m_simMachine->m.travelX = m_machine.travelX;
-    m_simMachine->m.travelY = m_machine.travelY;
+    simBuildMachine();
     if (m_simMachineBtn->isChecked()) simApplyMachine(true);
     simSeek(0, true);
     if (m_player->totalLength() <= 0) {
@@ -507,6 +521,7 @@ void MainWindow::simUpdateUi() {
     if (m_simMachine && t && m_simMachineBtn->isChecked()) {
         const QStringList hits = machine::millHits(m_simMachine->m, p, *t);
         rows.push_back({QStringLiteral("Tutucu"), QString::fromLatin1(akkoHolderFor(*t).code)});
+        if (m_setups[size_t(m_setup)].fixture.hidden) rows.push_back({QStringLiteral("Mengene"), QStringLiteral("Kapalı, kontrol edilmiyor")});
         for (const QString &hit : hits) rows.push_back({QStringLiteral("Dikkat"), hit});
         state = hits.isEmpty() ? SimCard::Good : SimCard::Bad;
         title = hits.isEmpty() ? QStringLiteral("Bu konumda çarpışma yok") : QStringLiteral("Çarpışma var");
@@ -534,7 +549,27 @@ void MainWindow::simBuildParts() {
     m_simSlider->setParts(std::move(parts));
 }
 
-void MainWindow::simApplyMachine(bool on) {
+void MainWindow::simBuildMachine() {
+    const machine::Fixture &f = m_setups[size_t(m_setup)].fixture;
+    m_simMachine = std::make_shared<MillMachineHolder>();
+    m_simMachine->m = machine::buildMill(context().stock, f);
+    m_simMachine->m.travelX = m_machine.travelX;
+    m_simMachine->m.travelY = m_machine.travelY;
+    const QSignalBlocker block(m_simVise);
+    m_simVise->setChecked(!f.hidden && f.kind != machine::Fixture::None);
+}
+
+void MainWindow::setFixtureShown(bool on) {
+    machine::Fixture &f = m_setups[size_t(m_setup)].fixture;
+    f.hidden = !on;
+    if (on && f.kind == machine::Fixture::None) f.kind = machine::Fixture::Auto;
+    if (!m_player || !m_simMachine) return;
+    simBuildMachine();
+    if (m_simMachineBtn->isChecked()) simApplyMachine(true, true);
+    simSeek(m_player->position(), false);
+}
+
+void MainWindow::simApplyMachine(bool on, bool keepView) {
     if (on && m_simMachine) {
         std::vector<Mesh> parts = m_simMachine->m.parts;
         m_viewer->setParts(std::move(parts));
@@ -549,14 +584,14 @@ void MainWindow::simApplyMachine(bool on) {
         m_viewer->setParts({});
         m_viewer->setFitBox(Bounds());
     }
-    m_viewer->fitAll();
+    if (!keepView) m_viewer->fitAll();
 }
 
 QStringList MainWindow::simMachineHits(const std::vector<const Operation *> &list) const {
     // Tüm hareketlerde tezgah çarpışması / strok: her hareketin uçları ve ara noktaları
     QStringList out;
     const MachiningContext ctx = context();
-    machine::MillMachine mm = machine::buildMill(ctx.stock);
+    machine::MillMachine mm = machine::buildMill(ctx.stock, m_setups[size_t(m_setup)].fixture);
     mm.travelX = m_machine.travelX;
     mm.travelY = m_machine.travelY;
     for (const Operation *op : list) {
@@ -623,6 +658,7 @@ void MainWindow::simulateDemo(double fraction) {
         m_quiet = q;
         if (done) return;
     }
+    if (qEnvironmentVariableIsSet("FURCAM_NOVISE")) setFixtureShown(false);  // ekran görüntüsü: mengenesiz
     onSimulate(false);
     if (!m_player) return;
     simSetPlaying(false);
@@ -701,4 +737,134 @@ void MainWindow::refreshMovesList() {
         m_movesView->selectRow(row);
         m_movesView->scrollTo(m_movesModel->index(row, 0), QAbstractItemView::PositionAtCenter);
     }
+}
+
+// ============================================================================================
+// NC Kontrol: yazılan koddan çizim ve talaş kaldırma
+// ============================================================================================
+NcCheckDialog *MainWindow::openNcCheck(const QString &file) {
+    NcCheckSetup s;
+    s.dialect = nc::Dialect::Mill;
+    s.control = QStringLiteral("Mitsubishi M80");
+    s.options.maxRpm = m_maxRpm;
+    s.options.rapid = m_machine.rapidXY;
+    s.options.toolChangeSec = m_machine.toolChangeSec;
+    if (!m_ops.empty())
+        for (const Tool &t : m_tools.tools) s.options.knownTools.push_back(t.number);
+    s.baseName = m_mesh.empty() ? (m_drawing.empty() ? QStringLiteral("program") : m_drawing.name) : m_mesh.name;
+    bool ready = !m_ops.empty();
+    for (const auto &o : m_ops) ready = ready && !o.dirty;
+    if (ready) {
+        QStringList warnings;
+        generateGcode(s.code, warnings, s.baseName, false);  // yalnız etkin bağlama: çizim tek konumda anlamlı
+    }
+    const MachiningContext c = context();
+    const bool hasPart = c.model.valid;
+    if (hasPart) s.origin = m_stock.originPoint(c.model);
+    if (c.aAxis) {
+        s.aY = c.aY - double(s.origin.y());
+        s.aZ = c.aZ - double(s.origin.z());
+    }
+    // Pencerenin kendi kopyaları: hesap arka planda sürerken proje değişse de güvenli
+    const auto mesh = std::make_shared<Mesh>(m_mesh);
+    const auto tools = std::make_shared<ToolLibrary>(m_tools);
+    const QVector3D origin = s.origin;
+    s.scene = [mesh, c, hasPart, origin](Viewer *v) {
+        v->setMesh(*mesh);
+        v->setMeshVisible(true);
+        v->setOrigin(origin);
+        if (hasPart) {
+            v->setStock(c.stock);
+            v->setStockCylinder(c.stockCyl, 2 * c.stockInnerR);
+        }
+        v->setStockVisible(hasPart);
+    };
+    s.toolMesh = [tools](int n) {
+        for (const Tool &t : tools->tools)
+            if (t.number == n) return toolAssemblyMesh(t);
+        return Mesh();
+    };
+    s.material = [mesh, tools, c, hasPart, origin](const nc::Program &p, const std::function<bool(double)> &progress) {
+        NcMaterialResult r;
+        ToolLibrary lib = *tools;
+        for (const nc::ToolDef &d : p.toolDefs) {  // dosyanın başındaki takım listesi, projede olmayanlar için
+            if (std::any_of(lib.tools.begin(), lib.tools.end(), [&](const Tool &t) { return t.number == d.number; }) || d.diameter <= 0) continue;
+            Tool t;
+            t.number = d.number;
+            t.name = d.name;
+            t.diameter = d.diameter;
+            t.cornerRadius = std::min(d.corner, d.diameter / 2);
+            t.type = d.corner >= d.diameter / 2 - 1e-6 ? ToolType::BallEndMill : d.corner > 0 ? ToolType::BullNose : ToolType::FlatEndMill;
+            lib.tools.push_back(t);
+        }
+        MachiningContext ctx = c;
+        ctx.mesh = mesh->empty() ? nullptr : mesh.get();
+        ctx.drawing = nullptr;
+        ctx.features = nullptr;
+        ctx.tools = &lib;
+        if (!hasPart) {  // parça açık değil: kesilen alan kadar kütük, üstü Z0
+            ctx.stock = p.cutBounds;
+            ctx.stock.min -= QVector3D(2, 2, 2);
+            ctx.stock.max += QVector3D(2, 2, 0);
+            ctx.stock.max.setZ(std::max(0.f, ctx.stock.min.z() + 1));
+            ctx.model = ctx.stock;
+        }
+        std::vector<Operation> ops;
+        QStringList skipped;
+        for (const nc::ToolUse &u : p.tools) {
+            if (u.lastStep <= u.firstStep) continue;
+            if (std::none_of(lib.tools.begin(), lib.tools.end(), [&](const Tool &t) { return t.number == u.number; })) {
+                const QString n = QStringLiteral("T%1").arg(u.number);
+                if (!skipped.contains(n)) skipped << n;
+                continue;
+            }
+            Operation o;
+            o.name = QStringLiteral("T%1 (satır %2)").arg(u.number).arg(u.line + 1);
+            o.p.toolNumber = u.number;
+            bool rotated = false;
+            for (size_t i = u.firstStep; i < u.lastStep; ++i) {
+                const nc::Step &st = p.steps[i];
+                rotated = rotated || std::abs(st.a) > 1e-6f || std::abs(st.a0) > 1e-6f;
+                if (o.path.moves.empty() || (o.path.moves.back().p - (st.from + origin)).length() > 1e-3f) {
+                    Move m;
+                    m.type = Move::Rapid;
+                    m.p = st.from + origin;
+                    o.path.moves.push_back(m);
+                }
+                Move m;
+                m.type = st.type == nc::Step::Rapid ? Move::Rapid : Move::Feed;
+                m.p = st.to + origin;
+                o.path.moves.push_back(m);
+            }
+            if (rotated) {
+                r.error = QStringLiteral("Programda A ekseni dönüyor: burada yalnız yol çizilir. Talaş kaldırma için Simülasyon adımını kullanın.");
+                return r;
+            }
+            ops.push_back(std::move(o));
+        }
+        if (ops.empty()) {
+            r.error = QStringLiteral("Programdaki takımların ölçüsü bilinmiyor (%1). Takımları aynı T numarasıyla projeye ekleyin.").arg(skipped.join(QStringLiteral(", ")));
+            return r;
+        }
+        std::vector<const Operation *> list;
+        for (const Operation &o : ops) list.push_back(&o);
+        const QVector3D sz = ctx.stock.size();
+        const double res = std::clamp(std::sqrt(double(sz.x()) * double(sz.y()) / 400000.0), 0.15, 2.0);
+        const SimResult sim = simulate(list, ctx, res, 0.35, progress);
+        if (sim.cancelled) return r;
+        r.ok = true;
+        r.mesh = sim.mesh;
+        if (sim.maxGouge > 0.15) r.messages << QStringLiteral("Parçaya dalma var: en fazla %1 mm (kırmızı yerler)").arg(sim.maxGouge, 0, 'f', 2);
+        if (sim.rapidCollisions) r.messages << QStringLiteral("Hızlı harekette malzemeye çarpma: %1 yerde").arg(sim.rapidCollisions);
+        if (sim.shankCollisions) r.messages << QStringLiteral("Takım sapı malzemeye sürtüyor: %1 yerde").arg(sim.shankCollisions);
+        if (sim.holderCollisions) r.messages << QStringLiteral("Tutucu malzemeye çarpıyor: %1 yerde").arg(sim.holderCollisions);
+        if (!r.messages.isEmpty()) r.messages << sim.messages;
+        if (!skipped.isEmpty()) r.messages << QStringLiteral("%1 ölçüsü bilinmediği için hesaba katılmadı").arg(skipped.join(QStringLiteral(", ")));
+        return r;
+    };
+    auto *d = new NcCheckDialog(std::move(s), this);
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    if (!file.isEmpty()) d->openFile(file);
+    d->show();
+    return d;
 }

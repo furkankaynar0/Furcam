@@ -73,8 +73,9 @@ int main(int argc, char *argv[]) {
     if (shot >= 0 && shot + 2 < args.size()) {
         const QString file = args[shot + 1];
         w.showRibbonPage(args[shot + 2].toInt());
+        if (const QString nc = qEnvironmentVariable("FURCAM_NCCHECK"); !nc.isEmpty()) w.openNcCheck(nc == QLatin1String("1") ? QString() : nc);
         QTimer::singleShot(200, &w, [&w] { openForShot(&w); });
-        QTimer::singleShot(1500, &w, [&w, file] {
+        QTimer::singleShot(qEnvironmentVariableIsSet("FURCAM_NCCHECK") ? 7000 : 1500, &w, [&w, file] {
             w.grab().save(file);
             QApplication::quit();
         });

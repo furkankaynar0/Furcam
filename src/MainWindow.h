@@ -6,6 +6,9 @@
 #include "Material.h"
 #include "Mesh.h"
 #include "CadImport.h"
+#include "MillMachine.h"
+#include "OpMemoryDialogs.h"
+#include "SetupSheet.h"
 #include "Operations.h"
 #include "Stock.h"
 #include "Tool.h"
@@ -44,6 +47,7 @@ public:
     bool openModel(const QString &path);
     bool openDxf(const QString &path);
     bool openProject(const QString &path);   // .fcam (MainWindowProject.cpp)
+    class NcCheckDialog *openNcCheck(const QString &file = QString());  // NC Kontrol: kodu oku, çiz, talaş kaldır
     bool saveProjectTo(const QString &path);
     class ProjectGuard *guard() const { return m_guard; }  // kaydedilmemiş iş uyarısı ve otomatik kayıt
     void loadTestPart(int index);
@@ -63,6 +67,17 @@ public:
 
 protected:
     void closeEvent(QCloseEvent *e) override;
+
+public:
+    void activateSetup(int i);
+    // Parça axis etrafında (0 X, 1 Y) degrees döndürülüp yeni bağlama olarak eklenir. topDone / sidesDone: o yüzler bu bağlamada işlendi, pay kalmaz
+    void addSetup(int axis, double degrees, int wcs, bool topDone, bool sidesDone);
+    void removeSetup(int i);
+    void newSetupDialog();
+    void fixtureDialog();
+    void setFixtureShown(bool on);  // simülasyonda mengeneli / mengenesiz görünüm (çarpışma da buna uyar)
+    int setupCount() const { return int(m_setups.size()); }
+    void setupDemo();  // ekran görüntüsü
 
 private slots:
     void onOpen();
@@ -110,10 +125,22 @@ private:
     // Planda kullanılan depo takımlarına T verip programa ekler. map: geçici numara -> T. Vazgeçilirse false
     bool assignToolNumbers(const ToolLibrary &planned, const std::vector<int> &numbers, bool ask, std::map<int, int> &map);
     // G kodu üretir (dosyaya yazmadan); işlem yoksa false
-    bool generateGcode(QString &code, QStringList &warnings, const QString &programName);
+    bool generateGcode(QString &code, QStringList &warnings, const QString &programName, bool allSetups = true);
     void onGcodePreview();
     void onPostSettings();
     void onJobReport();
+    // --- Şablonlar, saklanan kesme değerleri, tezgah başı kağıdı (MainWindowExtras.cpp) ---
+    void rememberOpCut(int index);
+    void cutListDialog();
+    QMenu *makeTemplateMenu();
+    void saveTemplateDialog();
+    void applyTemplateDialog(const QString &name);
+    TemplateApplyDialog::Preview templatePreview(const QJsonObject &tpl) const;
+    // rows: şablondaki sıra, numbers: şablondaki T -> programdaki T. Eklenen işlem sayısı
+    int applyTemplate(const QJsonObject &tpl, const std::vector<int> &rows, const std::map<int, int> &numbers, bool recalc);
+    sheet::Sheet buildSheet();
+    void setupSheetDialog();
+    void extrasSelfTest(int &failures);
     void onCheckResults();
     void applyTheme(int index);                 // Theme.h listesindeki tema; seçim kalıcı
     QMenu *makeThemeMenu();
@@ -146,6 +173,34 @@ private:
     ToolLibrary m_tools;  // yalnız bu programın takımları (T numaralı); .fcam ile saklanır
     ToolLibrary m_depot;  // takım deposu: tüm programlar için ortak, T numarası kullanılmaz
     std::vector<Operation> m_ops;
+    // Bağlamalar (setup): etkin olanın verisi yukarıdaki üyelerde durur, öbürleri burada bekler (MainWindowFixture.cpp)
+    struct MillSetup {
+        QString name = QStringLiteral("Bağlama 1");
+        int wcs = 54;
+        machine::Fixture fixture;
+        // Yalnız etkin değilken dolu
+        Mesh mesh;
+        Drawing2D drawing;
+        Stock stock;
+        std::vector<Operation> ops;
+        std::vector<Feature> featuresAll, features;
+        std::vector<char> featSel;
+        bool featsReady = false;
+        int selectedOp = -1;
+    };
+    std::vector<MillSetup> m_setups{1};
+    int m_setup = 0;
+    bool m_postAllSetups = true;   // NC: bütün bağlamalar tek programda (arada M00)
+    int m_ncFrom = 0, m_ncTo = 0;  // koddaki etkin bağlamanın satırları
+    class QTabBar *m_setupTabs = nullptr;
+    class QWidget *m_setupBar = nullptr;
+    QLabel *m_setupInfo = nullptr;
+    void swapSetupData(int i);     // etkin verileri i. bağlamanınkilerle değiştirir (arayüze dokunmaz)
+    void resetSetups();            // yeni model / proje: tek bağlama
+    void refreshSetupBar();
+    void setupMenu(int i, const QPoint &globalPos);
+    void syncSetupUi();            // kütük / sıfır kutuları ve 3B görünüm etkin bağlamaya göre
+    QByteArray setupsFingerprint() const;
     std::vector<Feature> m_featuresAll;  // Modeldeki tüm unsurlar (süzülmemiş)
     FeatureSearchOptions m_featOpts;     // Unsur Bul seçenekleri
     std::vector<Feature> m_features;   // Modelden bulunan (seçeneklere göre süzülmüş) unsurlar
@@ -198,7 +253,9 @@ private:
     std::shared_ptr<struct MillMachineHolder> m_simMachine;
     double m_simSpin = 0;
     double m_simGauge = -1;  // soğutma sıvısı ağının kurulduğu mastar boyu
-    void simApplyMachine(bool on);
+    void simApplyMachine(bool on, bool keepView = false);
+    void simBuildMachine();  // tezgahı etkin bağlamanın mengenesine göre kurar
+    class QCheckBox *m_simVise = nullptr;
     QStringList simMachineHits(const std::vector<const Operation *> &list) const;
     QProgressDialog *m_progressDlg = nullptr;  // yeniden kullanılan ilerleme penceresi
     std::atomic<bool> *m_cancelFlag = nullptr;
@@ -256,6 +313,7 @@ private:
 public:
     struct UndoState {
         std::vector<Operation> ops;
+        std::vector<std::vector<std::pair<int, int>>> otherTools;  // öbür bağlamalardaki işlemlerin T ve önceki takım numaraları
         ToolLibrary tools;
         int activeTool = 0;
         int selectedOp = -1;

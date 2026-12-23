@@ -29,6 +29,7 @@ public:
     void latheDemo(double simFraction, int tab);
     // CI sınaması: tanıtım işi, unsur bul, .tcam kaydet / aç, karşılaştır. Dönen: hata sayısı
     int selfTest();
+    class NcCheckDialog *openNcCheck(const QString &file = QString());
     class ProjectGuard *guard() const { return m_guard; }
 
 protected:

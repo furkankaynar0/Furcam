@@ -3,6 +3,9 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <functional>
+#include "OpMemoryLathe.h"
+#include "OpMemoryMill.h"
+#include "NcReader.h"
 #include "Adaptive.h"
 #include "Checks.h"
 #include "Features.h"
@@ -10,6 +13,7 @@
 #include "HeightMap.h"
 #include "Lathe.h"
 #include "Lathe3D.h"
+#include "LatheMilled.h"
 #include "MachineModel.h"
 #include "MillMachine.h"
 #include "LatheFeatures.h"
@@ -429,6 +433,75 @@ static MachiningContext makeCtx(const Mesh *mesh, const Drawing2D *dr, const Too
     return c;
 }
 
+// ---- NC okuyucu: yazılan kod okununca aynı takım yolu çıkmalı ----
+static double segDist(const QVector3D &p, const QVector3D &a, const QVector3D &b) {
+    const QVector3D d = b - a;
+    const float l2 = d.lengthSquared();
+    const float t = l2 > 1e-12f ? std::clamp(QVector3D::dotProduct(p - a, d) / l2, 0.f, 1.f) : 0.f;
+    return double((p - (a + d * t)).length());
+}
+// pts: takım yolunun kesme noktaları. İki yönde en büyük sapma
+static double ncDeviation(const nc::Program &pr, const std::vector<std::pair<QVector3D, QVector3D>> &path, bool both = true) {
+    double worst = 0;
+    std::vector<std::pair<QVector3D, QVector3D>> got;
+    for (const nc::Step &s : pr.steps)
+        if (s.type != nc::Step::Rapid) got.emplace_back(s.from, s.to);
+    auto one = [&](const auto &from, const auto &to) {
+        const size_t st = std::max<size_t>(1, from.size() / 700);
+        for (size_t i = 0; i < from.size(); i += st) {
+            double best = 1e9;
+            for (const auto &q : to) best = std::min(best, segDist(from[i].second, q.first, q.second));
+            worst = std::max(worst, best);
+        }
+    };
+    if (got.empty() || path.empty()) return 1e9;
+    one(path, got);
+    if (both) one(got, path);
+    return worst;
+}
+static void reportNc(const char *name, const nc::Program &p, double dev) {
+    std::printf("  NC okuma %s: %d satir, %zu hareket, sapma %.4f mm, %.1f dk\n", name, p.lines, p.steps.size(), dev, p.seconds / 60);
+    for (const nc::Issue &i : p.issues) std::printf("    satir %d: %s\n", i.line + 1, qPrintable(i.text));
+}
+
+static void testNcReader() {
+    using namespace nc;
+    auto has = [](const Program &p, const char *t, int line = -2) {
+        for (const Issue &i : p.issues)
+            if (i.text.contains(QString::fromUtf8(t)) && (line == -2 || i.line == line)) return true;
+        return false;
+    };
+    // Freze: yay, artımsal, delik çevrimi, altprogram
+    const QString m = QStringLiteral("%\nO0001\nG21 G90 G40\nT1 M06 (FREZE D10)\nG54\nS3000 M3\nG0 X0. Y0.\nG43 Z50. H1\nZ2.\nG1 Z-1. F200\nX10. F500\nG2 X20. Y-10. I0. J-10.\n"
+                                     "G91 G1 Y-5.\nG90 G3 X10. Y-25. R10.\nG0 Z50.\nG98 G81 X30. Y30. Z-10. R2. F100\nX40.\nG80\nM98 H900\nG0 Z50.\nM30\nN900\nG0 X60. Y0.\nG1 Z-3. F100\nM99\n%");
+    Program p = read(m, Dialect::Mill);
+    for (const Issue &i : p.issues) std::printf("    %d: %s\n", i.line + 1, qPrintable(i.text));
+    CHECK(p.issues.empty());
+    CHECK(p.tools.size() == 1 && p.tools[0].comment == QStringLiteral("FREZE D10"));
+    CHECK(near(p.cutBounds.min.z(), -10, 1e-4) && near(p.cutBounds.max.x(), 60, 1e-4) && near(p.cutBounds.min.y(), -25, 1e-3));
+    const Step &arcEnd = p.steps[size_t(p.stepAtLine(11))];
+    CHECK(near(arcEnd.to.x(), 20, 1e-4) && near(arcEnd.to.y(), -10, 1e-4));
+    for (const Step &s : p.steps)
+        if (s.line == 11) CHECK(near(std::hypot(s.to.x() - 10, s.to.y() + 10), 10, 0.02));
+    // Hatalar
+    p = read(QStringLiteral("T1 M06\nG0 X0. Y0.\nZ5.\nG1 Z-1.\nG2 X10. Y0. I3. J0. F100\nX10\nG68 R45.\nM30"), Dialect::Mill);
+    CHECK(has(p, "F yazılmadan", 3) && has(p, "İş mili", 3) && has(p, "G43", 3) && has(p, "Yay hatalı", 4) && has(p, "ondalık", 5) && has(p, "G68", 6));
+    CHECK(has(read(QStringLiteral("G0 X0. Y0. Z5.\nG1 Z0. F100"), Dialect::Mill), "Program sonu yok"));
+    // Torna: çevrimler, WHILE, takım çağırma
+    p = read(QStringLiteral("G54 G21 G40 G97 G99\nT0101\nG97 S1000 M03\nG00 X50. Z2.\nG71 U2. R0.5\nG71 P10 Q20 U0.4 W0.1 F0.25\nN10 G00 X20.\nG01 Z-20. F0.1\nG02 X30. Z-25. R5.\nN20 G01 X50.\nG70 P10 Q20\n"
+                             "G28 U0.\nG28 W0.\n#101=1\nWHILE[#101LE3]DO1\nT0202\nG00 X52. Z-[#101*10]\nG75 R0.5\nG75 X40. Z-[#101*10] P2000 Q2000 F0.1\n#101=#101+1\nEND1\nM30"), Dialect::Lathe);
+    for (const Issue &i : p.issues) std::printf("    %d: %s\n", i.line + 1, qPrintable(i.text));
+    CHECK(p.issues.empty());
+    CHECK(near(p.cutBounds.min.x(), -30, 1e-4) && near(p.cutBounds.min.z(), 10, 1e-4));
+    int loops = 0;
+    for (const Step &s : p.steps) loops = std::max(loops, s.loop);
+    CHECK(loops == 2);
+    p = read(QStringLiteral("T0101\nG99 S500 M03\nG00 X40. Z1.\nG01 Z-10. F100\nT0202\nG96 S200\nM30"), Dialect::Lathe);
+    CHECK(has(p, "çok büyük", 3) && has(p, "dibinde", 4) && has(p, "G50", 5));
+    // Bitmeyen döngü takılmaz
+    CHECK(read(QStringLiteral("WHILE[1EQ1]DO1\nEND1\nM30"), Dialect::Lathe).truncated);
+}
+
 static void testPocketContourDrill() {
     Drawing2D dr;
     Polyline2D sq;
@@ -587,6 +660,45 @@ static void testPocketContourDrill() {
     po.workOrigin = st.originPoint(model);
     QStringList warn;
     const QString g = postMitsubishiM80({&pocket, &contour, &drill}, lib, po, &warn);
+    {
+        const nc::Program pr = nc::read(g, nc::Dialect::Mill);
+        std::vector<std::pair<QVector3D, QVector3D>> path;
+        for (const Operation *o : {&pocket, &contour}) {
+            for (size_t i = 1; i < o->path.moves.size(); ++i)
+                if (o->path.moves[i].type != Move::Rapid) path.emplace_back(o->path.moves[i - 1].p - po.workOrigin, o->path.moves[i].p - po.workOrigin);
+        }
+        for (const DrillCycle &c : drill.path.cycles)
+            for (const QPointF &h : c.holes) path.emplace_back(QVector3D(h.x(), h.y(), c.topZ + c.rPlane) - po.workOrigin, QVector3D(h.x(), h.y(), c.depthZ) - po.workOrigin);
+        const double dev = ncDeviation(pr, path);
+        reportNc("freze", pr, dev);
+        CHECK(dev < 0.03);
+        CHECK(pr.count(nc::Issue::Error) == 0 && pr.count(nc::Issue::Warning) == 0);
+        CHECK(pr.tools.size() == 2);
+    }
+    // İki bağlama tek programda: arada M00, ikincisi kendi sıfırına göre; iş milindeki takım yeniden çağrılmaz
+    {
+        PostOptions p2 = po;
+        PostSetup s1, s2;
+        s1.origin = po.workOrigin; s1.name = QStringLiteral("Üst yüz");
+        s2.wcs = 55; s2.origin = po.workOrigin + QVector3D(10, 0, 0); s2.name = QStringLiteral("Alt yüz");
+        p2.setups = {s1, s2};
+        p2.setupOf = {0, 1};
+        const QString d = postMitsubishiM80({&pocket, &contour}, lib, p2);
+        const int m00 = int(d.indexOf(QStringLiteral("M00")));
+        CHECK(d.count(QStringLiteral("M00")) == 1 && d.contains(QStringLiteral("BAGLAMA 2: ALT YUZ - SIFIR G55")));
+        CHECK(d.count(QStringLiteral("T2 M06")) == 1 && d.indexOf(QStringLiteral("\nG54\n")) < m00 && d.indexOf(QStringLiteral("\nG55\n")) > m00);
+        CHECK(d.indexOf(QStringLiteral("G43"), m00) > 0 && d.indexOf(QStringLiteral(" M3"), m00) > 0);
+        CHECK(d.lastIndexOf(QStringLiteral("G28 G91 Z0"), m00) > 0);
+        PostOptions o2 = po;
+        o2.wcs = 55;
+        o2.workOrigin = s2.origin;
+        const QString only = postMitsubishiM80({&contour}, lib, o2);
+        const auto tail = [](const QString &c) { return c.mid(c.lastIndexOf(QStringLiteral("G43"))); };
+        CHECK(tail(only) == tail(d));  // ikinci bağlamanın hareketleri tek başına yazılanla aynı
+        CHECK(!only.contains(QStringLiteral("G54")));
+        const nc::Program pr = nc::read(d, nc::Dialect::Mill);
+        CHECK(pr.count(nc::Issue::Error) == 0 && pr.count(nc::Issue::Warning) == 0);
+    }
     CHECK(g.startsWith("%\nO0001"));
     CHECK(g.contains("T2 M06"));
     CHECK(g.contains("T6 M06"));
@@ -4107,6 +4219,31 @@ static void testLathe() {
     const SimResult sim = simulate(job);
     for (const QString &w : sim.warnings) std::fprintf(stderr, "  sim: %s\n", qPrintable(w));
     CHECK(sim.gougeArea < 0.05);
+    {
+        const nc::Program pr = nc::read(postFanuc(job, PostSettings()), nc::Dialect::Lathe);
+        // Okunan hareketlerle aynı malzeme kalmalı
+        Job j2 = job;
+        j2.ops.clear();
+        for (const nc::ToolUse &u : pr.tools) {
+            Operation o;
+            o.p.station = u.number;
+            o.name = QStringLiteral("T%1 satir %2").arg(u.number).arg(u.line + 1);
+            for (size_t i = u.firstStep; i < u.lastStep; ++i) {
+                const nc::Step &st = pr.steps[i];
+                if (st.live) continue;
+                if (st.type == nc::Step::Thread) o.kind = OpKind::ThreadOD;
+                if (o.moves.empty()) o.moves.push_back({lathe::Move::Rapid, double(st.from.x()), double(st.from.z())});
+                o.moves.push_back({st.type == nc::Step::Rapid ? lathe::Move::Rapid : st.type == nc::Step::Thread ? lathe::Move::Thread : lathe::Move::Feed, double(st.to.x()), double(st.to.z())});
+            }
+            j2.ops.push_back(o);
+        }
+        const SimResult s2 = simulate(j2);
+        auto area = [](const lathe::Region &r) { double a = 0; for (const Poly &q : r) a += regionArea({q}); return a; };
+        reportNc("torna", pr, std::abs(area(s2.remaining) - area(sim.remaining)));
+        for (const QString &w : s2.warnings) std::fprintf(stderr, "  nc sim: %s\n", qPrintable(w));
+        CHECK(std::abs(area(s2.remaining) - area(sim.remaining)) < 3.0);
+        CHECK(pr.count(nc::Issue::Error) == 0 && pr.count(nc::Issue::Warning) == 0);
+    }
     // kalan malzeme ≈ parça (pay yok); parçanın kendisi kesitten büyük olamaz
     const double partA = regionArea(partRegion(job.profile));
     lathe::Region remPart;
@@ -4687,6 +4824,75 @@ static void testLatheCMill() {
     job.tools.push_back(mill(14, ToolKind::LiveAxial, 6));
     job.tools.push_back(mill(15, ToolKind::LiveRadial, 6));
     job.tools.push_back(mill(16, ToolKind::LiveRadial, 8));
+    // simülasyon hacmi: tam tornalanmış parçadan frezeler çıkınca STEP modelinin hacmi kalmalı (radyal delik dahil)
+    {
+        lathe::Job j = job;
+        j.ops.clear();
+        for (const auto &[f, k, st] : {std::tuple{hexF, OpKind::CMillFace, 13}, std::tuple{slotF, OpKind::CMillFace, 14}, std::tuple{keyF, OpKind::CMillSide, 16}}) {
+            lathe::Operation op = makeOperation(k, j);
+            op.p.station = st;
+            applyFeature(op, *f, j);
+            CHECK(compute(op, j, int(j.ops.size())));
+            j.ops.push_back(op);
+        }
+        for (const LatheFeature &f : fs)
+            if (f.type == LatheFeature::RadialHoles) {
+                j.tools.push_back(mill(17, ToolKind::LiveRadial, f.dia));
+                lathe::Operation op = makeOperation(OpKind::CDrillRadial, j);
+                applyFeature(op, f, j);
+                op.p.station = 17;
+                CHECK(compute(op, j, int(j.ops.size())));
+                j.ops.push_back(op);
+            }
+        double partV = 0;
+        for (const Triangle &t : world.triangles) partV += QVector3D::dotProduct(t.v[0], QVector3D::crossProduct(t.v[1], t.v[2])) / 6.0;
+        partV = std::abs(partV);
+        const Region full = partRegion(job.profile);
+        MilledStock ms;
+        QElapsedTimer mt;
+        mt.start();
+        const double v0 = ms.remainingVolume(full);
+        double prev = v0;
+        for (int oi = 0; oi < int(j.ops.size()); ++oi) {
+            ms.seek(j, oi, -1);
+            const double v = ms.remainingVolume(full);
+            std::printf("  freze hacmi %s: %.1f mm³ (%lld ms)\n", qPrintable(j.ops[size_t(oi)].title()), prev - v, static_cast<long long>(mt.restart()));
+            CHECK(v < prev - 10);
+            prev = v;
+        }
+        std::printf("  tornalanmış %.1f, kalan %.1f, model %.1f mm³ (fark %.1f)\n", v0, prev, partV, prev - partV);
+        CHECK(std::abs(prev - partV) < 0.01 * (v0 - partV) + 0.002 * partV);
+        // adım adım ve geri sararak aynı sonuç
+        const int last = int(j.ops.size()) - 1, n1 = int(j.ops[1].moves.size());
+        ms.seek(j, 1, n1 / 2);
+        const double half = ms.volume();
+        MilledStock st2;
+        for (int i = 0; i <= n1 / 2; i += 3) st2.seek(j, 1, i);
+        st2.seek(j, 1, n1 / 2);
+        CHECK(std::abs(st2.volume() - half) < 0.5);
+        std::printf("  adım adım: %.2f / %.2f (%lld ms)\n", st2.volume(), half, static_cast<long long>(mt.restart()));
+        ms.seek(j, last, -1);
+        CHECK(std::abs(ms.remainingVolume(full) - prev) < 0.5);
+        mt.restart();
+        const Mesh mm = ms.mesh(full);
+        std::printf("  ağ: %zu üçgen, %lld ms\n", mm.triangles.size(), static_cast<long long>(mt.elapsed()));
+        CHECK(!mm.empty() && mm.triangles.size() < 60000);
+        // kama kanalının C açısındaki kesit: üst yarı kanal tabanında (r 21), alt yarı tam çapta
+        double cKey = 0, zKey = 0;
+        for (const lathe::Move &m : j.ops[2].moves) if (m.type != lathe::Move::Rapid) { cKey = m.c; zKey = m.z; }
+        double up = 0, down = 0, zLo = 1e9, zHi = -1e9;
+        for (const Poly &q : ms.section(full, cKey))
+            for (size_t i = 0; i < q.size(); ++i) {
+                const QPointF a = q[i], b = q[(i + 1) % q.size()];
+                zLo = std::min(zLo, a.x()); zHi = std::max(zHi, a.x());
+                if ((a.x() - zKey) * (b.x() - zKey) > 0 || std::abs(a.x() - b.x()) < 1e-9) continue;
+                const double r = a.y() + (b.y() - a.y()) * (zKey - a.x()) / (b.x() - a.x());
+                up = std::max(up, r); down = std::min(down, r);
+            }
+        std::printf("  kesit C%.1f Z%.1f: üst %.2f, alt %.2f, Z %.1f / %.1f\n", cKey, zKey, up, down, zLo, zHi);
+        CHECK(std::abs(up - 21) < 0.1 && std::abs(down + 25) < 0.1);
+        CHECK(std::abs(zLo - job.profile.zMin) < 0.05 && std::abs(zHi) < 0.05);
+    }
     struct Case { const LatheFeature *f; OpKind k; int st; int mode = 0; double from = 0, to = 0; };  // from / to: unsur önünden mm, yalnız bu Z aralığı
     for (const Case &c : {Case{hexF, OpKind::CMillFace, 13}, Case{slotF, OpKind::CMillFace, 14}, Case{keyF, OpKind::CMillSide, 15}, Case{keyF, OpKind::CMillSide, 16}, Case{keyF, OpKind::CMillSide, 15, 1},
                           Case{keyF, OpKind::CMillSide, 15, 0, 0, 10}, Case{keyF, OpKind::CMillSide, 15, 0, 9, 19}, Case{keyF, OpKind::CMillSide, 15, 0, 1, 27}, Case{keyF, OpKind::CMillSide, 15, 0, 18, 28},
@@ -4699,6 +4905,19 @@ static void testLatheCMill() {
         if (part) { op.p.zRange = true; op.p.zrFrom = c.f->zFront - c.from; op.p.zrTo = c.f->zFront - c.to; }
         CHECK(compute(op, job, 0));
         const lathe::Tool *t = job.tool(c.st);
+        if (!part) {
+            lathe::Job j1 = job;
+            j1.ops = {op};
+            const nc::Program pr = nc::read(postFanuc(j1, PostSettings()), nc::Dialect::Lathe);
+            std::vector<std::pair<QVector3D, QVector3D>> path;
+            auto P = [](const lathe::Move &q) { const double k = q.c * 3.14159265358979 / 180; return QVector3D(float(q.z), float(q.r * std::sin(k)), float(q.r * std::cos(k))); };
+            for (size_t i = 1; i < op.moves.size(); ++i)
+                if (op.moves[i].type != lathe::Move::Rapid) path.emplace_back(P(op.moves[i - 1]), P(op.moves[i]));
+            const double dev = ncDeviation(pr, path, false);
+            reportNc(qPrintable(op.title()), pr, dev);
+            CHECK(dev < 0.05);
+            CHECK(pr.count(nc::Issue::Error) == 0 && pr.count(nc::Issue::Warning) == 0);
+        }
         if (part) {
             // takım kenarı seçilen aralığın dışına taşmaz
             double lo = 1e9, hi = -1e9;
@@ -5145,6 +5364,34 @@ static void testMachineSim() {
     CHECK(near(mm.tableTop, -30 + 12 - 150, 1e-6));
     CHECK(machine::millHits(mm, {0, 0, 5}, t).isEmpty());
     CHECK(machine::millHits(mm, {0, 0, -25}, t).isEmpty());  // kütüğün içinde ama mengene dışında
+    // Kendi mengenen: ölçüler çizime ve çarpışmaya girer
+    {
+        machine::Fixture f;
+        f.kind = machine::Fixture::Vise;
+        f.bodyHeight = 60; f.jawHeight = 30; f.grip = 8; f.jawWidth = 100;
+        const machine::MillMachine m1 = machine::buildMill(sb, f);
+        CHECK(near(m1.tableTop, -30 + 8 - 30 - 60, 1e-6));
+        CHECK(machine::millHits(m1, {0, 45, -20}, t).filter(QStringLiteral("Mengene")).isEmpty());   // çene ucu Z-22
+        CHECK(!machine::millHits(m1, {0, 45, -24}, t).filter(QStringLiteral("Mengene çenesi")).isEmpty());
+        CHECK(machine::millHits(m1, {75, 45, -24}, t).filter(QStringLiteral("Mengene çenesi")).isEmpty());  // çene genişliği dışında
+        CHECK(machine::fixtureIssues(sb, f).isEmpty());
+        f.turned = true;  // X yönünde sıkar: çeneler X ±50'nin dışında
+        const machine::MillMachine m2 = machine::buildMill(sb, f);
+        CHECK(machine::millHits(m2, {0, 48, -24}, t).filter(QStringLiteral("çenesi")).isEmpty());
+        CHECK(!machine::millHits(m2, {56, 0, -24}, t).filter(QStringLiteral("çenesi")).isEmpty());
+        f.count = 2; f.spacing = 60; f.jawWidth = 30;  // iki mengene Y ±30'da: ortada boşluk
+        const machine::MillMachine m3 = machine::buildMill(sb, f);
+        CHECK(machine::millHits(m3, {56, 0, -24}, t).filter(QStringLiteral("çenesi")).isEmpty());
+        CHECK(!machine::millHits(m3, {56, 30, -24}, t).filter(QStringLiteral("çenesi")).isEmpty());
+        f.maxOpen = 90;
+        CHECK(machine::fixtureIssues(sb, f).size() == 1);
+        f.grip = 40;
+        CHECK(machine::fixtureIssues(sb, f).size() == 3);
+        CHECK(machine::Fixture::fromJson(f.toJson()) == f);
+        f = machine::Fixture();
+        f.kind = machine::Fixture::None;
+        CHECK(near(machine::buildMill(sb, f).tableTop, -30, 1e-6) && !machine::buildMill(sb, f).vise);
+    }
     const QStringList jaw = machine::millHits(mm, {0, 45, -25}, t);
     CHECK(jaw.contains(QStringLiteral("Kesici – Mengene çenesi")));
     CHECK(!machine::millHits(mm, {700, 0, 50}, t).filter(QStringLiteral("X stroku")).isEmpty());
@@ -5665,6 +5912,11 @@ static void testWireEdm() {
     cuts[1].entry = e1; cuts[1].segs.back().end = e1;
     const QString got = wire::post(cuts, s);
     const QString exp = QStringLiteral("(1);\r\n(34KLP2);\r\n();\r\n(SODICK-PEPS NC MM);\r\n(           ON OFF   IP HRP MAO     SV   V   SF C PIK CTRL  WK  WT  WS  WP   PC SK);\r\nC000   =   012 012 2215 000 250 +045.0 8.0 9105 0 000 0000 025 160 130 045 0000 00;\r\nC001   =   014 014 2215 000 282 +040.0 8.0 0105 0 000 0000 025 160 130 050 0000 00;\r\n();\r\nH000   = + 000000.0100 (OP1-APPROACH)                                  ;\r\nH001   = + 000000.1450 (OP1-CUT1)                                      ;\r\n();\r\n();\r\nN10 G90;\r\nN20 T94;\r\nN30 G54;\r\nN40 G00 X0.0 Y0.0;\r\nN50 TP12.0;\r\nN60 TN0.0;\r\nN70 (2 AXIS PROFILING OF OP1-CUT1);\r\nN80 M03;\r\nN90 G00 X67.24811 Y-101.97981;\r\nN100 T91;\r\nN110 T94;\r\nN120 T84;\r\nN130 C000;\r\nN140 G42 H000;\r\nN150 G01 X68.04571 Y-102.04181;\r\nN160 C001;\r\nN170 H001;\r\nN180 G02 X68.04811 Y-101.97981 I-0.7976 J0.062;\r\nN190 G02 X68.04571 Y-102.04181 I-0.8 J0.0;\r\nN200 H000;\r\nN210 G40 G01 X67.24811 Y-101.97981;\r\nN220 T85;\r\nN230 (2 AXIS PROFILING OF OP1-CUT1);\r\nN240 M03;\r\nN250 T90;\r\nN260 G00 X65.70195 Y-109.50353;\r\nN270 T91;\r\nN280 T94;\r\nN290 T84;\r\nN300 C000;\r\nN310 G42 H000;\r\nN320 G01 X66.49472 Y-109.61085;\r\nN330 C001;\r\nN340 H001;\r\nN350 G02 X66.50195 Y-109.50353 I-0.79277 J0.10732;\r\nN360 G02 X66.49472 Y-109.61085 I-0.8 J0.0;\r\nN370 H000;\r\nN380 G40 G01 X65.70195 Y-109.50353;\r\nN390 T85;\r\nN400 T90;\r\nN410 M02;\r\n\r\n");
+    {
+        const nc::Program pr = nc::read(got, nc::Dialect::Wire);
+        reportNc("tel", pr, 0);
+        CHECK(pr.issues.empty() && std::abs(pr.feedLength - wire::cutLength(cuts)) < 5 && near(pr.cutBounds.max.x(), 67.24811 + 0.8, 0.01));
+    }
     CHECK(got == exp);
     if (got != exp) {
         const QStringList a = got.split(QStringLiteral("\r\n")), b = exp.split(QStringLiteral("\r\n"));
@@ -6138,6 +6390,124 @@ static void testLatheZRange() {
     }
 }
 
+// Saklanan kesme değerleri ve işlem şablonları
+static void testOpMemory(const QString &dir) {
+    const QByteArray old = qgetenv("FURCAM_DATA_DIR");
+    qputenv("FURCAM_DATA_DIR", dir.toUtf8());
+    opmem::reload();
+    CHECK(opmem::cuts().empty());
+    Tool t;
+    t.number = 4;
+    t.name = QStringLiteral("D10");
+    t.diameter = 10;
+    Operation op;
+    op.type = OpType::Pocket2D;
+    op.p.toolNumber = 4;
+    op.p.rpm = 4000;
+    op.p.feed = 900;
+    op.p.plungeFeed = 200;
+    opmem::rememberCut(opmem::millCut(op, t, MaterialGroup::Aluminium));
+    op.p.feed = 1000;
+    opmem::rememberCut(opmem::millCut(op, t, MaterialGroup::Aluminium));  // üzerine yazar
+    opmem::reload();
+    CHECK(opmem::cuts().size() == 1);
+    bool mine = false;
+    Tool moved = t;
+    moved.number = 9;  // T numarası değişse de aynı takım
+    CuttingData c = opmem::suggest(moved, MaterialGroup::Aluminium, 12000, OpType::Pocket2D, &mine);
+    CHECK(mine && c.rpm == 4000 && c.feed == 1000 && c.plungeFeed == 200);
+    c = opmem::suggest(t, MaterialGroup::Aluminium, 2000, OpType::Pocket2D, &mine);
+    CHECK(mine && c.rpm == 2000 && c.feed == 500);  // devir sınırında diş başı ilerleme aynı
+    opmem::suggest(t, MaterialGroup::Aluminium, 12000, OpType::Contour2D, &mine);
+    CHECK(!mine);
+    Tool d12 = t;
+    d12.number = 6;
+    d12.diameter = 12;
+    opmem::suggest(d12, MaterialGroup::Aluminium, 12000, OpType::Pocket2D, &mine);
+    CHECK(!mine);
+
+    // Şablon: unsurlar türüne / çapına, derinlikler parçaya göre
+    auto hole = [](double d, double top, double bottom) {
+        Feature f;
+        f.type = Feature::Hole;
+        f.diameter = d;
+        f.topZ = top;
+        f.bottomZ = bottom;
+        return f;
+    };
+    Feature pocket;
+    pocket.type = Feature::Pocket;
+    Bounds m1, s1, m2, s2;
+    m1.expand({0, 0, 0}); m1.expand({100, 80, 30});
+    s1.expand({-2, -2, 0}); s1.expand({102, 82, 31});
+    m2.expand({0, 0, 0}); m2.expand({200, 80, 20});
+    s2.expand({-2, -2, 0}); s2.expand({202, 82, 23});
+    Operation drill, face, cont, thru;
+    drill.type = OpType::Drilling;
+    drill.p.toolNumber = 4;
+    drill.p.features = {1};
+    drill.p.topZ = 30; drill.p.bottomZ = 5;
+    face.type = OpType::Facing;
+    face.p.toolNumber = 5;
+    face.p.topZ = 31; face.p.bottomZ = 30;
+    cont.type = OpType::Contour2D;
+    cont.p.toolNumber = 4;
+    cont.p.geometry = {0};
+    cont.p.topZ = 30; cont.p.bottomZ = 2;
+    thru.type = OpType::Contour2D;
+    thru.p.toolNumber = 4;
+    thru.p.topZ = 30; thru.p.bottomZ = -1;
+    thru.p.xfMode = 2; thru.p.xfCx = 50; thru.p.xfCy = 40;
+    ToolLibrary lib;
+    Tool t5 = t;
+    t5.number = 5;
+    t5.name = QStringLiteral("D50");
+    lib.tools = {t, t5, d12};
+    const std::vector<Feature> f1 = {pocket, hole(8.5, 30, 0), hole(12, 30, 0)}, f2 = {hole(12, 20, 0), hole(8.52, 20, 0), pocket, hole(8.5, 20, 0)};
+    const QJsonObject tpl = opmem::millTemplate(QStringLiteral("deneme"), {&drill, &face, &cont, &thru}, lib, f1, m1, s1, MaterialGroup::Copper);
+    CHECK(opmem::saveTemplate(tpl) && opmem::saveTemplate(tpl));
+    CHECK(opmem::templates(QStringLiteral("freze")).size() == 1 && opmem::templates(QStringLiteral("torna")).empty());
+    CHECK(opmem::millTools(tpl).size() == 2 && opmem::sameTool(opmem::millTools(tpl)[0], moved));
+    const std::vector<opmem::MillRow> rows = opmem::planMill(opmem::templates(QStringLiteral("freze"))[0], f2, m2, s2);
+    CHECK(rows.size() == 4);
+    if (rows.size() == 4) {
+        CHECK(rows[0].ok && rows[0].op.p.features == std::vector<int>({1, 3}));
+        CHECK(rows[1].ok && std::abs(rows[1].op.p.topZ - 23) < 1e-6 && std::abs(rows[1].op.p.bottomZ - 20) < 1e-6);
+        CHECK(!rows[2].ok && rows[2].op.p.geometry.empty() && rows[2].op.p.bottomZ == 0 && !rows[2].note.isEmpty());  // 28 mm derinlik 20 mm parçada durur
+        CHECK(rows[3].ok && std::abs(rows[3].op.p.bottomZ + 1) < 1e-6 && std::abs(rows[3].op.p.xfCx - 100) < 1e-6);
+    }
+    const auto none = opmem::planMill(tpl, {pocket}, m2, s2);
+    CHECK(!none[0].ok && none[0].op.p.features.empty());
+    opmem::removeTemplate(QStringLiteral("freze"), QStringLiteral("deneme"));
+    CHECK(opmem::templates(QStringLiteral("freze")).empty());
+
+    // Torna: kesme hızı saklanır, devir çapa göre; aynı çapta yazılan devir aynen
+    lathe::Job job;
+    job.stock.diameter = 50;
+    lathe::Tool lt;
+    lt.station = 3;
+    lt.name = QStringLiteral("CNMG");
+    job.tools = {lt};
+    lathe::Operation lo;
+    lo.kind = lathe::OpKind::RoughOD;
+    lo.p.station = 3;
+    lo.p.rpm = 1234;
+    lo.p.feed = 0.31;
+    lo.p.doc = 1.7;
+    opmem::rememberCut(opmem::latheCut(lo, lt, job));
+    lathe::Operation ln;
+    ln.kind = lathe::OpKind::RoughOD;
+    ln.p.station = 3;
+    CHECK(opmem::applyCut(ln, job) && ln.p.rpm == 1234 && ln.p.feed == 0.31 && ln.p.doc == 1.7);
+    job.stock.diameter = 100;
+    CHECK(opmem::applyCut(ln, job) && std::abs(ln.p.rpm - 617) <= 5);
+    ln.kind = lathe::OpKind::FinishOD;
+    CHECK(!opmem::applyCut(ln, job));
+    if (old.isEmpty()) qunsetenv("FURCAM_DATA_DIR");
+    else qputenv("FURCAM_DATA_DIR", old);
+    opmem::reload();
+}
+
 int main() {
     testFastClMapExact();
 #ifndef _WIN32
@@ -6150,13 +6520,17 @@ int main() {
 #endif
     QTemporaryDir tmp;
     if (!tmp.isValid()) return 2;
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_MEM")) { testOpMemory(tmp.path()); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_A4")) { testAxis4(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_NC")) { testNcReader(); testPocketContourDrill(); testLathe(); testLatheCMill(); testWireEdm(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_WIRE")) { testWireEdm(); testWireV059(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_ROUGH")) { testRoughV042(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_ZRANGE")) { testLatheZRange(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LATHE")) { testLathe(); testLatheInternalExit(); testLatheFeatures(); testLatheCycles(); testLatheV038(); testLatheHolders(); testLatheCMill(); testLatheZRange(); if (qEnvironmentVariableIsEmpty("FURCAM_TEST_LATHE_ONLY")) testCadImport(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_TOOLS")) { testToolsPerProject(tmp.path()); return g_fail ? 1 : 0; }
+    testOpMemory(tmp.path());
     testToolsPerProject(tmp.path());
+    testNcReader();
     testAsciiStl(tmp.path());
     testBinaryRoundTrip(tmp.path());
     testBadStl(tmp.path());

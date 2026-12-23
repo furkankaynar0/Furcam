@@ -94,7 +94,7 @@ void TimeBar::paintEvent(QPaintEvent *) {
         p.setPen(QPen(now ? c.accentBright : c.border, 1));
         if (r.width() > 4) p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), rad, rad);
         // Ad sığarsa ad, sığmazsa numara
-        const QString full = name.isEmpty() ? number : QStringLiteral("%1. %2").arg(number, name);
+        const QString full = name.isEmpty() ? number : number.isEmpty() ? name : QStringLiteral("%1. %2").arg(number, name);
         const QString t = fm.horizontalAdvance(full) + 14 <= r.width() ? full : fm.horizontalAdvance(number) + 4 <= r.width() ? number : QString();
         if (!t.isEmpty()) {
             p.setPen(isEnabled() ? c.text : c.disabled);

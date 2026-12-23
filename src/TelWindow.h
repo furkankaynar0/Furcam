@@ -21,6 +21,7 @@ public:
     void showRibbonPage(int page);
     void selectFeatureGroup(int group);  // ekran görüntüsü için: ağaçta grup seç
     int selfTest();
+    class NcCheckDialog *openNcCheck(const QString &file = QString());
     // Proje (.telcam): çizim, seçilen konturlar, başlangıç delikleri, pasolar ve bütün ayarlar
     bool openProject(const QString &path);
     bool saveProjectTo(const QString &path);

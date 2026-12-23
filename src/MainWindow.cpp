@@ -1,5 +1,8 @@
 #include "Pictograms.h"
 #include "MainWindow.h"
+#include "NcCheckDialog.h"
+#include "FixtureDialog.h"
+#include "ProjectGuard.h"
 #include "Theme.h"
 #include "ViewCard.h"
 #include "DialogCheck.h"
@@ -85,6 +88,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         cl->setContentsMargins(0, 0, 0, 0);
         cl->setSpacing(0);
         m_viewer = new Viewer(central);
+        cl->addWidget(m_setupBar = new QWidget(central));  // bağlama sekmeleri: birden çok bağlama varsa görünür
+        m_setupBar->hide();
         cl->addWidget(m_viewer, 1);
         m_centerStack = new QStackedWidget;
         setCentralWidget(m_centerStack);
@@ -191,6 +196,7 @@ bool MainWindow::openModel(const QString &path) {
         QMessageBox::warning(this, QStringLiteral("Model açılamadı"), err);
         return false;
     }
+    resetSetups();
     m_mesh = std::move(m);
     m_cadSnaps = std::move(cadPts);  // STEP/IGES: gerçek kenar uçları, yay merkezleri (STL'de boş)
     m_cadData.clear();
@@ -250,6 +256,7 @@ bool MainWindow::openDxf(const QString &pathIn) {
 }
 
 void MainWindow::loadTestPart(int index) {
+    resetSetups();
     m_mesh = makeTestPart(static_cast<TestPart>(index), 0.5);
     m_cadSnaps.clear();
     m_cadData.clear();
@@ -671,6 +678,7 @@ void MainWindow::onTreeContextMenu(const QPoint &pos) {
         refreshOverlay();
         updateInfo();
     });
+    menu.addAction(QStringLiteral("Kesme değerlerini sakla (denendi)"), this, [this, idx] { rememberOpCut(idx); });
     m_selectedOp = idx;
     menu.addAction(QStringLiteral("Kopyala\tCtrl+D"), this, [this] { duplicateSelectedOp(); });
     menu.addAction(QStringLiteral("Taşı / Döndür / Aynala…"), this, [this] { transformSelectedOp(); });
@@ -1106,6 +1114,121 @@ int MainWindow::selfTest() {
             grab().save(shot + QStringLiteral("/kisayollar.png"));
         }
     }
+    step(QStringLiteral("şablon, kesme değerleri, kağıt"));
+    extrasSelfTest(failures);
+    // Bağlamalar: parçayı çevir, işlem ekle, geç, kaydet / aç, tek programda G54 + M00 + G55
+    {
+        step(QStringLiteral("bağlamalar"));
+        auto check = [&failures](bool ok, const char *what) {
+            if (ok) return;
+            ++failures;
+            fprintf(stderr, "SELFTEST bağlama: %s\n", what);
+        };
+        loadTestPart(3);
+        m_ops.clear();
+        addFeatureDemo();
+        m_quiet = true;
+        const size_t n = m_ops.size();
+        const QVector3D v0 = m_mesh.triangles[0].v[0];
+        const Bounds b0 = modelBounds();
+        newSetupDialog();
+        setupDemo();
+        check(m_setups.size() == 2 && m_setup == 1 && m_ops.size() == 1 && !m_ops[0].path.empty(), "ikinci bağlama işlemi");
+        check(std::abs(m_stock.offsetBottom) < 1e-6, "işlenen yüzde pay kaldı");
+        const QVector3D v1 = m_mesh.triangles[0].v[0];
+        check(std::abs((v0.z() + v1.z()) - (b0.min.z() + b0.max.z())) < 1e-3 && std::abs(v0.x() - v1.x()) < 1e-3, "parça çevrilmedi");
+        QString code, one;
+        QStringList w;
+        check(generateGcode(code, w, QStringLiteral("CIFT")), "NC");
+        const int a = int(code.indexOf(QStringLiteral("\nG54\n"))), m = int(code.indexOf(QStringLiteral("M00"))), b = int(code.indexOf(QStringLiteral("\nG55\n")));
+        check(a > 0 && m > a && b > m && code.indexOf(QStringLiteral("\nG54\n"), m) < 0, "G54 / M00 / G55 sırası");
+        check(generateGcode(one, w, QStringLiteral("TEK"), false) && !one.contains(QStringLiteral("M00")) && !one.contains(QStringLiteral("\nG54\n")), "tek bağlama NC");
+        m_setups[1].fixture.kind = machine::Fixture::Vise;
+        m_setups[1].fixture.jawWidth = 123;
+        const QString prj = QDir::temp().filePath(QStringLiteral("furcam_baglama.fcam"));
+        check(saveProjectTo(prj), "kaydet");
+        loadTestPart(0);
+        check(m_setups.size() == 1, "yeni parçada eski bağlama kaldı");
+        check(openProject(prj) && m_setups.size() == 2 && m_setup == 1 && m_ops.size() == 1 && m_setups[1].fixture.jawWidth == 123, "aç");
+        check(!m_guard->isModified(), "açılan proje değişmiş sayıldı");
+        activateSetup(0);
+        check(m_ops.size() == n && (m_mesh.triangles[0].v[0] - v0).length() < 1e-3, "ilk bağlama geri gelmedi");
+        for (const Operation &o : m_ops) check(!o.dirty && !o.path.empty(), "ilk bağlamanın yolları");
+        QString again;
+        auto body = [](const QString &c) { return c.mid(c.indexOf(QStringLiteral("CEVRIM"))); };
+        check(generateGcode(again, w, QStringLiteral("CIFT")) && body(again) == body(code), "açınca NC farklı");
+        const Tool *t = m_tools.find(m_ops[0].p.toolNumber);
+        if (t && m_setups[1].ops[0].p.toolNumber == t->number) {
+            Tool c = *t;
+            const int old = c.number;
+            c.number = 77;
+            changeProgramTool(old, c);
+            check(m_setups[1].ops[0].p.toolNumber == 77, "öbür bağlamanın T'si değişmedi");
+            undo();
+            check(m_setups[1].ops[0].p.toolNumber == old, "öbür bağlamanın T'si geri gelmedi");
+        }
+        {   // mengene aç / kapat: çizim ve çarpışma birlikte değişir, ölçüler kaybolmaz
+            machine::Fixture f = m_setups[size_t(m_setup)].fixture;
+            const Bounds sb = m_stock.box(modelBounds());
+            f.kind = machine::Fixture::Vise;
+            f.hidden = false;
+            const machine::MillMachine on = machine::buildMill(sb, f);
+            f.hidden = true;
+            const machine::MillMachine off = machine::buildMill(sb, f);
+            check(on.fixed.size() > 1 && off.fixed.size() == 1 && off.tableTop < sb.min.z() && !off.vise, "mengenesiz tezgah");
+            check(machine::Fixture::fromJson(f.toJson()) == f && f.hidden, "mengene kapalı bilgisi saklanmıyor");
+            const machine::Fixture was = m_setups[size_t(m_setup)].fixture;
+            setFixtureShown(false);
+            check(m_setups[size_t(m_setup)].fixture.hidden, "mengene kapatma");
+            setFixtureShown(true);
+            check(m_setups[size_t(m_setup)].fixture == was, "mengene açınca ölçüler değişti");
+        }
+        removeSetup(1);
+        check(m_setups.size() == 1 && m_ops.size() == n, "bağlama silme");
+        {
+            const Bounds mb = modelBounds();
+            for (int k = 0; k < 4; ++k) {
+                machine::Fixture f;
+                f.kind = machine::Fixture::Kind(k);
+                f.count = 2;
+                f.hidden = k == 1;
+                FixtureDialog d(f, m_stock.box(mb), this);
+                d.show();
+                for (int q = 0; q < 5; ++q) QCoreApplication::processEvents();
+                dialogcheck::shoot(&d, QStringLiteral("baglama-%1").arg(k));
+                for (const QString &t2 : dialogcheck::clipped(&d)) {
+                    ++failures;
+                    fprintf(stderr, "SELFTEST kesik: %s\n", qPrintable(t2));
+                }
+                check(d.fixture().toJson() == f.toJson(), "pencere ölçüleri değiştirdi");
+            }
+        }
+        QFile::remove(prj);
+        m_projectPath.clear();
+        clearUndo();
+        updateWindowTitle();
+    }
+    {
+        auto check = [&failures](bool ok, const QString &what) {
+            if (ok) return;
+            ++failures;
+            fprintf(stderr, "SELFTEST HATA: %s\n", qPrintable(what));
+        };
+    // NC Kontrol: programın kendi yazdığı kod okununca hareketler çıkmalı, uyarı olmamalı, pencerede kesik yazı kalmamalı
+    {
+        step(QStringLiteral("NC kontrol"));
+        NcCheckDialog *nd = openNcCheck();
+        for (int k = 0; k < 5; ++k) QCoreApplication::processEvents();
+        check(nd->program().steps.size() > 50, QStringLiteral("NC kontrol: hareket okunmadı"));
+        check(nd->program().count(nc::Issue::Error) == 0, QStringLiteral("NC kontrol: kendi kodunda hata buldu"));
+        nd->gotoLine(int(nd->program().steps.size()) / 2);
+        for (const QString &b : dialogcheck::clipped(nd)) {
+            check(false, QStringLiteral("kesik: ") + b);
+            fprintf(stderr, "SELFTEST kesik: %s\n", qPrintable(b));
+        }
+        delete nd;
+    }
+    }
     step(QStringLiteral("TAMAM, hata %1").arg(failures));
     m_quiet = false;
     showRibbonPage(1);
@@ -1316,8 +1439,26 @@ void MainWindow::updateInfo() {
 }
 
 
-bool MainWindow::generateGcode(QString &code, QStringList &warnings, const QString &programName) {
-    if (m_ops.empty()) return false;
+bool MainWindow::generateGcode(QString &code, QStringList &warnings, const QString &programName, bool allSetups) {
+    allSetups = allSetups && m_postAllSetups && m_setups.size() > 1;
+    if (allSetups) {
+        // Bekleyen bağlamalardaki hesaplanmamış işlemler
+        for (int i = 0; i < int(m_setups.size()); ++i) {
+            if (i == m_setup || std::none_of(m_setups[size_t(i)].ops.begin(), m_setups[size_t(i)].ops.end(), [](const Operation &o) { return o.dirty; })) continue;
+            const int back = m_setup;
+            swapSetupData(i);
+            bool cancelled = false;
+            for (auto &op : m_ops)
+                if (op.dirty && !cancelled) {
+                    computeOp(op);
+                    cancelled = m_lastCancelled;
+                }
+            swapSetupData(back);
+            if (cancelled) return false;
+        }
+    }
+    const auto &others = m_setups;
+    if (m_ops.empty() && (!allSetups || std::all_of(others.begin(), others.end(), [](const MillSetup &s) { return s.ops.empty(); }))) return false;
     // Hesaplanmamış işlemleri önce hesapla
     for (auto &op : m_ops)
         if (op.dirty) {
@@ -1325,8 +1466,33 @@ bool MainWindow::generateGcode(QString &code, QStringList &warnings, const QStri
             if (m_lastCancelled) return false;
         }
     std::vector<const Operation *> list;
-    for (const auto &op : m_ops) list.push_back(&op);
     PostOptions po;
+    if (allSetups)
+        for (int i = 0; i < int(m_setups.size()); ++i) {
+            const MillSetup &s = m_setups[size_t(i)];
+            const bool cur = i == m_setup;
+            const Stock &st = cur ? m_stock : s.stock;
+            Bounds mb = cur ? modelBounds() : s.mesh.bounds();
+            if (!mb.valid && !cur) {  // yalnız çizimden bağlama
+                const int back = m_setup;
+                swapSetupData(i);
+                mb = modelBounds();
+                swapSetupData(back);
+            }
+            PostSetup p;
+            p.wcs = s.wcs;
+            p.name = s.name;
+            p.origin = st.originPoint(mb);
+            p.aAxis = st.rotaryCenter(mb, p.aY, p.aZ);
+            po.setups.push_back(p);
+            for (const Operation &op : cur ? m_ops : s.ops) {
+                list.push_back(&op);
+                po.setupOf.push_back(i);
+            }
+        }
+    else
+        for (const auto &op : m_ops) list.push_back(&op);
+    po.wcs = m_setups[size_t(m_setup)].wcs;
     po.programName = programName;
     po.workOrigin = m_stock.originPoint(modelBounds());
     po.maxRpm = m_maxRpm;
@@ -1347,7 +1513,7 @@ bool MainWindow::generateGcode(QString &code, QStringList &warnings, const QStri
 }
 
 void MainWindow::onSaveGcode() {
-    if (m_ops.empty()) {
+    if (m_ops.empty() && m_setups.size() < 2) {
         QMessageBox::information(this, QStringLiteral("G-code"), QStringLiteral("Önce İşleme adımından en az bir işlem ekleyin."));
         return;
     }
@@ -1464,10 +1630,13 @@ void MainWindow::runFullSimulation(bool uptoSelected) {
     }
     {
         const QStringList mh = simMachineHits(list);
+        const bool noVise = m_setups[size_t(m_setup)].fixture.hidden;
         if (mh.isEmpty())
-            msg += QStringLiteral("<br><span style='color:#2a9a40'>Tezgah (Wellon VMC 1160, mengene, Akko BT40 tutucu): çarpışma ve strok aşımı yok.</span>");
+            msg += QStringLiteral("<br><span style='color:#2a9a40'>Tezgah (Wellon VMC 1160, %1, Akko BT40 tutucu): çarpışma ve strok aşımı yok.</span>")
+                       .arg(noVise ? QStringLiteral("tabla") : QStringLiteral("mengene"));
         else
             msg += QStringLiteral("<br><span style='color:#d03030'><b>Tezgah uyarıları:</b></span><br>• ") + mh.join(QStringLiteral("<br>• ")).toHtmlEscaped().replace(QStringLiteral("&lt;br&gt;"), QStringLiteral("<br>"));
+        if (noVise) msg += QStringLiteral("<br>Mengene kapalı: mengeneye çarpma kontrol edilmedi.");
     }
     msg += QStringLiteral("<br><br><i>Not: Simülasyon %1 mm ızgarayla yapılır; çok ince detaylar görünmeyebilir. Makinede yine de havada deneyin.</i>")
                .arg(res, 0, 'f', 2);

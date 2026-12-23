@@ -1,3 +1,5 @@
+#include "OpMemoryDialogs.h"
+#include "OpMemoryMill.h"
 #include "OperationDialog.h"
 #include "OpForm.h"
 #include "OpShell.h"
@@ -889,17 +891,19 @@ void OperationDialog::suggest() {
     const OpType t = currentType();
     for (const Tool &tl : m_ctx.tools->tools)
         if (tl.number == num) {
-            CuttingData c = suggestCutting(tl, m_material, m_maxRpm);
+            bool mine = false;
+            CuttingData c = opmem::suggest(tl, m_material, m_maxRpm, t, &mine);
             m_rpm->setValue(std::min(c.rpm, m_maxRpm));
             double feed = c.feed;
             // Küçük radyal kavramada talaş incelir: aynı talaş kalınlığı için ilerleme artırılır (en fazla 2 kat)
-            if (t == OpType::AdaptiveRough || t == OpType::TrochoidalSlot) {
+            if (!mine && (t == OpType::AdaptiveRough || t == OpType::TrochoidalSlot)) {
                 const double ae = std::clamp(m_stepOver->value() / 100.0, 0.02, 0.5);
                 const double k = 1.0 - 2.0 * ae;
                 feed *= std::min(2.0, 1.0 / std::sqrt(std::max(1e-6, 1.0 - k * k)));
             }
             m_feed->setValue(std::round(feed));
             m_plunge->setValue(c.plungeFeed);
+            markOwnCut(m_rpm, m_feed, mine);
             if ((t == OpType::Drilling || t == OpType::GunDrill) && tl.type == ToolType::Tap && m_cycle) m_cycle->setCurrentIndex(2);
             return;
         }

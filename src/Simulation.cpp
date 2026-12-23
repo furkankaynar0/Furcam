@@ -374,7 +374,9 @@ SimResult simulate(const std::vector<const Operation *> &ops, const MachiningCon
                     if (fMax - fMin > 1.0) mzLo = std::min(mzLo, fMin);
                 }
                 const double d = st.at(i, j) - mz;
-                const double dLo = st.at(i, j) - mzLo;
+                double dLo = st.at(i, j) - mzLo;
+                // Boydan boya delik / dış boşluk: altta parça yok, matkap ucunun tabandan taşması dalma değildir
+                if (mzLo <= ctx.model.min.z() + 0.02) dLo = std::max(dLo, 0.0);
                 dev[static_cast<size_t>(j) * st.nx + i] = static_cast<float>(dLo < -0.03 ? dLo : std::max(d, -0.029));
                 if (dLo < -0.03) {
                     ++r.gougeCells;

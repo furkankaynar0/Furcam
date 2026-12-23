@@ -1,6 +1,7 @@
 // FurCam Torna: ana pencere, şerit ve .tcam proje dosyası
 #include "DialogCheck.h"
 #include "TornaWindow.h"
+#include "NcCheckDialog.h"
 #include "RecentFiles.h"
 
 #include "CadImport.h"
@@ -28,6 +29,7 @@
 #include <QFormLayout>
 #include <QJsonArray>
 #include <QLabel>
+#include <QCursor>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
@@ -225,6 +227,7 @@ void TornaWindow::buildQuickAccess() {
     gm->addMenu(m_guard->makeMenu(gear));
     gm->addSeparator();
     gm->addAction(cmdIcon(Cmd::Machine), QStringLiteral("Tezgah / post ayarları…"), this, [this] { m_lathe->postSettingsDialog(); });
+    gm->addAction(art::line(QStringLiteral("star")), QStringLiteral("Kesme değerlerim…"), this, [this] { m_lathe->cutListDialog(); });
     gm->addAction(cmdIcon(Cmd::About), QStringLiteral("Hakkında"), this, [this] { onAbout(); });
     gear->setMenu(gm);
     qa->addWidget(gear);
@@ -406,6 +409,15 @@ void TornaWindow::buildLathePage() {
         g->addLarge(aStore, QStringLiteral("Takım\ndeposu"));
         g->addLarge(aTurret, QStringLiteral("Programdaki\ntakımlar"));
         g->addLarge(aPost, QStringLiteral("Tezgah\nayarı"));
+        QAction *aTpl = new QAction(art::line(QStringLiteral("layers")), QStringLiteral("İşlem Şablonları"), this);
+        aTpl->setToolTip(QStringLiteral("Beğendiğiniz işlemleri ayarlarıyla saklayın, başka parçaya uygulayın"));
+        QMenu *tplMenu = m_lathe->makeTemplateMenu(this);
+        connect(aTpl, &QAction::triggered, this, [tplMenu] { tplMenu->popup(QCursor::pos()); });
+        g->addLarge(aTpl, QStringLiteral("İşlem\nşablonları"), tplMenu);
+        QAction *aCuts = new QAction(art::line(QStringLiteral("star")), QStringLiteral("Kesme Değerlerim"), this);
+        aCuts->setToolTip(QStringLiteral("Tezgahta denediğiniz kesme hızı ve ilerlemeler: yeni işlemde kendiliğinden gelir"));
+        connect(aCuts, &QAction::triggered, this, [this] { m_lathe->cutListDialog(); });
+        g->addLarge(aCuts, QStringLiteral("Kesme\ndeğerlerim"));
         g->addLarge(a3d, QStringLiteral("2D / 3D\ngörünüm"));
         pg->addSide(aFind, QStringLiteral("Unsur bul"));
         pg->addSide(aCalc, QStringLiteral("Tümünü hesapla"));
@@ -442,9 +454,16 @@ void TornaWindow::buildLathePage() {
                         QStringLiteral("Projeyi\nKaydet"));
         }
         {
+            QAction *aSheet = new QAction(art::line(QStringLiteral("printer")), QStringLiteral("Tezgah Başı Kağıdı"), this);
+            aSheet->setToolTip(QStringLiteral("Resim, sıfır yeri, bağlama, takımlar ve süre tek kağıtta: PDF olarak kaydet ya da yazdır"));
+            connect(aSheet, &QAction::triggered, this, [this] { m_lathe->setupSheetDialog(m_projectPath); });
             RibbonGroup *g = pg->addGroup(QStringLiteral("Kontrol"));
+            g->addLarge(aSheet, QStringLiteral("Tezgah\nkağıdı"));
             g->addLarge(act(cmdIcon(Cmd::Machine), QStringLiteral("Seçenekler"), aPost->toolTip(), [this] { m_lathe->postSettingsDialog(); }),
                         QStringLiteral("Seçenekler\n"));
+            g->addLarge(act(cmdIcon(Cmd::Simulate), QStringLiteral("NC Kontrol"), QStringLiteral("Yazılan, elle değiştirilen ya da eski bir NC programını oku, çiz, hatalarını bul"),
+                            [this] { m_lathe->openNcCheck(); }),
+                        QStringLiteral("NC\nKontrol"));
         }
     }
 }
@@ -618,6 +637,8 @@ void TornaWindow::buildGuard() {
     m_guard = new ProjectGuard(this, QStringLiteral("torna"), QStringLiteral("tcam"), h);
 }
 
+NcCheckDialog *TornaWindow::openNcCheck(const QString &file) { return m_lathe->openNcCheck(file); }
+
 void TornaWindow::updateUndoActions() {
     if (!m_aUndo) return;
     const QString u = m_lathe->undoLabel(), r = m_lathe->redoLabel();
@@ -790,6 +811,11 @@ void TornaWindow::latheDemo(double simFraction, int tab) {
         if (tab != 3) m_lathe->showTab(tab);
     }
     if (qEnvironmentVariableIntValue("FURCAM_LATHE_3D") == 1) m_lathe->set3D(true);
+    // FURCAM_LATHE_VIEW=2d / 3d: simülasyon tezgahsız, kesit ya da 3B parça
+    if (const QString v = qEnvironmentVariable("FURCAM_LATHE_VIEW"); !v.isEmpty()) {
+        m_lathe->showMachine(false);
+        m_lathe->set3D(v == QLatin1String("3d"));
+    }
     m_modified = false;
     updateWindowTitle();
     // Ekran görüntüsü: FURCAM_LATHE_DLG=op:<sıra>:<dosya> veya tool:<sıra>:<dosya>
@@ -1004,6 +1030,99 @@ int TornaWindow::selfTest() {
         const QString f = m_guard->autoFile();
         m_guard->closed();
         check(!QFile::exists(f), QStringLiteral("kapanınca kurtarma dosyası kaldı"));
+    }
+    // NC Kontrol: programın kendi yazdığı kod okununca hareketler çıkmalı, uyarı olmamalı, pencerede kesik yazı kalmamalı
+    {
+        step(QStringLiteral("NC kontrol"));
+        m_lathe->demo(-1);
+        NcCheckDialog *nd = openNcCheck();
+        for (int k = 0; k < 5; ++k) QCoreApplication::processEvents();
+        check(nd->program().steps.size() > 50, QStringLiteral("NC kontrol: hareket okunmadı"));
+        check(nd->program().count(nc::Issue::Error) == 0, QStringLiteral("NC kontrol: kendi kodunda hata buldu"));
+        nd->gotoLine(int(nd->program().steps.size()) / 2);
+        for (const QString &b : dialogcheck::clipped(nd)) {
+            check(false, QStringLiteral("kesik: ") + b);
+            fprintf(stderr, "SELFTEST kesik: %s\n", qPrintable(b));
+        }
+        delete nd;
+    }
+    // Simülasyon: çubuk çekme ve C ekseni frezenin talaşı
+    {
+        step(QStringLiteral("çubuk çekme / C ekseni talaşı"));
+        qputenv("FURCAM_LATHE_PULL", "0");
+        m_lathe->demo(1);
+        check(m_lathe->showBarPull(0) == 0, QStringLiteral("çubuk erken çekildi"));
+        const double full = m_lathe->showBarPull(25), half = m_lathe->showBarPull(10);
+        check(full > 10 && half > 0.3 * full && half < 0.5 * full, QStringLiteral("çubuk çekme boyu"));
+        qunsetenv("FURCAM_LATHE_PULL");
+        if (cadimport::available()) {
+            qputenv("FURCAM_LATHE_CMILL", tmp.filePath(QStringLiteral("c.step")).toLocal8Bit());
+            m_lathe->demo(1);
+            check(!m_lathe->milledStock().empty(), QStringLiteral("C ekseni talaşı yok"));
+            qunsetenv("FURCAM_LATHE_CMILL");
+        }
+    }
+    // Şablon, saklanan kesme değerleri, tezgah başı kağıdı
+    {
+        step(QStringLiteral("şablon / kesme değerleri / kağıt"));
+        const QByteArray old = qgetenv("FURCAM_DATA_DIR");
+        qputenv("FURCAM_DATA_DIR", tmp.path().toUtf8());
+        opmem::reload();
+        auto view = [&](QDialog &d, const QString &shot) {
+            d.show();
+            for (int k = 0; k < 5; ++k) QCoreApplication::processEvents();
+            dialogcheck::shoot(&d, shot);
+            for (const QString &b : dialogcheck::clipped(&d)) {
+                check(false, QStringLiteral("kesik: ") + b);
+                fprintf(stderr, "SELFTEST kesik: %s\n", qPrintable(b));
+            }
+        };
+        m_lathe->demo(-1);
+        m_lathe->settleUndo();
+        const std::vector<lathe::Operation> first = m_lathe->job().ops;
+        const std::vector<lathe::Tool> tools = m_lathe->job().tools;
+        std::vector<const lathe::Operation *> ptr;
+        for (const auto &o : first) ptr.push_back(&o);
+        check(opmem::saveTemplate(opmem::latheTemplate(QStringLiteral("Kademeli mil"), ptr, m_lathe->job())), QStringLiteral("şablon yazılamadı"));
+        const QJsonObject tpl = opmem::templates(QStringLiteral("torna")).at(0);
+        m_lathe->job().ops.clear();
+        TemplateApplyDialog ad(QStringLiteral("torna"), lathe::latheMaterials(), m_lathe->job().material, {}, [this](const QJsonObject &t) { return m_lathe->templatePreview(t); }, QString(), this);
+        view(ad, QStringLiteral("torna-sablon-uygula"));
+        check(ad.selected().size() == first.size(), QStringLiteral("aynı parçada eşleşmeyen işlem: %1 / %2").arg(ad.selected().size()).arg(first.size()));
+        const int added = m_lathe->applyTemplate(tpl, ad.selected(), ad.numbers(), false);
+        const auto &now = m_lathe->job().ops;
+        check(added == int(first.size()) && now.size() == first.size(), QStringLiteral("şablon uygulanmadı"));
+        for (size_t i = 0; i < std::min(first.size(), now.size()); ++i)
+            check(now[i].kind == first[i].kind && !now[i].dirty && (first[i].kind == lathe::OpKind::ThreadOD  // örnek dişin çapı elle: şablonda profilden, kesme hızı aynı
+                       ? std::abs(now[i].p.rpm * lathe::rpmRefDia(now[i], m_lathe->job()) / (first[i].p.rpm * lathe::rpmRefDia(first[i], m_lathe->job())) - 1) < 0.02
+                       : now[i].moves.size() == first[i].moves.size() && std::abs(now[i].p.rpm - first[i].p.rpm) <= 1),
+                  QStringLiteral("şablon farkı: %1 (%2 / %3 hareket, S%4 / S%5)").arg(first[i].title()).arg(now[i].moves.size()).arg(first[i].moves.size()).arg(now[i].p.rpm).arg(first[i].p.rpm));
+        check(m_lathe->job().tools.size() == tools.size(), QStringLiteral("şablon takımı iki kez ekledi"));
+        // Saklanan kesme hızı: yeni işlemde aynı m/dk, devir çapa göre
+        m_lathe->job().ops[0].p.rpm = 777;
+        m_lathe->job().ops[0].p.feed = 0.17;
+        const lathe::OpKind k = m_lathe->job().ops[0].kind;
+        const int station = m_lathe->job().ops[0].p.station;
+        m_lathe->rememberCut(0);
+        lathe::Operation fresh = lathe::makeOperation(k, m_lathe->job());
+        fresh.p.station = station;
+        const bool found = opmem::applyCut(fresh, m_lathe->job());
+        check(found && std::abs(fresh.p.rpm - 777) <= 2 && std::abs(fresh.p.feed - 0.17) < 1e-9, QStringLiteral("saklı kesme değeri %3 S%1 F%2").arg(fresh.p.rpm).arg(fresh.p.feed).arg(found));
+        CutListDialog cl(QStringLiteral("torna"), lathe::latheMaterials(), [](int q) { return lathe::opKindName(lathe::OpKind(q)); }, [](int q) { return opmem::usesLiveTool(lathe::OpKind(q)); }, this);
+        view(cl, QStringLiteral("torna-kesme-degerlerim"));
+        const sheet::Sheet s = m_lathe->buildSheet();
+        check(s.pages.size() == 1 && s.pages[0].ops.size() == first.size() && !s.pages[0].tools.empty() && !s.pages[0].picture.isNull(), QStringLiteral("kağıt içeriği"));
+        const QString pdf = tmp.filePath(QStringLiteral("kağıt.pdf"));
+        check(sheet::writePdf(s, pdf) && QFileInfo(pdf).size() > 20000, QStringLiteral("PDF yazılamadı"));
+        if (const QString dir = qEnvironmentVariable("FURCAM_DLGSHOT"); !dir.isEmpty()) {
+            QFile::remove(dir + QStringLiteral("/torna-kagit.pdf"));
+            QFile::copy(pdf, dir + QStringLiteral("/torna-kagit.pdf"));
+        }
+        sheet::Dialog sd(s, QString(), this);
+        view(sd, QStringLiteral("torna-tezgah-kagidi"));
+        if (old.isEmpty()) qunsetenv("FURCAM_DATA_DIR");
+        else qputenv("FURCAM_DATA_DIR", old);
+        opmem::reload();
     }
     m_modified = false;
     step(QStringLiteral("TAMAM, hata %1").arg(failures));

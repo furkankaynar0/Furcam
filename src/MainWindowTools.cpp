@@ -1,5 +1,7 @@
 // Takım deposu ve programdaki takımlar. Depo (m_depot) tüm programlar için ortaktır ve T numarası taşımaz;
 // programdaki takımlar (m_tools) T numarasıyla yalnız bu işe aittir ve .fcam dosyasında saklanır.
+#include "OpMemoryDialogs.h"
+#include "OpMemoryMill.h"
 #include "MainWindow.h"
 #include "ToolEditDialog.h"
 #include "ToolLibraryDialog.h"
@@ -60,10 +62,14 @@ std::map<int, QString> MainWindow::usedTools() const {
     auto use = [&](int n) {
         if (const Tool *t = m_tools.find(n)) used[n] = t->name;
     };
-    for (const Operation &o : m_ops) {
-        use(o.p.toolNumber);
-        if (o.type == OpType::RestRough) use(o.p.refToolNumber);
-    }
+    const auto all = [&](const std::vector<Operation> &ops) {
+        for (const Operation &o : ops) {
+            use(o.p.toolNumber);
+            if (o.type == OpType::RestRough) use(o.p.refToolNumber);
+        }
+    };
+    all(m_ops);
+    for (const MillSetup &s : m_setups) all(s.ops);  // öbür bağlamalar aynı magazini kullanır
     use(m_activeTool);
     return used;
 }
@@ -85,7 +91,10 @@ void MainWindow::markToolChanges(const ToolLibrary &before) {
         const Tool *a = before.find(n), *b = m_tools.find(n);
         return a && b && !sameTool(*a, *b);
     };
-    for (Operation &o : m_ops)
+    std::vector<std::vector<Operation> *> lists = {&m_ops};
+    for (MillSetup &s : m_setups) lists.push_back(&s.ops);
+    for (auto *list : lists)
+      for (Operation &o : *list)
         if (changed(o.p.toolNumber) || (o.type == OpType::RestRough && changed(o.p.refToolNumber))) o.dirty = true;
 }
 
@@ -107,7 +116,7 @@ void MainWindow::setOpTool(int index, int number, UndoState *before) {
     UndoState start = before ? std::move(*before) : snapshot(QString());
     start.label = QStringLiteral("\"%1\" takımı değişti").arg(op.name);
     op.p.toolNumber = number;
-    const CuttingData c = suggestCutting(*t, m_material, m_maxRpm);
+    const CuttingData c = opmem::suggest(*t, m_material, m_maxRpm, op.type);
     op.p.rpm = c.rpm;
     op.p.feed = std::round(c.feed);
     op.p.plungeFeed = c.plungeFeed;
@@ -154,7 +163,10 @@ void MainWindow::changeProgramTool(int number, Tool t) {
         else if (swap && n == to) n = number;
     };
     const bool geometry = !sameTool(old, t);
-    for (Operation &o : m_ops) {
+    std::vector<std::vector<Operation> *> lists = {&m_ops};
+    for (MillSetup &s : m_setups) lists.push_back(&s.ops);
+    for (auto *list : lists)
+      for (Operation &o : *list) {
         if (geometry && (o.p.toolNumber == number || (o.type == OpType::RestRough && o.p.refToolNumber == number))) o.dirty = true;
         renumber(o.p.toolNumber);
         renumber(o.p.refToolNumber);
