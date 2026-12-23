@@ -198,6 +198,7 @@ int Launcher::modeForFile(const QString &path) {
     const QString suf = QFileInfo(path).suffix().toLower();
     if (suf == QLatin1String("fcam") || suf == QLatin1String("stl")) return Freze;
     if (suf == QLatin1String("tcam")) return Torna;
+    if (suf == QLatin1String("telcam")) return Tel;
     return -1;
 }
 
@@ -223,7 +224,7 @@ Launcher::Launcher(QWidget *parent) : QWidget(parent) {
     top->addWidget(ver, 0, Qt::AlignBottom);
     top->addStretch(1);
     auto *open = new QPushButton(art::line(QStringLiteral("folder-open")), QStringLiteral("Proje aç"));
-    open->setToolTip(QStringLiteral("Freze (.fcam) veya Torna (.tcam) projesi"));
+    open->setToolTip(QStringLiteral("Freze (.fcam), Torna (.tcam) veya Tel Erozyon (.telcam) projesi"));
     connect(open, &QPushButton::clicked, this, [this] { openProjectDialog(); });
     // Tema burada da seçilir; üç program aynı ayarı kullanır
     auto *theme = new QPushButton(art::line(QStringLiteral("palette")), QStringLiteral("Tema"));
@@ -505,7 +506,7 @@ void Launcher::openFile(const QString &path) {
 
 void Launcher::openProjectDialog() {
     const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Proje aç"), QSettings().value(QStringLiteral("launcher/dir")).toString(),
-                                                      QStringLiteral("FurCam projeleri (*.fcam *.tcam);;Freze projesi (*.fcam);;Torna projesi (*.tcam)"));
+                                                      QStringLiteral("FurCam projeleri (*.fcam *.tcam *.telcam);;Freze projesi (*.fcam);;Torna projesi (*.tcam);;Tel erozyon projesi (*.telcam)"));
     if (path.isEmpty()) return;
     QSettings().setValue(QStringLiteral("launcher/dir"), QFileInfo(path).absolutePath());
     openFile(path);
@@ -513,6 +514,6 @@ void Launcher::openProjectDialog() {
 
 void Launcher::openFromFolder(const QString &dir) {
     const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Dosya aç"), dir,
-                                                      QStringLiteral("FurCam dosyaları (*.fcam *.tcam *.step *.stp *.igs *.iges *.stl *.dxf *.dwg);;Tüm dosyalar (*)"));
+                                                      QStringLiteral("FurCam dosyaları (*.fcam *.tcam *.telcam *.step *.stp *.igs *.iges *.stl *.dxf *.dwg);;Tüm dosyalar (*)"));
     if (!path.isEmpty()) openFile(path);
 }

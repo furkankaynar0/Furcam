@@ -1,10 +1,12 @@
 #include "ProjectIO.h"
 
+#include <QCryptographicHash>
 #include <QDataStream>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSaveFile>
+#include <algorithm>
 #include <cstring>
 
 namespace {
@@ -115,6 +117,32 @@ void readToolpath(QDataStream &s, Toolpath &t, qint32 ver) {
 QJsonObject opParamsToJson(const OpParams &p) { return paramsToJson(p); }
 void opParamsFromJson(const QJsonObject &o, OpParams &p) { paramsFromJson(o, p); }
 int opParamsFieldCount() { return kparamsFieldCount; }
+
+QByteArray projectFingerprint(const Mesh &mesh, const Drawing2D &drawing, const Stock &stock, const MachineLimits &machine, const FeatureSearchOptions &feat,
+                              int material, int maxRpm, const ToolLibrary &tools, const std::vector<Operation> &ops) {
+    QCryptographicHash h(QCryptographicHash::Md5);
+    auto add = [&h](const QJsonObject &o) { h.addData(QJsonDocument(o).toJson(QJsonDocument::Compact)); };
+    auto raw = [&h](const void *p, qsizetype n) { h.addData(QByteArray::fromRawData(static_cast<const char *>(p), n)); };
+    add(stockToJson(stock));
+    add(machineToJson(machine));
+    add(featOptsToJson(feat));
+    const qint64 head[4] = {material, maxRpm, qint64(mesh.triangles.size()), qint64(drawing.items.size())};
+    raw(head, sizeof head);
+    h.addData(mesh.name.toUtf8());
+    // Büyük modelde üçgenlerin bir örneği yeter: model yalnız bütünüyle taşınır / döner ya da değişir
+    const size_t step = std::max<size_t>(1, mesh.triangles.size() / 4096);
+    for (size_t i = 0; i < mesh.triangles.size(); i += step) raw(mesh.triangles[i].v, sizeof mesh.triangles[i].v);
+    for (const Polyline2D &p : drawing.items)
+        if (!p.pts.empty()) raw(p.pts.data(), qsizetype(p.pts.size() * sizeof(QPointF)));
+    for (const Tool &t : tools.tools) add(t.toJson());
+    for (const Operation &op : ops) {
+        const qint64 st[4] = {qint64(op.type), op.dirty, qint64(op.path.moves.size()), qint64(op.path.cycles.size())};
+        raw(st, sizeof st);
+        h.addData(op.name.toUtf8());
+        add(paramsToJson(op.p));
+    }
+    return h.result();
+}
 
 bool saveProject(const QString &path, const ProjectData &d, QString *error) {
     // Ayarlar (okunabilir JSON)

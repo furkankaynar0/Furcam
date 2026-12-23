@@ -8,6 +8,7 @@
 #include "LatheDialogs.h"
 #include "LatheProject.h"
 #include "LatheWorkspace.h"
+#include "ProjectGuard.h"
 #include "ProjectIO.h"
 #include "Ribbon.h"
 #include "RibbonIcons.h"
@@ -105,11 +106,16 @@ TornaWindow::TornaWindow(QWidget *parent) : QMainWindow(parent) {
     connect(m_lathe, &LatheWorkspace::panelRequested, this, [this](int panel) { raisePanel(panel); });
     connect(m_lathe, &LatheWorkspace::message, this, [this](const QString &t) { statusBar()->showMessage(t, 8000); });
     connect(m_lathe, &LatheWorkspace::changed, this, [this] {
-        if (m_loading || m_modified) return;
+        if (m_loading) return;
+        ++m_changeNo;
+        if (m_modified) return;
         m_modified = true;
         updateWindowTitle();
     });
+    connect(m_lathe, &LatheWorkspace::undoChanged, this, &TornaWindow::updateUndoActions);
+    buildGuard();
     buildRibbon();
+    updateUndoActions();
     applyTheme(QSettings().value(QStringLiteral("ui/theme"), 0).toInt());
     connect(m_ribbon, &Ribbon::pageChanged, this, &TornaWindow::onRibbonPage);
     connect(m_ribbon, &Ribbon::stepClicked, this, [this](int page) {
@@ -157,7 +163,7 @@ void TornaWindow::onRibbonPage(int page) {
     else if (page == PageFeatures) panel = LatheWorkspace::PanelFeatures;
     else if (page == PageNc) panel = LatheWorkspace::PanelNc;
     raisePanel(panel);
-    if (page == PageNc && m_lathe->ncText().isEmpty() && !m_lathe->job().ops.empty()) m_lathe->generateNc();
+    if (page == PageNc && (m_lathe->ncText().isEmpty() || m_lathe->ncStale()) && !m_lathe->job().ops.empty()) m_lathe->generateNc();
 }
 
 void TornaWindow::updateSteps() {
@@ -193,6 +199,16 @@ void TornaWindow::buildQuickAccess() {
     QAction *save = qa->addAction(cmdIcon(Cmd::SaveStl), QString());
     save->setToolTip(QStringLiteral("Projeyi kaydet (Ctrl+S)"));
     connect(save, &QAction::triggered, this, [this] { onSaveProject(false); });
+    auto undoAct = [this, qa](const QString &icon, const QString &text, const QKeySequence &key, auto fn) {
+        auto *a = new QAction(art::line(icon), text, this);
+        a->setShortcut(key);
+        connect(a, &QAction::triggered, this, fn);
+        addAction(a);
+        qa->addAction(a);
+        return a;
+    };
+    m_aUndo = undoAct(QStringLiteral("undo-2"), QStringLiteral("Geri al"), QKeySequence(QStringLiteral("Ctrl+Z")), [this] { m_lathe->undo(); });
+    m_aRedo = undoAct(QStringLiteral("redo-2"), QStringLiteral("Yinele"), QKeySequence(QStringLiteral("Ctrl+Y")), [this] { m_lathe->redo(); });
     auto *gear = new QToolButton;
     gear->setIcon(art::line(QStringLiteral("settings")));
     gear->setToolTip(QStringLiteral("Tema, paneller, tezgah / post ayarları"));
@@ -206,6 +222,7 @@ void TornaWindow::buildQuickAccess() {
                                           {LatheWorkspace::PanelOps, QStringLiteral("İşlemler")}, {LatheWorkspace::PanelTools, QStringLiteral("Programdaki takımlar")},
                                           {LatheWorkspace::PanelNc, QStringLiteral("NC Kod")}};
     for (const auto &[panel, name] : ps) panels->addAction(name, this, [this, panel = panel] { raisePanel(panel); });
+    gm->addMenu(m_guard->makeMenu(gear));
     gm->addSeparator();
     gm->addAction(cmdIcon(Cmd::Machine), QStringLiteral("Tezgah / post ayarları…"), this, [this] { m_lathe->postSettingsDialog(); });
     gm->addAction(cmdIcon(Cmd::About), QStringLiteral("Hakkında"), this, [this] { onAbout(); });
@@ -555,35 +572,81 @@ void TornaWindow::newProject() {
     m_cadSuffix.clear();
     m_projectPath.clear();
     m_modified = false;
+    m_lathe->clearUndo();
+    m_guard->markSaved();
     updateWindowTitle();
     statusBar()->showMessage(QStringLiteral("Yeni torna projesi"), 4000);
 }
 
+std::function<bool(const QString &, QString *)> TornaWindow::projectWriter() const {
+    auto pf = std::make_shared<lathe::ProjectFile>();
+    pf->state = m_lathe->projectState();
+    pf->mesh = m_lathe->sourceMesh();
+    pf->cadData = m_cadData;
+    pf->cadSuffix = m_cadSuffix;
+    pf->ops = m_lathe->job().ops;
+    return [pf](const QString &path, QString *err) { return lathe::saveProjectFile(path, *pf, err); };
+}
+
+void TornaWindow::buildGuard() {
+    ProjectGuard::Hooks h;
+    h.fingerprint = [this] {
+        if (m_lathe->job().ops.empty() && m_projectPath.isEmpty()) return QByteArray();  // yalnız parça açık: sorulmaz
+        return QByteArray::number(m_changeNo);
+    };
+    h.writer = [this] {
+        auto w = projectWriter();
+        return [w](const QString &file) { return w(file, nullptr); };
+    };
+    h.save = [this] { return onSaveProject(false); };
+    h.projectPath = [this] { return m_projectPath; };
+    h.displayName = [this] {
+        if (!m_projectPath.isEmpty()) return QFileInfo(m_projectPath).fileName();
+        return m_lathe->partName().isEmpty() ? QStringLiteral("Adsız torna işi") : m_lathe->partName();
+    };
+    h.restore = [this](const QString &file, const QString &original) {
+        m_recovering = true;
+        const bool ok = openProject(file);
+        m_recovering = false;
+        if (!ok) return false;
+        m_projectPath = original;
+        m_modified = true;
+        updateWindowTitle();
+        statusBar()->showMessage(QStringLiteral("Otomatik kayıt geri yüklendi (%1 işlem). Projeyi Kaydet ile kalıcı yapın.").arg(m_lathe->job().ops.size()), 12000);
+        return true;
+    };
+    m_guard = new ProjectGuard(this, QStringLiteral("torna"), QStringLiteral("tcam"), h);
+}
+
+void TornaWindow::updateUndoActions() {
+    if (!m_aUndo) return;
+    const QString u = m_lathe->undoLabel(), r = m_lathe->redoLabel();
+    m_aUndo->setEnabled(!u.isEmpty());
+    m_aRedo->setEnabled(!r.isEmpty());
+    m_aUndo->setToolTip(u.isEmpty() ? QStringLiteral("Geri al (Ctrl+Z)") : QStringLiteral("Geri al: %1 (Ctrl+Z)").arg(u));
+    m_aRedo->setToolTip(r.isEmpty() ? QStringLiteral("Yinele (Ctrl+Y)") : QStringLiteral("Yinele: %1 (Ctrl+Y)").arg(r));
+}
+
 bool TornaWindow::saveProjectTo(const QString &path) {
-    lathe::ProjectFile pf;
-    pf.state = m_lathe->projectState();
-    pf.mesh = m_lathe->sourceMesh();
-    pf.cadData = m_cadData;
-    pf.cadSuffix = m_cadSuffix;
-    pf.ops = m_lathe->job().ops;
     QString err;
-    if (!lathe::saveProjectFile(path, pf, &err)) {
+    if (!projectWriter()(path, &err)) {
         QMessageBox::warning(this, QStringLiteral("Proje kaydedilemedi"), err);
         return false;
     }
     m_projectPath = path;
     m_modified = false;
+    m_guard->markSaved();
     updateWindowTitle();
     QSettings().setValue(QStringLiteral("lathe/projectDir"), QFileInfo(path).absolutePath());
     statusBar()->showMessage(QStringLiteral("Proje kaydedildi: %1 (%2 işlem, %3 takım)")
                                  .arg(QFileInfo(path).fileName())
-                                 .arg(pf.ops.size())
+                                 .arg(m_lathe->job().ops.size())
                                  .arg(m_lathe->job().tools.size()),
                              6000);
     return true;
 }
 
-void TornaWindow::onSaveProject(bool saveAs) {
+bool TornaWindow::onSaveProject(bool saveAs) {
     QString path = m_projectPath;
     if (saveAs || path.isEmpty() || !path.endsWith(QStringLiteral(".tcam"), Qt::CaseInsensitive)) {
         QString base = QFileInfo(m_lathe->partName()).completeBaseName();
@@ -591,10 +654,10 @@ void TornaWindow::onSaveProject(bool saveAs) {
         const QString dir = QSettings().value(QStringLiteral("lathe/projectDir")).toString();
         path = QFileDialog::getSaveFileName(this, QStringLiteral("Torna projesini kaydet"),
                                             dir.isEmpty() ? base + QStringLiteral(".tcam") : dir + QLatin1Char('/') + base + QStringLiteral(".tcam"), kTcamFilter);
-        if (path.isEmpty()) return;
+        if (path.isEmpty()) return false;
         if (!path.endsWith(QStringLiteral(".tcam"), Qt::CaseInsensitive)) path += QStringLiteral(".tcam");
     }
-    saveProjectTo(path);
+    return saveProjectTo(path);
 }
 
 void TornaWindow::onOpenProject() {
@@ -629,12 +692,14 @@ bool TornaWindow::openProject(const QString &path) {
     m_cadData = pf.cadData;
     m_cadSuffix = pf.cadSuffix;
     m_projectPath = path;
-    recent::add(QStringLiteral("torna/recent"), path);
+    if (!m_recovering) recent::add(QStringLiteral("torna/recent"), path);
     m_modified = false;
+    m_lathe->clearUndo();
+    m_guard->markSaved();
     updateWindowTitle();
     m_ribbon->setCurrentPage(pageForPanel(m_lathe->currentPanel()));
     raisePanel(m_lathe->currentPanel());
-    QSettings().setValue(QStringLiteral("lathe/projectDir"), QFileInfo(path).absolutePath());
+    if (!m_recovering) QSettings().setValue(QStringLiteral("lathe/projectDir"), QFileInfo(path).absolutePath());
     int ready = 0;
     for (const lathe::Operation &op : m_lathe->job().ops) ready += !op.dirty && !op.moves.empty();
     statusBar()->showMessage(QStringLiteral("Proje açıldı: %1 — %2 işlem (%3 hesaplı), %4 takım, %5 unsur")
@@ -692,27 +757,23 @@ bool TornaWindow::importFcam(const QString &path) {
     QApplication::restoreOverrideCursor();
     m_projectPath.clear();  // .tcam olarak kaydedilecek
     m_modified = true;
+    m_lathe->clearUndo();
+    m_guard->markUnsaved();
     updateWindowTitle();
     m_ribbon->setCurrentPage(PageMachining);
     statusBar()->showMessage(QStringLiteral("%1 içindeki torna işi alındı. Projeyi Kaydet ile .tcam olarak kaydedin.").arg(QFileInfo(path).fileName()), 10000);
     return true;
 }
 
-bool TornaWindow::maybeSave() {
-    if (!m_modified) return true;
-    const auto r = QMessageBox::question(this, QStringLiteral("FurCam Torna"), QStringLiteral("Projede kaydedilmemiş değişiklik var. Kaydedilsin mi?"),
-                                         QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Save);
-    if (r == QMessageBox::Cancel) return false;
-    if (r == QMessageBox::Save) {
-        onSaveProject(false);
-        return !m_modified;
-    }
-    return true;
-}
+bool TornaWindow::maybeSave() { return m_guard->maybeSave(); }
 
 void TornaWindow::closeEvent(QCloseEvent *e) {
-    if (qEnvironmentVariableIsSet("FURCAM_NO_SAVE_PROMPT") || maybeSave()) e->accept();
-    else e->ignore();
+    if (!maybeSave()) {
+        e->ignore();
+        return;
+    }
+    m_guard->closed();
+    e->accept();
 }
 
 // ============================================================================
@@ -903,6 +964,46 @@ int TornaWindow::selfTest() {
         check(m_lathe->features().size() == f1, QStringLiteral("STEP unsur sayısı farklı"));
         check(m_lathe->ncText() == nc1, QStringLiteral("STEP NC kodu farklı"));
         CrashGuard::breadcrumb(QStringLiteral("STEP: %1 üçgen, %2 unsur, NC %3 satır").arg(t1).arg(f1).arg(nc1.count('\n')));
+    }
+    // Geri al / yinele: sil, geri al (yol aynı), yinele, ayar değişikliği
+    {
+        step(QStringLiteral("geri al / yinele"));
+        m_lathe->demo(-1);
+        m_lathe->clearUndo();
+        const auto ops = m_lathe->job().ops;
+        const double dia = m_lathe->job().stock.diameter;
+        m_lathe->selectOp(1);
+        m_lathe->deleteSelected();
+        m_lathe->settleUndo();
+        check(m_lathe->job().ops.size() == ops.size() - 1 && !m_lathe->undoLabel().isEmpty(), QStringLiteral("silme geçmişe girmedi"));
+        m_lathe->undo();
+        check(m_lathe->job().ops.size() == ops.size() && m_lathe->job().ops[1].kind == ops[1].kind && m_lathe->job().ops[1].moves.size() == ops[1].moves.size() &&
+                  !m_lathe->job().ops[2].dirty,
+              QStringLiteral("geri al işlemi getirmedi"));
+        m_lathe->redo();
+        check(m_lathe->job().ops.size() == ops.size() - 1, QStringLiteral("yinele"));
+        m_lathe->undo();
+        m_lathe->movePart(-3);
+        m_lathe->settleUndo();
+        check(!m_lathe->undoLabel().isEmpty() && m_lathe->redoLabel().isEmpty(), QStringLiteral("kütük değişikliği geçmişe girmedi"));
+        m_lathe->undo();
+        check(m_lathe->job().stock.diameter == dia && !m_lathe->job().ops[0].dirty, QStringLiteral("kütük geri gelmedi"));
+        m_lathe->flipPart();
+        m_lathe->settleUndo();
+        m_lathe->undo();
+        check(m_lathe->job().setup.frontAtMax && !m_lathe->job().ops[0].dirty, QStringLiteral("ters çevirme geri gelmedi"));
+    }
+    // Otomatik kayıt: değişen iş kurtarma dosyasına yazılır, aynı iş olarak açılır
+    {
+        step(QStringLiteral("otomatik kayıt"));
+        check(m_guard->isModified(), QStringLiteral("değişiklik fark edilmedi"));
+        check(m_guard->autoSaveNow(true), QStringLiteral("otomatik kayıt yazılamadı"));
+        lathe::ProjectFile pf;
+        check(lathe::loadProjectFile(m_guard->autoFile(), pf) && pf.ops.size() == m_lathe->job().ops.size(), QStringLiteral("otomatik kayıt okunamadı"));
+        check(!m_guard->autoSaveNow(true), QStringLiteral("değişmeyen iş yeniden yazıldı"));
+        const QString f = m_guard->autoFile();
+        m_guard->closed();
+        check(!QFile::exists(f), QStringLiteral("kapanınca kurtarma dosyası kaldı"));
     }
     m_modified = false;
     step(QStringLiteral("TAMAM, hata %1").arg(failures));

@@ -2,6 +2,7 @@
 // Katmanlar paneli (model, kütük, çizim, unsur tipleri, takım yolları göster / gizle),
 // Takip (anlık X Y Z, G54'e göre) ve Bilgi Penceresi (durum mesajları geçmişi), Pencereler menüsü.
 #include "MainWindow.h"
+#include "ProjectGuard.h"
 #include "Ribbon.h"
 #include "RibbonIcons.h"
 #include "TestParts.h"
@@ -197,7 +198,9 @@ void MainWindow::openRecent(const QString &path) {
         return;
     }
     const QString suf = QFileInfo(path).suffix().toLower();
-    if (suf == QLatin1String("fcam")) openProject(path);
+    if (suf == QLatin1String("fcam")) {
+        if (!m_guard || m_guard->maybeSave()) openProject(path);
+    }
     else if (suf == QLatin1String("dxf") || suf == QLatin1String("dwg")) openDxf(path);
     else openModel(path);
 }

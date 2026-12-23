@@ -5,6 +5,7 @@
 #include "DwgImport.h"
 #include "Mesh.h"
 #include "WireEdm.h"
+#include "ProjectGuard.h"
 #include "RecentFiles.h"
 #include "Ribbon.h"
 #include "RibbonIcons.h"
@@ -17,6 +18,10 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QCloseEvent>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QTemporaryDir>
 #include <QCoreApplication>
 #include <QDir>
 #include <QDockWidget>
@@ -130,11 +135,13 @@ TelWindow::TelWindow(QWidget *parent) : QMainWindow(parent) {
     cl->setContentsMargins(0, 0, 0, 0);
     setCentralWidget(m_center);
 
+    buildGuard();
     buildRibbon();
     connect(m_ribbon, &Ribbon::pageChanged, this, &TelWindow::onRibbonPage);
     applyTheme(QSettings().value(QStringLiteral("ui/theme"), 0).toInt());
     resetWire();
     rebuildTree();
+    m_guard->markSaved();
     updateTitle();
     statusBar()->showMessage(QStringLiteral("FurCam Tel Erozyon: Sodick VZ300L / Mitsubishi FX30. Çizim Aç ile DXF / DWG çizimi ya da STL model açın."), 8000);
 }
@@ -157,9 +164,11 @@ void TelWindow::showRibbonPage(int page) { m_ribbon->setCurrentPage(page); }
 
 void TelWindow::updateTitle() {
     QString t = QStringLiteral("FurCam Tel Erozyon %1").arg(QApplication::applicationVersion());
-    if (!m_drawing.name.isEmpty()) t = QFileInfo(m_drawing.name).fileName() + QStringLiteral(" - ") + t;
+    const QString star = m_guard->isModified() ? QStringLiteral(" *") : QString();
+    const QString name = m_projectPath.isEmpty() ? QFileInfo(m_drawing.name).fileName() : QFileInfo(m_projectPath).fileName();
+    if (!name.isEmpty()) t = name + star + QStringLiteral(" - ") + t;
     setWindowTitle(t);
-    m_ribbon->setFileName(m_drawing.name);
+    m_ribbon->setFileName(name.isEmpty() ? QString() : name + star);
     updateSteps();
 }
 
@@ -194,27 +203,38 @@ void TelWindow::buildRibbon() {
                                                           QStringLiteral("Çizim / model (*.dxf *.DXF *.dwg *.DWG *.stl *.STL);;DXF (*.dxf *.DXF);;DWG (*.dwg *.DWG);;STL model (*.stl *.STL)"));
         if (path.isEmpty()) return;
         QSettings().setValue(QStringLiteral("tel/dir"), QFileInfo(path).absolutePath());
-        openDrawing(path);
+        if (m_guard->maybeSave()) openDrawing(path);
     };
     auto start = [this](const QString &exe) {
         if (!QProcess::startDetached(launchExe(exe), {})) statusBar()->showMessage(QStringLiteral("%1 başlatılamadı").arg(exe), 6000);
     };
 
     QAction *aNew = act(Cmd::Session, QStringLiteral("Yeni"), QStringLiteral("Çizimi kapat, boş başla (tezgah ve koşul ayarları kalır)"), QStringLiteral("Ctrl+N"), [this] {
-        m_drawing = Drawing2D();
-        resetWire();
-        rebuildTree();
-        updateTitle();
+        if (m_guard->maybeSave()) newProject();
     });
+    QAction *aOpenPrj = act(Cmd::Open, QStringLiteral("Proje Aç"), QStringLiteral("Kaydedilmiş tel erozyon projesini aç (.telcam)"), QStringLiteral("Ctrl+Shift+O"),
+                            [this] { onOpenProject(); });
+    QAction *aSavePrj = act(Cmd::SaveStl, QStringLiteral("Projeyi Kaydet"),
+                            QStringLiteral("Çizim, seçilen konturlar, başlangıç delikleri, pasolar ve bütün ayarlar tek dosyada (.telcam)"), QStringLiteral("Ctrl+S"),
+                            [this] { onSaveProject(false); });
+    QAction *aSaveAs = act(Cmd::SaveStl, QStringLiteral("Farklı Kaydet"), QStringLiteral("Projeyi yeni bir .telcam dosyasına kaydet"), QStringLiteral("Ctrl+Shift+S"),
+                           [this] { onSaveProject(true); });
     QAction *aOpen = act(Cmd::ImportDxf, QStringLiteral("Çizim Aç"),
                          QStringLiteral("DXF / DWG çizimi ya da STL model aç: kapalı konturlar unsur ağacına gelir (STL'de alt ve üst kesit, açılı duvar 4 eksen)"),
                          QStringLiteral("Ctrl+O"), openDlg);
-    QAction *aSample = act(Cmd::TestPart, QStringLiteral("Örnek Plaka"), QStringLiteral("Deneme için matris delikli kalıp plakası"), QString(), [this] { loadSample(); });
+    QAction *aSample = act(Cmd::TestPart, QStringLiteral("Örnek Plaka"), QStringLiteral("Deneme için matris delikli kalıp plakası"), QString(),
+                           [this] { if (m_guard->maybeSave()) loadSample(); });
     QAction *aSave = act(Cmd::SaveGcode, QStringLiteral("NC Kaydet"), QStringLiteral("Tel erozyon programını dosyaya kaydet"), QStringLiteral("Ctrl+G"),
                          [this] { if (m_wire) m_wire->saveNcFile(); });
 
     // ---- Dosya menüsü ----
     RibbonPage *pg = m_ribbon->addPage(QStringLiteral("Dosya"));
+    {
+        RibbonGroup *g = pg->addGroup(QStringLiteral("Proje"));
+        g->addLarge(aOpenPrj, QStringLiteral("Proje\nAç"));
+        g->addLarge(aSavePrj, QStringLiteral("Projeyi\nKaydet"));
+        g->addLarge(aSaveAs, QStringLiteral("Farklı\nKaydet"));
+    }
     {
         RibbonGroup *g = pg->addGroup(QStringLiteral("Çizim"));
         g->addLarge(aNew);
@@ -313,10 +333,11 @@ void TelWindow::buildRibbon() {
 
     m_ribbon->setModuleName(QStringLiteral("Tel Erozyon"));
     QToolBar *qa = m_ribbon->quickAccess();
+    qa->addAction(aSavePrj);
     qa->addAction(aSave);
     auto *gear = new QToolButton;
-    gear->setIcon(art::line(QStringLiteral("palette")));
-    gear->setToolTip(QStringLiteral("Tema seç"));
+    gear->setIcon(art::line(QStringLiteral("settings")));
+    gear->setToolTip(QStringLiteral("Tema, otomatik kayıt"));
     gear->setPopupMode(QToolButton::InstantPopup);
     gear->setProperty("noArrow", true);
     auto *tm = new QMenu(gear);
@@ -325,6 +346,8 @@ void TelWindow::buildRibbon() {
             QSettings().setValue(QStringLiteral("ui/theme"), i);
             applyTheme(i);
         });
+    tm->addSeparator();
+    tm->addMenu(m_guard->makeMenu(tm));
     gear->setMenu(tm);
     qa->addWidget(gear);
     m_ribbon->setCurrentPage(PageDrawing);
@@ -335,6 +358,7 @@ void TelWindow::buildRibbon() {
 // ============================================================================
 bool TelWindow::openDrawing(const QString &pathIn) {
     CrashGuard::breadcrumb(QStringLiteral("Tel çizimi açılıyor: %1").arg(pathIn));
+    if (pathIn.endsWith(QLatin1String(".telcam"), Qt::CaseInsensitive)) return openProject(pathIn);
     if (pathIn.endsWith(QLatin1String(".stl"), Qt::CaseInsensitive)) return openStl(pathIn);
     QString path = pathIn, err;
     const bool dwgFile = pathIn.endsWith(QLatin1String(".dwg"), Qt::CaseInsensitive);
@@ -352,10 +376,12 @@ bool TelWindow::openDrawing(const QString &pathIn) {
     d.name = QFileInfo(pathIn).fileName();
     m_drawing = std::move(d);
     m_path = pathIn;
+    m_projectPath.clear();
     recent::add(QStringLiteral("tel/recent"), pathIn);
     resetWire();
     m_wire->setPartHeight(0, false);
     rebuildTree();
+    m_guard->markSaved();  // yeni açılan çizim: kullanıcı bir şey değiştirene kadar sorulmaz
     updateTitle();
     m_ribbon->setCurrentPage(PageFeatures);
     statusBar()->showMessage(QStringLiteral("%1 açıldı: %2 eleman").arg(m_drawing.name).arg(m_drawing.items.size()), 6000);
@@ -380,10 +406,12 @@ bool TelWindow::openStl(const QString &path) {
     const bool anyUpper = std::any_of(d.items.begin(), d.items.end(), [](const Polyline2D &p) { return !p.upper.empty(); });
     m_drawing = std::move(d);
     m_path = path;
+    m_projectPath.clear();
     recent::add(QStringLiteral("tel/recent"), path);
     resetWire();
     m_wire->setPartHeight(h, anyUpper);
     rebuildTree();
+    m_guard->markSaved();  // yeni açılan çizim: kullanıcı bir şey değiştirene kadar sorulmaz
     updateTitle();
     m_ribbon->setCurrentPage(PageFeatures);
     int nUp = 0;
@@ -416,10 +444,132 @@ void TelWindow::loadSample() {
     }
     m_drawing = std::move(d);
     m_path.clear();
+    m_projectPath.clear();
     resetWire();
     rebuildTree();
+    m_guard->markSaved();  // yeni açılan çizim: kullanıcı bir şey değiştirene kadar sorulmaz
     updateTitle();
     m_ribbon->setCurrentPage(PageFeatures);
+}
+
+// ============================================================================
+// Proje dosyası (.telcam)
+// ============================================================================
+namespace {
+const QString kTelFilter = QStringLiteral("FurCam Tel Erozyon projesi (*.telcam)");
+}
+
+void TelWindow::buildGuard() {
+    ProjectGuard::Hooks h;
+    h.fingerprint = [this] {
+        if (m_drawing.empty() || !m_wire) return QByteArray();
+        QByteArray b = QJsonDocument(m_wire->state()).toJson(QJsonDocument::Compact);
+        return b + m_drawing.name.toUtf8() + QByteArray::number(qulonglong(m_drawing.items.size()));
+    };
+    h.writer = [this] {
+        const wire::ProjectFile p{m_drawing, m_wire->state()};
+        return [p](const QString &file) { return wire::saveProjectFile(file, p); };
+    };
+    h.save = [this] { return onSaveProject(false); };
+    h.projectPath = [this] { return m_projectPath; };
+    h.displayName = [this] { return m_projectPath.isEmpty() ? m_drawing.name : QFileInfo(m_projectPath).fileName(); };
+    h.restore = [this](const QString &file, const QString &original) {
+        m_recovering = true;
+        const bool ok = openProject(file);
+        m_recovering = false;
+        if (!ok) return false;
+        m_projectPath = original;
+        statusBar()->showMessage(QStringLiteral("Otomatik kayıt geri yüklendi. Projeyi Kaydet ile kalıcı yapın."), 12000);
+        return true;
+    };
+    m_guard = new ProjectGuard(this, QStringLiteral("tel"), QStringLiteral("telcam"), h);
+    connect(m_guard, &ProjectGuard::modifiedChanged, this, [this] { updateTitle(); });
+}
+
+void TelWindow::closeEvent(QCloseEvent *e) {
+    if (!m_guard->maybeSave()) {
+        e->ignore();
+        return;
+    }
+    m_guard->closed();
+    e->accept();
+}
+
+void TelWindow::newProject() {
+    m_drawing = Drawing2D();
+    m_path.clear();
+    m_projectPath.clear();
+    resetWire();
+    rebuildTree();
+    m_guard->markSaved();
+    updateTitle();
+}
+
+bool TelWindow::saveProjectTo(const QString &path) {
+    QString err;
+    if (!wire::saveProjectFile(path, {m_drawing, m_wire->state()}, &err)) {
+        QMessageBox::warning(this, QStringLiteral("Proje kaydedilemedi"), err);
+        return false;
+    }
+    m_projectPath = path;
+    m_guard->markSaved();
+    updateTitle();
+    recent::add(QStringLiteral("tel/recent"), path);
+    QSettings().setValue(QStringLiteral("tel/projectDir"), QFileInfo(path).absolutePath());
+    statusBar()->showMessage(QStringLiteral("Proje kaydedildi: %1").arg(QFileInfo(path).fileName()), 6000);
+    return true;
+}
+
+bool TelWindow::onSaveProject(bool saveAs) {
+    if (m_drawing.empty()) {
+        QMessageBox::information(this, QStringLiteral("Proje"), QStringLiteral("Kaydedilecek bir şey yok: önce çizim ya da STL açın."));
+        return false;
+    }
+    QString path = m_projectPath;
+    if (saveAs || path.isEmpty()) {
+        QString dir = QSettings().value(QStringLiteral("tel/projectDir")).toString();
+        if (dir.isEmpty() && !m_path.isEmpty()) dir = QFileInfo(m_path).absolutePath();
+        const QString name = QFileInfo(m_projectPath.isEmpty() ? m_drawing.name : m_projectPath).completeBaseName() + QStringLiteral(".telcam");
+        path = QFileDialog::getSaveFileName(this, QStringLiteral("Tel erozyon projesini kaydet"), dir.isEmpty() ? name : dir + QLatin1Char('/') + name, kTelFilter);
+        if (path.isEmpty()) return false;
+        if (!path.endsWith(QStringLiteral(".telcam"), Qt::CaseInsensitive)) path += QStringLiteral(".telcam");
+    }
+    return saveProjectTo(path);
+}
+
+void TelWindow::onOpenProject() {
+    if (!m_guard->maybeSave()) return;
+    const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Tel erozyon projesi aç"), QSettings().value(QStringLiteral("tel/projectDir")).toString(), kTelFilter);
+    if (!path.isEmpty()) openProject(path);
+}
+
+bool TelWindow::openProject(const QString &path) {
+    wire::ProjectFile p;
+    QString err;
+    if (!wire::loadProjectFile(path, p, &err)) {
+        QMessageBox::warning(this, QStringLiteral("Proje açılamadı"), err);
+        return false;
+    }
+    m_drawing = std::move(p.drawing);
+    m_path.clear();
+    m_projectPath = path;
+    resetWire();
+    rebuildTree();
+    m_wire->restoreState(p.state);
+    // Ağaçtaki işaretler projedeki seçim (varsayılan seçim değil)
+    std::vector<bool> on(m_drawing.items.size(), false);
+    for (int i : m_wire->cutItems())
+        if (i >= 0 && size_t(i) < on.size()) on[size_t(i)] = true;
+    setChecks(on);
+    m_guard->markSaved();
+    if (!m_recovering) {
+        recent::add(QStringLiteral("tel/recent"), path);
+        QSettings().setValue(QStringLiteral("tel/projectDir"), QFileInfo(path).absolutePath());
+    }
+    updateTitle();
+    m_ribbon->setCurrentPage(PageCut);
+    statusBar()->showMessage(QStringLiteral("Proje açıldı: %1, %2 kontur kesilecek").arg(QFileInfo(path).fileName()).arg(m_wire->cutItems().size()), 8000);
+    return true;
 }
 
 void TelWindow::resetWire() {
@@ -623,6 +773,34 @@ int TelWindow::selfTest() {
     check(m_wire && !m_wire->ncText().isEmpty(), QStringLiteral("NC üretilmedi"));
     setChecks(std::vector<bool>(m_drawing.items.size(), false));
     check(m_wire && m_wire->ncText().isEmpty(), QStringLiteral("seçim temizlenince NC boş olmalı"));
+    // Proje: seçim, başlangıç deliği, tezgah ve pasolar kaydedilip aynı NC ile açılmalı
+    for (int machine : {0, 1}) {
+        loadSample();
+        QJsonObject st = m_wire->state();
+        st["machine"] = machine;
+        st["items"] = QJsonArray{1, 3, 5};
+        st["starts"] = QJsonArray{QJsonArray{1, 30.0, 40.0}};
+        st["name"] = QStringLiteral("DENEME");
+        st["passes"] = QJsonArray{QJsonObject{{"cond", "014 014 2215 000 282 +040.0 8.0 0105 0 000 0000 025 160 130 050 0000 00"}, {"e", 1231}, {"f", 2.5}, {"off", 0.17}},
+                                  QJsonObject{{"cond", "002 014 2215 000 282 +040.0 8.0 0105 0 000 0000 025 160 130 050 0000 00"}, {"e", 1232}, {"f", 4.5}, {"off", 0.13}}};
+        m_wire->restoreState(st);
+        check(m_guard->isModified(), QStringLiteral("değişiklik fark edilmedi"));
+        const QString nc = m_wire->ncText();
+        check(m_wire->cutItems() == std::vector<int>({1, 3, 5}) && (machine == 1 || nc.contains(QStringLiteral("DENEME"))), QStringLiteral("durum yüklenemedi"));
+        QTemporaryDir tmp;
+        const QString file = tmp.filePath(QStringLiteral("Örnek Kalıp.telcam"));
+        check(saveProjectTo(file) && !m_guard->isModified(), QStringLiteral(".telcam kaydedilemedi"));
+        newProject();
+        check(m_wire->ncText().isEmpty(), QStringLiteral("yeni proje boş değil"));
+        check(openProject(file), QStringLiteral(".telcam açılamadı"));
+        check(m_wire->ncText() == nc, QStringLiteral("açılan projenin NC kodu farklı"));
+        check(m_wire->cutItems() == std::vector<int>({1, 3, 5}), QStringLiteral("seçim farklı"));
+        check(!m_guard->isModified(), QStringLiteral("açılan proje değişmiş sayıldı"));
+        m_wire->setAxes(1 - m_wire->state().value("axes").toInt());
+        check(m_guard->autoSaveNow(true), QStringLiteral("otomatik kayıt yazılamadı"));
+    }
+    m_wire->setAxes(0);
+    loadSample();
     // Yazılar ve düğmeler sığıyor mu
     show();
     for (QTabWidget *tw : findChildren<QTabWidget *>())

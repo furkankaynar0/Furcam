@@ -33,6 +33,7 @@ bool contains(const std::string &s, const char *t) { return s.find(t) != std::st
 const wchar_t *suffixFor(const std::string &head) {
     if (head.compare(0, 8, "FURCAMPJ") == 0) return L".fcam";
     if (head.compare(0, 8, "FURCAMTC") == 0) return L".tcam";
+    if (head.compare(0, 8, "FURCAMTL") == 0) return L".telcam";
     if (contains(head, "ISO-10303-21")) return L".step";
     if (head.size() > 73 && head[72] == 'S') return L".igs";
     if (contains(head, "SECTION") && (contains(head, "HEADER") || contains(head, "ENTITIES") || contains(head, "TABLES"))) return L".dxf";

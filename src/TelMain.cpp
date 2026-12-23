@@ -1,5 +1,6 @@
 // FurCam Tel Erozyon: DXF / DWG çiziminden tel erozyon programı (Sodick VZ300L, Mitsubishi FX30)
 #include "CrashGuard.h"
+#include "ProjectGuard.h"
 #include "TelWindow.h"
 
 #include <QApplication>
@@ -33,6 +34,8 @@ int main(int argc, char *argv[]) {
         box.setDetailedText(crash);
         box.exec();
     }
+
+    if (w.guard()->offerRecovery()) return app.exec();
 
     // Komut satırı: FurCamTel.exe cizim.dxf | --sample
     if (args.size() >= 2 && args[1] == QLatin1String("--sample")) w.loadSample();

@@ -4,11 +4,14 @@
 #include <QByteArray>
 #include <QString>
 
+#include <functional>
+
 class LatheWorkspace;
 class Ribbon;
 class QMenu;
 class QDockWidget;
 class Mesh;
+class QAction;
 
 class TornaWindow : public QMainWindow {
     Q_OBJECT
@@ -26,6 +29,7 @@ public:
     void latheDemo(double simFraction, int tab);
     // CI sınaması: tanıtım işi, unsur bul, .tcam kaydet / aç, karşılaştır. Dönen: hata sayısı
     int selfTest();
+    class ProjectGuard *guard() const { return m_guard; }
 
 protected:
     void closeEvent(QCloseEvent *e) override;
@@ -42,7 +46,9 @@ private:
     void updateWindowTitle();
     void updateSteps();  // üstteki adımların onay işaretleri
     bool maybeSave();                          // kaydedilmemiş değişiklik: sor. false: iptal
-    void onSaveProject(bool saveAs);
+    bool onSaveProject(bool saveAs);
+    std::function<bool(const QString &, QString *)> projectWriter() const;
+    void buildGuard();
     void onOpenProject();
     void onOpenModel();
     void onOpenDrawing();
@@ -59,5 +65,10 @@ private:
     QString m_cadSuffix;
     bool m_modified = false;
     bool m_loading = false;
+    class ProjectGuard *m_guard = nullptr;
+    quint64 m_changeNo = 0;    // her değişiklikte artar (otomatik kayıt ve kayıt sorusu)
+    bool m_recovering = false;
+    QAction *m_aUndo = nullptr, *m_aRedo = nullptr;
+    void updateUndoActions();
     int m_theme = 0;
 };

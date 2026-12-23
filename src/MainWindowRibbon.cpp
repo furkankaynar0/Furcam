@@ -1,5 +1,6 @@
 // Üst alan (Dosya menüsü; Parça, Unsurlar, İşleme, Simülasyon, NC Kod adımları) ve soldaki paneller:
 // Parça, Unsurlar, İşlemler (takım > işlem listesi), NC Kod (önizleme).
+#include "ProjectGuard.h"
 #include "Checks.h"
 #include "MainWindow.h"
 #include "ToolLibraryDialog.h"
@@ -266,6 +267,7 @@ void MainWindow::buildMenus() {
         themeSub->setMenu(makeThemeMenu());
         QAction *winSub = gm->addAction(art::line(QStringLiteral("panel-left")), QStringLiteral("Pencereler"));
         winSub->setMenu(makeWindowsMenu());
+        gm->addMenu(m_guard->makeMenu(gear));
         gm->addSeparator();
         gm->addAction(cmdIcon(Cmd::SaveGcode), QStringLiteral("NC kod seçenekleri…"), this, &MainWindow::onPostSettings);
         gm->addAction(cmdIcon(Cmd::Setup), QStringLiteral("Strateji Yöneticisi…"), this, &MainWindow::strategyManager);

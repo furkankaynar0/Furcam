@@ -1,4 +1,5 @@
 #include "Thumbnail.h"
+#include "WireEdm.h"
 #include "CadImport.h"
 #include "Lathe3D.h"
 #include "LatheProject.h"
@@ -229,6 +230,10 @@ QImage thumb::forFile(const QString &path, int size, QString *error) {
         return s.mesh.empty() ? renderDrawing(dr, size) : render(s, size);
     }
     if (suf == QLatin1String("tcam")) return latheScene(path, s, error) ? render(s, size) : QImage();
+    if (suf == QLatin1String("telcam")) {
+        wire::ProjectFile pf;
+        return wire::loadProjectFile(path, pf, error) ? renderDrawing(pf.drawing, size) : QImage();
+    }
     if (suf == QLatin1String("dxf")) {
         Drawing2D dr;
         return dr.loadDxf(path, error) ? renderDrawing(dr, size) : QImage();

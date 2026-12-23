@@ -41,7 +41,7 @@ Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "Masaüstüne FurCam kısayolu"; GroupDescription: "{cm:AdditionalIcons}"
-Name: "projassoc"; Description: ".fcam dosyalarını FurCam Freze, .tcam dosyalarını FurCam Torna ile aç"; GroupDescription: "Dosya ilişkilendirme:"
+Name: "projassoc"; Description: ".fcam, .tcam ve .telcam projelerini FurCam ile aç"; GroupDescription: "Dosya ilişkilendirme:"
 Name: "stlassoc"; Description: "STL dosyalarını FurCam Freze ile aç"; GroupDescription: "Dosya ilişkilendirme:"; Flags: unchecked
 Name: "stepassoc"; Description: "STEP ve IGES dosyalarını FurCam Freze / FurCam Torna ile açılabilir yap (Birlikte aç listesine ekler)"; GroupDescription: "Dosya ilişkilendirme:"; Flags: unchecked
 
@@ -76,6 +76,10 @@ Root: HKA; Subkey: "Software\Classes\.tcam"; ValueType: string; ValueName: ""; V
 Root: HKA; Subkey: "Software\Classes\FurCam.Torna.Proje"; ValueType: string; ValueName: ""; ValueData: "FurCam Torna projesi"; Flags: uninsdeletekey; Tasks: projassoc
 Root: HKA; Subkey: "Software\Classes\FurCam.Torna.Proje\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\FurCamTorna.exe,0"; Tasks: projassoc
 Root: HKA; Subkey: "Software\Classes\FurCam.Torna.Proje\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\FurCamTorna.exe"" ""%1"""; Tasks: projassoc
+Root: HKA; Subkey: "Software\Classes\.telcam"; ValueType: string; ValueName: ""; ValueData: "FurCam.Tel.Proje"; Flags: uninsdeletevalue; Tasks: projassoc
+Root: HKA; Subkey: "Software\Classes\FurCam.Tel.Proje"; ValueType: string; ValueName: ""; ValueData: "FurCam Tel Erozyon projesi"; Flags: uninsdeletekey; Tasks: projassoc
+Root: HKA; Subkey: "Software\Classes\FurCam.Tel.Proje\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\FurCamTel.exe,0"; Tasks: projassoc
+Root: HKA; Subkey: "Software\Classes\FurCam.Tel.Proje\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\FurCamTel.exe"" ""%1"""; Tasks: projassoc
 ; STL
 Root: HKA; Subkey: "Software\Classes\.stl\OpenWithProgids"; ValueType: string; ValueName: "FurCAM.stl"; ValueData: ""; Flags: uninsdeletevalue; Tasks: stlassoc
 Root: HKA; Subkey: "Software\Classes\FurCAM.stl"; ValueType: string; ValueName: ""; ValueData: "STL modeli"; Flags: uninsdeletekey; Tasks: stlassoc
@@ -99,6 +103,7 @@ Root: HKA; Subkey: "Software\Classes\CLSID\{{7C1D5B0E-52A4-4E0B-9C63-3F0E2B7A61D
 Root: HKA; Subkey: "Software\Classes\CLSID\{{7C1D5B0E-52A4-4E0B-9C63-3F0E2B7A61D4}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Apartment"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\.fcam\ShellEx\{{E357FCCD-A995-4576-B01F-234630154E96}"; ValueType: string; ValueName: ""; ValueData: "{{7C1D5B0E-52A4-4E0B-9C63-3F0E2B7A61D4}"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\.tcam\ShellEx\{{E357FCCD-A995-4576-B01F-234630154E96}"; ValueType: string; ValueName: ""; ValueData: "{{7C1D5B0E-52A4-4E0B-9C63-3F0E2B7A61D4}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\.telcam\ShellEx\{{E357FCCD-A995-4576-B01F-234630154E96}"; ValueType: string; ValueName: ""; ValueData: "{{7C1D5B0E-52A4-4E0B-9C63-3F0E2B7A61D4}"; Flags: uninsdeletekey
 ; STEP / IGES / DXF: yalnız başka program (ör. SolidWorks) önizleme sağlamıyorsa kullanılır
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.step\ShellEx\{{E357FCCD-A995-4576-B01F-234630154E96}"; ValueType: string; ValueName: ""; ValueData: "{{7C1D5B0E-52A4-4E0B-9C63-3F0E2B7A61D4}"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.stp\ShellEx\{{E357FCCD-A995-4576-B01F-234630154E96}"; ValueType: string; ValueName: ""; ValueData: "{{7C1D5B0E-52A4-4E0B-9C63-3F0E2B7A61D4}"; Flags: uninsdeletekey
