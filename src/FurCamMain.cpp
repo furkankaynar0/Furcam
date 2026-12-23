@@ -36,6 +36,7 @@ int main(int argc, char *argv[]) {
     const QStringList args = app.arguments();
     if (args.size() >= 2 && !args[1].startsWith(QLatin1String("--")) && Launcher::modeForFile(args[1]) >= 0)
         return w.launch(Launcher::modeForFile(args[1]), {args[1]}) ? 0 : 1;
+    if (args.contains(QStringLiteral("--selftest"))) return w.testFileList() == 0 ? 0 : 1;
     w.show();
 
     const int shot = args.indexOf(QStringLiteral("--shot"));

@@ -22,6 +22,9 @@ public:
     static QString exePath(int mode);
     static int modeForFile(const QString &path);  // -1: belirsiz
 
+    // Sınama (FurCam --selftest): son dosyalar listesi her pencere boyunda durağan ve iki sütun mu. Hata sayısını döndürür
+    int testFileList();
+
 protected:
     bool eventFilter(QObject *o, QEvent *e) override;
 

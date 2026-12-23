@@ -1,4 +1,6 @@
 #include "ToolEditDialog.h"
+
+#include "OpForm.h"
 #include "Art.h"
 #include "Theme.h"
 #include <QTimer>
@@ -43,8 +45,8 @@ QFrame *hline() {
 }
 
 QLabel *rlabel(const QString &s) {
-    auto *l = new QLabel(s);
-    l->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    auto *l = new QLabel(sentenceCase(s));
+    l->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     return l;
 }
 
@@ -110,8 +112,8 @@ ToolEditDialog::ToolEditDialog(const Tool &tool, const ToolLibrary *lib, QWidget
 
     m_tabs = new QTabWidget;
     QWidget *pages[6];
-    const QStringList names = {QStringLiteral("Genel"),       QStringLiteral("Diğer"),   QStringLiteral("Yükleme"),
-                               QStringLiteral("Takım deposu"), QStringLiteral("Spindle"), QStringLiteral("Açılı Kafa")};
+    const QStringList names = {QStringLiteral("Genel"),       QStringLiteral("Ölçüler"), QStringLiteral("Tutucu"),
+                               QStringLiteral("Takım deposu"), QStringLiteral("Kesme değerleri"), QStringLiteral("Açılı kafa")};
     for (int i = 0; i < 6; ++i) {
         pages[i] = new QWidget;
         m_tabs->addTab(pages[i], names[i]);
@@ -140,9 +142,9 @@ ToolEditDialog::ToolEditDialog(const Tool &tool, const ToolLibrary *lib, QWidget
     bl->setContentsMargins(10, 8, 10, 8);
     bl->addWidget(helpBtn);
     bl->addStretch();
-    bl->addWidget(ok);
-    bl->addSpacing(8);
     bl->addWidget(cancel);
+    bl->addSpacing(8);
+    bl->addWidget(ok);
     connect(helpBtn, &QToolButton::clicked, this, &ToolEditDialog::help);
     connect(ok, &QPushButton::clicked, this, &ToolEditDialog::tryAccept);
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
@@ -346,7 +348,7 @@ void ToolEditDialog::buildGeneral(QWidget *w) {
     m_units->addItems({QStringLiteral("Milimetre"), QStringLiteral("İnç")});
     m_feedMode = new QComboBox;
     m_feedMode->addItems({QStringLiteral("Dakikada"), QStringLiteral("Devirde")});
-    m_feedMode->setToolTip(QStringLiteral("Spindle sekmesindeki varsayılan ilerlemenin birimi: mm/dk veya mm/dev."));
+    m_feedMode->setToolTip(QStringLiteral("Kesme değerleri sekmesindeki varsayılan ilerlemenin birimi: mm/dk veya mm/dev."));
 
     d->addWidget(rlabel(QStringLiteral("Çap")), 0, 0);
     d->addWidget(m_dia, 0, 1);
@@ -488,7 +490,7 @@ void ToolEditDialog::buildLoading(QWidget *w) {
     row(QStringLiteral("Pensten Taşma"), m_stick2);
     row(QStringLiteral("Ölçme Boyu"), m_gauge);
     g->setColumnStretch(1, 1);
-    auto *note = new QLabel(QStringLiteral("Tutucu ölçüleri çarpışma kontrolünde kullanılır. Pensten taşma, Diğer sekmesindeki Max Kesme Boyu ile aynıdır."));
+    auto *note = new QLabel(QStringLiteral("Tutucu ölçüleri çarpışma kontrolünde kullanılır. Pensten taşma, Ölçüler sekmesindeki Max Kesme Boyu ile aynıdır."));
     note->setWordWrap(true);
     note->setStyleSheet(QStringLiteral("color: palette(dark);"));
     m_picLoad = picLabel();
@@ -886,9 +888,9 @@ void ToolEditDialog::help() {
     QMessageBox::information(
         this, QStringLiteral("Takım düzenleme"),
         QStringLiteral("<b>Genel</b>: takımın adı, numarası (T), boy ofseti (H), tipi ve kesici ölçüleri. Bir alana tıklayınca sağdaki resimde o ölçü kırmızı gösterilir.<br>"
-                       "<b>Diğer</b>: ağız sayısı, sap çapı, kesme boyları, diş adımı.<br>"
-                       "<b>Yükleme</b>: tutucu (BT40 ER32) ve taşma; çarpışma kontrolü bunları kullanır.<br>"
-                       "<b>Spindle</b>: dönüş yönü, takıma özel devir/ilerleme ve soğutma. Boş bırakılırsa malzemeye göre önerilir.<br>"
+                       "<b>Ölçüler</b>: ağız sayısı, sap çapı, kesme boyları, diş adımı.<br>"
+                       "<b>Tutucu</b>: tutucu (BT40 ER32) ve taşma; çarpışma kontrolü bunları kullanır.<br>"
+                       "<b>Kesme değerleri</b>: dönüş yönü, takıma özel devir/ilerleme ve soğutma. Boş bırakılırsa malzemeye göre önerilir.<br>"
                        "<b>Açılı Kafa</b>: yalnız bilgi amaçlı."));
 }
 

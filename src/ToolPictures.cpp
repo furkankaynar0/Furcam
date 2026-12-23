@@ -355,8 +355,7 @@ QIcon toolTypeIcon(ToolType type, int size) {
             sp.end();
             return QIcon(sq);
         }
-    QPixmap pm(size, size);
-    pm.fill(Qt::transparent);
+    QPixmap pm = art::canvas(size, size, Qt::transparent);
     QPainter pa(&pm);
     pa.setRenderHint(QPainter::Antialiasing);
     Tool t = nominal(type);
@@ -389,15 +388,14 @@ QPixmap toolProfilePicture(const Tool &tIn, ToolDim hi, int w, int h, bool withH
     t.shankDiameter = std::max(t.shankDiameter, 0.1);
     t.fluteLength = std::max(t.fluteLength, 0.1);
     t.stickout = std::max(t.stickout, t.fluteLength + 0.5);
-    QPixmap pm(w, h);
-    pm.fill(kBg);
+    QPixmap pm = art::canvas(w, h, kBg);
     QPainter pa(&pm);
     pa.setRenderHint(QPainter::Antialiasing);
     const double L = t.stickout;
     const double holderLen = withHolder ? std::max(20.0, t.holder.noseLength) : 0.0;
     const double halfW = std::max({t.diameter, t.shankDiameter, withHolder ? t.holder.noseDiameter * 1.25 : 0.0}) / 2.0;
     // Ölçü çizgileri için solda ve altta yer bırak
-    const double mL = 70, mR = 40, mT = withHolder ? 22 : 14, mB = 34;
+    const double mL = 70, mR = 40, mT = withHolder ? 22 : 14, mB = 34 + 8;
     const double s = std::min((w - mL - mR) / (2 * halfW), (h - mT - mB) / (L + holderLen));
     View v{s, mL + (w - mL - mR) / 2.0, h - mB};
     if (withHolder) {
@@ -574,8 +572,7 @@ QPixmap toolProfilePicture(const Tool &tIn, ToolDim hi, int w, int h, bool withH
 }
 
 QPixmap atcPicture(int pocket, int count, int w, int h, const QString &label) {
-    QPixmap pm(w, h);
-    pm.fill(kBg);
+    QPixmap pm = art::canvas(w, h, kBg);
     QPainter pa(&pm);
     pa.setRenderHint(QPainter::Antialiasing);
     count = std::max(4, count);
@@ -654,8 +651,7 @@ QPixmap atcPicture(int pocket, int count, int w, int h, const QString &label) {
 }
 
 QPixmap spindlePicture(const Tool &tIn, int w, int h) {
-    QPixmap pm(w, h);
-    pm.fill(kBg);
+    QPixmap pm = art::canvas(w, h, kBg);
     QPainter pa(&pm);
     pa.setRenderHint(QPainter::Antialiasing);
     Tool t = tIn;
@@ -698,8 +694,7 @@ QPixmap spindlePicture(const Tool &tIn, int w, int h) {
 }
 
 QPixmap angleHeadPicture(double angleDeg, int w, int h) {
-    QPixmap pm(w, h);
-    pm.fill(kBg);
+    QPixmap pm = art::canvas(w, h, kBg);
     QPainter pa(&pm);
     pa.setRenderHint(QPainter::Antialiasing);
     pa.setPen(QPen(QColor(60, 65, 75), 1));

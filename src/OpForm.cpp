@@ -326,9 +326,9 @@ OpForm::Cell OpForm::makeCell(Item &it) {
     h->setContentsMargins(0, 0, 0, 0);
     h->setSpacing(8);
     const bool sw = qobject_cast<QCheckBox *>(f);
-    if (sw) f->setProperty("fcSwitch", true);
+    if (sw) makeSwitch(static_cast<QCheckBox *>(f));
     for (QCheckBox *k : f->findChildren<QCheckBox *>())
-        if (k->text().isEmpty()) k->setProperty("fcSwitch", true);
+        if (k->text().isEmpty()) makeSwitch(k);
     if (!text.isEmpty()) {
         auto *l = new QLabel(text);
         l->setWordWrap(true);
@@ -362,6 +362,8 @@ void OpForm::place(Group &g) {
         cell.box->show();
         if (cell.wide || ++c >= g.columns) c = 0, ++r;
     }
+    // Boş kalan sütun da yerini korur: bütün gruplarda kutular aynı hizada ve genişlikte
+    for (int k = 0; k < int(g.fillers.size()); ++k) g.grid->addWidget(g.fillers[size_t(k)], r + 1, k);
     if (g.title) g.title->setVisible(shown > 0);
 }
 
@@ -420,7 +422,7 @@ OpForm::OpForm(Parts parts, bool mainPage, QWidget *parent) : QWidget(parent) {
         gv->setContentsMargins(0, 0, 0, 0);
         gv->setSpacing(5);
         if (!title.isEmpty()) {
-            auto *t = new QLabel(title);
+            auto *t = new QLabel(sentenceCase(title));
             t->setStyleSheet(QStringLiteral("font-family: '%1'; font-weight: bold; font-size: 15px;").arg(art::condensed()));
             gv->addWidget(t);
             g.title = t;
@@ -433,6 +435,11 @@ OpForm::OpForm(Parts parts, bool mainPage, QWidget *parent) : QWidget(parent) {
             g.grid->setColumnMinimumWidth(c, 200);
         }
         gv->addLayout(g.grid);
+        for (int c = 0; c < columns; ++c) {
+            auto *f = new QWidget(w);
+            f->setFixedHeight(0);
+            g.fillers.push_back(f);
+        }
         for (Item &i : items) {
             g.cells.push_back(makeCell(i));
             g.cells.back().box->setParent(w);

@@ -119,11 +119,11 @@ LatheFeatureDialog::LatheFeatureDialog(LatheFeatureOptions &opt, QWidget *parent
     tl->addLayout(pr);
     auto *top = new QGridLayout;
     auto *cFind = chk(w.findTurn), *cFront = chk(w.onlyFront), *cBack = chk(w.onlyBack);
-    top->addWidget(new QLabel(QStringLiteral("Torna Unsurlarını Bul")), 0, 0, Qt::AlignRight);
+    top->addWidget(new QLabel(sentenceCase(QStringLiteral("Torna Unsurlarını Bul"))), 0, 0, Qt::AlignLeft | Qt::AlignVCenter);
     top->addWidget(cFind, 0, 1);
-    top->addWidget(new QLabel(QStringLiteral("Sadece Ön Unsurlar")), 0, 2, Qt::AlignRight);
+    top->addWidget(new QLabel(sentenceCase(QStringLiteral("Sadece Ön Unsurlar"))), 0, 2, Qt::AlignLeft | Qt::AlignVCenter);
     top->addWidget(cFront, 0, 3);
-    top->addWidget(new QLabel(QStringLiteral("Sadece Arka Unsur")), 1, 2, Qt::AlignRight);
+    top->addWidget(new QLabel(sentenceCase(QStringLiteral("Sadece Arka Unsur"))), 1, 2, Qt::AlignLeft | Qt::AlignVCenter);
     top->addWidget(cBack, 1, 3);
     tl->addLayout(top);
     QObject::connect(cFront, &QCheckBox::toggled, this, [cBack](bool on) { if (on) cBack->setChecked(false); });
@@ -136,7 +136,7 @@ LatheFeatureDialog::LatheFeatureDialog(LatheFeatureOptions &opt, QWidget *parent
     const QStringList left = {QStringLiteral("Torna Profili"), QStringLiteral("Ön Yüzey Profili"), QStringLiteral("Arka Yüzey Profili"), QStringLiteral("Kanal"), QStringLiteral("Diş")};
     QCheckBox *lc[5] = {cProf, cFF, cBF, cGr, cTh};
     for (int i = 0; i < 5; ++i) {
-        gl->addWidget(new QLabel(left[i]), i, 0, Qt::AlignRight);
+        gl->addWidget(new QLabel(sentenceCase(left[i])), i, 0, Qt::AlignLeft | Qt::AlignVCenter);
         gl->addWidget(lc[i], i, 1);
     }
     auto combo = [](const QStringList &items, int cur) {
@@ -157,7 +157,7 @@ LatheFeatureDialog::LatheFeatureDialog(LatheFeatureOptions &opt, QWidget *parent
                                QStringLiteral("Arka Yüzey"), QStringLiteral("Arka Yüzey Bitimi")};
     QComboBox *rc[6] = {fs, fe, ffe, bs, bsf, bfe};
     for (int i = 0; i < 6; ++i) {
-        gl->addWidget(new QLabel(right[i]), i, 2, Qt::AlignRight);
+        gl->addWidget(new QLabel(sentenceCase(right[i])), i, 2, Qt::AlignLeft | Qt::AlignVCenter);
         gl->addWidget(rc[i], i, 3);
     }
     tl->addWidget(g1);
@@ -177,17 +177,17 @@ LatheFeatureDialog::LatheFeatureDialog(LatheFeatureOptions &opt, QWidget *parent
     auto *ibf = combo({QStringLiteral("Min X Bitir")}, 0);
     ibs->setEnabled(false);
     ibf->setEnabled(false);
-    g2l->addWidget(new QLabel(QStringLiteral("İç Çap Profili")), 0, 0, Qt::AlignRight);
+    g2l->addWidget(new QLabel(sentenceCase(QStringLiteral("İç Çap Profili"))), 0, 0, Qt::AlignLeft | Qt::AlignVCenter);
     g2l->addWidget(cIn, 0, 1);
-    g2l->addWidget(new QLabel(QStringLiteral("Minimum Çap")), 0, 2, Qt::AlignRight);
+    g2l->addWidget(new QLabel(sentenceCase(QStringLiteral("Minimum Çap"))), 0, 2, Qt::AlignLeft | Qt::AlignVCenter);
     g2l->addWidget(minD, 0, 3);
-    g2l->addWidget(new QLabel(QStringLiteral("Ön Başlangıcı")), 1, 0, Qt::AlignRight);
+    g2l->addWidget(new QLabel(sentenceCase(QStringLiteral("Ön Başlangıcı"))), 1, 0, Qt::AlignLeft | Qt::AlignVCenter);
     g2l->addWidget(ifs, 1, 1);
-    g2l->addWidget(new QLabel(QStringLiteral("Arka Başlangıcı")), 1, 2, Qt::AlignRight);
+    g2l->addWidget(new QLabel(sentenceCase(QStringLiteral("Arka Başlangıcı"))), 1, 2, Qt::AlignLeft | Qt::AlignVCenter);
     g2l->addWidget(ibs, 1, 3);
-    g2l->addWidget(new QLabel(QStringLiteral("Ön Bitimi")), 2, 0, Qt::AlignRight);
+    g2l->addWidget(new QLabel(sentenceCase(QStringLiteral("Ön Bitimi"))), 2, 0, Qt::AlignLeft | Qt::AlignVCenter);
     g2l->addWidget(ife, 2, 1);
-    g2l->addWidget(new QLabel(QStringLiteral("Arka Yüzey")), 2, 2, Qt::AlignRight);
+    g2l->addWidget(new QLabel(sentenceCase(QStringLiteral("Arka Yüzey"))), 2, 2, Qt::AlignLeft | Qt::AlignVCenter);
     g2l->addWidget(ibf, 2, 3);
     tl->addWidget(g2);
     auto *edRow = new QHBoxLayout;
@@ -217,7 +217,7 @@ LatheFeatureDialog::LatheFeatureDialog(LatheFeatureOptions &opt, QWidget *parent
     // ---------- Freze ----------
     auto *fp = new QWidget;
     auto *ff = new QFormLayout(fp);
-    ff->setLabelAlignment(Qt::AlignRight);
+    ff->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     auto *cMill = chk(w.findMill), *cAx = chk(w.axialHoles), *cRad = chk(w.radialHoles);
     auto *maxH = new QDoubleSpinBox;
     maxH->setRange(0.5, 500);
@@ -244,7 +244,7 @@ LatheFeatureDialog::LatheFeatureDialog(LatheFeatureOptions &opt, QWidget *parent
     // ---------- Seçenekler ----------
     auto *sp = new QWidget;
     auto *sf = new QFormLayout(sp);
-    sf->setLabelAlignment(Qt::AlignRight);
+    sf->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     auto *snote = new QLabel(QStringLiteral("Bulunan unsurlar soldaki Unsurlar sekmesinde listelenir. Unsura çift tıklayınca önerilen işlem, "
                                             "sağ tıklayınca diğer işlemler eklenir; işlem unsurun Z aralığı ve ölçüleriyle açılır. "
                                             "Profil değişince (eksen, ters çevirme, döndürme) unsurlar kendiliğinden yeniden bulunur."));
@@ -315,9 +315,9 @@ void LatheFeatureDialog::showTornaOptions() {
                         {"Şablonları Eşleştir", pat, "Profillerdeki Şablon Unsurları Dahil", ptf}};
     int r = 1;
     for (const Row &x : rows) {
-        g->addWidget(new QLabel(QString::fromUtf8(x.l)), r, 0, Qt::AlignRight);
+        g->addWidget(new QLabel(sentenceCase(QString::fromUtf8(x.l))), r, 0, Qt::AlignLeft | Qt::AlignVCenter);
         g->addWidget(x.a, r, 1);
-        g->addWidget(new QLabel(QString::fromUtf8(x.r)), r, 2, Qt::AlignRight);
+        g->addWidget(new QLabel(sentenceCase(QString::fromUtf8(x.r))), r, 2, Qt::AlignLeft | Qt::AlignVCenter);
         g->addWidget(x.b, r, 3);
         ++r;
     }
@@ -326,11 +326,11 @@ void LatheFeatureDialog::showTornaOptions() {
     auto *mw = dsb(w.grooveMaxWidth, 1000), *md = dsb(w.grooveMinDepth, 500);
     auto *merge = chk(w.mergeStepGrooves);
     mw->setToolTip(QStringLiteral("Bundan geniş girintiler kanal sayılmaz (ters kesim / profil)"));
-    kl->addWidget(new QLabel(QStringLiteral("Maksimum Genişlik")), 0, 0, Qt::AlignRight);
+    kl->addWidget(new QLabel(sentenceCase(QStringLiteral("Maksimum Genişlik"))), 0, 0, Qt::AlignLeft | Qt::AlignVCenter);
     kl->addWidget(mw, 0, 1);
-    kl->addWidget(new QLabel(QStringLiteral("Minimum Derinlik")), 0, 2, Qt::AlignRight);
+    kl->addWidget(new QLabel(sentenceCase(QStringLiteral("Minimum Derinlik"))), 0, 2, Qt::AlignLeft | Qt::AlignVCenter);
     kl->addWidget(md, 0, 3);
-    kl->addWidget(new QLabel(QStringLiteral("Kademeli Kanal Unsurlarını Birleştir")), 1, 0, Qt::AlignRight);
+    kl->addWidget(new QLabel(sentenceCase(QStringLiteral("Kademeli Kanal Unsurlarını Birleştir"))), 1, 0, Qt::AlignLeft | Qt::AlignVCenter);
     kl->addWidget(merge, 1, 1);
     g->addWidget(kg, r, 0, 1, 4);
     for (QLabel *l : pg->findChildren<QLabel *>()) l->setText(sentenceCase(l->text()));

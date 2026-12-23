@@ -165,6 +165,16 @@ jobs:
           Write-Host "Çıkış kodu: $($p.ExitCode)"
           if ($p.ExitCode -ne 0) { exit 1 }
 
+      - name: Başlangıç ekranı sınaması (son dosyalar listesi durağan mı)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $p = Start-Process -FilePath dist/FurCAM/FurCam.exe -ArgumentList '--selftest' -PassThru -RedirectStandardError launcher-test.txt
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); Write-Host 'ZAMAN AŞIMI' }
+          Get-Content -Encoding UTF8 launcher-test.txt
+          Write-Host "Çıkış kodu: $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { exit 1 }
+
       - name: Kurulum sihirbazını derle
         shell: pwsh
         run: |

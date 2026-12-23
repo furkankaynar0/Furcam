@@ -135,6 +135,8 @@ StrategyDialog::StrategyDialog(const RuleSet &rules, Planner planner, QWidget *p
         m_holeRules = makeTable({QStringLiteral("Açık"), QStringLiteral("Kural"), QStringLiteral("En küçük Ø"), QStringLiteral("En büyük Ø"),
                                  QStringLiteral("Delik tipi")});
         m_holeRules->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+        for (int c : {2, 3}) m_holeRules->setColumnWidth(c, 118);
+        m_holeRules->setColumnWidth(4, 110);
         tv->addWidget(m_holeRules);
         auto *hb = new QHBoxLayout;
         auto *add = smallButton(QStringLiteral("+ Kural"), this), *del = smallButton(QStringLiteral("- Kural"), this);

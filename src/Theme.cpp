@@ -1,4 +1,7 @@
+#include <cstdio>
 #include <QAction>
+#include <QLabel>
+#include <QFormLayout>
 #include <QCheckBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -15,6 +18,8 @@
 #include <QSettings>
 #include "Theme.h"
 #include "Art.h"
+#include "DialogCheck.h"
+#include "OpForm.h"
 
 #include <QApplication>
 #include <QPainter>
@@ -229,6 +234,7 @@ QComboBox QAbstractItemView { background: @field; color: @text; border: 1px soli
 QPlainTextEdit, QTextEdit, QTextBrowser { background: @field; color: @text; border: 1px solid @border; border-radius: 6px;
     selection-background-color: @accent; selection-color: @onAccent; }
 
+QDialogButtonBox { button-layout: 3; }
 QCheckBox, QRadioButton { spacing: 8px; }
 QCheckBox::indicator, QGroupBox::indicator { width: 15px; height: 15px; border: 1px solid @tick; border-radius: 4px; background: @field; }
 QRadioButton::indicator { width: 15px; height: 15px; border: 1px solid @tick; border-radius: 8px; background: @field; }
@@ -334,6 +340,7 @@ public:
                     taken = true;
                     QTimer::singleShot(500, d, [d, shot] {
                         d->grab().save(shot);
+                        for (const QString &c : dialogcheck::clipped(d)) fprintf(stderr, "kesik: %s\n", qPrintable(c));
                         d->reject();
                     });
                 }
@@ -359,17 +366,34 @@ private:
                     const QString t = b->text().remove(QLatin1Char('&'));
                     if (plain.contains(t.toUpper()) || t == QStringLiteral("İptal")) b->setText(QString::fromUtf8(name));
                 }
+        // Enter her zaman Tamam'dır: solda durduğu için Vazgeç varsayılan olmasın
+        if (!qobject_cast<QMessageBox *>(d))
+            for (QDialogButtonBox *bb : d->findChildren<QDialogButtonBox *>())
+                if (QPushButton *ok = bb->button(QDialogButtonBox::Ok)) {
+                    for (QAbstractButton *b : bb->buttons())
+                        if (auto *p = qobject_cast<QPushButton *>(b); p && p != ok) {
+                            p->setAutoDefault(false);
+                            p->setDefault(false);
+                        }
+                    ok->setAutoDefault(true);
+                    ok->setDefault(true);
+                }
         for (QPushButton *b : d->findChildren<QPushButton *>()) {
             if (b->text() == QStringLiteral("TAMAM")) b->setText(QStringLiteral("Tamam"));
             else if (b->text() == QStringLiteral("İptal") && !d->inherits("QProgressDialog")) b->setText(QStringLiteral("Vazgeç"));
         }
         for (QCheckBox *c : d->findChildren<QCheckBox *>())
             if (!c->isTristate() && !c->property("fcSwitch").isValid()) {
-                c->setProperty("fcSwitch", true);
-                c->style()->unpolish(c);
-                c->style()->polish(c);
-                c->updateGeometry();
+                makeSwitch(c);
             }
+        // Etiketler solda hizalı, kutular aynı genişlikte
+        for (QFormLayout *f : d->findChildren<QFormLayout *>()) {
+            f->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+            f->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+            for (int r = 0; r < f->rowCount(); ++r)
+                if (QLayoutItem *it = f->itemAt(r, QFormLayout::LabelRole))
+                    if (auto *t = qobject_cast<QLabel *>(it->widget()); t && !t->wordWrap() && t->text().size() < 60 && !t->text().contains(QLatin1Char('<'))) t->setText(sentenceCase(t->text()));
+        }
         // Mesaj kutusunun simgesi programın çizgi simgeleriyle aynı aileden
         if (auto *mb = qobject_cast<QMessageBox *>(d); mb && mb->icon() != QMessageBox::NoIcon) {
             const RibbonColors &c = currentTheme().ribbon;
@@ -383,7 +407,10 @@ private:
             const QMargins m = l->contentsMargins();
             if (m.left() > 0 && m.left() < 16) l->setContentsMargins(16, std::max(12, m.top()), 16, 14);
             if (l->spacing() >= 0 && l->spacing() < 8) l->setSpacing(8);
+            l->invalidate();
             QSize need = l->totalMinimumSize();
+            // Boyu koddan verilmemiş pencere içeriğinin tam ölçüsünde açılır (düğmeler ve boşluklar az önce büyüdü)
+            if (!d->testAttribute(Qt::WA_Resized)) need = need.expandedTo(l->totalSizeHint());
             if (l->hasHeightForWidth()) need.setHeight(std::max(need.height(), l->totalHeightForWidth(std::max(d->width(), need.width()))));
             if (d->screen()) need = need.boundedTo(d->screen()->availableSize() - QSize(20, 60));
             if (!d->isMaximized() && (d->width() < need.width() || d->height() < need.height())) d->resize(d->size().expandedTo(need));
@@ -391,6 +418,15 @@ private:
     }
 };
 }  // namespace
+
+void makeSwitch(QCheckBox *c) {
+    c->setProperty("fcSwitch", true);
+    c->style()->unpolish(c);
+    c->style()->polish(c);
+    QEvent e(QEvent::StyleChange);  // Qt ölçüyü saklar; yalnız bu olayda yeniden hesaplar
+    QCoreApplication::sendEvent(c, &e);
+    c->updateGeometry();
+}
 
 void openForShot(QWidget *w) {
     const QString name = qEnvironmentVariable("FURCAM_POP");

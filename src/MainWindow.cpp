@@ -2,6 +2,7 @@
 #include "MainWindow.h"
 #include "Theme.h"
 #include "ViewCard.h"
+#include "DialogCheck.h"
 #include <QToolButton>
 #include <QPushButton>
 #include "CadImport.h"
@@ -824,6 +825,17 @@ int MainWindow::selfTest() {
                     dlg.showPage(pg, pg == 0 ? tb : -1);
                     QCoreApplication::processEvents();
                 }
+            // Kesik düğme / yazı: her bölüm ve her "Düzenle" penceresi
+            dlg.show();
+            for (int pg = 0; pg < dlg.pageCount(); ++pg)
+                for (int tb = 0; tb < (pg == 0 ? dlg.tabCount() : 1); ++tb) {
+                    dlg.showPage(pg, pg == 0 ? tb : -1);
+                    for (int k = 0; k < 3; ++k) QCoreApplication::processEvents();
+                    QStringList bad = dialogcheck::clipped(&dlg);
+                    bad += dialogcheck::openSubDialogs(&dlg, shotDir);
+                    for (const QString &b : bad) ++failures, fprintf(stderr, "SELFTEST kesik: %s\n", qPrintable(b));
+                }
+            dlg.hide();
             if (auto *fold = dlg.findChild<QToolButton *>(QStringLiteral("opFold")); fold && (o.type == OpType::ZLevelRough || o.type == OpType::Contour2D || o.type == OpType::RotaryRough)) {
                 // başlıktaki küçültme düğmesi: yalnız başlık kalır, tekrar basınca eski boyut
                 dlg.show();
@@ -853,6 +865,7 @@ int MainWindow::selfTest() {
         for (int c = 0; c < 5; ++c) {
             lib.findChild<QTabBar *>()->setCurrentIndex(c);
             QCoreApplication::processEvents();
+            for (const QString &b : dialogcheck::clipped(&lib)) ++failures, fprintf(stderr, "SELFTEST kesik: %s\n", qPrintable(b));
             if (!toolShot.isEmpty()) lib.grab().save(QStringLiteral("%1/takimdeposu-%2.png").arg(toolShot).arg(c + 1));
         }
         if (!toolShot.isEmpty()) {
@@ -881,6 +894,7 @@ int MainWindow::selfTest() {
             for (int i = 0; tabs && i < tabs->count(); ++i) {
                 tabs->setCurrentIndex(i);
                 QCoreApplication::processEvents();
+                for (const QString &b : dialogcheck::clipped(&ed)) ++failures, fprintf(stderr, "SELFTEST kesik: %s\n", qPrintable(b));
                 if (!toolShot.isEmpty() && (ty == 0 || ty == 1)) ed.grab().save(QStringLiteral("%1/takim-%2-sekme%3.png").arg(toolShot).arg(ty).arg(i + 1));
             }
             if (!ed.tool().validate().isEmpty() && ty == static_cast<int>(ToolType::FlatEndMill)) ++failures;

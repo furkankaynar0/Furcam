@@ -32,3 +32,6 @@ QIcon themeSwatch(const Theme &t);  // Menüde gösterilen küçük renk örneğ
 void applyAppTheme(const Theme &t);
 // Belge görüntüsü: FURCAM_POP=<komut adı> penceresini açar (FURCAM_POPSHOT ile kaydedilir)
 void openForShot(QWidget *w);
+// Onay kutusunu açma kapama düğmesine çevirir; ölçüsü yeniden hesaplanır (yoksa düğme eski dar yerinde kesilir)
+class QCheckBox;
+void makeSwitch(QCheckBox *c);

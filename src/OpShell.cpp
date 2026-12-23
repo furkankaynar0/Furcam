@@ -162,7 +162,7 @@ void OpShell::build(const QStringList &pages, bool warning) {
         const QColor accent = currentTheme().ribbon.accent;
         const QString iconName = warning && s.name == QStringLiteral("Bilgi") ? QStringLiteral("triangle-alert") : QString::fromUtf8(lookFor(s.name).icon);
         connect(b, &QToolButton::toggled, b, [b, iconName, accent](bool on) { b->setIcon(on ? art::line(iconName, accent) : art::line(iconName)); });
-        b->setText(QLatin1Char(' ') + s.name);
+        b->setText(QLatin1Char(' ') + sentenceCase(s.name));
         const int page = s.page, tab = s.tab;
         connect(b, &QToolButton::clicked, this, [this, page, tab] {
             if (tab >= 0) m_tabs->setCurrentIndex(tab);
@@ -195,7 +195,7 @@ void OpShell::setCollapsed(bool on) {
     m_footer->setVisible(!on);
     m_search->setVisible(!on);
     m_grip->setVisible(!on);
-    m_fold->setIcon(art::line(on ? QStringLiteral("chevrons-up-down") : QStringLiteral("chevrons-down-up"), Qt::white));
+    m_fold->setIcon(art::line(on ? QStringLiteral("square") : QStringLiteral("minus"), Qt::white));
     m_fold->setToolTip(on ? QStringLiteral("Pencereyi aç") : QStringLiteral("Pencereyi küçült: arkadaki parçayı görün"));
     if (win == this) return;
     // Gizlenen parçaların en küçük ölçüsü düzenden hemen düşsün

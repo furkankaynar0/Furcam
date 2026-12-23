@@ -773,8 +773,11 @@ void editSub(QWidget *parent, const QString &title, const std::function<void(QFo
     auto *v = new QVBoxLayout(&d);
     auto *f = newForm();
     Binder b;
+    f->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    f->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);  // kutular aynı genişlikte
     fill(f, &b);
     v->addLayout(f);
+    for (QLabel *l : d.findChildren<QLabel *>()) l->setText(sentenceCase(l->text()));
     auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     bb->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Tamam"));
     bb->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("İptal"));
@@ -880,11 +883,6 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
                     sf->addRow(QStringLiteral("Kesim Stratejisi"), csC);
                     sb->apply.push_back([csC, &p] { p.evenDoc = csC->currentIndex() == 1; });
                     QComboBox *st = sb->combo(sf, QStringLiteral("Strateji"), p.roughStrategy, {QStringLiteral("Standart"), QStringLiteral("Azalan Paso")});
-                    auto *zd = new QDoubleSpinBox;
-                    zd->setEnabled(false);
-                    zd->setSpecialValueText(QStringLiteral(" "));
-                    zd->setToolTip(QStringLiteral("Bu stratejide kullanılmaz"));
-                    sf->addRow(QStringLiteral("Z Mesafesi"), zd);
                     QDoubleSpinBox *dec = sb->dbl(sf, QStringLiteral("Azalma"), p.docDecrement, 0, 20, 3, QStringLiteral("mm"), QStringLiteral("Azalan pasoda her paso bir öncekinden bu kadar az"));
                     QDoubleSpinBox *mn = sb->dbl(sf, QStringLiteral("Minimum Paso Miktarı"), p.docMin, 0.01, 20, 3, QStringLiteral("mm"), QStringLiteral("Azalan pasoda paso bundan küçük olmaz"));
                     auto syncSt = [st, dec, mn] { const bool on = st->currentIndex() == 1; dec->setEnabled(on); mn->setEnabled(on); };
@@ -1271,9 +1269,6 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
         auto *on = B->checkL(bf, QStringLiteral("Çubuğu Kater ile Çek (seri)"), p.barPull,
                              QStringLiteral("Kater parçanın arkasına girer, ayna durup açılır, kater çubuğu çeker, ayna kapanır ve kesme biter. Program WHILE ile adet kadar döner."));
         bv->addLayout(bf);
-        auto *box = new QWidget;
-        auto *xv = new QVBoxLayout(box);
-        xv->setContentsMargins(0, 0, 0, 0);
         auto *cf1 = newForm();
         B->integer(cf1, QStringLiteral("Adet"), p.pullCount, 1, 9999);
         B->dbl(cf1, QStringLiteral("Giriş Derinliği"), p.pullDepth, 0.5, 20, 2, QStringLiteral("mm"), QStringLiteral("Çekmeden önce katerin parçaya girdiği derinlik (parçanın arka çapından, tek taraf)"));
@@ -1285,10 +1280,8 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
         auto *m30 = B->checkL(cf1, QStringLiteral("M30 da Sayacı Artırıyor"), p.pullM30Counts,
                               QStringLiteral("Fanuc'ta normali budur (parametre 6700 bit 0 = 0). İşaretliyse son parçayı M30 sayar, çift sayılmaz. "
                                              "Parti sonunda sayaç bir eksik kalıyorsa işareti kaldırın."));
-        m30->setEnabled(p.pullCounter);
-        connect(cnt, &QCheckBox::toggled, m30, &QWidget::setEnabled);
-        xv->addLayout(cf1);
-        xv->addWidget(sectionLine(QStringLiteral("Beklemeler (0 = G04 yazılmaz)")));
+        bv->addLayout(cf1);
+        bv->addWidget(sectionLine(QStringLiteral("Beklemeler (0 = G04 yazılmaz)")));
         auto *cf2 = newForm();
         const QString sn = QStringLiteral("sn");
         B->dbl(cf2, QStringLiteral("Ayna Durunca (M05)"), p.pullDwellStop, 0, 30, 1, sn);
@@ -1297,17 +1290,23 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
         B->dbl(cf2, QStringLiteral("Devir Verince"), p.pullDwellStart, 0, 30, 1, sn);
         for (int r = 0; r < cf2->rowCount(); ++r)
             if (auto *d = qobject_cast<QDoubleSpinBox *>(cf2->itemAt(r, QFormLayout::FieldRole)->widget())) d->setSingleStep(0.5);
-        xv->addLayout(cf2);
-        bv->addWidget(box);
+        // Çubuk çekme kapalıyken ayarları soluk durur; M30 ayarı ayrıca sayaca bağlı
+        QList<QWidget *> fields;
+        for (QFormLayout *f : {cf1, cf2})
+            for (int r = 0; r < f->rowCount(); ++r) fields << f->itemAt(r, QFormLayout::FieldRole)->widget();
+        auto sync = [fields, on, cnt, m30] {
+            for (QWidget *w : fields) w->setEnabled(on->isChecked() && (w != m30 || cnt->isChecked()));
+        };
+        bv->addLayout(cf2);
         auto *nt = new QLabel(QStringLiteral("Beklemeyi yalnız tezgah M05 / ayna kodu bitmeden alt satıra geçmiyorsa 0 yapın: ayna açılmadan çekmek kateri kırar, "
                                              "sıkmadan devir vermek çubuğu fırlatır.\nAyna aç / kapa kodları (M11 / M10) Tezgah / Post Ayarları'ndadır. Kesme programın son işlemi olmalı."));
         nt->setWordWrap(true);
         nt->setStyleSheet(QStringLiteral("color: palette(dark);"));
         bv->addWidget(nt);
-        bv->addStretch(1);
-        box->setEnabled(p.barPull);
-        connect(on, &QCheckBox::toggled, box, &QWidget::setEnabled);
-        tabs->addTab(bw, QStringLiteral("Çubuk Çekme"));
+        connect(on, &QCheckBox::toggled, m30, sync);
+        connect(cnt, &QCheckBox::toggled, m30, sync);
+        sync();
+        tabs->addTab(OpForm::page(OpForm::take(bw), false), QStringLiteral("Çubuk Çekme"));
     }
     (void)hole;
     (void)faceGroove;
@@ -1346,7 +1345,7 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
         accept();
     });
     connect(this, &QObject::destroyed, [B] { delete B; });
-    resize(800, 700);
+    resize(800, 740);
 }
 
 // ============================================================================
@@ -1401,8 +1400,8 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, bool libraryMode, 
     {
         auto *h = new QHBoxLayout;
         h->addWidget(libName, 1);
+        h->addWidget(find);
         f1->addRow(QStringLiteral("Takım deposu"), h);
-        f2->addRow(QString(), find);
     }
     auto *clamp = new QLineEdit(m_work.clampDesc);
     f1->addRow(QStringLiteral("Bağlama Tanımı"), clamp);
@@ -1431,7 +1430,6 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, bool libraryMode, 
         st->setValue(current);
         of->setValue(m_work.offset);
         f1->addRow(QString(), stNote);
-        f2->addRow(QString(), new QLabel(QStringLiteral(" ")));
         QTimer::singleShot(0, st, [st] { st->setFocus(Qt::OtherFocusReason); st->selectAll(); });
     } else {
         stNote->hide();
@@ -1523,7 +1521,10 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, bool libraryMode, 
     auto *hand = new QComboBox; hand->addItems({QStringLiteral("Sol"), QStringLiteral("Sağ")}); hand->setCurrentIndex(m_work.handRight ? 1 : 0);
     b3->addRow(QStringLiteral("Takım Yönü"), hand);
     gv->addStretch(1);
-    tabs->addTab(gen, QStringLiteral("Genel"));
+    auto *loadInfo = new QLabel;
+    loadInfo->setWordWrap(true);
+    b3->addRow(QStringLiteral("NC kodu"), loadInfo);
+    tabs->addTab(OpForm::page(OpForm::take(gen), false), QStringLiteral("Genel"));
 
     // ---------------- Diğer ----------------
     auto *oth = new QWidget;
@@ -1547,13 +1548,8 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, bool libraryMode, 
     of1->addRow(QStringLiteral("Sap Tipi"), shankT);
     auto *shB = dbl(m_work.shankB, 4, 100, 2);
     auto *shH = dbl(m_work.shankH, 4, 100, 2);
-    {
-        auto *h = new QHBoxLayout;
-        h->addWidget(shH);
-        h->addWidget(new QLabel(QStringLiteral("x")));
-        h->addWidget(shB);
-        of1->addRow(QStringLiteral("Sap h x b / Ø"), h);
-    }
+    of1->addRow(QStringLiteral("Sap yüksekliği h"), shH);
+    of1->addRow(QStringLiteral("Sap genişliği b / Ø"), shB);
     auto *hL = dbl(m_work.holderL, 20, 600, 1);
     hL->setToolTip(QStringLiteral("Toplam boy l1 (ISO boy harfi: K 125, M 150, P 170, Q 180, R 200, S 250, T 300)"));
     of1->addRow(QStringLiteral("Toplam Boy l1"), hL);
@@ -1581,17 +1577,15 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, bool libraryMode, 
     of1->addRow(QStringLiteral("Kesme Boyu (freze)"), flute);
     auto *pic = new ToolPicture(&m_work);
     pic->setFixedSize(300, 320);
-    oh->addWidget(pic, 0, Qt::AlignTop);
-    tabs->addTab(oth, QStringLiteral("Diğer..."));
-
-    // ---------------- Yükleme ----------------
-    auto *load = new QWidget;
-    auto *lf = newForm();
-    load->setLayout(lf);
-    auto *loadInfo = new QLabel;
-    loadInfo->setWordWrap(true);
-    lf->addRow(QStringLiteral("NC kodu"), loadInfo);
-    tabs->addTab(load, QStringLiteral("Yükleme"));
+    {
+        // Ölçüler solda, takım resmi sağda sabit
+        auto *page = new QWidget;
+        auto *ph = new QHBoxLayout(page);
+        ph->setContentsMargins(0, 0, 0, 0);
+        ph->addWidget(OpForm::page(OpForm::take(oth), false), 1);
+        ph->addWidget(pic, 0, Qt::AlignTop);
+        tabs->addTab(page, QStringLiteral("Tutucu ve ölçüler"));
+    }
 
     // ---------------- TakımDeposu ----------------
     auto *libTab = new QWidget;
@@ -1615,10 +1609,11 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, bool libraryMode, 
     sf->addRow(QStringLiteral("Önerilen Kesme Hızı"), vc);
     sf->addRow(QStringLiteral("Önerilen İlerleme"), fd);
     sf->addRow(QStringLiteral("Önerilen Paso"), doc);
-    tabs->addTab(sp, QStringLiteral("Spindle"));
+    tabs->addTab(OpForm::page(OpForm::take(sp), false), QStringLiteral("Kesme değerleri"));
 
     // ---- birim (inç / mm) ----
     const QList<QDoubleSpinBox *> lengths = {ic, rn, edge, w, dm, dia, doc, shB, shH, hL, hF, hH, flute};
+    for (QDoubleSpinBox *s : lengths) s->setSuffix(QStringLiteral(" mm"));
     auto *unit = new double(1.0);
     connect(units, qOverload<int>(&QComboBox::currentIndexChanged), this, [lengths, unit](int i) {
         const double nu = i == 1 ? 25.4 : 1.0;
@@ -1626,6 +1621,7 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, bool libraryMode, 
             const QSignalBlocker b(s);
             const double mm = s->value() * *unit;
             s->setDecimals(nu > 1 ? 4 : 3);
+            s->setSuffix(nu > 1 ? QStringLiteral(" in") : QStringLiteral(" mm"));
             s->setValue(mm / nu);
         }
         *unit = nu;
@@ -1667,7 +1663,7 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, bool libraryMode, 
         oAng->setEnabled(m_work.orient == 3);
         epsL->setText(turn ? QStringLiteral("%1°").arg(m_work.insertAngle(), 0, 'f', 0) : QStringLiteral("-"));
         descL->setText(turn ? QStringLiteral("%1°").arg(m_work.maxDescentDeg(), 0, 'f', 0) : QStringLiteral("-"));
-        loadInfo->setText(QStringLiteral("%1  (Takım No %2, ofset %3)%4").arg(m_work.tCode()).arg(m_work.station).arg(m_work.offsetNo())
+        loadInfo->setText(QStringLiteral("%1  (ofset %2)%3").arg(m_work.tCode()).arg(m_work.offsetNo())
                               .arg(m_work.orient == 1 && m_work.kind == ToolKind::ODGroove ? QStringLiteral("\nEksenel kanal takımı: Yan Kaba / Finish Kanal için") : QString()));
         if (programMode) {
             const int n = m_work.station;
@@ -1758,8 +1754,8 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, bool libraryMode, 
     ok->setDefault(true);
     auto *cancel = new QPushButton(QStringLiteral("İptal"));
     cancel->setObjectName(QStringLiteral("cancel"));
-    fh->addWidget(ok);
     fh->addWidget(cancel);
+    fh->addWidget(ok);
     v->addWidget(foot);
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
     connect(ok, &QPushButton::clicked, this, [this, sync, programMode, usedT, st, current] {
@@ -1783,5 +1779,5 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, bool libraryMode, 
     // Enter her zaman TAMAM: "Bul…" gibi düğmeler varsayılan olmasın
     for (QPushButton *b : findChildren<QPushButton *>()) b->setAutoDefault(b == ok);
     ok->setDefault(true);
-    resize(980, 640);
+    resize(980, 730);
 }

@@ -9,6 +9,9 @@
 #include <QPalette>
 #include <QPixmapCache>
 
+#include <algorithm>
+#include <cmath>
+
 namespace {
 // Alfa maskesi: 96 px kaynaktan istenen boya küçültülür, sonra boyanır
 class LineEngine : public QIconEngine {
@@ -58,6 +61,14 @@ QIcon line(const QString &name, const QColor &color) { return QIcon(new LineEngi
 QIcon picture(const QString &name) {
     const QString f = QStringLiteral(":/resim/%1.png").arg(name);
     return QFile::exists(f) ? QIcon(f) : QIcon();
+}
+
+QPixmap canvas(int w, int h, const QColor &fill) {
+    const qreal dpr = std::max<qreal>(1.0, qApp->devicePixelRatio());
+    QPixmap pm(int(std::ceil(w * dpr)), int(std::ceil(h * dpr)));
+    pm.setDevicePixelRatio(dpr);
+    pm.fill(fill);
+    return pm;
 }
 
 void loadFonts() {
