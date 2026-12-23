@@ -14,6 +14,7 @@
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QTemporaryDir>
+#include <QTimer>
 
 namespace {
 constexpr int kPageSetup = 1, kPageModel = 6;
@@ -50,9 +51,18 @@ void MainWindow::buildModelPage() {
         if (i) k->addSeparator();
         for (W::Command x : cards[i]) k->addCard(m_modeler->command(x));
     }
+    RibbonGroup *z = pg->addTab(QStringLiteral("Kalıp, resim"));
+    z->setCardWidth(110);
+    if (qEnvironmentVariableIsSet("FURCAM_MODELTAB")) QTimer::singleShot(0, pg, [pg] { pg->setCurrentTab(2); });  // ekran görüntüsü
+    z->addCard(m_modeler->checkAction());
+    z->addCard(m_modeler->command(W::CMold));
+    z->addSeparator();
+    z->addCard(m_modeler->drawingAction());
     pg->addSide(m_modeler->finishAction(), QString(), true);
 
-    connect(m_modeler, &ModelWorkspace::sketchModeChanged, this, [this, pg](bool on) { pg->setCurrentTab(on ? 0 : 1); });
+    connect(m_modeler, &ModelWorkspace::sketchModeChanged, this, [this, pg](bool on) {
+        if (on || pg->currentTab() == 0) pg->setCurrentTab(on ? 0 : 1);  // Kalıp sekmesi açıksa orada kalır
+    });
     connect(m_modeler, &ModelWorkspace::message, this, [this](const QString &t) { statusBar()->showMessage(t, 7000); });
     connect(m_modeler, &ModelWorkspace::changed, this, [this] {
         m_modelerDirty = true;

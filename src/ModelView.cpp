@@ -176,7 +176,8 @@ void ModelView::refreshModel() {
 
 void ModelView::refreshColors() {
     if (!m_model) return;
-    Mesh m = m_model->mesh();
+    const bool check = !m_check.empty();
+    Mesh m = check ? m_check : m_model->mesh();
     const auto &faces = m_model->faces();
     std::vector<char> on(faces.size(), 0);
     const QString tag = QStringLiteral("f%1:").arg(m_accent);
@@ -190,7 +191,11 @@ void ModelView::refreshColors() {
     if (m_hFace >= 0 && m_hFace < int(on.size()) && on[size_t(m_hFace)] != 2) on[size_t(m_hFace)] = 3;
     const QVector3D c[4] = {{0.74f, 0.78f, 0.83f}, {0.98f, 0.66f, 0.40f}, {0.97f, 0.50f, 0.20f}, {0.86f, 0.80f, 0.74f}};
     m.colors.resize(m.triangles.size());
-    for (size_t i = 0; i < m.triangles.size(); ++i) m.colors[i] = c[int(on[size_t(std::clamp(m.triangles[i].face, 0, int(on.size()) - 1))])];
+    for (size_t i = 0; i < m.triangles.size(); ++i) {
+        const int k = on[size_t(std::clamp(m.triangles[i].face, 0, int(on.size()) - 1))];
+        if (!check) m.colors[i] = c[k];
+        else if (k == 2 || k == 3) m.colors[i] = m.colors[i] * 0.55f + QVector3D(1, 1, 1) * (k == 2 ? 0.45f : 0.2f);  // seçili yüzey açılır, rengi okunur kalır
+    }
     m_mesh = std::move(m);
     m_meshDirty = true;
     update();
@@ -242,6 +247,7 @@ void ModelView::setPick(Pick p) {
     }
     update();
 }
+void ModelView::setCheck(Mesh m) { m_check = std::move(m); }
 void ModelView::setAccentFeature(int id) {
     if (m_accent == id) return;
     m_accent = id;

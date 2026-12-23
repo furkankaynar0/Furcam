@@ -31,6 +31,9 @@ Kalıp işleme odaklı, Windows için C++ ile yazılmış CAM programı. İki ay
 - **Tel: tutma bağı (v0.85):** Kesim > Tutma bağı. Göbekler küçük bağla durur; gece bütün konturlar (istenirse ince pasolarıyla) kesilir, program M00 ile durur, bağlar en sona kalır.
 - **Tel: 3B simülasyon (v0.85):** Kesim > 3B simülasyon (F8). Telin yolu, düşen göbek ya da parça, konik duvar.
 - **Tel: STEP / IGES (v0.85):** tel yönü modelden bulunur; daire ve yaylar tam ölçüsüyle gelir, eğik duvarlı kontur 4 eksen olur, boydan boya geçmeyen cepler alınmaz.
+- **Modelleme: çıkma kontrolü (v0.86):** Kalıp, resim > Çıkma kontrolü. Yüzeyler çekme yönüne göre renklenir: ters açı kırmızı, dik duvar turuncu, az eğim sarı.
+- **Modelleme: kalıp ayır (v0.86):** parçadan çekme paylı üst ve alt blok; düz bölme yüzeyi, içteki boşluk maça olur, delikler iç yüzeyde kapanır.
+- **Modelleme: teknik resim (v0.86):** ön, üst, soldan, perspektif ve kesit; ölçüler, delik yazıları ya da çizelgesi, antet. PDF ve gerçek ölçüde DXF.
 
 Hedef makine: **Wellon VMC 1160, Mitsubishi M80 kontrol**, takım tutucu **BT40 ER32 pens**.
 

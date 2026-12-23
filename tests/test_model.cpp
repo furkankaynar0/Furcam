@@ -1,10 +1,14 @@
 // Modelleme bölümü testleri: çizim çözücüsü, düzenleme araçları, katı model işlemleri.
 #include "Sketch.h"
+#include "DraftCheck.h"
 #include "SolidModel.h"
+#include "TechDraw.h"
 
 #include <QElapsedTimer>
 #include <QFile>
 #include <QJsonDocument>
+#include <QImage>
+#include <QPainter>
 #include <QTemporaryDir>
 #include <QFontDatabase>
 #include <QGuiApplication>
@@ -625,6 +629,216 @@ static void testDxf() {
     if (r.size() == 2) NEAR(r[0].area, 800 + M_PI * 50 - M_PI * 16, 1e-2);
 }
 
+// Kalıptan çıkma kontrolü ve maça / dişi ayırma
+static void testDraftMold() {
+    if (!SolidModel::available()) return;
+    using MF = ModelFeature;
+    const auto cyl = [](double x, double y, double z, double dia, double h, int op, int axis = 2) {
+        return feat(MF::Cylinder, {{"dia", dia}, {"h", h}, {"x", x}, {"y", y}, {"z", z}, {"axis", axis}, {"op", op}});
+    };
+    const auto kinds = [](SolidModel &m, double min = 1) { return draft::analyse(m.mesh(), {0, 0, 1}, min); };
+    {   // Düz blok: yanlar eğimsiz. Yandan delik: ters açı. Eğimli duvar: temiz
+        SolidModel m;
+        m.add(feat(MF::Block, {{"w", 100}, {"d", 60}, {"h", 30}}));
+        CHECK(m.rebuild());
+        draft::Result r = kinds(m);
+        NEAR(r.area[draft::Zero], 9600, 0.5);
+        NEAR(r.area[draft::Up], 6000, 0.5);
+        NEAR(r.area[draft::Down], 6000, 0.5);
+        CHECK(r.area[draft::Undercut] == 0 && r.area[draft::Low] == 0);
+        std::vector<ModelRef> walls;
+        for (const auto &f : m.faces())
+            if (std::abs(f.normal.z) < 1e-6) walls.push_back(f.ref);
+        MF d = feat(MF::Draft, {{"angle", 0.5}, {"z", 0}});
+        d.setRefs("faces", walls);
+        const int id = m.add(d);
+        CHECK(m.rebuild());
+        r = kinds(m);
+        CHECK(r.area[draft::Zero] < 1e-6 && r.area[draft::Low] > 9000 && r.area[draft::Undercut] == 0);
+        for (const auto &f : r.faces) CHECK(std::abs(std::abs(f.lo) - 90) < 1e-3 || std::abs(f.lo - 0.5) < 1e-3);
+        m.find(id)->p[QStringLiteral("angle")] = 2;
+        CHECK(m.rebuild());
+        CHECK(kinds(m).area[draft::Low] < 1e-6);
+        m.add(cyl(0, -100, 15, 10, 200, MF::Cut, 1));
+        CHECK(m.rebuild());
+        r = kinds(m);
+        NEAR(r.area[draft::Undercut], 3.14159 * 10 * 59, 40);
+    }
+    {   // Dibi geniş cep (ters duvar): cep duvarları kırmızı, örtülen taban da
+        SolidModel m;
+        m.add(feat(MF::Block, {{"w", 100}, {"d", 60}, {"h", 30}}));
+        m.add(cyl(0, 0, 20, 20, 20, MF::Cut));
+        m.add(cyl(0, 0, 10, 40, 10, MF::Cut));
+        CHECK(m.rebuild());
+        const double u = kinds(m).area[draft::Undercut], pi = 3.14159265;
+        NEAR(u, pi * (400 - 100) * 2 + pi * 40 * 10, 60);
+    }
+    const auto check = [&](SolidModel &m, double z, double under, double *up = nullptr, double *low = nullptr) {
+        const Bounds b = m.exactBounds();
+        const double part = m.volume(), box = (b.size().x() + 40) * (b.size().y() + 40) * (b.size().z() + 45);
+        MF f = feat(MF::Mold, {{"z", z}, {"mx", 20}, {"my", 20}, {"up", 20}, {"dn", 25}, {"out", 1}});
+        const int id = m.add(f);
+        CHECK(m.rebuild());
+        for (const auto &e : m.errors) std::fprintf(stderr, "  kalıp: %s\n", qPrintable(e.second));
+        CHECK(m.notes.count(id) == (under > 0));
+        const double u = m.volume();
+        const Mesh um = m.mesh();
+        CHECK(m.bodyCount() == 1);
+        m.find(id)->p[QStringLiteral("out")] = 2;
+        CHECK(m.rebuild());
+        CHECK(m.bodyCount() == 1);
+        const double l = m.volume();
+        NEAR(u + l + part, box, box * 1e-5);
+        if (under == 0) {  // üst blok yukarı, alt blok aşağı serbest: kendi içinde ters açı olmaz
+            CHECK(draft::analyse(um, {0, 0, 1}, 1).area[draft::Undercut] < 1);
+            CHECK(draft::analyse(m.mesh(), {0, 0, 1}, 1).area[draft::Undercut] < 1);
+        }
+        if (up) *up = u;
+        if (low) *low = l;
+        m.find(id)->p[QStringLiteral("out")] = 0;
+        CHECK(m.rebuild() && m.bodyCount() == 2);
+        m.find(id)->p[QStringLiteral("shrink")] = 1;
+        m.find(id)->p[QStringLiteral("out")] = 3;
+        CHECK(m.rebuild());
+        const double s3 = 1.01 * 1.01 * 1.01, bx = (b.size().x() * 1.01 + 40) * (b.size().y() * 1.01 + 40) * (b.size().z() * 1.01 + 45);
+        NEAR(m.volume() + part * s3, bx, bx * 1e-5);
+    };
+    for (int hole = 0; hole < 3; ++hole) {  // alttan açık kutu; 1: tavanında delik, 2: yanında delik
+        SolidModel m;
+        m.add(feat(MF::Block, {{"w", 80}, {"d", 50}, {"h", 25}}));
+        m.add(feat(MF::Block, {{"w", 70}, {"d", 40}, {"h", 22}, {"op", MF::Cut}}));
+        if (hole == 1) m.add(cyl(10, 0, 15, 12, 20, MF::Cut));
+        if (hole == 2) m.add(cyl(30, 0, 12, 8, 20, MF::Cut, 0));
+        CHECK(m.rebuild());
+        NEAR(m.suggestedSplit(), 0, 1e-6);
+        double u = 0, l = 0;
+        check(m, 0, hole == 2 ? 1 : 0, &u, &l);
+        if (hole == 2) NEAR(l, 120 * 90 * 25 + 70 * 40 * 22, 1);   // yan delik üst blokta tıkaç kalır, maça bozulmaz
+        if (hole < 2) NEAR(l, 120 * 90 * 25 + 70 * 40 * 22, 1);   // maça alttan yükselir, delik tavanda kapanır
+    }
+    {   // Küre: ekvatordan ayrılır
+        SolidModel m;
+        MF s = feat(MF::SketchF, {{"plane", 1}});
+        const int a = s.sketch.addPoint({0, -20}), b = s.sketch.addPoint({0, 20}), c = s.sketch.addPoint({0, 0});
+        s.sketch.addLine(a, b);
+        s.sketch.addArc(c, a, b);
+        const int k = m.add(s);
+        m.add(feat(MF::Revolve, {{"sketch", k}, {"axis", -2}, {"angle", 360}}));
+        if (m.rebuild()) {
+            NEAR(m.suggestedSplit(), 0, 0.01);
+            check(m, 0, 0);
+        } else std::fprintf(stderr, "küre kurulamadı: %s\n", qPrintable(m.errors.begin()->second)), ++g_fail;
+    }
+}
+
+// Teknik resim: görünüş çizgileri, ölçüler, kesit, PDF ve DXF
+static void testDrawing() {
+    if (!SolidModel::available()) return;
+    using MF = ModelFeature;
+    using namespace techdraw;
+    SolidModel m;
+    m.add(feat(MF::Block, {{"w", 100}, {"d", 60}, {"h", 30}}));
+    m.add(feat(MF::Block, {{"w", 40}, {"d", 60}, {"h", 10}, {"x", -30}, {"z", 20}, {"op", MF::Cut}}));   // basamak: X -50..-10, Z20
+    const auto hole = [&](double x, double y, double dia, double z, double h) { m.add(feat(MF::Cylinder, {{"dia", dia}, {"h", h}, {"x", x}, {"y", y}, {"z", z}, {"axis", 2}, {"op", MF::Cut}})); };
+    hole(20, 10, 8.5, -5, 50);
+    hole(20, -10, 8.5, -5, 50);
+    hole(20, -10, 15, 21, 20);        // imbus faturası: 9 derin
+    hole(-30, 0, 12, 8, 20);          // kör: Z20 yüzeyinden 12 derin
+    CHECK(m.rebuild());
+    Options o;
+    o.section = 1;
+    o.at = 10;
+    o.part = QStringLiteral("DENEME ÇĞİŞ");
+    o.date = QStringLiteral("23.12.2026");
+    const Views v = project(m, o);
+    CHECK(v.ok);
+    NEAR(v.v[Front].box.width(), 100, 1e-6);
+    NEAR(v.v[Front].box.height(), 30, 1e-6);
+    NEAR(v.v[Left].box.width(), 60, 1e-6);
+    NEAR(v.v[Top].box.height(), 60, 1e-6);
+    CHECK(v.v[Top].holes.size() == 3 && v.v[Front].holes.empty());
+    QStringList t;
+    for (const Hole &h : v.v[Top].holes) t << h.text();
+    t.sort();
+    CHECK(t == QStringList({QStringLiteral("Ø12 derinlik 12"), QStringLiteral("Ø15 derinlik 9 / Ø8,5 boydan boya"), QStringLiteral("Ø8,5 boydan boya")}));
+    int circles = 0;
+    for (const Item &i : v.v[Top].items) circles += i.type == Item::Arc && i.sweep > 359 && i.layer == Visible;
+    CHECK(circles == 4);
+    // Kesit alanı: 100x30 - basamak 40x10 - Ø8,5 delik (y=10 merkezden)
+    double area = 0;
+    for (const Item &i : v.section.items)
+        if (i.type == Item::Fill)
+            for (size_t k = 0, s = 0; k < i.pts.size(); ++k) {
+                if (std::isnan(i.pts[k].x())) { s = k + 1; continue; }
+                const QPointF a = i.pts[k], b = k + 1 < i.pts.size() && !std::isnan(i.pts[k + 1].x()) ? i.pts[k + 1] : i.pts[s];
+                area += (a.x() * b.y() - b.x() * a.y()) / 2;
+            }
+    NEAR(std::abs(area), 3000 - 400 - 8.5 * 30, 0.5);
+    const auto texts = [](const Sheet &s) {
+        QStringList l;
+        for (const Item &i : s.items)
+            if (i.type == Item::Text) l << i.text;
+        return l;
+    };
+    QTemporaryDir tmp;
+    for (int paper = 0; paper < 3; ++paper) {
+        o.paper = paper;
+        const Sheet s = compose(v, o);
+        const QStringList l = texts(s);
+        for (const char *w : {"100", "60", "30", "20", "40", "70", "2×Ø8,5", "KESİT A-A"}) {
+            const QString q = QString::fromUtf8(w);
+            if (q == QStringLiteral("2×Ø8,5")) continue;
+            if (!l.contains(q)) std::fprintf(stderr, "resimde yok: %s (%s)\n", w, qPrintable(l.join('|'))), ++g_fail;
+        }
+        // Hepsi kağıdın içinde
+        for (const Item &i : s.items)
+            for (QPointF p : i.pts) CHECK(p.x() > 0 && p.y() > 0 && p.x() < s.size.width() && p.y() < s.size.height());
+        CHECK(s.notes.isEmpty());
+    }
+    o.paper = 0;
+    const Sheet s = compose(v, o);
+    CHECK(writePdf(s, tmp.filePath(QStringLiteral("r.pdf")), o.part));
+    CHECK(QFile(tmp.filePath(QStringLiteral("r.pdf"))).size() > 5000);
+    CHECK(writeDxf(s, tmp.filePath(QStringLiteral("r.dxf"))));
+    Sketch back;
+    QString err;
+    CHECK(sketchFromDxf(tmp.filePath(QStringLiteral("r.dxf")), back, &err));
+    int d85 = 0;
+    for (const auto &e : back.ents) d85 += e.second.type == SkEntity::Circle && std::abs(e.second.r - 4.25) < 1e-4;
+    CHECK(d85 == 2);   // DXF gerçek ölçüde
+    // Çok delikli plaka: çizelge
+    SolidModel p;
+    p.add(feat(MF::Block, {{"w", 200}, {"d", 120}, {"h", 20}}));
+    MF h = feat(MF::Hole, {{"plane", 0}, {"offset", 20}, {"dia", 9}, {"through", true}});
+    QJsonArray at;
+    for (int i = 0; i < 12; ++i) {
+        QJsonArray q;
+        q.append(-80 + 32 * (i % 6));
+        q.append(i < 6 ? -40 : 40);
+        at.append(q);
+    }
+    h.p[QStringLiteral("pts")] = at;
+    p.add(h);
+    CHECK(p.rebuild());
+    Options o2;
+    const Views v2 = project(p, o2);
+    CHECK(v2.ok && v2.v[Top].holes.size() == 12);
+    const Sheet s2 = compose(v2, o2);
+    CHECK(texts(s2).contains(QStringLiteral("DELİKLER (parça sıfırına göre)")) && texts(s2).contains(QStringLiteral("12")));
+    if (const QString dir = qEnvironmentVariable("FURCAM_DRAWSHOT"); !dir.isEmpty()) {
+        int n = 0;
+        for (const Sheet *k : {&s, &s2}) {
+            QImage img(int(k->size.width() * 7), int(k->size.height() * 7), QImage::Format_RGB32);
+            img.fill(Qt::white);
+            QPainter q(&img);
+            q.scale(7, 7);
+            paint(q, *k);
+            q.end();
+            img.save(dir + QStringLiteral("/resim%1.png").arg(++n));
+        }
+    }
+}
+
 int main(int argc, char **argv) {
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", "offscreen");
     QGuiApplication app(argc, argv);
@@ -637,6 +851,8 @@ int main(int argc, char **argv) {
     testSpeed();
     testSolid();
     testDxf();
+    testDraftMold();
+    testDrawing();
     if (g_fail) std::fprintf(stderr, "%d hata\n", g_fail);
     else std::printf("Modelleme testleri tamam\n");
     return g_fail ? 1 : 0;

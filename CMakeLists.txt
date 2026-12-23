@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.85.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.86.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -72,7 +72,11 @@ add_library(furcamcore STATIC
   src/NcDiff.cpp
   src/Sketch.cpp
   src/Sketch.h
+  src/DraftCheck.cpp
+  src/DraftCheck.h
   src/SolidModel.cpp
+  src/TechDraw.cpp
+  src/TechDraw.h
   src/SolidModel.h
   src/Adaptive.cpp
   src/Checks.cpp
@@ -130,9 +134,9 @@ if(FURCAM_WITH_OCCT)
 endif()
 if(OpenCASCADE_FOUND)
   if(TARGET TKDESTEP)   # OCCT 7.8 ve sonrası
-    set(FURCAM_OCCT_LIBS TKDESTEP TKDEIGES TKXSBase TKFillet TKOffset TKBool TKShHealing TKMesh TKBO TKPrim TKTopAlgo TKGeomAlgo TKGeomBase TKBRep TKG3d TKMath TKernel)
+    set(FURCAM_OCCT_LIBS TKDESTEP TKDEIGES TKXSBase TKHLR TKFillet TKOffset TKBool TKShHealing TKMesh TKBO TKPrim TKTopAlgo TKGeomAlgo TKGeomBase TKBRep TKG3d TKMath TKernel)
   else()
-    set(FURCAM_OCCT_LIBS TKSTEP TKIGES TKXSBase TKFillet TKOffset TKBool TKShHealing TKMesh TKBO TKPrim TKTopAlgo TKGeomAlgo TKGeomBase TKBRep TKG3d TKMath TKernel)
+    set(FURCAM_OCCT_LIBS TKSTEP TKIGES TKXSBase TKHLR TKFillet TKOffset TKBool TKShHealing TKMesh TKBO TKPrim TKTopAlgo TKGeomAlgo TKGeomBase TKBRep TKG3d TKMath TKernel)
   endif()
   target_link_libraries(furcamcore PUBLIC ${FURCAM_OCCT_LIBS})
   target_include_directories(furcamcore PRIVATE ${OpenCASCADE_INCLUDE_DIR})
@@ -243,6 +247,9 @@ add_library(furcamui STATIC
   src/Viewer.cpp
   src/ModelView.cpp
   src/ModelView.h
+  src/ModelCheck.cpp
+  src/TechDrawDialog.cpp
+  src/TechDrawDialog.h
   src/ModelWorkspace.cpp
   src/ModelWorkspace.h
   src/ToolLibraryDialog.cpp
