@@ -1,11 +1,11 @@
 #pragma once
+#include <QCheckBox>
 #include <QDialog>
 #include "Geometry2D.h"
 #include "WireEdm.h"
 #include <QJsonObject>
 
 class QComboBox;
-class QCheckBox;
 class QLineEdit;
 class QDoubleSpinBox;
 class QSpinBox;
@@ -45,6 +45,12 @@ public:
     QJsonObject state() const;
     void restoreState(const QJsonObject &o);
 
+    // 3B simülasyon için: son hesaplanan kesimler
+    const std::vector<wire::Cut> &cuts() const { return m_cuts; }
+    wire::Settings currentSettings() const { return settings(); }
+    void setTabs(bool on) { m_tabs2->setChecked(on); }
+    double partHeight() const { return m_height; }
+
 signals:
     void rebuilt(int cuts, double lengthMm, double minutes);
     void kindChanged(int kind);
@@ -80,6 +86,8 @@ private:
     QLabel *m_axInfo;
     double m_height = 0;
     QCheckBox *m_noCore;
+    QCheckBox *m_tabs2, *m_tabSkims;   // tutma bağı
+    QDoubleSpinBox *m_tabLen;
     std::map<int, QPointF> m_starts;  // elle seçilen başlangıç delikleri
     QGroupBox *m_sodick, *m_fx;
     QTableWidget *m_passes;
@@ -97,5 +105,6 @@ private:
     QWidget *m_saveBtn = nullptr;
     QLabel *m_info;
     QString m_nc;
+    std::vector<wire::Cut> m_cuts;
     bool m_loading = false;
 };

@@ -1,5 +1,7 @@
 #include "TelWindow.h"
+#include "CadImport.h"
 #include "NcCompareDialog.h"
+#include "WireSimDialog.h"
 #include "Updater.h"
 
 #include "DialogCheck.h"
@@ -147,7 +149,7 @@ TelWindow::TelWindow(QWidget *parent) : QMainWindow(parent) {
     rebuildTree();
     m_guard->markSaved();
     updateTitle();
-    statusBar()->showMessage(QStringLiteral("FurCam Tel Erozyon: Sodick VZ300L / Mitsubishi FX30. Çizim Aç ile DXF / DWG çizimi ya da STL model açın."), 8000);
+    statusBar()->showMessage(QStringLiteral("FurCam Tel Erozyon: Sodick VZ300L / Mitsubishi FX30. Çizim Aç ile DXF / DWG çizimi, STEP ya da STL model açın."), 8000);
 }
 
 // Çizim / Unsurlar: solda unsur ağacı. Kesim: ayarlar. NC Kod: önizleme ve program yan yana.
@@ -204,7 +206,7 @@ void TelWindow::buildRibbon() {
     auto openDlg = [this] {
         const QString dir = QSettings().value(QStringLiteral("tel/dir")).toString();
         const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Tel erozyon çizimi aç"), dir,
-                                                          QStringLiteral("Çizim / model (*.dxf *.DXF *.dwg *.DWG *.stl *.STL);;DXF (*.dxf *.DXF);;DWG (*.dwg *.DWG);;STL model (*.stl *.STL)"));
+                                                          QStringLiteral("Çizim / model (*.dxf *.dwg *.step *.stp *.igs *.iges *.stl *.DXF *.DWG *.STEP *.STP *.IGS *.IGES *.STL);;DXF (*.dxf *.DXF);;DWG (*.dwg *.DWG);;STEP / IGES (*.step *.stp *.igs *.iges *.STEP *.STP *.IGS *.IGES);;STL (*.stl *.STL)"));
         if (path.isEmpty()) return;
         QSettings().setValue(QStringLiteral("tel/dir"), QFileInfo(path).absolutePath());
         if (m_guard->maybeSave()) openDrawing(path);
@@ -224,7 +226,7 @@ void TelWindow::buildRibbon() {
     QAction *aSaveAs = act(Cmd::SaveStl, QStringLiteral("Farklı Kaydet"), QStringLiteral("Projeyi yeni bir .telcam dosyasına kaydet"), QStringLiteral("Ctrl+Shift+S"),
                            [this] { onSaveProject(true); });
     QAction *aOpen = act(Cmd::ImportDxf, QStringLiteral("Çizim Aç"),
-                         QStringLiteral("DXF / DWG çizimi ya da STL model aç: kapalı konturlar unsur ağacına gelir (STL'de alt ve üst kesit, açılı duvar 4 eksen)"),
+                         QStringLiteral("DXF / DWG çizimi, STEP / IGES ya da STL model aç: kapalı konturlar unsur ağacına gelir (modelde alt ve üst kesit, açılı duvar 4 eksen)"),
                          QStringLiteral("Ctrl+O"), openDlg);
     QAction *aSample = act(Cmd::TestPart, QStringLiteral("Örnek Plaka"), QStringLiteral("Deneme için matris delikli kalıp plakası"), QString(),
                            [this] { if (m_guard->maybeSave()) loadSample(); });
@@ -326,6 +328,10 @@ void TelWindow::buildRibbon() {
         k->addLarge(act(Cmd::FeatFlat, QStringLiteral("Dik Kesim"), QStringLiteral("2 eksen, dik kesim"), QString(), [this] { if (m_wire) m_wire->setAxes(0); }), QStringLiteral("Dik\nkesim"));
         k->addCard(card(QStringLiteral("w_konik"), QStringLiteral("Konik"), QStringLiteral("Sabit açı (G51 / G52 A)"), [this] { if (m_wire) m_wire->setAxes(1); }));
         k->addCard(card(QStringLiteral("w_4eks"), QStringLiteral("4 eksen"), QStringLiteral("Üst / alt farklı profil (XYUV, STL)"), [this] { if (m_wire) m_wire->setAxes(2); }));
+        RibbonGroup *n = pg->addGroup(QStringLiteral("Gece ve simülasyon"));
+        n->addLarge(act(Cmd::Machine, QStringLiteral("Tutma Bağı"), QStringLiteral("Göbekler küçük bağla tutulur: gece bütün konturlar kesilir, bağlar en sona kalır"), QString(), [this] { if (m_wire) m_wire->setTabs(!m_wire->currentSettings().tabs); }),
+                    QStringLiteral("Tutma\nbağı"));
+        n->addLarge(act(Cmd::Simulate, QStringLiteral("3B Simülasyon"), QStringLiteral("Telin kesmesi, düşen göbek ve konik duvar"), QStringLiteral("F8"), [this] { openSim(); }), QStringLiteral("3B\nsimülasyon"));
         RibbonGroup *c = pg->addGroup(QStringLiteral("Koşullar"));
         c->addLarge(act(Cmd::StockDb, QStringLiteral("Koşul Tablosu"), QStringLiteral("Tezgah koşul veritabanı, pasolar ve ofsetler"), QString(), [this] { if (m_wire) m_wire->showConditions(); }),
                     QStringLiteral("Koşul\ntablosu"));
@@ -389,7 +395,7 @@ void TelWindow::buildRibbon() {
 bool TelWindow::openDrawing(const QString &pathIn) {
     CrashGuard::breadcrumb(QStringLiteral("Tel çizimi açılıyor: %1").arg(pathIn));
     if (pathIn.endsWith(QLatin1String(".telcam"), Qt::CaseInsensitive)) return openProject(pathIn);
-    if (pathIn.endsWith(QLatin1String(".stl"), Qt::CaseInsensitive)) return openStl(pathIn);
+    if (pathIn.endsWith(QLatin1String(".stl"), Qt::CaseInsensitive) || cadimport::isCadFile(pathIn)) return openModel(pathIn);
     QString path = pathIn, err;
     const bool dwgFile = pathIn.endsWith(QLatin1String(".dwg"), Qt::CaseInsensitive);
     if (dwgFile && !dwg::toDxf(pathIn, path, &err)) {
@@ -418,19 +424,30 @@ bool TelWindow::openDrawing(const QString &pathIn) {
     return true;
 }
 
-// STL: parçanın alt ve üst kesiti. Alt kesit kesilir; üstü farklı olan konturlar 4 eksen (XYUV).
-bool TelWindow::openStl(const QString &path) {
-    Mesh mesh;
-    QString err;
-    if (!mesh.loadStl(path, &err)) {
-        QMessageBox::warning(this, QStringLiteral("STL açılamadı"), err);
-        return false;
-    }
+// STL / STEP: parçanın alt ve üst kesiti. Alt kesit kesilir; üstü farklı olan konturlar 4 eksen (XYUV).
+bool TelWindow::openModel(const QString &path) {
     Drawing2D d;
     double h = 0;
-    if (!wire::drawingFromMesh(mesh, d, &h, &err)) {
-        QMessageBox::warning(this, QStringLiteral("STL'den kontur çıkarılamadı"), err);
-        return false;
+    QString err;
+    QStringList notes;
+    if (cadimport::isCadFile(path)) {
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        const bool ok = wire::drawingFromCad(path, d, &h, &notes, &err);
+        QApplication::restoreOverrideCursor();
+        if (!ok) {
+            QMessageBox::warning(this, QStringLiteral("Modelden kontur çıkarılamadı"), err);
+            return false;
+        }
+    } else {
+        Mesh mesh;
+        if (!mesh.loadStl(path, &err)) {
+            QMessageBox::warning(this, QStringLiteral("STL açılamadı"), err);
+            return false;
+        }
+        if (!wire::drawingFromMesh(mesh, d, &h, &err)) {
+            QMessageBox::warning(this, QStringLiteral("STL'den kontur çıkarılamadı"), err);
+            return false;
+        }
     }
     d.name = QFileInfo(path).fileName();
     const bool anyUpper = std::any_of(d.items.begin(), d.items.end(), [](const Polyline2D &p) { return !p.upper.empty(); });
@@ -447,8 +464,8 @@ bool TelWindow::openStl(const QString &path) {
     int nUp = 0;
     for (const Polyline2D &p : m_drawing.items) nUp += p.upper.empty() ? 0 : 1;
     statusBar()->showMessage(QStringLiteral("%1 açıldı: %2 kontur, kalınlık %3 mm%4").arg(m_drawing.name).arg(m_drawing.items.size()).arg(h, 0, 'f', 3)
-                                 .arg(nUp ? QStringLiteral(", %1 açılı kontur (4 eksen)").arg(nUp) : QString()),
-                             8000);
+                                 .arg(nUp ? QStringLiteral(", %1 açılı kontur (4 eksen)").arg(nUp) : QString()) + (notes.isEmpty() ? QString() : QStringLiteral(".  ") + notes.join(QLatin1Char(' '))),
+                             15000);
     return true;
 }
 
@@ -525,6 +542,17 @@ void TelWindow::closeEvent(QCloseEvent *e) {
     e->accept();
 }
 
+WireSimDialog *TelWindow::openSim() {
+    if (!m_wire || m_wire->cuts().empty()) {
+        QMessageBox::information(this, QStringLiteral("3B Simülasyon"), QStringLiteral("Önce soldan kesilecek konturları seçin."));
+        return nullptr;
+    }
+    auto *d = new WireSimDialog(m_drawing, m_wire->cuts(), m_wire->currentSettings(), this);
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    d->show();
+    return d;
+}
+
 cost::Job TelWindow::costJob() const {
     cost::Job j;
     j.module = QStringLiteral("tel");
@@ -586,7 +614,7 @@ bool TelWindow::saveProjectTo(const QString &path) {
 
 bool TelWindow::onSaveProject(bool saveAs) {
     if (m_drawing.empty()) {
-        QMessageBox::information(this, QStringLiteral("Proje"), QStringLiteral("Kaydedilecek bir şey yok: önce çizim ya da STL açın."));
+        QMessageBox::information(this, QStringLiteral("Proje"), QStringLiteral("Kaydedilecek bir şey yok: önce çizim ya da model açın."));
         return false;
     }
     QString path = m_projectPath;
@@ -878,6 +906,20 @@ int TelWindow::selfTest() {
             fprintf(stderr, "SELFTEST kesik: %s\n", qPrintable(b));
         }
         delete nd;
+    }
+    // 3B simülasyon: düşen her göbek plakadan eksilir
+    {
+        m_wire->setTabs(true);
+        WireSimDialog *sd = openSim();
+        check(sd && sd->sim().pieces() == int(m_wire->cuts().size()), QStringLiteral("simülasyonda düşen parça sayısı"));
+        if (sd) {
+            sd->setTime(sd->total() * 0.93);
+            for (int k = 0; k < 6; ++k) QCoreApplication::processEvents();
+            dialogcheck::shoot(sd, QStringLiteral("tel-simulasyon"));
+            for (const QString &b : dialogcheck::clipped(sd)) check(false, QStringLiteral("kesik: ") + b);
+            delete sd;
+        }
+        m_wire->setTabs(false);
     }
     {
         cost::Dialog cd(costJob(), this);

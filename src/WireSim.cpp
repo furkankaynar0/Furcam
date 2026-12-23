@@ -1,0 +1,337 @@
+#include "WireSim.h"
+
+#include "clipper2/clipper.h"
+#include <manifold/manifold.h>
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+
+using manifold::Manifold;
+
+namespace wire {
+namespace {
+constexpr double kPi = 3.14159265358979323846;
+using Ring = std::vector<QPointF>;
+
+double areaOf(const Ring &v) {
+    double a = 0;
+    for (size_t i = 0; i < v.size(); ++i) a += v[i].x() * v[(i + 1) % v.size()].y() - v[(i + 1) % v.size()].x() * v[i].y();
+    return a / 2;
+}
+bool contains(const Ring &v, QPointF p) {
+    bool in = false;
+    for (size_t i = 0, j = v.size() - 1; i < v.size(); j = i++)
+        if ((v[i].y() > p.y()) != (v[j].y() > p.y()) && p.x() < (v[j].x() - v[i].x()) * (p.y() - v[i].y()) / (v[j].y() - v[i].y()) + v[i].x()) in = !in;
+    return in;
+}
+Ring clean(const Ring &in) {
+    Ring v;
+    for (const QPointF &p : in)
+        if (v.empty() || std::hypot(p.x() - v.back().x(), p.y() - v.back().y()) > 1e-5) v.push_back(p);
+    while (v.size() > 1 && std::hypot(v.front().x() - v.back().x(), v.front().y() - v.back().y()) < 1e-5) v.pop_back();
+    return v;
+}
+// Kontur (saatin tersine) d kadar büyütülür / küçültülür; en büyük parça alınır
+Ring grown(const Ring &v, double d) {
+    if (std::fabs(d) < 1e-6) return v;
+    Clipper2Lib::PathD p;
+    for (const QPointF &q : v) p.emplace_back(q.x(), q.y());
+    Ring best;
+    for (const auto &r : Clipper2Lib::InflatePaths({p}, d, Clipper2Lib::JoinType::Round, Clipper2Lib::EndType::Polygon, 2, 4, 0.01)) {
+        Ring w;
+        for (const auto &q : r) w.emplace_back(q.x, q.y);
+        w = clean(w);
+        if (w.size() >= 3 && areaOf(w) > areaOf(best)) best = std::move(w);
+    }
+    return best;
+}
+// Her köşe açıortay boyunca kayar: nokta sayısı değişmez (konik duvarın üstü)
+Ring shifted(const Ring &v, double d) {
+    Ring out(v.size());
+    const size_t n = v.size();
+    for (size_t i = 0; i < n; ++i) {
+        const auto normal = [&](QPointF a, QPointF b) {
+            const QPointF t = b - a;
+            const double l = std::hypot(t.x(), t.y());
+            return l > 0 ? QPointF(t.y() / l, -t.x() / l) : QPointF();
+        };
+        const QPointF n0 = normal(v[(i + n - 1) % n], v[i]), n1 = normal(v[i], v[(i + 1) % n]);
+        const double c = std::max(0.25, (1 + n0.x() * n1.x() + n0.y() * n1.y()) / 2);
+        out[i] = v[i] + (n0 + n1) * (0.5 * d / c);
+    }
+    return out;
+}
+// Alt ve üst profilden katı. up boş: dik
+Manifold solid(const Ring &low, const Ring &up, double z0, double z1) {
+    manifold::SimplePolygon s;
+    for (const QPointF &p : low) s.push_back({p.x(), p.y()});
+    Manifold m = Manifold::Extrude({s}, z1 - z0);
+    if (up.size() == low.size()) {
+        std::map<std::pair<long long, long long>, QPointF> to;
+        const auto key = [](double x, double y) { return std::pair{std::llround(x * 1e5), std::llround(y * 1e5)}; };
+        for (size_t i = 0; i < low.size(); ++i) to[key(low[i].x(), low[i].y())] = up[i];
+        const double h = z1 - z0;
+        m = m.Warp([&](manifold::vec3 &v) {
+            if (v.z < h / 2) return;
+            const auto it = to.find(key(v.x, v.y));
+            if (it == to.end()) return;
+            v.x = it->second.x();
+            v.y = it->second.y();
+        });
+    }
+    return m.Translate({0, 0, z0});
+}
+Mesh meshOf(const Manifold &m) {
+    const manifold::MeshGL64 g = m.GetMeshGL64();
+    Mesh out;
+    out.triangles.reserve(g.NumTri());
+    for (size_t i = 0; i < g.NumTri(); ++i) {
+        Triangle t;
+        for (int k = 0; k < 3; ++k) {
+            const size_t v = size_t(g.triVerts[3 * i + size_t(k)]) * g.numProp;
+            t.v[k] = QVector3D(float(g.vertProperties[v]), float(g.vertProperties[v + 1]), float(g.vertProperties[v + 2]));
+        }
+        const QVector3D n = QVector3D::crossProduct(t.v[1] - t.v[0], t.v[2] - t.v[0]);
+        if (n.lengthSquared() < 1e-16f) continue;
+        t.normal = n.normalized();
+        out.triangles.push_back(t);
+    }
+    return out;
+}
+double dist(QVector3D a, QVector3D b) { return double((a - b).length()); }
+}  // namespace
+
+double partThickness(const Settings &s) {
+    if (s.partHeight > 0.01) return s.partHeight;
+    const double h = s.machine == Machine::Sodick ? std::fabs(s.tp - s.tn) : s.z2 - s.z1;
+    return h > 0.5 ? h : 20;
+}
+
+struct Sim::Impl {
+    Manifold stock;
+    std::vector<Manifold> holes;  // her düşen parçanın plakada bıraktığı boşluk
+    Manifold after(int n) const {
+        if (n <= 0) return stock;
+        return stock - Manifold::BatchBoolean(std::vector<Manifold>(holes.begin(), holes.begin() + std::min<std::ptrdiff_t>(n, std::ptrdiff_t(holes.size()))), manifold::OpType::Add);
+    }
+};
+
+Sim::Sim(const Drawing2D &draw, const std::vector<wire::Cut> &cuts, const Settings &s, double height) : d(new Impl), m_h(height), m_prog(schedule(cuts, s)) {
+    const double kerf = std::max(0.05, 2 * std::fabs(s.offCut + s.offAdjust));
+    const double tanA = s.axes == Axes::Taper ? std::tan(s.taperAngle * kPi / 180) : 0;
+    // Çizim ölçüsünün tutulduğu düzlem: Sodick'te TP, Mitsubishi'de parça altı
+    const double zp = s.machine == Machine::Sodick ? std::clamp(s.tp - std::min(s.tp, s.tn), 0.0, height) : 0.0;
+    const auto grow = [&](double z) { return -(z - zp) * tanA; };  // pozitif açı: alt geniş
+
+    // ---- Plaka: kesilmeyen dış kontur varsa o, yoksa çizimi saran dikdörtgen ----
+    Ring outline;
+    std::vector<bool> isCut(draw.items.size(), false);
+    for (const wire::Cut &c : cuts)
+        if (c.item >= 0 && c.item < int(isCut.size())) isCut[size_t(c.item)] = true;
+    for (size_t i = 0; i < draw.items.size() && !cuts.empty(); ++i) {
+        const Polyline2D &p = draw.items[i];
+        if (isCut[i] || !(p.closed || p.isCircle) || p.pts.size() < 3) continue;
+        Ring v = clean(p.pts);
+        if (areaOf(v) < 0) std::reverse(v.begin(), v.end());
+        if (v.size() < 3 || areaOf(v) < areaOf(outline)) continue;
+        if (std::all_of(cuts.begin(), cuts.end(), [&](const wire::Cut &c) { return contains(v, c.entry) && contains(v, c.start); })) outline = std::move(v);
+    }
+    if (outline.empty()) {
+        QPointF a(1e18, 1e18), b(-1e18, -1e18);
+        const auto take = [&](QPointF p) {
+            a = QPointF(std::min(a.x(), p.x()), std::min(a.y(), p.y()));
+            b = QPointF(std::max(b.x(), p.x()), std::max(b.y(), p.y()));
+        };
+        for (const wire::Cut &c : cuts) {
+            take(c.start);
+            take(c.finish);
+            for (const QPointF &p : tessellate(c, 0.05)) take(p);
+            for (const QPointF &p : c.upper) take(p);
+        }
+        if (cuts.empty()) a = QPointF(0, 0), b = QPointF(10, 10);
+        const double m = std::max(6.0, 0.08 * std::max(b.x() - a.x(), b.y() - a.y()));
+        a -= QPointF(m, m);
+        b += QPointF(m, m);
+        outline = {a, {b.x(), a.y()}, b, {a.x(), b.y()}};
+    }
+    d->stock = solid(outline, {}, 0, height);
+    std::vector<Manifold> drills;
+    for (const wire::Cut &c : cuts) {
+        if (c.open || !contains(outline, c.start)) continue;
+        double r = 1.0;
+        for (const QPointF &p : tessellate(c, 0.05)) r = std::min(r, 0.7 * std::hypot(p.x() - c.start.x(), p.y() - c.start.y()));
+        if (r > 0.1) drills.push_back(Manifold::Cylinder(height + 2, r, r, 24).Translate({c.start.x(), c.start.y(), -1}));
+    }
+    const Manifold drill = Manifold::BatchBoolean(drills, manifold::OpType::Add);
+    d->stock -= drill;
+
+    // ---- Zaman çizelgesi ve düşen parçalar ----
+    const double rough = s.areaRate > 0 ? s.areaRate / height : 2.0;  // mm/dk
+    double now = 0;
+    QPointF at = cuts.empty() ? QPointF() : cuts.front().start;
+    const auto P = [&](QPointF p, bool up) { return QVector3D(float(p.x()), float(p.y()), up ? float(height) : 0.f); };
+    const auto add = [&](SimStep st, double sec) {
+        st.t0 = now;
+        st.t1 = now += std::max(0.05, sec);
+        m_steps.push_back(std::move(st));
+    };
+    for (int ri = 0; ri < int(m_prog.runs.size()); ++ri) {
+        const Run &r = m_prog.runs[size_t(ri)];
+        const wire::Cut &c = cuts[size_t(r.cut)];
+        const double feed = r.pass > 1 && s.skims[size_t(r.pass) - 2].feed > 0 ? s.skims[size_t(r.pass) - 2].feed : r.pass > 1 ? 4.0 : rough;
+        const double comp = c.comp ? std::fabs((r.pass > 1 ? s.skims[size_t(r.pass) - 2].off : s.offCut) + s.offAdjust) : 0;
+        if (r.thread) {
+            SimStep mv;
+            mv.kind = SimStep::Move;
+            mv.run = ri;
+            mv.low = {P(at, false), P(c.start, false)};
+            mv.up = {P(at, true), P(c.start, true)};
+            add(std::move(mv), 5);
+            SimStep th;
+            th.kind = SimStep::Thread;
+            th.run = ri;
+            th.low = {P(c.start, false)};
+            th.up = {P(c.start, true)};
+            add(std::move(th), 20);
+        }
+        // Telin merkezi: kontur telafi kadar atık tarafına, konikte alt ve üst ayrı kayar
+        SimStep cut;
+        cut.kind = SimStep::Cut;
+        cut.run = ri;
+        if (!c.rough.empty() && r.pass == 1) {
+            SimStep b;
+            b.kind = SimStep::Cut;
+            b.run = ri;
+            for (const QPointF &p : tessellateSegs(c.start, c.rough, 0.02)) b.low.push_back(P(p, false)), b.up.push_back(P(p, true));
+            double L = 0;
+            for (size_t i = 1; i < b.low.size(); ++i) L += dist(b.low[i - 1], b.low[i]);
+            add(std::move(b), L / rough * 60);
+        }
+        if (c.xyuv()) {
+            for (size_t i = 0; i < c.lower.size(); ++i) cut.low.push_back(P(c.lower[i], false)), cut.up.push_back(P(c.upper[i], true));
+        } else {
+            const std::vector<QPointF> pts = tessellateSegs(r.on, r.segs, 0.01);
+            const double side = r.right ? 1 : -1;
+            // Kesilen şeklin dışı: matriste atık içeride, zımbada dışarıda
+            const bool wasteIn = [&] {
+                const Ring v = clean(tessellate(c, 0.02));
+                return v.size() >= 3 && (areaOf(v) > 0) != c.rightComp;
+            }();
+            for (size_t i = 0; i < pts.size(); ++i) {
+                QPointF t = pts[std::min(i + 1, pts.size() - 1)] - pts[i ? i - 1 : 0];
+                const double l = std::hypot(t.x(), t.y());
+                if (l > 0) t /= l;
+                const QPointF n = QPointF(t.y(), -t.x()) * side;  // atık tarafı
+                const auto shift = [&](double z) { return comp + (wasteIn ? -1 : 1) * (c.open ? 0 : grow(z)); };
+                cut.low.push_back(P(pts[i] + n * shift(0), false));
+                cut.up.push_back(P(pts[i] + n * shift(height), true));
+            }
+        }
+        if (cut.low.empty()) continue;
+        SimStep in;
+        in.kind = SimStep::Lead;
+        in.run = ri;
+        if (r.lead.empty()) in.low = {P(r.from, false)}, in.up = {P(r.from, true)};
+        else
+            for (const QPointF &p : tessellateSegs(r.from, std::vector<Seg>(r.lead.begin(), r.lead.end() - 1), 0.02)) in.low.push_back(P(p, false)), in.up.push_back(P(p, true));
+        in.low.push_back(cut.low.front());
+        in.up.push_back(cut.up.front());
+        double Li = 0, Lc = 0;
+        for (size_t i = 1; i < in.low.size(); ++i) Li += dist(in.low[i - 1], in.low[i]);
+        for (size_t i = 1; i < cut.low.size(); ++i) Lc += dist(cut.low[i - 1], cut.low[i]);
+        const QVector3D el = cut.low.back(), eu = cut.up.back();
+        add(std::move(in), Li / feed * 60);
+        add(std::move(cut), Lc / feed * 60);
+        if (r.release) {
+            // Göbek (matris, çizgi üstü) ya da parça (zımba)
+            Ring low, up;
+            const bool uv = c.xyuv();
+            if (uv) low = c.lower, up = c.upper;
+            else low = clean(tessellate(c, 0.01));
+            if (uv && low.size() > 1) low.pop_back(), up.pop_back();
+            if (areaOf(low) < 0) std::reverse(low.begin(), low.end()), std::reverse(up.begin(), up.end());
+            const bool die = c.comp && (areaOf(clean(tessellate(c, 0.02))) > 0) != c.rightComp;
+            const double outer = !c.comp ? kerf / 2 : die ? 0 : kerf, inner = !c.comp ? -kerf / 2 : die ? -kerf : 0;
+            const auto make = [&](double off) {
+                if (uv) return solid(shifted(low, off), shifted(up, off), 0, height);
+                const Ring base = grown(low, off);
+                if (base.size() < 3) return Manifold();
+                if (std::fabs(tanA) < 1e-9) return solid(base, {}, 0, height);
+                const Manifold m = solid(shifted(base, grow(0)), shifted(base, grow(height)), 0, height);
+                return m.Status() == Manifold::Error::NoError && m.Volume() > 0 ? m : solid(base, {}, 0, height);
+            };
+            const Manifold body = make(inner) - drill;
+            // Boşluk plakanın yüzlerinden biraz taşar ki ince zar kalmasın
+            Manifold hole = make(outer);
+            const double k = (height + 0.02) / height;
+            hole = hole.Scale({1, 1, k}).Translate({0, 0, -0.01});
+            if (!body.IsEmpty() && !hole.IsEmpty()) {
+                d->holes.push_back(hole);
+                m_pieces.push_back(meshOf(body));
+                m_volume.push_back(body.Volume());
+                SimStep dr;
+                dr.kind = SimStep::Drop;
+                dr.run = ri;
+                dr.low = {el};
+                dr.up = {eu};
+                dr.piece = int(m_pieces.size()) - 1;
+                add(std::move(dr), 0);  // süresi aşağıda
+            }
+        }
+        SimStep out;
+        out.kind = SimStep::Exit;
+        out.run = ri;
+        out.low = {el, P(r.out, false)};
+        out.up = {eu, P(r.out, true)};
+        const double Lx = dist(out.low[0], out.low[1]);
+        add(std::move(out), Lx / std::max(feed, 60.0) * 60);
+        at = r.out;
+    }
+    // Düşme gerçek sürede görünmeyecek kadar kısa: toplamın yüzde biri kadar gösterilir
+    const double drop = std::max(3.0, now * 0.012);
+    double shift = 0;
+    for (SimStep &st : m_steps) {
+        st.t0 += shift;
+        if (st.kind == SimStep::Drop) shift += drop;
+        st.t1 += shift;
+    }
+    m_bounds = meshOf(d->stock).bounds();
+}
+
+Sim::~Sim() = default;
+
+Mesh Sim::plate(int n) const { return meshOf(d->after(n)); }
+double Sim::plateVolume(int n) const { return d->after(n).Volume(); }
+
+SimPose Sim::at(double t) const {
+    SimPose p;
+    if (m_steps.empty()) return p;
+    const auto it = std::lower_bound(m_steps.begin(), m_steps.end(), t, [](const SimStep &s, double v) { return s.t1 < v; });
+    const SimStep &s = it == m_steps.end() ? m_steps.back() : *it;
+    p.step = int((it == m_steps.end() ? m_steps.end() - 1 : it) - m_steps.begin());
+    p.u = std::clamp((t - s.t0) / std::max(1e-9, s.t1 - s.t0), 0.0, 1.0);
+    p.threaded = s.kind != SimStep::Move && !(s.kind == SimStep::Thread && p.u < 0.5);
+    p.cutting = s.kind == SimStep::Cut || s.kind == SimStep::Lead;
+    if (s.low.size() < 2) {
+        p.low = s.low.front();
+        p.up = s.up.front();
+        return p;
+    }
+    // Yol boyunca: uzunluk alt ve üstün büyüğüne göre
+    double L = 0;
+    for (size_t i = 1; i < s.low.size(); ++i) L += std::max(dist(s.low[i - 1], s.low[i]), dist(s.up[i - 1], s.up[i]));
+    double want = L * p.u;
+    for (size_t i = 1; i < s.low.size(); ++i) {
+        const double l = std::max(dist(s.low[i - 1], s.low[i]), dist(s.up[i - 1], s.up[i]));
+        if (want <= l || i + 1 == s.low.size()) {
+            const float k = l > 1e-12 ? float(std::clamp(want / l, 0.0, 1.0)) : 1.f;
+            p.low = s.low[i - 1] + (s.low[i] - s.low[i - 1]) * k;
+            p.up = s.up[i - 1] + (s.up[i] - s.up[i - 1]) * k;
+            return p;
+        }
+        want -= l;
+    }
+    return p;
+}
+}  // namespace wire

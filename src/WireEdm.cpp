@@ -230,6 +230,47 @@ std::vector<Seg> fitSegs(QPointF from, const std::vector<QPointF> &pts, double t
     return out;
 }
 
+// Tam ölçülü konturu giriş noktasından başlatır (giriş kontur üzerinde), istenen yönde
+std::vector<Seg> exactSegs(const Polyline2D &pl, QPointF entry, bool cw) {
+    std::vector<Seg> segs;
+    std::vector<QPointF> from{pl.pts.front()};
+    for (const PathSeg2D &q : pl.exact) {
+        segs.push_back(Seg{q.arc, q.cw, q.end, q.center});
+        from.push_back(q.end);
+    }
+    if ((pl.signedArea() < 0) != cw) {
+        std::vector<Seg> r;
+        std::vector<QPointF> f{from.back()};
+        for (size_t i = segs.size(); i-- > 0;) {
+            Seg q = segs[i];
+            q.end = from[i];
+            q.cw = !q.cw;
+            r.push_back(q);
+            f.push_back(q.end);
+        }
+        segs = std::move(r);
+        from = std::move(f);
+    }
+    // Girişin bulunduğu parça ikiye bölünür
+    size_t at = 0;
+    double bd = std::numeric_limits<double>::max();
+    for (size_t i = 0; i < segs.size(); ++i) {
+        const auto pts = tessellateSegs(from[i], {segs[i]}, 0.001);
+        for (size_t k = 1; k < pts.size(); ++k)
+            if (const double d = dist(closestOnSeg(pts[k - 1], pts[k], entry), entry); d < bd - 1e-9) bd = d, at = i;
+    }
+    std::vector<Seg> out;
+    if (dist(entry, segs[at].end) > 1e-6) out.push_back(segs[at]);
+    for (size_t k = 1; k < segs.size(); ++k) out.push_back(segs[(at + k) % segs.size()]);
+    if (dist(entry, from[at]) > 1e-6) {
+        Seg q = segs[at];
+        q.end = entry;
+        out.push_back(q);
+    }
+    if (!out.empty()) out.back().end = entry;
+    return out;
+}
+
 }  // namespace
 
 std::vector<Cut> plan(const Drawing2D &d, const Settings &s, const std::vector<int> &items, QStringList *notes,
@@ -340,6 +381,24 @@ std::vector<Cut> plan(const Drawing2D &d, const Settings &s, const std::vector<i
         // cw'de sağ taraf içeri. ccw'de sağ dışarı.
         QPointF inward = s.cw ? nrm : -nrm;
         const QPointF side = die ? inward : -inward;
+        if (!pl.exact.empty()) {  // kirişin üstündeki nokta yayın tam üstüne taşınır
+            QPointF from = pl.pts.front();
+            double bestD = 1e18;
+            QPointF on = best;
+            for (const PathSeg2D &q : pl.exact) {
+                if (q.arc) {
+                    const QPointF v0 = best - q.center;
+                    const double r = dist(from, q.center), l = std::hypot(v0.x(), v0.y());
+                    if (l > 1e-9 && std::fabs(l - r) < 0.0015) {
+                        const auto arc = tessellateSegs(from, {Seg{true, q.cw, q.end, q.center}}, 0.001);
+                        for (size_t k = 1; k < arc.size(); ++k)
+                            if (const double dd = dist(closestOnSeg(arc[k - 1], arc[k], best), best); dd < 1e-6 && dd < bestD) bestD = dd, on = q.center + v0 * (r / l);
+                    }
+                }
+                from = q.end;
+            }
+            best = on;
+        }
         c.entry = best;
         c.start = ov != starts.end() ? ov->second : best + side * s.leadLen;
         if (die && ov == starts.end() && !inside(v, c.start)) {
@@ -369,7 +428,7 @@ std::vector<Cut> plan(const Drawing2D &d, const Settings &s, const std::vector<i
         } else if (s.axes == Axes::Xyuv) {
             ++noUpper;
         }
-        c.segs = fitSegs(best, pts, s.tolerance);
+        c.segs = pl.exact.empty() ? fitSegs(best, pts, s.tolerance) : exactSegs(pl, best, s.cw);
         cuts.push_back(std::move(c));
     }
     if (skipped && notes)
@@ -495,10 +554,10 @@ QString hLine(int n, double v, const QString &label) {
 
 // Konik açı komutu: pozitif açı = kesilen şekil alttan geniş. Şeklin içi saat yönünde giderken sağda
 // kalır; alttan geniş için üst kılavuz şeklin içine yatar: saat yönünde G52 (sağ), tersinde G51 (sol).
-QString taperCode(const Settings &s, bool fx) {
+QString taperCode(const Settings &s, bool fx, bool cw) {
     const double a = s.taperAngle;
     if (std::fabs(a) < 1e-6) return {};
-    const bool right = (a > 0) == s.cw;
+    const bool right = (a > 0) == cw;
     return QStringLiteral("%1 A%2").arg(right ? QStringLiteral("G52") : QStringLiteral("G51"), fx ? numFx(std::fabs(a)) : num(std::fabs(a)));
 }
 
@@ -525,9 +584,9 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s) {
     N(QStringLiteral("G00 X0.0 Y0.0"));
     N(QStringLiteral("TP%1").arg(num(s.tp)));
     N(QStringLiteral("TN%1").arg(num(s.tn)));
-    const bool taper = s.axes == Axes::Taper && !taperCode(s, false).isEmpty();
+    const bool taper = s.axes == Axes::Taper && !taperCode(s, false, s.cw).isEmpty();
     bool first = true;
-    for (const Cut &c : cuts) {
+    const auto whole = [&](const Cut &c) {
         const bool uv = c.xyuv();
         const QString mode = uv ? QStringLiteral("4 AXIS") : taper ? QStringLiteral("TAPER") : QStringLiteral("2 AXIS");
         N(QStringLiteral("(%1 PROFILING OF %2-CUT1)").arg(mode, s.opName));
@@ -561,7 +620,7 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s) {
             N(QStringLiteral("C000"));
             if (uv) N(QStringLiteral("G74"));
             if (c.comp) N(QStringLiteral("%1 H000").arg(c.rightComp ? QStringLiteral("G42") : QStringLiteral("G41")));
-            if (taper) N(taperCode(s, false));
+            if (taper) N(taperCode(s, false, s.cw));
             if (uv) lineUV(QString(), c.lower.front(), c.upper.front());
             else if (c.lead.empty()) N(QStringLiteral("G01 X%1 Y%2").arg(num(c.entry.x()), num(c.entry.y())));
             else emitSegs(c.lead, c.start);
@@ -595,6 +654,55 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s) {
             approach();
             loop(int(k) + 2);
         }
+    };
+    if (!s.tabs) {
+        for (const Cut &c : cuts) whole(c);
+    } else {
+        // Tutma bağı: iş sırası schedule()'dan; bağ bırakılamayan konturlar bilinen biçimde
+        const Program pr = schedule(cuts, s);
+        for (int i = 0; i < int(pr.runs.size()); ++i) {
+            const Run &r = pr.runs[size_t(i)];
+            const Cut &c = cuts[size_t(r.cut)];
+            if (i == pr.day && i > 0) {
+                N(QStringLiteral("T90"));
+                N(QStringLiteral("M00"));
+                N(QStringLiteral("(TUTMA BAGLARI)"));
+                first = true;
+            }
+            if (!canTab(c)) {
+                if (r.pass == 1) whole(c);
+                continue;
+            }
+            N(QStringLiteral("(%1 PROFILING OF %2-CUT%3%4)").arg(taper ? QStringLiteral("TAPER") : QStringLiteral("2 AXIS"), s.opName).arg(r.pass).arg(r.tab ? QStringLiteral(" TAB") : QString()));
+            if (r.thread) {
+                N(QStringLiteral("M03"));
+                if (!first) N(QStringLiteral("T90"));
+                first = false;
+                N(QStringLiteral("G00 X%1 Y%2").arg(num(c.start.x()), num(c.start.y())));
+                N(QStringLiteral("T91"));
+                N(QStringLiteral("T94"));
+                N(QStringLiteral("T84"));
+            }
+            const auto path = [&](const std::vector<Seg> &segs, QPointF p) {
+                for (const Seg &sg : segs) {
+                    if (sg.arc) N(QStringLiteral("%1 X%2 Y%3 I%4 J%5").arg(sg.cw ? QStringLiteral("G02") : QStringLiteral("G03"), num(sg.end.x()), num(sg.end.y()), num(sg.center.x() - p.x()), num(sg.center.y() - p.y())));
+                    else N(QStringLiteral("G01 X%1 Y%2").arg(num(sg.end.x()), num(sg.end.y())));
+                    p = sg.end;
+                }
+            };
+            N(QStringLiteral("C000"));
+            N(QStringLiteral("%1 H000").arg(r.right ? QStringLiteral("G42") : QStringLiteral("G41")));
+            if (taper) N(taperCode(s, false, r.cw));
+            if (r.lead.empty()) N(QStringLiteral("G01 X%1 Y%2").arg(num(r.on.x()), num(r.on.y())));
+            else path(r.lead, r.from);
+            N(QStringLiteral("C%1").arg(r.pass, 3, 10, QLatin1Char('0')));
+            N(QStringLiteral("H%1").arg(r.pass, 3, 10, QLatin1Char('0')));
+            path(r.segs, r.on);
+            if (r.stop) N(QStringLiteral("M00"));
+            N(QStringLiteral("H000"));
+            N(QStringLiteral("G40 %1G01 X%2 Y%3").arg(taper ? QStringLiteral("G50 ") : QString(), num(r.out.x()), num(r.out.y())));
+            if (r.pass == 1) N(QStringLiteral("T85"));
+        }
     }
     N(QStringLiteral("T90"));
     N(QStringLiteral("M02"));
@@ -612,7 +720,7 @@ QString postMitsubishi(const std::vector<Cut> &cuts, const Settings &s) {
     QStringList L;
     const bool anyComp = std::any_of(cuts.begin(), cuts.end(), [](const Cut &c) { return c.comp; });
     const bool anyUv = std::any_of(cuts.begin(), cuts.end(), [](const Cut &c) { return c.xyuv(); });
-    const bool taper = s.axes == Axes::Taper && !taperCode(s, true).isEmpty();
+    const bool taper = s.axes == Axes::Taper && !taperCode(s, true, s.cw).isEmpty();
     L << QStringLiteral("%") << QStringLiteral("L/") << QStringLiteral("H1=%1 ").arg(numFx(s.offCut + s.offAdjust));
     if (anyComp)
         for (size_t k = 0; k < s.skims.size(); ++k) L << QStringLiteral("H%1=%2 ").arg(k + 2).arg(numFx(s.skims[k].off + s.offAdjust));
@@ -637,7 +745,7 @@ QString postMitsubishi(const std::vector<Cut> &cuts, const Settings &s) {
     N(QStringLiteral("G90 "));
     N(QStringLiteral("Z1=%1 Z2=%2 Z5=%3 ").arg(numFx(s.z1), numFx(s.z2), numFx(s.z5)));
     bool first = true;
-    for (const Cut &c : cuts) {
+    const auto whole = [&](const Cut &c) {
         const bool uv = c.xyuv();
         if (!first) N(QStringLiteral("G00%1 ").arg(xy(c.start)));
         N(QStringLiteral("M20 "));
@@ -680,7 +788,7 @@ QString postMitsubishi(const std::vector<Cut> &cuts, const Settings &s) {
         auto loop = [&](int h) {
             cx = cy = std::numeric_limits<double>::quiet_NaN();  // telafi girişinde X ve Y ikisi de yazılır
             const QString hs = c.comp ? QStringLiteral(" H%1").arg(h) : QString();
-            if (taper) N(taperCode(s, true) + QStringLiteral(" "));
+            if (taper) N(taperCode(s, true, s.cw) + QStringLiteral(" "));
             if (uv) {
                 N(QStringLiteral("%1G01%2%3 ").arg(comp, xyuv(c.lower.front(), c.upper.front()), hs));
                 for (size_t i = 1; i < c.lower.size(); ++i) N(QStringLiteral("G01%1 ").arg(xyuv(c.lower[i], c.upper[i])));
@@ -698,7 +806,7 @@ QString postMitsubishi(const std::vector<Cut> &cuts, const Settings &s) {
             else N(QStringLiteral("%1G01%2 ").arg(exPre, xy(ex)));
         };
         loop(1);
-        N(QStringLiteral("M01 "));
+        if (!s.tabs) N(QStringLiteral("M01 "));  // gece sırasında isteğe bağlı durma yazılmaz
         exit();
         for (size_t k = 0; c.comp && !c.open && k < s.skims.size(); ++k) {
             if (k == 0 && s.stopForCore && c.rough.empty()) N(QStringLiteral("M00 "));
@@ -711,6 +819,62 @@ QString postMitsubishi(const std::vector<Cut> &cuts, const Settings &s) {
         N(QStringLiteral("M91 "));
         if (uv) N(QStringLiteral("G01%1 F200. ").arg(xyuv(c.open ? c.finish : c.start, c.open ? c.finish : c.start)));
         else if (!c.open) N(QStringLiteral("G01%1 F200. ").arg(xy(c.start)));
+    };
+    if (!s.tabs) {
+        for (const Cut &c : cuts) whole(c);
+    } else {
+        const Program pr = schedule(cuts, s);
+        for (int i = 0; i < int(pr.runs.size()); ++i) {
+            const Run &r = pr.runs[size_t(i)];
+            const Cut &c = cuts[size_t(r.cut)];
+            if (i == pr.day && i > 0) {
+                N(QStringLiteral("M00 "));
+                N(QStringLiteral("(TUTMA BAGLARI)"));
+            }
+            if (!canTab(c)) {
+                if (r.pass == 1) whole(c);
+                continue;
+            }
+            if (r.thread) {
+                if (!first) N(QStringLiteral("G00%1 ").arg(xy(c.start)));
+                N(QStringLiteral("M20 "));
+                N(QStringLiteral("M90 "));
+                if (first) {
+                    N(QStringLiteral("G92 X%1 Y%2 ").arg(numFx(c.start.x()), numFx(c.start.y())));
+                    N(taper ? QStringLiteral("(taper mode)") : QStringLiteral("(2-axis mode)"));
+                }
+                first = false;
+            }
+            const bool rough = r.pass == 1;
+            N(QStringLiteral("E%1 F%2 ").arg(rough ? s.eCode : s.skims[size_t(r.pass) - 2].e).arg(numFx(rough ? s.feed : s.skims[size_t(r.pass) - 2].feed)));
+            if (rough) N(QStringLiteral("M78 M78"));
+            N(QStringLiteral("M80 M82 M84"));
+            const auto path = [&](const std::vector<Seg> &segs, QPointF p) {
+                for (const Seg &sg : segs) {
+                    if (sg.arc) {
+                        QString t = (sg.cw ? QStringLiteral("G02") : QStringLiteral("G03")) + xy(sg.end);
+                        const double ci = sg.center.x() - p.x(), cj = sg.center.y() - p.y();
+                        if (std::fabs(ci) >= 5e-5) t += QStringLiteral(" I") + numFx(ci);
+                        if (std::fabs(cj) >= 5e-5) t += QStringLiteral(" J") + numFx(cj);
+                        N(t + QStringLiteral(" "));
+                    } else {
+                        N(QStringLiteral("G01%1 ").arg(xy(sg.end)));
+                    }
+                    p = sg.end;
+                }
+            };
+            cx = cy = std::numeric_limits<double>::quiet_NaN();
+            if (taper) N(taperCode(s, true, r.cw) + QStringLiteral(" "));
+            const QPointF in = r.lead.empty() ? r.on : r.lead.front().end;
+            N(QStringLiteral("%1 G01%2 H%3 ").arg(r.right ? QStringLiteral("G42") : QStringLiteral("G41"), xy(in)).arg(r.pass));
+            if (r.lead.size() > 1) path(std::vector<Seg>(r.lead.begin() + 1, r.lead.end()), in);
+            path(r.segs, r.on);
+            if (r.stop) N(QStringLiteral("M00 "));
+            N(QStringLiteral("G40 %1G01%2 ").arg(taper ? QStringLiteral("G50 ") : QString(), xy(r.out)));
+            if (!r.cutWire) continue;
+            N(QStringLiteral("M21 "));
+            N(QStringLiteral("M91 "));
+        }
     }
     N(QStringLiteral("( Bearbeitungszeit: %1 min     )").arg(cutMinutes(cuts, s), 6, 'f', 2));
     N(QStringLiteral("M02"));
@@ -1028,6 +1192,12 @@ QJsonObject drawingToJson(const Drawing2D &d) {
             o["dia"] = p.diameter;
         }
         if (!p.upper.empty()) o["upper"] = ptsJson(p.upper);
+        if (!p.exact.empty()) {
+            QJsonArray e;
+            for (const PathSeg2D &s : p.exact)
+                for (double v : {s.arc ? s.cw ? 2.0 : 3.0 : 1.0, s.end.x(), s.end.y(), s.center.x(), s.center.y()}) e.append(v);
+            o["exact"] = e;
+        }
         if (!p.layer.isEmpty()) o["layer"] = p.layer;
         items.append(o);
     }
@@ -1049,6 +1219,10 @@ Drawing2D drawingFromJson(const QJsonObject &o) {
             p.diameter = it.value("dia").toDouble();
         }
         p.upper = ptsFrom(it.value("upper"));
+        const QJsonArray e = it.value("exact").toArray();
+        for (int i = 0; i + 4 < e.size(); i += 5)
+            p.exact.push_back({e[i].toInt() > 1, e[i].toInt() == 2, QPointF(e[i + 1].toDouble(), e[i + 2].toDouble()), QPointF(e[i + 3].toDouble(), e[i + 4].toDouble())});
+        if (p.pts.empty()) p.exact.clear();
         p.layer = it.value("layer").toString();
         d.items.push_back(std::move(p));
     }

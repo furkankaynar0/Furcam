@@ -73,6 +73,11 @@ struct Settings {
     double taperAngle = 1.0;  // sabit konik açı (derece). Pozitif: kesilen şekil alttan geniş (matriste boşluk açısı)
     // XYUV: U V üst profil ile alt profilin farkı (0) ya da üst profilin kendi koordinatı (1)
     int uvMode = 0;
+    // ---- Tutma bağı ----
+    // Konturun sonunda bağ bırakılır: gece bütün konturlar bağa kadar kesilir, program durur (M00), bağlar gündüz kesilir.
+    bool tabs = false;
+    double tabLen = 3.0;      // bağ boyu (mm); küçük konturda çevrenin dörtte birini geçmez
+    bool tabSkims = true;     // ince pasolar da gece (göbek içerideyken); false: göbek alınınca, tam tur
     double partHeight = 0;    // 4 eksen: alt ve üst profil arası (STL'den), bilgi ve TN için
 };
 
@@ -112,6 +117,29 @@ std::vector<Cut> plan(const Drawing2D &d, const Settings &s, const std::vector<i
 // NC programı. Satır sonu CRLF (tezgahların beklediği gibi).
 QString post(const std::vector<Cut> &cuts, const Settings &s);
 
+// ---- İş sırası (tutma bağı, simülasyon) ----
+// Bir paso: tel from'dan (lead ile) on'a girer, segs'i keser, telafi kapanarak out'a çıkar.
+struct Run {
+    int cut = 0, pass = 1;      // cuts sırası; 1 kaba, 2.. ince
+    bool tab = false;           // bağ kesimi
+    bool thread = false;        // önce tel takılır
+    bool cutWire = false;       // sonunda tel kesilir
+    bool release = false;       // segs bitince göbek serbest kalır
+    bool stop = false;          // göbek için M00
+    bool right = true, cw = true;
+    QPointF from, on, out;
+    std::vector<Seg> lead, segs;
+};
+struct Program {
+    std::vector<Run> runs;
+    int day = 0;                // gündüz bölümünün ilk pasosu
+    double nightMin = 0, dayMin = 0;
+};
+Program schedule(const std::vector<Cut> &cuts, const Settings &s);
+bool canTab(const Cut &c);
+double tabLength(const Cut &c, const Settings &s);
+double pathLength(QPointF from, const std::vector<Seg> &segs);
+
 // Toplam kesim uzunluğu (mm)
 double cutLength(const std::vector<Cut> &cuts);
 
@@ -134,6 +162,9 @@ std::vector<QPointF> tessellateSegs(QPointF from, const std::vector<Seg> &segs, 
 // alttan farklıysa (açılı duvar) Polyline2D::upper'a yazılır (4 eksen XYUV). Dik daire delikler daire
 // olarak tanınır. height: parça yüksekliği (Z aralığı).
 bool drawingFromMesh(const Mesh &mesh, Drawing2D &out, double *height = nullptr, QString *error = nullptr);
+// STEP / IGES'ten tel profili: tel yönü duvarlardan bulunur (Z'ye çevrilir), daire ve yaylar tam ölçüsüyle gelir.
+// Eğik duvarlı konturda üst profil de yazılır; boydan boya geçmeyen cepler alınmaz.
+bool drawingFromCad(const QString &path, Drawing2D &out, double *height = nullptr, QStringList *notes = nullptr, QString *error = nullptr);
 // Kapalı çokgenin Z düzlemiyle kesiti: kapalı halkalar (yalnız test ve STL içe aktarma için)
 // onPlaneAbove: düzlemdeki köşeler üstte sayılır (parçanın üst yüzü için true, alt yüzü için false)
 std::vector<std::vector<QPointF>> sliceMesh(const Mesh &mesh, double z, bool onPlaneAbove = true);

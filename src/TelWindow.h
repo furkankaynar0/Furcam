@@ -17,12 +17,14 @@ class TelWindow : public QMainWindow {
 public:
     explicit TelWindow(QWidget *parent = nullptr);
     bool openDrawing(const QString &path);  // DXF / DWG / STL
-    bool openStl(const QString &path);
+    bool openModel(const QString &path);
     void loadSample();  // deneme için kalıp plakası (matris delikleri, pim delikleri, dış kontur)
     void showRibbonPage(int page);
     void selectFeatureGroup(int group);  // ekran görüntüsü için: ağaçta grup seç
     int selfTest();
     cost::Job costJob() const;
+    class WireSimDialog *openSim();
+    WireDialog *wire() const { return m_wire; }
     class NcCheckDialog *openNcCheck(const QString &file = QString());
     // Proje (.telcam): çizim, seçilen konturlar, başlangıç delikleri, pasolar ve bütün ayarlar
     bool openProject(const QString &path);
