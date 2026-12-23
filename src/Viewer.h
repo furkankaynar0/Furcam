@@ -5,6 +5,7 @@
 
 #include <QMatrix4x4>
 #include <QVector4D>
+#include <QQuaternion>
 #include <QOpenGLBuffer>
 #include <QOpenGLFunctions>
 #include <QOpenGLShaderProgram>
@@ -55,6 +56,9 @@ public:
     void setPartMesh(int i, const Mesh &mesh);
     void setPartTransform(int i, const QMatrix4x4 &m);
     void setPartVisible(int i, bool v);
+    void setPartCutaway(int i, bool on); // açık: arkadan / alttan bakışta görüşü kapatan kısmı çizilmez
+    void setPartLiquid(int i, bool on);  // açık: yarı saydam çizilir, gölge düşürmez
+    void setPartShadow(int i, bool on);  // kapalı: gölge düşürmez (kabin duvarları)
     int partCount() const { return int(m_parts.size()); }
     // Ağı değiştirir ama kamera / ızgara sınırlarını korur (oynatma sırasında)
     void replaceMesh(const Mesh &mesh);
@@ -73,6 +77,7 @@ public:
     void setFitBox(const Bounds &b) { m_fitBox = b; }
     bool latheMode() const { return m_lathe; }
     QMatrix4x4 currentView() const { return viewMatrix(); }
+    void orbit(float dx, float dy);  // fare sürüklemesi kadar serbest dönüş (piksel)
     // Kamerayı korur, yalnız ağı değiştirir (setMesh görünümü değiştirmez; ilk açılışta fitAll çağrılmalı)
     // Tanıtım / test: farenin bu model noktasının üstünde durduğunu varsay (yakalama işareti)
     void hoverAt(const QVector3D &p);
@@ -128,6 +133,7 @@ private:
         Mesh mesh;
         QMatrix4x4 xf;
         bool visible = true;
+        bool shadow = true, cutaway = false, liquid = false;
         bool dirty = true;
         int count = 0;
         QOpenGLVertexArrayObject vao;
@@ -174,8 +180,8 @@ private:
     bool m_linesDirty = true;
 
     // Kamera (ortografik)
-    float m_yaw = -45.0f;    // Z ekseni etrafında
-    float m_pitch = 35.0f;   // Yatay düzlemden yukarı
+    static QQuaternion lookFrom(float yaw, float pitch);
+    QQuaternion m_rot = lookFrom(-45, 35);  // dünya -> kamera dönüşü
     float m_scale = 150.0f;  // Görünen yarı yükseklik (mm)
     QVector3D m_target{0, 0, 0};
     QPoint m_lastPos;
@@ -188,5 +194,5 @@ private:
     QOpenGLBuffer m_meshVbo{QOpenGLBuffer::VertexBuffer};
     QOpenGLBuffer m_lineVbo{QOpenGLBuffer::VertexBuffer}, m_bgVbo{QOpenGLBuffer::VertexBuffer};
     int m_meshVertexCount = 0;
-    int m_lineVertexCount = 0;
+    int m_lineVertexCount = 0, m_gridVertexCount = 0;
 };

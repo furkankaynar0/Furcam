@@ -2,21 +2,25 @@
 #include "MillMachine.h"
 
 #include "Lathe.h"
+#include "MachineParts.h"
 #include "MeshBuild.h"
 #include "Tool.h"
 #include "ToolMesh.h"
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 namespace machine {
 
 namespace {
 constexpr double kPi = 3.14159265358979323846;
-const QVector3D cWhite(0.90f, 0.91f, 0.92f), cGrey(0.58f, 0.61f, 0.65f), cDark(0.22f, 0.24f, 0.27f), cCast(0.36f, 0.38f, 0.41f);
-const QVector3D cBlue(0.12f, 0.38f, 0.72f), cSteel(0.76f, 0.78f, 0.81f), cGround(0.86f, 0.88f, 0.90f), cBlack(0.10f, 0.11f, 0.12f);
-const QVector3D cVise(0.20f, 0.26f, 0.44f), cScreen(0.20f, 0.42f, 0.55f), cGold(0.86f, 0.68f, 0.22f), cGoldDark(0.55f, 0.42f, 0.12f);
-const QVector3D cHolder(0.80f, 0.80f, 0.76f), cOrange(0.88f, 0.42f, 0.08f);
+// Boyalar ve sac yüzeyler (MachineParts.h malzemeleri), altta metal parçalar
+const QVector3D cWhite = paint(0.86f, 0.875f, 0.89f), cPanel = paint(0.77f, 0.79f, 0.81f), cSeam = paint(0.50f, 0.52f, 0.55f);
+const QVector3D cAnthracite = paint(0.17f, 0.19f, 0.22f), cCast = paint(0.36f, 0.385f, 0.415f), cGlass = paint(0.13f, 0.17f, 0.21f), cLight = paint(1.35f, 1.35f, 1.32f);
+const QVector3D cGround = ground(0.80f, 0.82f, 0.845f), cBlack = matte(0.055f, 0.057f, 0.065f), cHose = matte(0.10f, 0.33f, 0.80f), cOrange = matte(0.90f, 0.40f, 0.06f);
+const QVector3D cGrey(0.58f, 0.61f, 0.65f), cDark(0.30f, 0.32f, 0.35f), cSteel(0.76f, 0.78f, 0.81f), cVise(0.40f, 0.425f, 0.455f);
+const QVector3D cGold(0.86f, 0.68f, 0.22f), cGoldDark(0.55f, 0.42f, 0.12f), cHolder(0.44f, 0.455f, 0.48f), cBrass(0.80f, 0.62f, 0.30f);
 
 QVector3D V(double x, double y, double z) { return QVector3D(float(x), float(y), float(z)); }
 
@@ -58,6 +62,22 @@ void fluted(MeshBuild &b, double R, double z0, double z1, int flutes, double hel
 }  // namespace
 
 // ===================================================================== Freze
+namespace {
+constexpr double kHoseAngle[] = {0.35, 2.8, 4.35};  // soğutma hortumlarının burun çevresindeki yeri (radyan)
+}
+
+Mesh millCoolant(double gauge) {
+    Mesh m;
+    MeshBuild b(m);
+    for (const double a : kHoseAngle) {
+        const QVector3D hose = V(std::cos(a) * 96, std::sin(a) * 96, -48), from = hose + (V(0, 0, -112) - hose).normalized() * 25;
+        const QVector3D to = V(std::cos(a) * 2, std::sin(a) * 2, -gauge + 3), mid = (from + to) * 0.5f + V(0, 0, 4);
+        tube(b, {from, mid, to}, 2.1, liquid(0.72f, 0.86f, 0.95f), true);
+    }
+    fixWinding(m);
+    return m;
+}
+
 MillMachine buildMill(const Bounds &sbIn) {
     MillMachine M;
     M.parts.resize(MillMachine::PartCount);
@@ -83,27 +103,56 @@ MillMachine buildMill(const Bounds &sbIn) {
     // --- Tabla + mengene (parçayla sabit)
     {
         MeshBuild b(M.parts[MillMachine::Table]);
-        b.cbox(V(tx, ty, TT - 37), V(1380, 600, 50), 6, cCast);
-        const double slotY[] = {-200, -100, 0, 100, 200};
-        const double sw = 18;
-        std::vector<double> e = {-300};
-        for (double s : slotY) { e.push_back(s - sw / 2); e.push_back(s + sw / 2); }
-        e.push_back(300);
-        for (size_t i = 0; i + 1 < e.size(); i += 2) b.box(V(tx, ty + (e[i] + e[i + 1]) / 2, TT - 6), V(1200, e[i + 1] - e[i], 12), cGround);
-        for (double s : slotY) b.box(V(tx, ty + s, TT - 10), V(1200, sw, 4), cBlack);
-        for (int s = -1; s <= 1; s += 2) b.cbox(V(tx + s * 660, ty, TT - 20), V(60, 600, 40), 5, cCast);
+        // T kanallı tabla: kesiti X boyunca uzatılır (18H8 kanal, altta geniş oyuk)
+        b.xf = QMatrix4x4(0, 0, 1, float(tx), 1, 0, 0, float(ty), 0, 1, 0, float(TT), 0, 0, 0, 1);
+        std::vector<QPointF> prof{{-300, -4}, {-296, 0}};
+        for (double c : {-200, -100, 0, 100, 200}) {
+            const std::vector<QPointF> slot{{c - 9, 0}, {c - 9, -19}, {c - 16, -19}, {c - 16, -33}, {c + 16, -33}, {c + 16, -19}, {c + 9, -19}, {c + 9, 0}};
+            prof.insert(prof.end(), slot.begin(), slot.end());
+        }
+        const std::vector<QPointF> under{{296, 0}, {300, -4}, {300, -50}, {270, -62}, {-270, -62}, {-300, -50}};
+        prof.insert(prof.end(), under.begin(), under.end());
+        b.prism(prof, -600, 600, cGround);
+        b.xf = QMatrix4x4();
+        for (int s = -1; s <= 1; s += 2) {  // uçlardaki sıvı toplama olukları
+            rbox(b, V(tx + s * 645, ty, TT - 46), V(90, 600, 30), 6, cCast);
+            rbox(b, V(tx + s * 684, ty, TT - 30), V(12, 600, 50), 4, cCast);
+        }
+        for (int k = -2; k <= 2; ++k) {  // ön yüzde strok dayama kanalı ve civataları
+            QMatrix4x4 keep = b.xf;
+            b.xf.translate(float(tx + k * 230), float(ty - 300), float(TT - 30));
+            b.xf.rotate(90, 1, 0, 0);
+            capScrew(b, 0, 0, 0, 7, cDark);
+            b.xf = keep;
+        }
         M.fixed.push_back({QStringLiteral("Tabla"), bx(V(tx, ty, TT - 31), V(1380, 600, 62))});
         if (M.vise) {
             const double VB = TT, baseLen = std::max(430.0, open + 2 * 70 + 160);
-            b.cbox(V(tx, ty, VB + 47.5), V(176, baseLen, 95), 6, cVise);
-            b.box(V(tx, ty, VB + 97), V(150, baseLen - 50, 4), cGround);
+            // gövde: iki yan ray, ortada mil yatağı
+            rbox(b, V(tx, ty, VB + 24), V(176, baseLen, 48), 5, cVise);
+            for (int s = -1; s <= 1; s += 2) rbox(b, V(tx + s * 58, ty, VB + 70), V(58, baseLen, 52), 4, cVise);
+            for (int s = -1; s <= 1; s += 2) b.box(V(tx + s * 57, ty, VB + 97), V(50, baseLen - 12, 4), cGround);
+            QMatrix4x4 keep = b.xf;
+            b.xf.translate(float(tx), float(ty - baseLen / 2), float(VB + 68));
+            b.xf.rotate(-90, 1, 0, 0);
+            b.cyl(15, 8, baseLen - 20, 24, cSteel);
+            b.xf = keep;
+            rbox(b, V(tx, ty + baseLen / 2 - 14, VB + 70), V(120, 28, 50), 4, cVise);
+            rbox(b, V(tx, ty - baseLen / 2 + 14, VB + 70), V(120, 28, 50), 4, cVise);
             M.fixed.push_back({QStringLiteral("Mengene gövdesi"), bx(V(tx, ty, VB + 47.5), V(176, baseLen, 95))});
             for (int s = -1; s <= 1; s += 2) {
                 const double yb = ty + s * (open / 2 + 25 + 22.5), yj = ty + s * (open / 2 + 12.5);
-                b.cbox(V(tx, yb, VB + 122.5), V(176, 45, 55), 5, cVise);
-                b.box(V(tx, yj, jawTop - 29), V(170, 25, 58), cSteel);
+                rbox(b, V(tx, yb, VB + 124.5), V(176, 45, 51), 5, cVise);
+                rbox(b, V(tx, yj, jawTop - 29), V(170, 25, 58), 1.2f, cGround);
                 for (int k = 0; k < 9; ++k) b.box(V(tx, yj - s * 12.6, jawTop - 4 - k * 5.8), V(170, 0.6, 1.2), cGrey);  // çene dişleri
-                for (int k = -1; k <= 1; k += 2) b.box(V(tx + k * 50, yb - s * 22.7, VB + 132), V(14, 1, 14), cBlack);
+                for (int k = -1; k <= 1; k += 2) {
+                    keep = b.xf;  // çene civataları (parçaya bakan yüzde, gömme)
+                    b.xf.translate(float(tx + k * 62), float(yj - s * 12.5), float(jawTop - 42));
+                    b.xf.rotate(s > 0 ? 90.0f : -90.0f, 1, 0, 0);
+                    b.revolve({{8, 0.1}, {0, 0.1}}, 20, cDark);
+                    b.xf = keep;
+                    capScrew(b, tx + k * 60, yb, VB + 150, 7, cDark);
+                }
                 M.fixed.push_back({QStringLiteral("Mengene çenesi"), bx(V(tx, yj, jawTop - 29), V(170, 25, 58))});
                 M.fixed.push_back({QStringLiteral("Mengene çenesi"), bx(V(tx, yb, VB + 122.5), V(176, 45, 55))});
             }
@@ -111,115 +160,293 @@ MillMachine buildMill(const Bounds &sbIn) {
             const double ph = sb.min.z() - (VB + 99);
             if (ph > 1)
                 for (int s = -1; s <= 1; s += 2) b.box(V(tx, ty + s * open * 0.3, VB + 99 + ph / 2), V(std::min(double(ss.x()), 170.0), 8, ph), cGround);
-            // mil, kol (operatör tarafı, -Y)
-            QMatrix4x4 keep = b.xf;
-            b.xf.translate(float(tx), float(ty - baseLen / 2), float(VB + 50));
-            b.xf.rotate(90, 1, 0, 0);
-            b.cyl(18, 0, 60, 24, cGround);
-            b.cyl(28, 60, 90, 6, cDark);
-            b.xf = keep;
-            b.box(V(tx + 60, ty - baseLen / 2 - 80, VB + 50), V(220, 16, 16), cGround);
+            // sıkma mili ve kolu (operatör tarafı, -Y)
             keep = b.xf;
-            b.xf.translate(float(tx + 165), float(ty - baseLen / 2 - 80), float(VB + 50));
+            b.xf.translate(float(tx), float(ty - baseLen / 2), float(VB + 68));
             b.xf.rotate(90, 1, 0, 0);
-            b.cyl(12, 0, 60, 16, cBlack);
+            b.revolve({{20, 0}, {20, 10}, {15, 12}, {15, 40}}, 28, cSteel);
+            b.revolve({{0, 38}, {19, 38}, {24, 42}, {24, 72}, {20, 76}, {0, 76}}, 32, cDark);
             b.xf = keep;
-            for (int s = -1; s <= 1; s += 2) b.box(V(tx + s * 120, ty, VB + 10), V(60, 100, 20), cDark);
+            tube(b, {V(tx, ty - baseLen / 2 - 57, VB + 68), V(tx + 60, ty - baseLen / 2 - 57, VB + 71), V(tx + 130, ty - baseLen / 2 - 60, VB + 78), V(tx + 170, ty - baseLen / 2 - 62, VB + 82)}, 8, cSteel);
+            keep = b.xf;
+            b.xf.translate(float(tx + 168), float(ty - baseLen / 2 - 56), float(VB + 82));
+            b.xf.rotate(90, 1, 0, 0);
+            b.revolve({{0, 0}, {10, 0}, {14, 8}, {15, 40}, {12, 66}, {6, 72}, {0, 73}}, 24, cBlack);
+            b.xf = keep;
+            // tabla bağlama pabuçları
+            for (int s = -1; s <= 1; s += 2)
+                for (int k = -1; k <= 1; k += 2) {
+                    rbox(b, V(tx + s * 112, ty + k * 100, VB + 13), V(56, 40, 26), 3, cDark);
+                    b.cyl(13, VB + 26, VB + 29, 20, cSteel);
+                    keep = b.xf;
+                    b.xf.translate(float(tx + s * 118), float(ty + k * 100), 0);
+                    b.cyl(14, VB + 26, VB + 29, 24, cSteel);
+                    b.cyl(11, VB + 29, VB + 41, 6, cDark);
+                    b.cyl(6, VB + 41, VB + 54, 16, cSteel);
+                    b.xf = keep;
+                }
         } else {
-            // büyük kütük: yanlardan pabuçlar
-            for (int s = -1; s <= 1; s += 2) {
-                const double x = s > 0 ? sb.max.x() + 35 : sb.min.x() - 35;
-                b.box(V(x, ty, TT + std::min(ss.z() * 0.5, 30.0) / 2), V(60, 40, std::min(ss.z() * 0.5, 30.0)), cDark);
-                b.cyl(8, TT, TT + 60, 12, cGround);
-            }
+            // büyük kütük: yanlardan kademeli pabuçlar
+            const double hc = std::min(ss.z() * 0.5, 30.0);
+            for (int s = -1; s <= 1; s += 2)
+                for (int k = -1; k <= 1; k += 2) {
+                    const double x = s > 0 ? sb.max.x() + 35 : sb.min.x() - 35, y = ty + k * ss.y() * 0.28;
+                    rbox(b, V(x, y, TT + hc / 2), V(66, 40, hc), 3, cDark);
+                    const QMatrix4x4 keep = b.xf;
+                    b.xf.translate(float(x), float(y), 0);
+                    b.cyl(14, TT + hc, TT + hc + 4, 24, cSteel);
+                    b.cyl(12, TT + hc + 4, TT + hc + 18, 6, cDark);
+                    b.cyl(7, TT + hc + 18, TT + hc + 34, 16, cSteel);
+                    b.xf = keep;
+                }
         }
     }
     // --- Kızak (Y'de tablayla, X'te iş miliyle): yerel x iş mili, y tabla ortası
     {
         MeshBuild b(M.parts[MillMachine::Saddle]);
-        b.cbox(V(0, 0, TT - 135), V(980, 820, 110), 10, cCast);
-        for (int s = -1; s <= 1; s += 2) b.box(V(0, s * 220, TT - 72), V(1200, 45, 20), cGround);
-        for (int x = -1; x <= 1; x += 2)
-            for (int y = -1; y <= 1; y += 2) b.box(V(x * 330, y * 300, TT - 200), V(100, 120, 40), cDark);
-        // X körükleri (tabla iki yanında)
-        for (int s = -1; s <= 1; s += 2)
-            for (int k = 0; k < 10; ++k) b.box(V(s * (720 + k * 26), 0, TT - 70), V(14, 560, 30), k % 2 ? cDark : cBlack);
+        rbox(b, V(0, 0, TT - 158), V(1300, 560, 84), 10, cCast);
+        rbox(b, V(0, 0, TT - 126), V(900, 640, 60), 10, cCast);
+        // X teleskopik sacları tablanın altından iki yana uzanır
+        for (int s = -1; s <= 1; s += 2) teleCover(b, s * 20.0, s * 1240.0, 500, TT - 66, 6, 60);
+        for (int s = -1; s <= 1; s += 2) {  // merkezi yağlama bloğu
+            rbox(b, V(s * 380, -334, TT - 130), V(90, 26, 40), 3, cGrey);
+            for (int k = -1; k <= 1; ++k) tube(b, {V(s * 380 + k * 22, -345, TT - 118), V(s * 380 + k * 24, -368, TT - 128), V(s * 380 + k * 26, -350, TT - 160)}, 3, cBrass);
+        }
     }
-    // --- Gövde + kolon + magazin + pano: yerel orijin iş mili ekseni
+    // --- Gövde + kolon + takım değiştirici: yerel orijin iş mili ekseni
+    constexpr double xw = 1290, yf = -800, yb = 640;  // kabin iç yüzleri
+    const double zw = TT - 330, zt = TT + 1180;
     {
         MeshBuild b(M.parts[MillMachine::Column]);
-        b.cbox(V(0, 250, TT - 890), V(2300, 2500, 120), 15, cDark);
-        b.cbox(V(0, 300, TT - 530), V(1700, 2100, 608), 30, cCast);  // üstü tablanın üstünden 4 mm yüksek: aynı düzlemde çizgili görünmesin
-        b.cbox(V(0, 250, TT - 260), V(2200, 2300, 60), 10, cGrey);
-        for (int s = -1; s <= 1; s += 2) {
-            b.box(V(s * 330, 100, TT - 210), V(45, 1800, 40), cGround);
-            b.box(V(s * 330, 100, TT - 223), V(70, 1800, 18), cDark);
+        rbox(b, V(0, 260, TT - 800), V(2420, 2260, 200), 25, cAnthracite);
+        rbox(b, V(0, 200, TT - 560), V(940, 1980, 360), 30, cCast);
+        for (int s = -1; s <= 1; s += 2) {  // kabinin alt çerçevesi
+            rbox(b, V(s * (xw + 22), (yf + yb) / 2, zw - 150), V(44, yb - yf + 88, 420), 10, cAnthracite);
+            for (int k = -1; k <= 1; k += 2) b.revolve({{60, TT - 940}, {70, TT - 930}, {70, TT - 915}, {28, TT - 910}, {28, TT - 895}}, 28, cDark);
         }
-        // Y körükleri
-        for (int k = 0; k < 12; ++k) b.box(V(0, -560 - k * 28, TT - 205), V(900, 14, 40), k % 2 ? cDark : cBlack);
-        b.cbox(V(0, 1060, TT + 875), V(1150, 820, 2250), 30, cWhite);
-        b.cbox(V(0, 760, TT - 50), V(1000, 300, 400), 20, cCast);
-        for (int s = -1; s <= 1; s += 2) b.cbox(V(s * 560, 1060, TT + 750), V(60, 700, 2000), 15, cGrey);
-        b.cbox(V(0, 1060, TT + 2040), V(1180, 850, 80), 15, cBlue);
-        for (int s = -1; s <= 1; s += 2) b.box(V(s * 300, 640, TT + 900), V(50, 40, 2000), cGround);
-        // Z körüğü (kafa altında kolon önü)
-        for (int k = 0; k < 14; ++k) b.box(V(0, 655, TT + 60 + k * 30), V(520, 20, 16), k % 2 ? cDark : cBlack);
-        // takım magazini (24 cep)
+        rbox(b, V(0, yf - 22, zw - 150), V(2 * xw + 88, 44, 420), 10, cAnthracite);
+        // Y teleskopik sacları (önde ve arkada), altta kızak
+        b.xf.rotate(90, 0, 0, 1);
+        teleCover(b, -90, yf + 6, 860, TT - 206, 4, 130);
+        teleCover(b, -110, yb - 4, 860, TT - 206, 4, 130);
+        b.xf = QMatrix4x4();
+        // kolon: geniş ayak, dar gövde, önde kızak yüzü
+        rbox(b, V(0, 1120, TT - 330), V(1180, 940, 640), 50, cCast);
+        rbox(b, V(0, 1110, TT + 760), V(840, 800, 2000), 45, cWhite);
+        for (int s = -1; s <= 1; s += 2) {
+            rbox(b, V(s * 425, 1110, TT + 780), V(24, 560, 1700), 8, cPanel);
+            for (int k = 0; k < 8; ++k) rbox(b, V(s * 439, 1110, TT + 1300 + k * 34), V(6, 380, 12), 2, cAnthracite);  // havalandırma
+        }
+        rbox(b, V(0, 1110, TT + 1772), V(860, 820, 36), 12, cAnthracite);
+        for (int s = -1; s <= 1; s += 2) {  // Z kızak rayları
+            b.box(V(s * 285, 694, TT + 760), V(46, 34, 1960), cGround);
+            for (int k = 0; k < 18; ++k) {
+                const QMatrix4x4 keep = b.xf;
+                b.xf.translate(float(s * 285), 677, float(TT - 170 + k * 108));
+                b.xf.rotate(90, 1, 0, 0);
+                b.revolve({{8, 0.2}, {0, 0.2}}, 14, cDark);
+                b.xf = keep;
+            }
+        }
+        for (int k = 0; k < 8; ++k) {  // Z teleskopik sacları
+            const double z0 = TT - 230 + k * 246;
+            b.box(V(0, 698 - k * 2.5, z0 + 123), V(500 - k * 6, 8, 246), cGround);
+            b.box(V(0, 693 - k * 2.5, z0 + 3), V(496 - k * 6, 5, 6), cBlack);
+        }
+        // Z servo motoru ve vidalı mil yatağı
+        rbox(b, V(0, 800, TT + 1830), V(220, 180, 90), 12, cCast);
+        rbox(b, V(0, 800, TT + 1960), V(150, 150, 170), 14, cAnthracite);
+        rbox(b, V(0, 800, TT + 2075), V(110, 110, 60), 16, cBlack);
+        tube(b, {V(60, 830, TT + 2070), V(160, 900, TT + 2110), V(260, 1050, TT + 1980), V(300, 1150, TT + 1780)}, 11, cBlack, true);
+        for (int sx = -1; sx <= 1; sx += 2) {  // kaldırma mapaları
+            const QMatrix4x4 keep = b.xf;
+            b.xf.translate(float(sx * 340), 1380, float(TT + 1790));
+            b.cyl(22, 0, 14, 24, cSteel);
+            std::vector<QVector3D> eye;
+            for (int k = 0; k <= 12; ++k) eye.push_back(V(26 * std::sin(k * kPi / 6), 0, 40 - 26 * std::cos(k * kPi / 6)));
+            tube(b, eye, 7, cSteel);
+            b.xf = keep;
+        }
+        // kollu takım değiştirici: disk magazin (24 cep), döner kol
         QMatrix4x4 keep = b.xf;
-        b.xf.translate(-830, 800, float(TT + 1100));
+        b.xf.translate(-800, 960, float(TT + 1130));
         b.xf.rotate(90, 0, 1, 0);
-        b.cyl(470, -150, 150, 64, cWhite);
-        b.cyl(480, 150, 174, 64, cBlue);
-        for (int i = 0; i < 24; ++i) {
+        b.revolve({{0, -160}, {410, -160}, {440, -130}, {440, 60}, {425, 75}, {0, 75}}, 72, cWhite);
+        b.revolve({{443, -60}, {443, -40}}, 72, cAnthracite);
+        b.revolve({{0, -176}, {150, -176}, {165, -160}}, 48, cAnthracite);
+        for (int i = 0; i < 24; ++i) {  // ceplerdeki BT40 tutucular (kapak önünde görünen sıra)
             const double a = 2 * kPi * i / 24;
-            b.box(V(440 * std::cos(a), 440 * std::sin(a), -170), V(56, 56, 40), cDark);
+            const QMatrix4x4 k2 = b.xf;
+            b.xf.translate(float(352 * std::cos(a)), float(352 * std::sin(a)), 75);
+            b.revolve({{40, 0}, {40, 20}, {34, 24}, {0, 24}}, 24, cBlack);
+            b.revolve({{31, 24}, {31, 30}, {27, 34}, {31, 38}, {31, 46}, {22, 48}, {22, 84}, {17, 90}, {0, 90}}, 24, i % 5 == 3 ? cDark : cSteel);
+            if (i % 5 != 3) b.revolve({{4.0 + i % 4 * 2, 90}, {4.0 + i % 4 * 2, 120.0 + i % 3 * 14}, {0, 120.0 + i % 3 * 14}}, 16, i % 3 ? cGold : cGrey);
+            b.xf = k2;
         }
         b.xf = keep;
-        b.cbox(V(-830, 800, TT + 400), V(120, 120, 700), 20, cGrey);
-        // kumanda panosu (ön sağ)
-        b.cbox(V(1250, -700, TT + 450), V(500, 120, 700), 15, cDark);
-        b.box(V(1250, -762, TT + 560), V(380, 4, 260), cScreen);
-        b.box(V(1250, -762, TT + 300), V(400, 4, 200), cGrey);
-        b.box(V(1440, -764, TT + 180), V(40, 6, 40), V(0.85, 0.1, 0.1));
-        // ışıklı kule
-        for (int k = 0; k < 3; ++k) b.cyl(40, TT + 2100 + k * 70, TT + 2165 + k * 70, 24, k == 0 ? V(0.1, 0.65, 0.25) : k == 1 ? V(0.95, 0.75, 0.0) : V(0.85, 0.1, 0.1));
+        rbox(b, V(-560, 860, TT + 1130), V(260, 240, 300), 25, cCast);
+        rbox(b, V(-440, 560, TT + 1010), V(150, 320, 230), 25, cCast);
+        b.xf.translate(-420, 330, 0);
+        b.revolve({{62, TT + 800}, {70, TT + 810}, {70, TT + 1000}, {80, TT + 1010}, {80, TT + 1110}, {0, TT + 1110}}, 40, cAnthracite);
+        b.cyl(38, TT + 700, TT + 805, 32, cGround);
+        b.xf.rotate(97, 0, 0, 1);
+        {
+            // kol: ortada göbek, uçlarda V kanallı kavrama çeneleri
+            std::vector<QPointF> arm;
+            auto end = [&](double sgn) {
+                for (const QPointF &q : std::vector<QPointF>{{70, -42}, {190, -36}, {262, -52}, {322, -50}, {318, -34}, {296, -30}, {280, 0}, {296, 30}, {318, 34}, {322, 50}, {262, 52}, {190, 36}, {70, 42}}) arm.push_back(q * sgn);
+            };
+            end(1);
+            end(-1);
+            b.prism(arm, TT + 712, TT + 744, cSteel);
+            b.cyl(66, TT + 700, TT + 756, 40, cGrey);
+            for (int k = 0; k < 6; ++k) {
+                QMatrix4x4 k2 = b.xf;
+                b.xf.translate(float(50 * std::cos(k * kPi / 3)), float(50 * std::sin(k * kPi / 3)), float(TT + 700));
+                b.xf.rotate(180, 1, 0, 0);
+                capScrew(b, 0, 0, 0, 6, cDark);
+                b.xf = k2;
+            }
+        }
+        b.xf = keep;
+        // durum lambası
+        b.xf.translate(330, 760, float(TT + 1790));
+        b.cyl(9, 0, 110, 16, cSteel);
+        const QVector3D lamp[] = {paint(0.10f, 0.72f, 0.28f), paint(0.95f, 0.66f, 0.05f), paint(0.86f, 0.10f, 0.10f)};
+        for (int k = 0; k < 3; ++k) b.revolve({{0, 110 + k * 52.0}, {27, 110 + k * 52.0}, {27, 158 + k * 52.0}, {0, 158 + k * 52.0}}, 28, lamp[k]);
+        b.revolve({{0, 266}, {28, 266}, {24, 276}, {0, 278}}, 28, cBlack);
+        b.xf = keep;
+    }
+    // --- Kabin: içeri bakan tek yüzlü saclar. Bakana dönük duvar çizilmez, çalışma alanı her yönden açık kalır
+    {
+        MeshBuild b(M.parts[MillMachine::Cabin]);
+        const double H = zt - zw, D = yb - yf;
+        auto left = [&](double y, double z, double w, double h, double in, const QVector3D &c) { wall(b, V(-xw + in, y, z), V(0, w, 0), V(0, 0, h), c); };
+        auto right = [&](double y, double z, double w, double h, double in, const QVector3D &c) { wall(b, V(xw - in, y, z), V(0, 0, h), V(0, w, 0), c); };
+        auto back = [&](double x, double z, double w, double h, double in, const QVector3D &c) { wall(b, V(x, yb - in, z), V(w, 0, 0), V(0, 0, h), c); };
+        auto front = [&](double x, double z, double w, double h, double in, const QVector3D &c) { wall(b, V(x, yf + in, z), V(0, 0, h), V(w, 0, 0), c); };
+        for (const auto &side : {std::function<void(double, double, double, double, double, const QVector3D &)>(left), std::function<void(double, double, double, double, double, const QVector3D &)>(right)}) {
+            side(yf, zw, D, H, 0, cPanel);
+            side(yf, zw, D, 250, 1.5, cGround);  // altta paslanmaz sıçrama sacı
+            for (double y : {yf + D / 3, yf + 2 * D / 3}) side(y - 2, zw + 250, 4, H - 250, 1.5, cSeam);
+            side(yf, zw + 248, D, 5, 2.5, cSeam);
+            side(yf + 420, zt - 170, 620, 46, 6, cLight);  // LED aydınlatma
+        }
+        for (int s = -1; s <= 1; s += 2) {
+            const double x0 = s < 0 ? -xw : 450, w = xw - 450;
+            back(x0, zw, w, H, 0, cPanel);
+            back(x0, zw, w, 250, 1.5, cGround);
+            back(x0, zw + 248, w, 5, 2.5, cSeam);
+            back(x0 + w / 2 - 2, zw + 250, 4, H - 250, 1.5, cSeam);
+            back(s < 0 ? -454 : 450, zw, 4, H, 3, cSeam);
+        }
+        // ön: ortadan açılan iki kapı, camlı
+        front(-xw, zw, 2 * xw, H, 0, cPanel);
+        front(-xw, zw, 2 * xw, 250, 1.5, cGround);
+        for (int s = -1; s <= 1; s += 2) {
+            const double x0 = s < 0 ? -760 : 10;
+            front(x0, zw + 262, 750, H - 340, 8, cWhite);
+            front(x0 + 90, zw + 400, 570, 640, 10, cSeam);
+            front(x0 + 100, zw + 410, 550, 620, 12, cGlass);
+        }
+        // tavan kenarı, talaş kanalları (iki yanda helezonlu)
+        for (int s = -1; s <= 1; s += 2) {
+            const double xo = s * xw, xi = s * 610, xt = s * 440;
+            const QVector3D A = V(xo, yf, zw), B = V(xi, yf, TT - 480), dy = V(0, D, 0);
+            if (s < 0) wall(b, A, B - A, dy, cGround);
+            else wall(b, B, A - B, dy, cGround);
+            const double x0 = std::min(xi, xt), w = std::abs(xi - xt);
+            wall(b, V(x0, yf, TT - 560), V(w, 0, 0), dy, cDark);
+            if (s < 0) wall(b, V(xi, yf, TT - 560), V(0, D, 0), V(0, 0, 80), cGround);
+            else wall(b, V(xi, yf, TT - 560), V(0, 0, 80), V(0, D, 0), cGround);
+            std::vector<QVector3D> helix;
+            const double xm = (xi + xt) / 2;
+            for (int k = 0; k <= 88; ++k) helix.push_back(V(xm + 52 * std::cos(k * kPi / 4), yf + 20 + k * (D - 40) / 88, TT - 505 + 52 * std::sin(k * kPi / 4)));
+            tube(b, helix, 9, cSteel);
+            const QMatrix4x4 keep = b.xf;
+            b.xf.translate(float(xm), float(yf), float(TT - 505));
+            b.xf.rotate(-90, 1, 0, 0);
+            b.cyl(16, 0, D, 20, cSteel);
+            b.xf = keep;
+        }
     }
     // --- Kafa (Z): yerel orijin iş mili burnu (mastar hattı)
     {
         MeshBuild b(M.parts[MillMachine::Head]);
-        // iş mili burnu Ø190 (BT40 kartuş), ön yüzde bilezik
-        b.revolve({{0, 150}, {95, 150}, {95, 10}, {88, 0}, {70, 0}}, 64, cWhite);
-        b.revolve({{70, 0}, {70, -1}, {33, -1}, {33, 0}}, 64, cGround);
-        for (int s = -1; s <= 1; s += 2) b.box(V(s * 58, 0, -8), V(26, 30, 16), cDark);
-        b.cbox(V(0, 40, 230), V(420, 420, 160), 40, cWhite);
-        b.cbox(V(0, 300, 560), V(560, 760, 820), 40, cWhite);
-        b.cbox(V(0, 300, 900), V(580, 780, 60), 20, cBlue);
-        QMatrix4x4 keep = b.xf;
-        b.xf.translate(0, 250, 0);
-        b.cyl(130, 990, 1350, 48, cDark);
-        for (int i = 0; i < 16; ++i) {
-            const double a = 2 * kPi * i / 16;
-            QMatrix4x4 k2 = b.xf;
-            b.xf.rotate(float(a * 180 / kPi), 0, 0, 1);
-            b.box(V(136, 0, 1170), V(26, 6, 320), cDark);
-            b.xf = k2;
+        // iş mili burnu (BT40): koni ağzı, taşlanmış alın, civatalı flanş
+        b.revolve({{22, 40}, {33, 0}}, 48, cSteel);
+        b.revolve({{33, 0}, {62, 0}, {66, 4}, {66, 9}}, 64, cGround);
+        b.revolve({{66, 9}, {90, 9}, {95, 14}, {95, 62}}, 64, cSteel);
+        b.revolve({{95, 62}, {112, 62}, {118, 68}, {118, 150}, {0, 150}}, 64, cCast);
+        for (int s = -1; s <= 1; s += 2) rbox(b, V(s * 50, 0, -7), V(20, 16, 14), 1.5f, cDark);
+        for (int k = 0; k < 8; ++k) {
+            const double a = kPi / 8 + k * kPi / 4;
+            const QMatrix4x4 keep = b.xf;
+            b.xf.translate(float(79 * std::cos(a)), float(79 * std::sin(a)), 9);
+            b.xf.rotate(180, 1, 0, 0);
+            capScrew(b, 0, 0, 0, 6.5, cDark);
+            b.xf = keep;
         }
-        b.cyl(140, 1350, 1380, 48, cBlue);
-        b.xf = keep;
-        // soğutma hortumları (loc-line): burun çevresinden takıma doğru
-        for (int h = 0; h < 2; ++h) {
-            const double a = h ? 2.4 : 0.6;
-            const QVector3D p0 = V(110 * std::cos(a), 110 * std::sin(a), 40), p1 = V(60 * std::cos(a), 60 * std::sin(a), -70);
-            const int nseg = 8;
-            for (int k = 0; k < nseg; ++k) {
-                const QVector3D c = p0 + (p1 - p0) * (float(k) + 0.5f) / nseg;
-                QMatrix4x4 k2 = b.xf;
-                b.xf.translate(c);
-                b.revolve({{0, -6}, {5, -6}, {7, -3}, {7, 3}, {5, 6}, {0, 6}}, 16, k == nseg - 1 ? cOrange : V(0.16, 0.38, 0.82));
-                b.xf = k2;
+        // soğutma halkası ve memeler
+        b.revolve({{118, 84}, {132, 84}, {136, 88}, {136, 108}, {132, 112}, {118, 112}}, 64, cGrey);
+        for (int k = 0; k < 6; ++k) {
+            const double a = k * kPi / 3 + 0.3;
+            const QMatrix4x4 keep = b.xf;
+            b.xf.translate(float(127 * std::cos(a)), float(127 * std::sin(a)), 84);
+            b.xf.rotate(float(a * 180 / kPi), 0, 0, 1);
+            b.xf.rotate(24, 0, 1, 0);
+            b.revolve({{0, -20}, {3, -20}, {6, -8}, {9, -6}, {9, 2}}, 16, cBrass);
+            b.xf = keep;
+        }
+        // döküm gövde, sac kaporta
+        rbox(b, V(0, 250, 232), V(380, 800, 164), 26, cCast);
+        rbox(b, V(0, 296, 636), V(540, 744, 660), 48, cWhite);
+        rbox(b, V(0, 296, 330), V(552, 752, 22), 8, cAnthracite);
+        rbox(b, V(0, -74, 640), V(330, 10, 430), 4.5f, cAnthracite);
+        for (int k = 0; k < 9; ++k) rbox(b, V(0, -79, 500 + k * 34), V(260, 5, 12), 2, cBlack);
+        for (int s = -1; s <= 1; s += 2) {
+            rbox(b, V(s * 270, 300, 640), V(8, 520, 460), 3.5f, cPanel);
+            for (int k = 0; k < 4; ++k) {
+                const QMatrix4x4 keep = b.xf;
+                b.xf.translate(float(s * 274), float(60 + (k % 2) * 480), float(430 + (k / 2) * 420));
+                b.xf.rotate(float(s * 90), 0, 1, 0);
+                capScrew(b, 0, 0, 0, 7, cSteel);
+                b.xf = keep;
             }
         }
+        // iş mili motoru: kanatlı gövde, fan kapağı, klemens kutusu
+        {
+            const QMatrix4x4 keep = b.xf;
+            b.xf.translate(0, 130, 0);
+            rbox(b, V(0, 0, 982), V(300, 300, 40), 10, cCast);
+            b.cyl(118, 1000, 1330, 56, cAnthracite);
+            for (int i = 0; i < 36; ++i) {
+                const QMatrix4x4 k2 = b.xf;
+                b.xf.rotate(10.0f * i, 0, 0, 1);
+                b.box(V(126, 0, 1160), V(20, 4, 290), cAnthracite);
+                b.xf = k2;
+            }
+            b.revolve({{118, 1318}, {140, 1318}, {142, 1324}, {142, 1392}, {132, 1402}, {0, 1402}}, 56, cBlack);
+            for (int k = 0; k < 5; ++k) b.revolve({{24.0 + k * 22, 1403}, {28.0 + k * 22, 1405}, {32.0 + k * 22, 1403}}, 48, cGrey);
+            rbox(b, V(165, 0, 1190), V(70, 130, 110), 10, cAnthracite);
+            tube(b, {V(170, 40, 1135), V(190, 120, 1080), V(215, 330, 1040), V(230, 480, 1010), V(230, 520, 960)}, 15, cBlack, true);
+            b.xf = keep;
+        }
+        // hidrolik takım sökme silindiri ve boruları
+        rbox(b, V(-150, 420, 1010), V(150, 180, 100), 12, cGrey);
+        tube(b, {V(-150, 480, 1055), V(-150, 540, 1110), V(-60, 600, 1080), V(-40, 620, 960)}, 9, cBlack, true);
+        // eklemli soğutma hortumları: burundan takıma doğru kıvrılır
+        for (const double a : kHoseAngle) {
+            const double c = std::cos(a), sn = std::sin(a);
+            rbox(b, V(c * 142, sn * 142, 98), V(26, 26, 26), 5, cGrey);
+            const std::vector<QVector3D> way{V(c * 146, sn * 146, 84), V(c * 172, sn * 172, 30), V(c * 150, sn * 150, -20), V(c * 96, sn * 96, -48)};
+            tube(b, way, 7.5, cHose, true);
+            const QVector3D tip = way.back(), dir = (V(0, 0, -112) - tip).normalized();
+            tube(b, {tip, tip + dir * 12, tip + dir * 26}, 4.5, cOrange);
+        }
     }
+    M.parts[MillMachine::Coolant] = millCoolant(140);
+    for (Mesh &m : M.parts) fixWinding(m);
     // sığdırma kutusu: çalışma alanı (tabla, mengene, kafa altı); tezgahın tamamı için uzaklaştırılır
     M.fit.expand(V(tx - 720, ty - 450, TT - 250));
     M.fit.expand(V(tx + 720, ty + 650, TT + 700));
@@ -230,6 +457,8 @@ std::vector<QMatrix4x4> millTransforms(const MillMachine &m, const QVector3D &ti
     std::vector<QMatrix4x4> x(MillMachine::PartCount);
     x[MillMachine::Saddle].translate(tip.x(), m.tableCenter.y(), 0);
     x[MillMachine::Column].translate(tip.x(), tip.y(), 0);
+    x[MillMachine::Cabin] = x[MillMachine::Column];
+    x[MillMachine::Coolant].translate(tip.x(), tip.y(), float(tip.z() + gauge));
     x[MillMachine::Head].translate(tip.x(), tip.y(), float(tip.z() + gauge));
     return x;
 }
@@ -433,6 +662,21 @@ Mesh latheToolSolid(const lathe::Tool &t, bool withCutter) {
     return m;
 }
 
+Mesh latheCoolant(const lathe::Tool &t) {
+    Mesh m;
+    const Mount k = mountOf(t);
+    MeshBuild b(m);
+    // blok ön yüzünden uca; bloğun ucu geçtiği takımlarda çizilmez
+    const double z0 = std::max(4.0, k.reach - k.bh);
+    if (k.axial) {
+        for (int s = -1; s <= 1; s += 2) tube(b, {V(-k.ox + k.bx0 + 1, s * k.bw * 0.33, z0 + 6), V((-k.ox + k.bx0) * 0.5, s * k.bw * 0.15, z0 * 0.5 + 5), V(1, s * 1.0, 1)}, 1.7, liquid(0.72f, 0.86f, 0.95f), true);
+    } else if (z0 > 12) {
+        for (int s = -1; s <= 1; s += 2) tube(b, {V(-k.ox + s * 22.0, -k.bw * 0.36, z0), V((-k.ox + s * 22.0) * 0.5, -k.bw * 0.19, z0 * 0.5 + 3), V(s * 0.8, -1.5, 1)}, 1.7, liquid(0.72f, 0.86f, 0.95f), true);
+    }
+    fixWinding(m);
+    return m;
+}
+
 void latheTurretMeshes(const std::vector<lathe::Tool> &tools, int active, Mesh &turret, Mesh &liveCutter) {
     turret = Mesh();
     liveCutter = Mesh();
@@ -445,14 +689,46 @@ void latheTurretMeshes(const std::vector<lathe::Tool> &tools, int active, Mesh &
     QMatrix4x4 toTip;
     toTip.translate(float(-ma.ox), 0, float(TR + ma.reach));
     MeshBuild b(turret);
-    // disk (12 köşe, eksen X) + gövde
+    // 12 yüzlü disk (eksen X): düz yüzler istasyonlara denk gelir
     b.xf = toTip * axisX();
-    b.revolve({{0, -60}, {TR, -60}, {TR, 60}, {0, 60}}, 12, V(0.84, 0.86, 0.88));
-    b.revolve({{0, 60}, {120, 60}, {120, 190}, {0, 190}}, 48, cGround);
-    b.revolve({{0, 190}, {105, 190}, {105, 400}, {0, 400}}, 48, cDark);
+    auto dodeca = [&](double flat) {
+        std::vector<QPointF> p;
+        for (int k = 0; k < 12; ++k) p.push_back(QPointF(std::cos(kPi / 12 + k * kPi / 6), std::sin(kPi / 12 + k * kPi / 6)) * (flat / std::cos(kPi / 12)));
+        return p;
+    };
+    b.prism(dodeca(TR), -54, 54, cSteel);
+    b.prism(dodeca(TR - 7), -60, 60, cSteel);
+    b.revolve({{0, -76}, {62, -76}, {74, -70}, {78, -60}}, 56, cGround);
+    b.revolve({{112, -61.5}, {118, -61.5}}, 72, cDark);
+    b.revolve({{128, 60}, {128, 78}, {118, 84}, {118, 116}, {0, 116}}, 56, cGround);
+    // taret gövdesi, indeksleme ve tahrik motorları, X kızağı (yatağa oturur)
     b.xf = toTip;
-    b.cbox(V(330, 0, 260), V(360, 380, 320), 30, cWhite);
-    b.cbox(V(250, 0, 470), V(800, 560, 70), 12, cCast);
+    rbox(b, V(262, 10, 0), V(300, 350, 330), 42, cWhite);
+    rbox(b, V(262, 10, 0), V(306, 300, 30), 4, cAnthracite);
+    rbox(b, V(270, 208, 0), V(390, 74, 470), 12, cCast);
+    for (int sx = -1; sx <= 1; sx += 2)
+        for (int su = -1; su <= 1; su += 2) {
+            const QMatrix4x4 keep = b.xf;
+            b.xf.translate(float(270 + sx * 172), 171, float(su * 205));
+            b.xf.rotate(90, 1, 0, 0);
+            capScrew(b, 0, 0, 0, 11, cDark);
+            b.xf = keep;
+        }
+    b.xf = toTip * axisX();
+    {
+        const QMatrix4x4 keep = b.xf;
+        b.xf.translate(-60, -40, 0);
+        b.cyl(82, 410, 560, 44, cAnthracite);
+        b.revolve({{82, 560}, {86, 566}, {86, 620}, {76, 632}, {0, 632}}, 44, cBlack);
+        b.xf = keep;
+        b.xf.translate(85, 40, 0);
+        b.cyl(58, 410, 540, 40, cAnthracite);
+        b.revolve({{58, 540}, {62, 544}, {62, 588}, {54, 596}, {0, 596}}, 40, cBlack);
+        b.xf = keep;
+    }
+    b.xf = toTip;
+    tube(b, {V(330, 60, 160), V(350, 60, 230), V(430, 90, 300), V(560, 150, 330), V(690, 230, 300)}, 17, cBlack, true);
+    tube(b, {V(280, 90, 160), V(300, 95, 250), V(400, 130, 340), V(560, 190, 380), V(700, 250, 350)}, 12, cBlack, true);
     for (int i = 0; i < 12; ++i) {
         const int st = i + 1;
         const double ang = (st - (active > 0 ? active : 1)) * 30.0;
@@ -463,13 +739,27 @@ void latheTurretMeshes(const std::vector<lathe::Tool> &tools, int active, Mesh &
         for (const auto &t : tools)
             if (t.station == st) tt = &t;
         // istasyon cıvataları
-        for (int s = -1; s <= 1; s += 2) b.box(V(-61, s * 35, -(TR - 30)), V(3, 12, 12), cBlack);
+        for (int s = -1; s <= 1; s += 2) {
+            const QMatrix4x4 keep = b.xf;
+            b.xf.translate(-60, float(s * 30), float(-(TR - 30)));
+            b.xf.rotate(-90, 0, 1, 0);
+            capScrew(b, 0, 0, 0, 6.5, cDark);
+            b.xf = keep;
+        }
         if (!tt) continue;
         const Mount mk = mountOf(*tt);
         // bağlama bloğu (disk çevresine 5 mm gömülü)
-        b.cbox(V((mk.bx0 + mk.bx1) / 2, 0, -(TR - 5 + (mk.bh + 5) / 2)), V(mk.bx1 - mk.bx0, mk.bw, mk.bh + 5), 6, cDark);
+        rbox(b, V((mk.bx0 + mk.bx1) / 2, 0, -(TR - 5 + (mk.bh + 5) / 2)), V(mk.bx1 - mk.bx0, mk.bw, mk.bh + 5), 6, cGrey);
+        for (int sy = -1; sy <= 1; sy += 2)  // blok yanındaki sıkma civataları
+            for (int k = -1; k <= 1; k += 2) {
+                const QMatrix4x4 keep = b.xf;
+                b.xf.translate(float((mk.bx0 + mk.bx1) / 2 + k * (mk.bx1 - mk.bx0) * 0.27), float(sy * mk.bw / 2), float(-(TR + mk.bh * 0.5)));
+                b.xf.rotate(float(-sy * 90), 1, 0, 0);
+                capScrew(b, 0, 0, 0, std::min(7.0, mk.bh * 0.14), cDark);
+                b.xf = keep;
+            }
         if (tt->isLive()) {  // tahrik kutusu (blok arkasında)
-            b.cbox(V(mk.axial ? 20 : 0, 0, -(TR - 5 + 10)), V(mk.axial ? 70 : 80, mk.bw * 0.8, 20), 4, cGrey);
+            b.cbox(V(mk.axial ? 20 : 0, 0, -(TR - 5 + 10)), V(mk.axial ? 70 : 80, mk.bw * 0.8, 20), 4, cDark);
         }
         QMatrix4x4 place = rs;
         place.translate(float(mk.ox), 0, float(-(TR + mk.reach)));
@@ -487,6 +777,8 @@ void latheTurretMeshes(const std::vector<lathe::Tool> &tools, int active, Mesh &
             liveTool(*tt, sb, &c);
         }
     }
+    fixWinding(turret);
+    fixWinding(liveCutter);
 }
 
 LatheMachine buildLathe(const lathe::Stock &s, const std::vector<lathe::Tool> &tools, int active) {
@@ -501,77 +793,144 @@ LatheMachine buildLathe(const lathe::Stock &s, const std::vector<lathe::Tool> &t
     M.jawFront = jf;
     M.chuckR = Rb;
     M.jawOuter = R + h1 + 14;
+    // Eğik yatak (45°) koordinatı: x torna Z'si, y yatağa doğru (arka-alt), z taretin X yönü (arka-üst)
+    QMatrix4x4 slant;
+    slant.rotate(-45, 1, 0, 0);
+    const double hx = cf - 115 - 80, tx = std::max(s.faceAllow + 700, 600.0);  // iş mili burnu, punta ucu
+    const double x0 = hx + 30, x1 = std::max(s.faceAllow + 1150, tx + 470), xm = (x0 + x1) / 2, len = x1 - x0;
+    constexpr double bed = 330;  // iş mili ekseninden yatak sacına
+    constexpr double yf = -640, yr = 728, zt = 760;
     // --- Gövde (sabit)
     {
         MeshBuild b(M.parts[LatheMachine::Body]);
-        const double hx = cf - 115 - 80;
+        // iş mili kutusu ve burun
         b.xf = axisX();
-        b.revolve({{0, hx - 40}, {175, hx - 40}, {175, hx + 40}, {160, hx + 80}, {0, hx + 80}}, 64, cWhite);
+        b.revolve({{0, x0 - 10}, {182, x0 - 10}, {182, x0 + 14}, {174, x0 + 22}, {150, x0 + 22}, {150, hx + 74}, {144, hx + 80}, {0, hx + 80}}, 72, cGround);
+        for (int k = 0; k < 8; ++k) capScrew(b, 164 * std::cos(k * kPi / 4 + 0.2), 164 * std::sin(k * kPi / 4 + 0.2), x0 + 21, 8, cDark);
         b.xf = QMatrix4x4();
-        b.cbox(V(hx - 430, 0, 20), V(780, 1000, 900), 40, cWhite);
-        b.cbox(V(hx - 430, 0, 480), V(800, 1020, 60), 20, cBlue);
-        QMatrix4x4 keep = b.xf;
-        b.xf.translate(float(hx - 870), 0, 0);
+        rbox(b, V(x0 - 420, 40, 40), V(800, 1240, 1300), 45, cWhite);
+        rbox(b, V(x0 - 420, -588, 60), V(620, 20, 900), 8, cPanel);
+        rbox(b, V(x0 - 420, 40, 694), V(812, 1252, 26), 10, cAnthracite);
+        b.xf.translate(float(x0 - 830), 0, 0);
         b.xf = b.xf * axisX();
-        b.cyl(130, 0, 220, 48, cDark);
-        b.xf = keep;
-        // eğik yatak (45°), taban, talaş tavası
-        b.xf.translate(float(s.faceAllow + 300), 600, -330);
-        b.xf.rotate(45, 1, 0, 0);
-        b.cbox(V(0, 0, 0), V(2700, 900, 160), 20, cCast);
-        for (int k = -1; k <= 1; k += 2) b.box(V(0, k * 300, 90), V(2600, 50, 20), cGround);
-        b.xf = keep;
-        b.cbox(V(s.faceAllow + 100, 350, -600), V(3000, 1500, 720), 40, cCast);
-        b.cbox(V(s.faceAllow + 100, 300, -1030), V(3300, 1900, 140), 20, cDark);
-        b.xf.translate(float(s.faceAllow + 300), -120, -280);
-        b.xf.rotate(float(-0.45 * 180 / kPi), 1, 0, 0);
-        b.box(V(0, 0, 0), V(2800, 700, 20), V(0.30, 0.32, 0.35));
-        b.xf = keep;
-        // punta (geride)
-        const double tx = std::max(s.faceAllow + 700, 600.0);
-        b.cbox(V(tx + 160, 120, -60), V(460, 520, 420), 40, cWhite);
-        b.cbox(V(tx + 160, 120, 170), V(470, 530, 40), 15, cBlue);
-        b.xf.translate(float(tx - 310), 0, 0);
+        b.revolve({{0, -190}, {100, -190}, {118, -176}, {118, 20}}, 48, cAnthracite);  // hidrolik silindir
+        // yatak dökümü
+        b.xf = slant;
+        rbox(b, V(xm, bed + 170, 190), V(len + 40, 250, 1060), 25, cCast);
+        // Z teleskopik sacları: üstü operatöre bakar
+        b.xf = slant * QMatrix4x4(1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 200, 0, 0, 0, 1);
+        const double mid = s.faceAllow + 330;
+        teleCover(b, mid, x0 + 4, 1000, -bed, 4, 46);
+        teleCover(b, mid, x1 - 4, 1000, -bed, 5, 46);
+        b.xf = QMatrix4x4();
+        rbox(b, V(xm - 200, 160, -800), V(len + 1240, 1660, 300), 30, cAnthracite);
+        rbox(b, V(xm, 420, -590), V(len, 560, 240), 25, cCast);
+        // punta: eğik yatakta kendi kızağında
+        b.xf = slant;
+        rbox(b, V(tx + 235, 285, -30), V(440, 70, 330), 10, cCast);
+        rbox(b, V(tx + 235, 140, -10), V(400, 260, 250), 40, cWhite);
+        b.xf = QMatrix4x4();
+        b.xf.translate(float(tx), 0, 0);
         b.xf = b.xf * axisX();
-        b.cyl(50, 0, 280, 48, cGround);
-        b.revolve({{0, -85}, {20, -55}, {32, -40}, {32, 0}, {0, 0}}, 32, cSteel);
-        b.xf = keep;
-        // pano (ön sağ)
-        b.cbox(V(s.faceAllow + 1250, -700, 300), V(450, 120, 650), 15, cDark);
-        b.box(V(s.faceAllow + 1250, -762, 420), V(340, 4, 240), cScreen);
-        b.box(V(s.faceAllow + 1250, -762, 180), V(360, 4, 180), cGrey);
+        b.revolve({{58, 40}, {112, 40}, {124, 52}, {124, 425}, {112, 440}, {0, 440}}, 56, cWhite);
+        b.revolve({{50, 30}, {76, 30}, {80, 34}, {80, 42}}, 48, cSteel);
+        b.cyl(50, -190, 60, 56, cGround);
+        // döner punta
+        b.revolve({{0, -310}, {5, -303}, {24, -262}, {24, -250}, {40, -246}, {42, -242}, {42, -206}, {38, -202}, {38, -190}}, 48, cSteel);
+        b.revolve({{42.4, -230}, {42.4, -218}}, 48, cDark);
+        b.xf = QMatrix4x4();
+    }
+    // --- Kabin: içeri bakan tek yüzlü saclar (bakana dönük duvar çizilmez)
+    {
+        MeshBuild b(M.parts[LatheMachine::Cabin]);
+        const double zp = -520;  // talaş tavasının ön kenarı
+        const QVector3D X = V(len, 0, 0);
+        auto left = [&](double y, double z, double w, double h, double in, const QVector3D &c) { wall(b, V(x0 + in, y, z), V(0, w, 0), V(0, 0, h), c); };
+        auto right = [&](double y, double z, double w, double h, double in, const QVector3D &c) { wall(b, V(x1 - in, y, z), V(0, 0, h), V(0, w, 0), c); };
+        auto front = [&](double x, double z, double w, double h, double in, const QVector3D &c) { wall(b, V(x, yf + in, z), V(0, 0, h), V(w, 0, 0), c); };
+        left(yf, zp - 120, yr - yf, zt - zp + 120, 0, cGround);
+        for (double y : {-330.0, 330.0}) left(y, zp, 4, zt - zp, 1.5, cSeam);
+        right(yf, zp - 120, yr - yf, zt - zp + 120, 0, cPanel);
+        right(yf, zp - 120, yr - yf, 420, 1.5, cGround);
+        right(yf, zp + 298, yr - yf, 5, 2.5, cSeam);
+        // arka üst sac, LED aydınlatma
+        const double zb = 262;
+        wall(b, V(x0, yr, zb), X, V(0, 0, zt - zb), cPanel);
+        wall(b, V(x0 + 200, yr - 5, zt - 110), V(len - 400, 0, 0), V(0, 0, 44), cLight);
+        for (int k = 1; k < 4; ++k) wall(b, V(x0 + len * k / 4, yr - 1.5, zb), V(4, 0, 0), V(0, 0, zt - zb), cSeam);
+        // yatağın altından öne inen tava ve talaş konveyörü
+        wall(b, V(x0, -290, zp - 10), X, V(0, 320, 75), cGround);
+        wall(b, V(x0, yf, zp - 90), X, V(0, 350, 0), cDark);
+        wall(b, V(x0, -290, zp - 90), X, V(0, 0, 80), cGround);
+        const int slats = int(len / 62);
+        for (int k = 0; k < slats; ++k) {
+            const double x = x0 + 31 + k * 62;
+            rbox(b, V(x, (yf - 290) / 2, zp - 78), V(56, 330, 8), 3, cDark);
+            if (k % 4 == 0) rbox(b, V(x + 22, (yf - 290) / 2, zp - 64), V(8, 320, 26), 2, cSteel);
+        }
+        // ön: camlı sürgülü kapı
+        front(x0, zp - 120, len, zt - zp + 120, 0, cPanel);
+        front(x0 + 60, zp + 190, len * 0.72, 960, 8, cWhite);
+        front(x0 + 190, zp + 390, len * 0.72 - 260, 560, 10, cSeam);
+        front(x0 + 200, zp + 400, len * 0.72 - 280, 540, 12, cGlass);
+    }
+    // --- Z arabası (yerel x: taret disk ortası): eğik yatakta kayar, üstünde X teleskopik sacları
+    {
+        MeshBuild b(M.parts[LatheMachine::Carriage]);
+        b.xf = slant;
+        rbox(b, V(270, bed - 32, 330), V(520, 56, 1000), 12, cCast);
+        for (int sx = -1; sx <= 1; sx += 2) b.box(V(270 + sx * 225, bed - 62, 330), V(40, 12, 960), cGround);
+        b.xf = slant * QMatrix4x4(0, -1, 0, 270, 0, 0, -1, 0, 1, 0, 0, 0, 0, 0, 0, 1);
+        teleCover(b, 430, 830, 400, -(bed - 78), 4, 26);
+        teleCover(b, 430, -160, 400, -(bed - 78), 4, 26);
+        b.xf = slant;
+        // X servo motoru (üst uçta)
+        rbox(b, V(270, bed - 90, 880), V(170, 150, 110), 14, cCast);
+        rbox(b, V(270, bed - 90, 1000), V(130, 130, 140), 14, cAnthracite);
+        rbox(b, V(270, bed - 90, 1090), V(96, 96, 50), 14, cBlack);
     }
     // --- Ayna (X ekseni etrafında döner)
     {
         MeshBuild b(M.parts[LatheMachine::Chuck]);
         b.xf = axisX();
-        // yerel z = dünya X
-        b.revolve({{0, cf - 115}, {Rb, cf - 115}, {Rb, cf - 12}, {Rb - 10, cf}, {std::min(55.0, R * 0.8), cf}, {std::min(55.0, R * 0.8), cf - 30}, {0, cf - 30}}, 96, cSteel);
-        b.revolve({{Rb + 2, cf - 100}, {Rb + 2, cf - 60}}, 96, cDark);  // flanş bandı
+        // yerel z = dünya X; ön yüzde kütüğün geçtiği delik
+        const double rh = std::min(55.0, R * 0.8);
+        b.revolve({{0, cf - 115}, {Rb - 14, cf - 115}, {Rb - 8, cf - 109}, {Rb - 8, cf - 84}, {Rb - 1, cf - 80}, {Rb, cf - 76}, {Rb, cf - 14}, {Rb - 9, cf - 3}, {Rb - 14, cf}, {rh + 6, cf}, {rh, cf - 6}, {rh, cf - 30}, {0, cf - 30}}, 96, cSteel);
+        b.revolve({{Rb + 0.3, cf - 50}, {Rb + 0.3, cf - 46}}, 96, cDark);
+        b.revolve({{Rb * 0.60, cf + 0.2}, {Rb * 0.59, cf + 0.2}}, 96, cDark);
         for (int j = 0; j < 3; ++j) {
             const double a = 90 + 120 * j;
-            QMatrix4x4 k = QMatrix4x4();
-            k.rotate(float(a), 1, 0, 0);
-            b.xf = k;
+            b.xf = QMatrix4x4();
+            b.xf.rotate(float(a + 60), 1, 0, 0);  // çeneler arasında gövde civataları
+            {
+                const QMatrix4x4 keep = b.xf;
+                b.xf.translate(float(cf), 0, float(Rb * 0.76));
+                b.xf.rotate(90, 0, 1, 0);
+                capScrew(b, 0, 0, 0, 8, cDark);
+                b.xf = keep;
+            }
+            b.xf = QMatrix4x4();
+            b.xf.rotate(float(a), 1, 0, 0);
             // dünya: X eksen, Z yarıçap
-            const double jl = std::max(8.0, jf - cf);
-            b.box(V(cf - 2, 0, (R + Rb) / 2 + 4), V(6, 34, Rb - R), cBlack);                        // T kanal
-            b.box(V(cf + 6, 0, std::max(R + h1 + 10, Rb * 0.7)), V(14, 30, 34), cDark);             // ana çene
-            b.box(V(cf + jl / 2, 0, R + h1 / 2), V(jl, 32, h1), cSteel);                             // ön basamak
-            b.box(V(cf + std::max(6.0, jl * 0.45) / 2, 0, R + h1 + 7), V(std::max(6.0, jl * 0.45), 32, 14), cSteel);
+            const double jl = std::max(8.0, jf - cf), back = std::max(6.0, jl * 0.45);
+            b.box(V(cf - 2, 0, (R + Rb) / 2 + 4), V(5, 36, Rb - R - 12), cAnthracite);                    // T kanal
+            for (int k = 0; k < int((Rb - R - 20) / 5); ++k) b.box(V(cf + 1, 0, R + 14 + k * 5.0), V(2.5, 33, 2.4), cDark);  // tırtıllı ana çene
+            rbox(b, V(cf + jl / 2, 0, R + h1 / 2), V(jl, 32, h1), 1.6f, cSteel);                      // ön basamak
+            rbox(b, V(cf + back / 2, 0, R + h1 + 7), V(back, 32, 14), 1.6f, cSteel);
             for (int k2 = 0; k2 < 2; ++k2) {
-                QMatrix4x4 kk = b.xf;
-                b.xf.translate(float(cf + std::max(6.0, jl * 0.45) + 0.1), 0, float(R + h1 + 3 + k2 * 9));
-                b.xf = b.xf * axisX();
-                b.cyl(4, 0, 2, 6, cBlack);
+                const QMatrix4x4 kk = b.xf;
+                b.xf.translate(float(k2 ? cf + back : cf + jl), 0, float(k2 ? R + h1 + 7 : R + h1 * 0.55));
+                b.xf.rotate(90, 0, 1, 0);
+                capScrew(b, 0, 0, -1, std::min(6.0, h1 * 0.32), cDark);
                 b.xf = kk;
             }
         }
     }
     latheTurretMeshes(tools, active, M.parts[LatheMachine::Turret], M.parts[LatheMachine::LiveCutter]);
+    for (int i : {LatheMachine::Body, LatheMachine::Chuck, LatheMachine::Carriage, LatheMachine::Cabin}) fixWinding(M.parts[size_t(i)]);
     // sığdırma: ayna, kütük, takım bölgesi
     M.fit.expand(V(cf - 60, -Rb, -Rb * 0.8));
-    M.fit.expand(V(s.faceAllow + 160, Rb, Rb + 60));
+    M.fit.expand(V(s.faceAllow + 260, Rb, Rb + 130));
     return M;
 }
 
@@ -586,6 +945,8 @@ std::vector<QMatrix4x4> latheTransforms(const LatheMachine &, double z, double r
     if (t && t->kind == lathe::ToolKind::LiveAxial) live.rotate(float(liveDeg), 1, 0, 0);
     else live.rotate(float(liveDeg), 0, 0, 1);
     x[LatheMachine::LiveCutter] = live;
+    x[LatheMachine::Coolant] = tur;
+    x[LatheMachine::Carriage].translate(float(z - (t ? mountOf(*t).ox : 0.0)), 0, 0);
     return x;
 }
 

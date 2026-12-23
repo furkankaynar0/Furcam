@@ -2141,6 +2141,11 @@ void LatheWorkspace::updateMachine3D() {
         m_machine3d = std::make_shared<LatheMachineHolder>();
         m_machine3d->m = machine::buildLathe(m_job.stock, m_job.tools, st);
         m_view3d->setParts(m_machine3d->m.parts);
+        m_view3d->setPartShadow(machine::LatheMachine::Cabin, false);
+        m_view3d->setPartCutaway(machine::LatheMachine::Body, true);
+        m_view3d->setPartCutaway(machine::LatheMachine::Carriage, true);
+        m_view3d->setPartLiquid(machine::LatheMachine::Coolant, true);
+        if (m_simTool) m_view3d->setPartMesh(machine::LatheMachine::Coolant, machine::latheCoolant(*m_simTool));
         m_view3d->setFitBox(m_machine3d->m.fit);
         m_view3d->fitAll();
         m_machineShown = true;
@@ -2150,6 +2155,7 @@ void LatheWorkspace::updateMachine3D() {
         machine::latheTurretMeshes(m_job.tools, st, tu, lc);
         m_view3d->setPartMesh(machine::LatheMachine::Turret, tu);
         m_view3d->setPartMesh(machine::LatheMachine::LiveCutter, lc);
+        m_view3d->setPartMesh(machine::LatheMachine::Coolant, m_simTool ? machine::latheCoolant(*m_simTool) : Mesh());
         m_machineStation = st;
     }
     bool cOp = false;
@@ -2160,6 +2166,14 @@ void LatheWorkspace::updateMachine3D() {
     for (int i = 0; i < int(xf.size()); ++i) m_view3d->setPartTransform(i, xf[size_t(i)]);
     m_view3d->setPartVisible(machine::LatheMachine::Turret, m_simTool != nullptr);
     m_view3d->setPartVisible(machine::LatheMachine::LiveCutter, m_simTool && m_simTool->isLive());
+    {  // soğutma: işlemde açıksa ve takım keserken akar
+        bool flow = false;
+        if (m_simTool && m_simOp >= 0 && m_simOp < int(m_job.ops.size())) {
+            const Operation &op = m_job.ops[size_t(m_simOp)];
+            flow = op.p.coolant && m_simMove >= 0 && m_simMove < int(op.moves.size()) && op.moves[size_t(m_simMove)].type != Move::Rapid;
+        }
+        m_view3d->setPartVisible(machine::LatheMachine::Coolant, flow);
+    }
     m_machineHits = m_simTool ? machine::latheHits(m_machine3d->m, *m_simTool, m_simZ, m_simR) : QStringList();
 }
 

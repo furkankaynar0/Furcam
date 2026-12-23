@@ -796,6 +796,32 @@ int MainWindow::selfTest() {
         QCoreApplication::processEvents();
         step(QStringLiteral("bitti: %1 işlem").arg(m_ops.size()));
     }
+    // Serbest dönüş: her yöne tam tur atılır; hiçbir adımda atlama olmaz ve tur sonunda aynı bakışa gelinir
+    {
+        step(QStringLiteral("serbest dönüş"));
+        auto apart = [](const QMatrix4x4 &a, const QMatrix4x4 &b) {  // iki bakış arasındaki açı (derece)
+            double tr = 0;
+            for (int i = 0; i < 3; ++i)
+                for (int k = 0; k < 3; ++k) tr += double(a(i, k)) * double(b(i, k));
+            return qRadiansToDegrees(std::acos(std::clamp((tr - 1) / 2, -1.0, 1.0)));
+        };
+        for (const QPointF d : {QPointF(5, 0), QPointF(0, 5), QPointF(0, -5), QPointF(-5, 0)}) {
+            m_viewer->setView(Viewer::View::Iso);
+            const QMatrix4x4 first = m_viewer->currentView();
+            QMatrix4x4 last = first;
+            double far = 0;
+            bool jump = false;
+            for (int i = 0; i < 180; ++i) {  // 180 × 5 piksel × 0,4° = 360°
+                m_viewer->orbit(float(d.x()), float(d.y()));
+                const QMatrix4x4 v = m_viewer->currentView();
+                jump |= std::abs(apart(last, v) - 2.0) > 0.1;
+                far = std::max(far, apart(first, v));
+                last = v;
+            }
+            if (jump || far < 178 || apart(first, last) > 0.5) ++failures, fprintf(stderr, "SELFTEST serbest dönüş bozuk (%g, %g)\n", d.x(), d.y());
+        }
+        m_viewer->setView(Viewer::View::Iso);
+    }
     // İşlem penceresi: her strateji için açılır, tüm sayfa / sekmeler gezilir, sonuç okunur
     {
         const MachiningContext ctx = context();

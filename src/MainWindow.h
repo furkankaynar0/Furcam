@@ -197,6 +197,7 @@ private:
     class QToolButton *m_simMachineBtn = nullptr;
     std::shared_ptr<struct MillMachineHolder> m_simMachine;
     double m_simSpin = 0;
+    double m_simGauge = -1;  // soğutma sıvısı ağının kurulduğu mastar boyu
     void simApplyMachine(bool on);
     QStringList simMachineHits(const std::vector<const Operation *> &list) const;
     QProgressDialog *m_progressDlg = nullptr;  // yeniden kullanılan ilerleme penceresi

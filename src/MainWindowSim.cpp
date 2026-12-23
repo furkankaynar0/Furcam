@@ -457,6 +457,14 @@ void MainWindow::simSeek(double s, bool forceMesh) {
     if (m_simMachine && m_viewer->partCount() > 0 && t) {
         const auto xf = machine::millTransforms(m_simMachine->m, m_player->toolPosition(), toolGaugeLength(*t));
         for (int i = 0; i < int(xf.size()); ++i) m_viewer->setPartTransform(i, xf[size_t(i)]);
+        // soğutma: işlemde açıksa ve takım keserken akar
+        if (const double g = toolGaugeLength(*t); std::abs(g - m_simGauge) > 0.01) {
+            m_viewer->setPartMesh(machine::MillMachine::Coolant, machine::millCoolant(g));
+            m_simGauge = g;
+        }
+        const int oi = m_player->currentOpIndex();
+        const int op = oi >= 0 && oi < int(m_simOpMap.size()) ? m_simOpMap[size_t(oi)] : -1;
+        m_viewer->setPartVisible(machine::MillMachine::Coolant, op >= 0 && op < int(m_ops.size()) && m_ops[size_t(op)].p.coolant && !m_player->currentRapid());
     }
     if (!m_simClock->isValid()) m_simClock->start();
     const qint64 now = m_simClock->elapsed();
@@ -530,6 +538,10 @@ void MainWindow::simApplyMachine(bool on) {
     if (on && m_simMachine) {
         std::vector<Mesh> parts = m_simMachine->m.parts;
         m_viewer->setParts(std::move(parts));
+        m_viewer->setPartShadow(machine::MillMachine::Cabin, false);
+        m_viewer->setPartCutaway(machine::MillMachine::Column, true);
+        m_viewer->setPartLiquid(machine::MillMachine::Coolant, true);
+        m_simGauge = -1;
         m_viewer->setFitBox(m_simMachine->m.fit);
     } else {
         m_viewer->setParts({});

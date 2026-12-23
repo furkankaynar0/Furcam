@@ -44,6 +44,7 @@ add_library(furcamcore STATIC
   src/ToolMesh.cpp
   src/MeshBuild.cpp
   src/MeshBuild.h
+  src/MachineParts.cpp
   src/MachineModel.cpp
   src/MachineModel.h
   src/MillMachine.h

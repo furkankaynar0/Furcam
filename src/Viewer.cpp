@@ -22,6 +22,8 @@ uniform mat4 uView;
 uniform mat4 uModel;
 uniform mat4 uShadow;
 uniform vec3 uOffset;
+out vec3 vLocal;
+out vec3 vLocalN;
 out vec3 vNormal;
 out vec3 vWorldN;
 out vec3 vColor;
@@ -31,6 +33,8 @@ out vec2 vNdc;
 void main() {
     vWorldN = mat3(uModel) * aNormal;
     vNormal = mat3(uView) * vWorldN;
+    vLocal = aPos;
+    vLocalN = aNormal;
     vColor = aColor;
     vWorld = (uModel * vec4(aPos, 1.0)).xyz + uOffset;
     vShadow = (uShadow * vec4(vWorld, 1.0)).xyz * 0.5 + 0.5;
@@ -46,12 +50,15 @@ in vec3 vColor;
 in vec3 vWorld;
 in vec3 vShadow;
 in vec2 vNdc;
+in vec3 vLocal;
+in vec3 vLocalN;
 uniform vec4 uClip;     // kesit düzlemi: dot(xyz, p) > w olan taraf gizlenir
 uniform int uClipOn;
 uniform int uShadowOn;
 uniform sampler2DShadow uShadowMap;
 uniform vec3 uLightDir;
 uniform float uTexel;
+uniform float uCut;       // bu uzaklıktan yakın yüzeyler çizilmez (0: kapalı)
 out vec4 fragColor;
 float band(float x, float c, float w, float soft) { return smoothstep(c - w - soft, c - w + soft, x) * (1.0 - smoothstep(c + w - soft, c + w + soft, x)); }
 vec3 studio(vec3 r) {
@@ -63,13 +70,23 @@ vec3 studio(vec3 r) {
 }
 float shadow() {
     if (uShadowOn == 0) return 1.0;
+    if (any(lessThan(vShadow, vec3(0.0))) || any(greaterThan(vShadow, vec3(1.0)))) return 1.0;
     float s = 0.0;
     for (int i = -2; i <= 2; ++i)
         for (int j = -2; j <= 2; ++j) s += texture(uShadowMap, vec3(vShadow.xy + vec2(i, j) * uTexel * 1.3, vShadow.z - 0.0012));
     return s / 25.0;
 }
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float noise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+}
 void main() {
     if (uClipOn != 0 && dot(uClip.xyz, vWorld) > uClip.w) discard;
+    if (uCut > 0.0 && 1.0 / gl_FragCoord.w < uCut) discard;
+    int kind = int(floor(vColor.r * 0.5 + 0.001));  // MachineParts.h: 0 metal, 1 boya, 2 mat, 3 taşlanmış / paslanmaz sac
+    vec3 col = vColor - vec3(float(kind) * 2.0, 0.0, 0.0);
     vec3 n = normalize(vNormal), wn = normalize(vWorldN);
     if (!gl_FrontFacing) { n = -n; wn = -wn; }
     if (uClipOn != 0 && !gl_FrontFacing) {  // kesit yüzü: içi görünen kısım düz renkte
@@ -77,16 +94,38 @@ void main() {
         return;
     }
     float ndl = dot(wn, uLightDir);
-    float lit = smoothstep(0.0, 0.25, ndl) * shadow();
+    float lit = smoothstep(0.02, 0.42, ndl) * shadow();
     float occ = mix(0.80, 1.0, lit);
     vec3 r = reflect(normalize(vec3(vNdc * vec2(0.42, 0.30), -1.0)), n);
     float hemi = 0.5 + 0.5 * n.y;
-    vec3 diffuse = vColor * (0.46 + 0.20 * hemi + 0.30 * max(ndl, 0.0) * mix(0.35, 1.0, lit));
+    float light = 0.46 + 0.20 * hemi + 0.30 * max(ndl, 0.0) * mix(0.35, 1.0, lit);
     float fres = pow(1.0 - max(n.z, 0.0), 4.0);
-    vec3 refl = studio(r) * mix(vColor, vec3(1.0), 0.18 + 0.55 * fres);
     vec3 h = normalize(vec3(-0.35, 0.62, 0.70) + vec3(0.0, 0.0, 1.0));
-    float spec = pow(max(dot(n, h), 0.0), 60.0) * 0.22 * lit;
-    fragColor = vec4((diffuse * 0.62 + refl * 0.52) * occ + vec3(spec), 1.0);
+    float nh = max(dot(n, h), 0.0);
+    vec3 c;
+    if (kind == 1) {  // boyalı döküm / sac: kendi rengi ağır basar, üstünde ince parlaklık
+        float grain = noise(vLocal.xy * 0.35 + vLocal.z * 0.21) * 0.02 - 0.01;
+        light = 0.66 + 0.16 * hemi + 0.24 * max(ndl, 0.0) * lit;  // kabin içi her yandan aydınlık
+        c = col * (light + grain) * mix(0.86, 1.0, lit) + studio(r) * (0.05 + 0.35 * fres) * occ + vec3(pow(nh, 40.0) * 0.16 * lit);
+    } else if (kind == 2) {  // lastik, körük, plastik
+        c = col * light * 1.05 * occ + vec3(pow(nh, 12.0) * 0.05 * lit);
+    } else if (kind == 4) {  // sıvı
+        fragColor = vec4(col * (0.75 + 0.25 * hemi) + vec3(0.35 * fres), 0.58 + 0.30 * fres);
+        return;
+    } else {
+        vec3 refl = studio(r) * mix(col, vec3(1.0), 0.18 + 0.55 * fres);
+        c = (col * light * 0.62 + refl * 0.52) * occ + vec3(pow(nh, 60.0) * 0.22 * lit);
+        if (kind == 3) {  // taşlama izi: uzakta kaybolur ki titremesin
+            vec3 an = abs(vLocalN);
+            vec2 uv = an.z > 0.6 ? vLocal.xy : an.y > 0.6 ? vLocal.xz : vLocal.yz;
+            float px = length(fwidth(uv));
+            float streak = noise(vec2(uv.x * 0.02, uv.y * 1.3)) - 0.5, fine = noise(vec2(uv.x * 0.06, uv.y * 5.0)) - 0.5;
+            c *= 1.0 + streak * 0.12 * clamp(1.4 - px * 0.9, 0.0, 1.0) + fine * 0.10 * clamp(1.2 - px * 4.0, 0.0, 1.0);
+        }
+    }
+    // parlak yüzey düz beyaza patlamasın: 0.72 üstü yumuşakça sıkışır
+    c = mix(c, 0.72 + 0.28 * (1.0 - exp(-(c - 0.72) / 0.28)), step(0.72, c));
+    fragColor = vec4(c, 1.0);
 })";
 
 const char *kDepthVs = R"(#version 330 core
@@ -298,6 +337,21 @@ void Viewer::setPartTransform(int i, const QMatrix4x4 &m) {
     update();
 }
 
+void Viewer::setPartCutaway(int i, bool on) {
+    if (i >= 0 && i < int(m_parts.size())) m_parts[size_t(i)]->cutaway = on;
+    update();
+}
+
+void Viewer::setPartLiquid(int i, bool on) {
+    if (i >= 0 && i < int(m_parts.size())) m_parts[size_t(i)]->liquid = on, m_parts[size_t(i)]->shadow = !on;
+    update();
+}
+
+void Viewer::setPartShadow(int i, bool on) {
+    if (i >= 0 && i < int(m_parts.size())) m_parts[size_t(i)]->shadow = on;
+    update();
+}
+
 void Viewer::setPartVisible(int i, bool v) {
     if (i < 0 || i >= int(m_parts.size())) return;
     m_parts[size_t(i)]->visible = v;
@@ -428,7 +482,7 @@ private:
 
 void Viewer::setLatheMode(bool on) {
     m_lathe = on;
-    if (on) { m_yaw = -30.0f; m_pitch = 25.0f; }
+    if (on) m_rot = lookFrom(-30.0f, 25.0f);
     if (on && !m_triad) m_triad = new TriadOverlay(this);
     if (m_triad) { m_triad->setVisible(on); m_triad->move(0, height() - m_triad->height()); }
     m_linesDirty = true;
@@ -474,10 +528,10 @@ void Viewer::setAxesVisible(bool v) {
 
 void Viewer::setView(Viewer::View v) {
     switch (v) {
-    case View::Iso: m_yaw = m_lathe ? -30 : -45; m_pitch = m_lathe ? 25 : 35; break;
-    case View::Top: m_yaw = 0; m_pitch = 90; break;
-    case View::Front: m_yaw = 0; m_pitch = 0; break;
-    case View::Right: m_yaw = -90; m_pitch = 0; break;
+    case View::Iso: m_rot = m_lathe ? lookFrom(-30, 25) : lookFrom(-45, 35); break;
+    case View::Top: m_rot = lookFrom(0, 90); break;
+    case View::Front: m_rot = lookFrom(0, 0); break;
+    case View::Right: m_rot = lookFrom(-90, 0); break;
     }
     fitAll();
 }
@@ -594,6 +648,8 @@ void Viewer::rebuildLines() {
         for (float y = gy0; y <= c.y() + ext; y += step) line({gx0, y, gz}, {c.x() + ext, y, gz}, grid);
     }
 
+    m_gridVertexCount = int(v.size());
+
     // Ham parça tel kafes
     if (m_stockVisible && m_stock.valid && m_stockCyl) {
         const QVector3D a = m_stock.min, b = m_stock.max, col = lightBackground() ? QVector3D(0.62f, 0.46f, 0.08f) : QVector3D(0.95f, 0.75f, 0.2f);
@@ -653,27 +709,49 @@ void Viewer::resizeGL(int, int) {
     if (m_triad) m_triad->move(0, height() - m_triad->height());
 }
 
+// Z yukarı CNC koordinatlarında bakış: yaw Z etrafında, pitch yatay düzlemden yukarı (derece)
+QQuaternion Viewer::lookFrom(float yaw, float pitch) {
+    return QQuaternion::fromAxisAndAngle(1, 0, 0, pitch - 90.0f) * QQuaternion::fromAxisAndAngle(0, 0, 1, yaw);
+}
+
+// Fareyle serbest dönüş: ekranın kendi eksenlerinde döner, hiçbir yönde sınır ya da atlama yoktur.
+// Parçanın ortası ekranda yerinde kalır (tezgah görünümünde ve yakın bakışta ekranın ortası)
+void Viewer::orbit(float dx, float dy) {
+    const QQuaternion turn = QQuaternion::fromAxisAndAngle(0, 1, 0, dx * 0.4f) * QQuaternion::fromAxisAndAngle(1, 0, 0, dy * 0.4f);
+    const Bounds b = m_parts.empty() ? m_mesh.bounds() : Bounds();
+    const QVector3D pivot = b.valid ? b.center() : m_target;
+    QVector3D off = m_rot.rotatedVector(m_target - pivot);
+    const bool keep = std::hypot(off.x(), off.y()) < m_scale;
+    m_rot = (turn * m_rot).normalized();
+    if (keep) {
+        off.setZ(0);
+        m_target = pivot + m_rot.conjugated().rotatedVector(off);
+    }
+    update();
+}
+
 QMatrix4x4 Viewer::viewMatrix() const {
-    // Z yukarı CNC koordinatları. Kamera hedefin etrafında yaw/pitch ile döner.
-    const float yaw = qDegreesToRadians(m_yaw), pitch = qDegreesToRadians(m_pitch);
-    const QVector3D dir(std::cos(pitch) * std::sin(-yaw), -std::cos(pitch) * std::cos(yaw), std::sin(pitch));
-    const QVector3D eye = m_target + dir * eyeDistance();
-    QVector3D up(0, 0, 1);
-    if (std::abs(m_pitch) > 89.0f) up = QVector3D(-std::sin(yaw), std::cos(yaw), 0);  // üstten bakışta Y yukarı
     QMatrix4x4 m;
-    m.lookAt(eye, m_target, up);
+    m.translate(0, 0, -eyeDistance());
+    m.rotate(m_rot);
+    m.translate(-m_target);
     return m;
 }
 
-float Viewer::eyeDistance() const {
-    // Tezgah gösterilirken kamera, yakınlaştırılmış olsa da tüm tezgahın önünde kalsın (ortografik: görüntü değişmez)
-    return m_parts.empty() ? m_scale * 10.0f : std::max(m_scale * 10.0f, 9000.0f);
-}
+// Tezgah görünümü perspektiftir (gerçek bakış); parça görünümü ölçü için paralel kalır
+constexpr float kPerspTan = 0.21f;  // yarım açı ~12 derece
+
+float Viewer::eyeDistance() const { return m_parts.empty() ? m_scale * 10.0f : m_scale / kPerspTan; }
 
 QMatrix4x4 Viewer::projMatrix() const {
     const float aspect = height() > 0 ? float(width()) / float(height()) : 1.0f;
     QMatrix4x4 p;
-    p.ortho(-m_scale * aspect, m_scale * aspect, -m_scale, m_scale, 0.1f, eyeDistance() + std::max(m_scale * 30.0f, m_parts.empty() ? 0.0f : 9000.0f));
+    if (!m_parts.empty()) {
+        const float d = eyeDistance(), n = std::max(d * 0.08f, 5.0f), h = n * kPerspTan;
+        p.frustum(-h * aspect, h * aspect, -h, h, n, d + 9000.0f);
+        return p;
+    }
+    p.ortho(-m_scale * aspect, m_scale * aspect, -m_scale, m_scale, 0.1f, eyeDistance() + m_scale * 30.0f);
     return p;
 }
 
@@ -729,15 +807,18 @@ void Viewer::initShadow() {
 
 // Işık parçaya göre sabit (sol üst önden); derinlik haritası sahneyi tam kaplar
 bool Viewer::paintShadow() {
-    if (!m_shadowOk || !m_parts.empty()) return false;  // tezgahta sahne çok büyük, gölge kaba kalırdı
+    if (!m_shadowOk) return false;
+    const bool machine = !m_parts.empty();
     Bounds b = m_mesh.bounds();
-    if (!b.valid || m_meshVertexCount <= 0 || !m_meshVisible) return false;
+    if (!b.valid || m_meshVertexCount <= 0 || (!m_meshVisible && !machine)) return false;
     const QVector3D c = b.center();
-    const float r = std::max(b.size().length() * 0.62f, 5.0f);
-    m_lightDir = (m_lathe ? QVector3D(-0.30f, -0.62f, 0.95f) : QVector3D(-0.42f, -0.30f, 1.0f)).normalized();
+    // Tezgahta gölge çalışma alanını kaplar; bakış yaklaştıkça harita küçülür, gölge keskinleşir
+    const float r = machine ? std::clamp(m_scale * 1.7f, b.size().length() * 0.7f + 60.0f, 1500.0f) : std::max(b.size().length() * 0.62f, 5.0f);
+    m_lightDir = (machine ? (m_lathe ? QVector3D(0.30f, -0.80f, 0.85f) : QVector3D(-0.45f, -0.80f, 0.95f)) : m_lathe ? QVector3D(-0.30f, -0.62f, 0.95f) : QVector3D(-0.42f, -0.30f, 1.0f)).normalized();
     QMatrix4x4 lv, lp;
-    lv.lookAt(c + m_lightDir * r * 3.0f, c, QVector3D(0, 1, 0));
-    lp.ortho(-r, r, -r, r, r * 1.0f, r * 5.5f);
+    const float back = machine ? 4500.0f : r * 3.0f;
+    lv.lookAt(c + m_lightDir * back, c, QVector3D(0, 1, 0));
+    lp.ortho(-r, r, -r, r, machine ? 100.0f : r * 1.0f, machine ? 8000.0f : r * 5.5f);
     m_shadowXf = lp * lv;
     glBindFramebuffer(GL_FRAMEBUFFER, m_shadowFbo);
     glViewport(0, 0, 2048, 2048);
@@ -750,9 +831,11 @@ bool Viewer::paintShadow() {
     m_depthProg->setUniformValue("uOffset", QVector3D());
     m_depthProg->setUniformValue("uClipOn", m_clipAxis > 0 ? 1 : 0);
     if (m_clipAxis > 0) m_depthProg->setUniformValue("uClip", clipPlane());
-    m_meshVao.bind();
-    glDrawArrays(GL_TRIANGLES, 0, m_meshVertexCount);
-    m_meshVao.release();
+    if (m_meshVisible) {
+        m_meshVao.bind();
+        glDrawArrays(GL_TRIANGLES, 0, m_meshVertexCount);
+        m_meshVao.release();
+    }
     m_depthProg->setUniformValue("uClipOn", 0);
     if (m_toolVertexCount > 0) {
         m_depthProg->setUniformValue("uModel", m_toolXf);
@@ -760,6 +843,16 @@ bool Viewer::paintShadow() {
         m_toolVao.bind();
         glDrawArrays(GL_TRIANGLES, 0, m_toolVertexCount);
         m_toolVao.release();
+    }
+    if (machine) {
+        m_depthProg->setUniformValue("uOffset", QVector3D());
+        for (auto &p : m_parts) {
+            if (p->count <= 0 || !p->visible || !p->shadow) continue;
+            m_depthProg->setUniformValue("uModel", p->xf);
+            p->vao.bind();
+            glDrawArrays(GL_TRIANGLES, 0, p->count);
+            p->vao.release();
+        }
     }
     m_depthProg->release();
     glDisable(GL_POLYGON_OFFSET_FILL);
@@ -852,12 +945,20 @@ void Viewer::paintGL() {
         m_toolDirty = false;
     }
 
+    for (auto &p : m_parts) {
+        if (!p->dirty) continue;
+        if (!p->vao.isCreated()) p->vao.create();
+        if (!p->vbo.isCreated()) p->vbo.create();
+        p->count = uploadTo(p->mesh, p->vao, p->vbo);
+        p->dirty = false;
+    }
+
     const QMatrix4x4 view = viewMatrix();
     const QMatrix4x4 mvp = projMatrix() * view;
     const bool shaded = paintShadow();
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, m_shadowTex);
-    if (shaded && !m_lathe && m_pitch > 1.0f) paintFloor(mvp);
+    if (shaded && !m_lathe && m_parts.empty() && view(2, 2) > 0.02f) paintFloor(mvp);  // alttan bakışta zemin parçayı örtmesin
     m_meshProg->bind();
     m_meshProg->setUniformValue("uShadow", m_shadowXf);
     m_meshProg->setUniformValue("uShadowOn", shaded ? 1 : 0);
@@ -904,19 +1005,30 @@ void Viewer::paintGL() {
         m_meshProg->setUniformValue("uMvp", mvp);
         m_meshProg->setUniformValue("uView", view);
         m_meshProg->setUniformValue("uOffset", QVector3D());
-        for (auto &p : m_parts) {
-            if (p->dirty) {
-                if (!p->vao.isCreated()) p->vao.create();
-                if (!p->vbo.isCreated()) p->vbo.create();
-                p->count = uploadTo(p->mesh, p->vao, p->vbo);
-                p->dirty = false;
+        // Arka yüzler çizilmez: kabinin bakana dönük duvarı kendiliğinden açılır, içerisi her yönden görünür
+        glEnable(GL_CULL_FACE);
+        // Kamera tezgahın arkasına ya da altına geçtikçe yatak / kolon gibi büyük gövdeler açılır, parça görünür kalır
+        const float behind = std::clamp(std::max(view(2, 1), -view(2, 2)) / 0.25f, 0.0f, 1.0f);
+        const float cut = eyeDistance() - std::min(m_scale * 0.5f, 450.0f) - (1.0f - behind) * 6000.0f;
+        for (const bool liquid : {false, true}) {
+            if (liquid) {
+                glEnable(GL_BLEND);
+                glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE);
+                glDepthMask(GL_FALSE);
             }
-            if (p->count <= 0 || !p->visible) continue;
-            m_meshProg->setUniformValue("uModel", p->xf);
-            p->vao.bind();
-            glDrawArrays(GL_TRIANGLES, 0, p->count);
-            p->vao.release();
+            for (auto &p : m_parts) {
+                if (p->count <= 0 || !p->visible || p->liquid != liquid) continue;
+                m_meshProg->setUniformValue("uModel", p->xf);
+                m_meshProg->setUniformValue("uCut", p->cutaway && behind > 0 ? std::max(cut, 0.0f) : 0.0f);
+                p->vao.bind();
+                glDrawArrays(GL_TRIANGLES, 0, p->count);
+                p->vao.release();
+            }
         }
+        m_meshProg->setUniformValue("uCut", 0.0f);
+        glDepthMask(GL_TRUE);
+        glDisable(GL_BLEND);
+        glDisable(GL_CULL_FACE);
         m_meshProg->release();
     }
 
@@ -924,7 +1036,8 @@ void Viewer::paintGL() {
         m_lineProg->bind();
         m_lineProg->setUniformValue("uMvp", mvp);
         m_lineVao.bind();
-        glDrawArrays(GL_LINES, 0, m_lineVertexCount);
+        const int first = view(2, 2) < 0 ? m_gridVertexCount : 0;  // alttan bakışta ızgara parçayı örtmesin
+        glDrawArrays(GL_LINES, first, m_lineVertexCount - first);
         m_lineVao.release();
         m_lineProg->release();
     }
@@ -1034,8 +1147,7 @@ void Viewer::mouseMoveEvent(QMouseEvent *e) {
     }
     m_hoverValid = false;
     if (e->buttons() & Qt::LeftButton) {
-        m_yaw += d.x() * 0.4f;
-        m_pitch = std::clamp(m_pitch + d.y() * 0.4f, -90.0f, 90.0f);
+        orbit(float(d.x()), float(d.y()));
     } else if (e->buttons() & (Qt::MiddleButton | Qt::RightButton)) {
         // Ekran düzleminde kaydır
         const QMatrix4x4 v = viewMatrix();

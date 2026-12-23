@@ -556,8 +556,8 @@ Mesh SimPlayback::stockMesh(double maxCells) const {
     std::vector<float> dev(st.z.size());
     for (size_t i = 0; i < dev.size(); ++i) dev[i] = d->topZ - st.z[i];
     auto colOf = [](float cutDepth) {
-        if (cutDepth < 0.01f) return QVector3D(0.74f, 0.76f, 0.8f);  // dokunulmamış
-        return QVector3D(0.5f, 0.66f, 0.86f);                       // işlenmiş yüzey
+        if (cutDepth < 0.01f) return QVector3D(0.50f, 0.515f, 0.54f);  // dokunulmamış: mat ham çelik
+        return QVector3D(0.80f, 0.86f, 0.93f);                      // işlenmiş yüzey: parlak metal
     };
     return ::stockMesh(st, &dev, colOf, maxCells);
 }
