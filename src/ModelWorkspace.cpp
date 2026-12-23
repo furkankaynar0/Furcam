@@ -1999,8 +1999,8 @@ void ModelWorkspace::edgePanel(MF &f) {
             }
             (fil ? m_lastR : m_lastC) = v;
             setParam("items", a);
-            for (NumEdit *e : m_scroll->widget()->findChildren<NumEdit *>())
-                if (e->property("item").isValid()) e->show(v);
+            for (QLineEdit *e : m_scroll->widget()->findChildren<QLineEdit *>())
+                if (e->property("item").isValid()) static_cast<NumEdit *>(e)->show(v);
         });
     // Kenarın adı, adım uygulanmadan önceki parçadan: seçildiği andaki bilgi saklanır
     for (int i = 0; i < a.size(); ++i) {
