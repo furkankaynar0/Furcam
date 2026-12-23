@@ -72,6 +72,8 @@ add_library(furcamcore STATIC
   src/NcDiff.cpp
   src/Sketch.cpp
   src/Sketch.h
+  src/DraftCheck.cpp
+  src/DraftCheck.h
   src/SolidModel.cpp
   src/SolidModel.h
   src/Adaptive.cpp
@@ -130,9 +132,9 @@ if(FURCAM_WITH_OCCT)
 endif()
 if(OpenCASCADE_FOUND)
   if(TARGET TKDESTEP)   # OCCT 7.8 ve sonrası
-    set(FURCAM_OCCT_LIBS TKDESTEP TKDEIGES TKXSBase TKFillet TKOffset TKBool TKShHealing TKMesh TKBO TKPrim TKTopAlgo TKGeomAlgo TKGeomBase TKBRep TKG3d TKMath TKernel)
+    set(FURCAM_OCCT_LIBS TKDESTEP TKDEIGES TKXSBase TKHLR TKFillet TKOffset TKBool TKShHealing TKMesh TKBO TKPrim TKTopAlgo TKGeomAlgo TKGeomBase TKBRep TKG3d TKMath TKernel)
   else()
-    set(FURCAM_OCCT_LIBS TKSTEP TKIGES TKXSBase TKFillet TKOffset TKBool TKShHealing TKMesh TKBO TKPrim TKTopAlgo TKGeomAlgo TKGeomBase TKBRep TKG3d TKMath TKernel)
+    set(FURCAM_OCCT_LIBS TKSTEP TKIGES TKXSBase TKHLR TKFillet TKOffset TKBool TKShHealing TKMesh TKBO TKPrim TKTopAlgo TKGeomAlgo TKGeomBase TKBRep TKG3d TKMath TKernel)
   endif()
   target_link_libraries(furcamcore PUBLIC ${FURCAM_OCCT_LIBS})
   target_include_directories(furcamcore PRIVATE ${OpenCASCADE_INCLUDE_DIR})
@@ -243,6 +245,7 @@ add_library(furcamui STATIC
   src/Viewer.cpp
   src/ModelView.cpp
   src/ModelView.h
+  src/ModelCheck.cpp
   src/ModelWorkspace.cpp
   src/ModelWorkspace.h
   src/ToolLibraryDialog.cpp

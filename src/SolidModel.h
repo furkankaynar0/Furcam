@@ -44,7 +44,7 @@ struct ModelRef {
 struct ModelFeature {
     enum Type {
         SketchF, Extrude, Revolve, Sweep, Loft, Hole, Fillet, Chamfer, Shell, Draft, Pattern, Mirror, Combine, Transform,
-        Block, Cylinder, Import, RemoveFaces, TypeCount
+        Block, Cylinder, Import, RemoveFaces, Mold, TypeCount
     };
     enum Op { Add, Cut, NewBody };
     int id = 0;
@@ -112,6 +112,7 @@ public:
     // Hepsi yolunda ise true. Hatalı adım atlanır, nedeni errors içinde
     bool rebuild();
     std::map<int, QString> errors;
+    std::map<int, QString> notes;                   // hata değil ama bilinmesi gereken (kalıpta ters açı)
 
     // ---- Sonuç ----
     bool hasSolid() const;
@@ -119,6 +120,8 @@ public:
     const std::vector<ModelFace> &faces() const { return m_faces; }
     const std::vector<ModelEdge> &edges() const { return m_edges; }
     Bounds exactBounds() const;                      // gerçek yüzeylerden (üçgen hatası yok), bir kez hesaplanır
+    // Kalıp için bölme yüksekliği önerisi: parçanın en geniş yeri (eşitse en alttaki)
+    double suggestedSplit() const;
     double volume() const { return m_volume; }      // mm3
     double area() const { return m_area; }
     int bodyCount() const { return m_bodies; }
@@ -139,6 +142,8 @@ public:
 
     QJsonObject toJson() const;
     bool fromJson(const QJsonObject &o);
+
+    const void *occtShape() const;                  // TopoDS_Shape (OpenCASCADE'li dosyalar için), yoksa boş
 
 private:
     struct Impl;

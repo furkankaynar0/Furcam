@@ -1,5 +1,6 @@
 // Modelleme bölümü testleri: çizim çözücüsü, düzenleme araçları, katı model işlemleri.
 #include "Sketch.h"
+#include "DraftCheck.h"
 #include "SolidModel.h"
 
 #include <QElapsedTimer>
@@ -625,6 +626,108 @@ static void testDxf() {
     if (r.size() == 2) NEAR(r[0].area, 800 + M_PI * 50 - M_PI * 16, 1e-2);
 }
 
+// Kalıptan çıkma kontrolü ve maça / dişi ayırma
+static void testDraftMold() {
+    if (!SolidModel::available()) return;
+    using MF = ModelFeature;
+    const auto cyl = [](double x, double y, double z, double dia, double h, int op, int axis = 2) {
+        return feat(MF::Cylinder, {{"dia", dia}, {"h", h}, {"x", x}, {"y", y}, {"z", z}, {"axis", axis}, {"op", op}});
+    };
+    const auto kinds = [](SolidModel &m, double min = 1) { return draft::analyse(m.mesh(), {0, 0, 1}, min); };
+    {   // Düz blok: yanlar eğimsiz. Yandan delik: ters açı. Eğimli duvar: temiz
+        SolidModel m;
+        m.add(feat(MF::Block, {{"w", 100}, {"d", 60}, {"h", 30}}));
+        CHECK(m.rebuild());
+        draft::Result r = kinds(m);
+        NEAR(r.area[draft::Zero], 9600, 0.5);
+        NEAR(r.area[draft::Up], 6000, 0.5);
+        NEAR(r.area[draft::Down], 6000, 0.5);
+        CHECK(r.area[draft::Undercut] == 0 && r.area[draft::Low] == 0);
+        std::vector<ModelRef> walls;
+        for (const auto &f : m.faces())
+            if (std::abs(f.normal.z) < 1e-6) walls.push_back(f.ref);
+        MF d = feat(MF::Draft, {{"angle", 0.5}, {"z", 0}});
+        d.setRefs("faces", walls);
+        const int id = m.add(d);
+        CHECK(m.rebuild());
+        r = kinds(m);
+        CHECK(r.area[draft::Zero] < 1e-6 && r.area[draft::Low] > 9000 && r.area[draft::Undercut] == 0);
+        for (const auto &f : r.faces) CHECK(std::abs(std::abs(f.lo) - 90) < 1e-3 || std::abs(f.lo - 0.5) < 1e-3);
+        m.find(id)->p[QStringLiteral("angle")] = 2;
+        CHECK(m.rebuild());
+        CHECK(kinds(m).area[draft::Low] < 1e-6);
+        m.add(cyl(0, -100, 15, 10, 200, MF::Cut, 1));
+        CHECK(m.rebuild());
+        r = kinds(m);
+        NEAR(r.area[draft::Undercut], 3.14159 * 10 * 59, 40);
+    }
+    {   // Dibi geniş cep (ters duvar): cep duvarları kırmızı, örtülen taban da
+        SolidModel m;
+        m.add(feat(MF::Block, {{"w", 100}, {"d", 60}, {"h", 30}}));
+        m.add(cyl(0, 0, 20, 20, 20, MF::Cut));
+        m.add(cyl(0, 0, 10, 40, 10, MF::Cut));
+        CHECK(m.rebuild());
+        const double u = kinds(m).area[draft::Undercut], pi = 3.14159265;
+        NEAR(u, pi * (400 - 100) * 2 + pi * 40 * 10, 60);
+    }
+    const auto check = [&](SolidModel &m, double z, double under, double *up = nullptr, double *low = nullptr) {
+        const Bounds b = m.exactBounds();
+        const double part = m.volume(), box = (b.size().x() + 40) * (b.size().y() + 40) * (b.size().z() + 45);
+        MF f = feat(MF::Mold, {{"z", z}, {"mx", 20}, {"my", 20}, {"up", 20}, {"dn", 25}, {"out", 1}});
+        const int id = m.add(f);
+        CHECK(m.rebuild());
+        for (const auto &e : m.errors) std::fprintf(stderr, "  kalıp: %s\n", qPrintable(e.second));
+        CHECK(m.notes.count(id) == (under > 0));
+        const double u = m.volume();
+        const Mesh um = m.mesh();
+        CHECK(m.bodyCount() == 1);
+        m.find(id)->p[QStringLiteral("out")] = 2;
+        CHECK(m.rebuild());
+        CHECK(m.bodyCount() == 1);
+        const double l = m.volume();
+        NEAR(u + l + part, box, box * 1e-5);
+        if (under == 0) {  // üst blok yukarı, alt blok aşağı serbest: kendi içinde ters açı olmaz
+            CHECK(draft::analyse(um, {0, 0, 1}, 1).area[draft::Undercut] < 1);
+            CHECK(draft::analyse(m.mesh(), {0, 0, 1}, 1).area[draft::Undercut] < 1);
+        }
+        if (up) *up = u;
+        if (low) *low = l;
+        m.find(id)->p[QStringLiteral("out")] = 0;
+        CHECK(m.rebuild() && m.bodyCount() == 2);
+        m.find(id)->p[QStringLiteral("shrink")] = 1;
+        m.find(id)->p[QStringLiteral("out")] = 3;
+        CHECK(m.rebuild());
+        const double s3 = 1.01 * 1.01 * 1.01, bx = (b.size().x() * 1.01 + 40) * (b.size().y() * 1.01 + 40) * (b.size().z() * 1.01 + 45);
+        NEAR(m.volume() + part * s3, bx, bx * 1e-5);
+    };
+    for (int hole = 0; hole < 3; ++hole) {  // alttan açık kutu; 1: tavanında delik, 2: yanında delik
+        SolidModel m;
+        m.add(feat(MF::Block, {{"w", 80}, {"d", 50}, {"h", 25}}));
+        m.add(feat(MF::Block, {{"w", 70}, {"d", 40}, {"h", 22}, {"op", MF::Cut}}));
+        if (hole == 1) m.add(cyl(10, 0, 15, 12, 20, MF::Cut));
+        if (hole == 2) m.add(cyl(30, 0, 12, 8, 20, MF::Cut, 0));
+        CHECK(m.rebuild());
+        NEAR(m.suggestedSplit(), 0, 1e-6);
+        double u = 0, l = 0;
+        check(m, 0, hole == 2 ? 1 : 0, &u, &l);
+        if (hole == 2) NEAR(l, 120 * 90 * 25 + 70 * 40 * 22, 1);   // yan delik üst blokta tıkaç kalır, maça bozulmaz
+        if (hole < 2) NEAR(l, 120 * 90 * 25 + 70 * 40 * 22, 1);   // maça alttan yükselir, delik tavanda kapanır
+    }
+    {   // Küre: ekvatordan ayrılır
+        SolidModel m;
+        MF s = feat(MF::SketchF, {{"plane", 1}});
+        const int a = s.sketch.addPoint({0, -20}), b = s.sketch.addPoint({0, 20}), c = s.sketch.addPoint({0, 0});
+        s.sketch.addLine(a, b);
+        s.sketch.addArc(c, a, b);
+        const int k = m.add(s);
+        m.add(feat(MF::Revolve, {{"sketch", k}, {"axis", -2}, {"angle", 360}}));
+        if (m.rebuild()) {
+            NEAR(m.suggestedSplit(), 0, 0.01);
+            check(m, 0, 0);
+        } else std::fprintf(stderr, "küre kurulamadı: %s\n", qPrintable(m.errors.begin()->second)), ++g_fail;
+    }
+}
+
 int main(int argc, char **argv) {
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", "offscreen");
     QGuiApplication app(argc, argv);
@@ -637,6 +740,7 @@ int main(int argc, char **argv) {
     testSpeed();
     testSolid();
     testDxf();
+    testDraftMold();
     if (g_fail) std::fprintf(stderr, "%d hata\n", g_fail);
     else std::printf("Modelleme testleri tamam\n");
     return g_fail ? 1 : 0;

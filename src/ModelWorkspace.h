@@ -12,6 +12,8 @@
 
 class QAction;
 class QBoxLayout;
+class QComboBox;
+class QDoubleSpinBox;
 class QFrame;
 class QLabel;
 class QLineEdit;
@@ -27,8 +29,9 @@ public:
 
     // Komut şeridinin eylemleri
     QAction *toolAction(ModelView::Tool t) const { return m_toolActs.value(int(t)); }
-    enum Command { CExtrude, CCut, CRevolve, CSweep, CLoft, CHole, CFillet, CChamfer, CShell, CDraft, CPattern, CMirror, CCombine, CBlock, CCylinder, CRemoveFaces, CTransform, CSketch, CommandCount };
+    enum Command { CExtrude, CCut, CRevolve, CSweep, CLoft, CHole, CFillet, CChamfer, CShell, CDraft, CPattern, CMirror, CCombine, CBlock, CCylinder, CRemoveFaces, CTransform, CMold, CSketch, CommandCount };
     QAction *command(Command c) const { return m_cmdActs.value(int(c)); }
+    QAction *checkAction() const { return m_check; }     // Çıkma kontrolü (açık / kapalı)
     QAction *finishAction() const { return m_finish; }
 
     ModelView *view() const { return m_view; }
@@ -53,7 +56,7 @@ public:
     bool importFile(const QString &path);
     bool isSketching() const { return m_view->sketchId() != 0; }
     // Tanıtım parçaları (belge görüntüsü ve test)
-    void buildDemo(int stage);                // 1 çizim, 2 yükseltme penceresi açık, 3 bitmiş model
+    void buildDemo(int stage);                // 1 çizim, 2 yükseltme penceresi açık, 3 bitmiş model, 4 kapak (çıkma kontrolü), 5 kapağın kalıbı
     bool selfTest(QString *why);
 
 signals:
@@ -67,6 +70,7 @@ protected:
     void keyPressEvent(QKeyEvent *e) override;
 
 private:
+    void buildCover();                        // tanıtım: plastik kapak
     // --- belge ---
     void commit(const QString &label);
     void restore(const QJsonObject &doc);
@@ -74,6 +78,9 @@ private:
     void rebuildSoon();
     void refreshTree();
     void refreshCard();
+    void buildCheck();                        // ModelCheck.cpp
+    void refreshCheck();
+    QString draftText(int face) const;
     void refreshView();
     void edit(int id, bool isNew);
     void closePanel();
@@ -146,6 +153,14 @@ private:
     QPushButton *m_ok = nullptr, *m_cancel = nullptr, *m_trash = nullptr;
     QLineEdit *m_height = nullptr;       // okla değişen kutu
     std::map<int, QLineEdit *> m_dimEdits;
+
+    // Çıkma kontrolü
+    QAction *m_check = nullptr;
+    QFrame *m_checkPanel = nullptr;
+    QComboBox *m_checkDir = nullptr;
+    QDoubleSpinBox *m_checkMin = nullptr;
+    QLabel *m_checkArea[5] = {}, *m_checkText = nullptr;
+    std::vector<std::pair<double, double>> m_checkFaces;
 
     // Alt kart
     QFrame *m_card = nullptr;

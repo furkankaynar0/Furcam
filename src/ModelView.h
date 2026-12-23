@@ -51,6 +51,7 @@ public:
     };
     std::vector<Sel> selection;          // değişince update() ve refreshColors()
     void refreshColors();
+    void setCheck(Mesh m);               // çıkma kontrolünün boyalı ağı (boş: kapalı); refreshModel() ile görünür
     void setAccentFeature(int id);       // bu adımın yüzeyleri turuncu
     void setRegions(int sketchId, std::vector<SketchRegion> regions, std::vector<char> on);
     void setArrow(bool on, const Vec3 &o = {}, const Vec3 &dir = {}, double len = 0, const QString &text = QString());
@@ -185,6 +186,7 @@ private:
     QString m_arrowT;
     std::vector<Vec3> m_marks;
     std::vector<QVector3D> m_baseColors;
+    Mesh m_check;
 
     int m_sketch = 0;
     Frame m_frame;
