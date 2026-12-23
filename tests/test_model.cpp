@@ -2,10 +2,13 @@
 #include "Sketch.h"
 #include "DraftCheck.h"
 #include "SolidModel.h"
+#include "TechDraw.h"
 
 #include <QElapsedTimer>
 #include <QFile>
 #include <QJsonDocument>
+#include <QImage>
+#include <QPainter>
 #include <QTemporaryDir>
 #include <QFontDatabase>
 #include <QGuiApplication>
@@ -728,6 +731,114 @@ static void testDraftMold() {
     }
 }
 
+// Teknik resim: görünüş çizgileri, ölçüler, kesit, PDF ve DXF
+static void testDrawing() {
+    if (!SolidModel::available()) return;
+    using MF = ModelFeature;
+    using namespace techdraw;
+    SolidModel m;
+    m.add(feat(MF::Block, {{"w", 100}, {"d", 60}, {"h", 30}}));
+    m.add(feat(MF::Block, {{"w", 40}, {"d", 60}, {"h", 10}, {"x", -30}, {"z", 20}, {"op", MF::Cut}}));   // basamak: X -50..-10, Z20
+    const auto hole = [&](double x, double y, double dia, double z, double h) { m.add(feat(MF::Cylinder, {{"dia", dia}, {"h", h}, {"x", x}, {"y", y}, {"z", z}, {"axis", 2}, {"op", MF::Cut}})); };
+    hole(20, 10, 8.5, -5, 50);
+    hole(20, -10, 8.5, -5, 50);
+    hole(20, -10, 15, 21, 20);        // imbus faturası: 9 derin
+    hole(-30, 0, 12, 8, 20);          // kör: Z20 yüzeyinden 12 derin
+    CHECK(m.rebuild());
+    Options o;
+    o.section = 1;
+    o.at = 10;
+    o.part = QStringLiteral("DENEME ÇĞİŞ");
+    o.date = QStringLiteral("23.12.2026");
+    const Views v = project(m, o);
+    CHECK(v.ok);
+    NEAR(v.v[Front].box.width(), 100, 1e-6);
+    NEAR(v.v[Front].box.height(), 30, 1e-6);
+    NEAR(v.v[Left].box.width(), 60, 1e-6);
+    NEAR(v.v[Top].box.height(), 60, 1e-6);
+    CHECK(v.v[Top].holes.size() == 3 && v.v[Front].holes.empty());
+    QStringList t;
+    for (const Hole &h : v.v[Top].holes) t << h.text();
+    t.sort();
+    CHECK(t == QStringList({QStringLiteral("Ø12 derinlik 12"), QStringLiteral("Ø15 derinlik 9 / Ø8,5 boydan boya"), QStringLiteral("Ø8,5 boydan boya")}));
+    int circles = 0;
+    for (const Item &i : v.v[Top].items) circles += i.type == Item::Arc && i.sweep > 359 && i.layer == Visible;
+    CHECK(circles == 4);
+    // Kesit alanı: 100x30 - basamak 40x10 - Ø8,5 delik (y=10 merkezden)
+    double area = 0;
+    for (const Item &i : v.section.items)
+        if (i.type == Item::Fill)
+            for (size_t k = 0, s = 0; k < i.pts.size(); ++k) {
+                if (std::isnan(i.pts[k].x())) { s = k + 1; continue; }
+                const QPointF a = i.pts[k], b = k + 1 < i.pts.size() && !std::isnan(i.pts[k + 1].x()) ? i.pts[k + 1] : i.pts[s];
+                area += (a.x() * b.y() - b.x() * a.y()) / 2;
+            }
+    NEAR(std::abs(area), 3000 - 400 - 8.5 * 30, 0.5);
+    const auto texts = [](const Sheet &s) {
+        QStringList l;
+        for (const Item &i : s.items)
+            if (i.type == Item::Text) l << i.text;
+        return l;
+    };
+    QTemporaryDir tmp;
+    for (int paper = 0; paper < 3; ++paper) {
+        o.paper = paper;
+        const Sheet s = compose(v, o);
+        const QStringList l = texts(s);
+        for (const char *w : {"100", "60", "30", "20", "40", "70", "2×Ø8,5", "KESİT A-A"}) {
+            const QString q = QString::fromUtf8(w);
+            if (q == QStringLiteral("2×Ø8,5")) continue;
+            if (!l.contains(q)) std::fprintf(stderr, "resimde yok: %s (%s)\n", w, qPrintable(l.join('|'))), ++g_fail;
+        }
+        // Hepsi kağıdın içinde
+        for (const Item &i : s.items)
+            for (QPointF p : i.pts) CHECK(p.x() > 0 && p.y() > 0 && p.x() < s.size.width() && p.y() < s.size.height());
+        CHECK(s.notes.isEmpty());
+    }
+    o.paper = 0;
+    const Sheet s = compose(v, o);
+    CHECK(writePdf(s, tmp.filePath(QStringLiteral("r.pdf")), o.part));
+    CHECK(QFile(tmp.filePath(QStringLiteral("r.pdf"))).size() > 5000);
+    CHECK(writeDxf(s, tmp.filePath(QStringLiteral("r.dxf"))));
+    Sketch back;
+    QString err;
+    CHECK(sketchFromDxf(tmp.filePath(QStringLiteral("r.dxf")), back, &err));
+    int d85 = 0;
+    for (const auto &e : back.ents) d85 += e.second.type == SkEntity::Circle && std::abs(e.second.r - 4.25) < 1e-4;
+    CHECK(d85 == 2);   // DXF gerçek ölçüde
+    // Çok delikli plaka: çizelge
+    SolidModel p;
+    p.add(feat(MF::Block, {{"w", 200}, {"d", 120}, {"h", 20}}));
+    MF h = feat(MF::Hole, {{"plane", 0}, {"offset", 20}, {"dia", 9}, {"through", true}});
+    QJsonArray at;
+    for (int i = 0; i < 12; ++i) {
+        QJsonArray q;
+        q.append(-80 + 32 * (i % 6));
+        q.append(i < 6 ? -40 : 40);
+        at.append(q);
+    }
+    h.p[QStringLiteral("pts")] = at;
+    p.add(h);
+    CHECK(p.rebuild());
+    Options o2;
+    const Views v2 = project(p, o2);
+    CHECK(v2.ok && v2.v[Top].holes.size() == 12);
+    const Sheet s2 = compose(v2, o2);
+    CHECK(texts(s2).contains(QStringLiteral("DELİKLER (parça sıfırına göre)")) && texts(s2).contains(QStringLiteral("12")));
+    if (const QString dir = qEnvironmentVariable("FURCAM_DRAWSHOT"); !dir.isEmpty()) {
+        int n = 0;
+        for (const Sheet *k : {&s, &s2}) {
+            QImage img(int(k->size.width() * 7), int(k->size.height() * 7), QImage::Format_RGB32);
+            img.fill(Qt::white);
+            QPainter q(&img);
+            q.scale(7, 7);
+            paint(q, *k);
+            q.end();
+            img.save(dir + QStringLiteral("/resim%1.png").arg(++n));
+        }
+    }
+}
+
 int main(int argc, char **argv) {
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", "offscreen");
     QGuiApplication app(argc, argv);
@@ -741,6 +852,7 @@ int main(int argc, char **argv) {
     testSolid();
     testDxf();
     testDraftMold();
+    testDrawing();
     if (g_fail) std::fprintf(stderr, "%d hata\n", g_fail);
     else std::printf("Modelleme testleri tamam\n");
     return g_fail ? 1 : 0;

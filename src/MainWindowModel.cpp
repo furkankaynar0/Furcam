@@ -56,6 +56,8 @@ void MainWindow::buildModelPage() {
     if (qEnvironmentVariableIsSet("FURCAM_MODELTAB")) QTimer::singleShot(0, pg, [pg] { pg->setCurrentTab(2); });  // ekran görüntüsü
     z->addCard(m_modeler->checkAction());
     z->addCard(m_modeler->command(W::CMold));
+    z->addSeparator();
+    z->addCard(m_modeler->drawingAction());
     pg->addSide(m_modeler->finishAction(), QString(), true);
 
     connect(m_modeler, &ModelWorkspace::sketchModeChanged, this, [this, pg](bool on) {

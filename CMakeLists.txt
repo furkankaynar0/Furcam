@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.85.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.86.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -75,6 +75,8 @@ add_library(furcamcore STATIC
   src/DraftCheck.cpp
   src/DraftCheck.h
   src/SolidModel.cpp
+  src/TechDraw.cpp
+  src/TechDraw.h
   src/SolidModel.h
   src/Adaptive.cpp
   src/Checks.cpp
@@ -246,6 +248,8 @@ add_library(furcamui STATIC
   src/ModelView.cpp
   src/ModelView.h
   src/ModelCheck.cpp
+  src/TechDrawDialog.cpp
+  src/TechDrawDialog.h
   src/ModelWorkspace.cpp
   src/ModelWorkspace.h
   src/ToolLibraryDialog.cpp

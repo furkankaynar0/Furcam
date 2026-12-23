@@ -1,6 +1,7 @@
 #include "ModelWorkspace.h"
 #include "Art.h"
 #include "DwgImport.h"
+#include "TechDrawDialog.h"
 #include "Theme.h"
 
 #include <QAction>
@@ -451,6 +452,15 @@ ModelWorkspace::ModelWorkspace(QWidget *parent) : QWidget(parent) {
     m_check->setToolTip(tr8("Yüzeyleri kalıptan çıkma açısına göre renklendir: ters açı kırmızı, dik duvar turuncu"));
     m_check->setStatusTip(m_check->toolTip());
     buildCheck();
+    m_drawing = new QAction(art::picture(QStringLiteral("m_teknik")), tr8("Teknik resim"), this);
+    m_drawing->setToolTip(tr8("Modelden ölçülü teknik resim: ön, üst, soldan görünüş ve kesit; PDF ve DXF"));
+    m_drawing->setStatusTip(m_drawing->toolTip());
+    connect(m_drawing, &QAction::triggered, this, [this] {
+        if (m_edit && !accept()) return;
+        if (!m_model.hasSolid()) return emit message(tr8("Önce bir parça gerekiyor."));
+        techdraw::Dialog d(m_model, m_fileName.isEmpty() ? tr8("Parça") : QFileInfo(m_fileName).completeBaseName(), QSettings().value(QStringLiteral("model/dir")).toString(), this);
+        d.exec();
+    });
     m_finish = new QAction(art::line(QStringLiteral("onay")), tr8("Çizimi bitir"), this);
     m_finish->setToolTip(tr8("Çizimi bitir, katıya geç"));
     connect(m_finish, &QAction::triggered, this, [this] { accept(); });
@@ -2562,8 +2572,19 @@ void ModelWorkspace::buildCover() {
 }
 
 void ModelWorkspace::buildDemo(int stage) {
-    if (stage == 4 || stage == 5) {
+    if (stage >= 4 && stage <= 6) {
         buildCover();
+        if (stage == 6) {  // pencerenin resmi: FURCAM_DRAWSHOT=dosya.png
+            techdraw::Dialog d(m_model, tr8("Kapak"), QString(), this);
+            d.setSection(1);
+            d.show();
+            QApplication::processEvents();
+            if (const QString f = qEnvironmentVariable("FURCAM_DRAWSHOT"); !f.isEmpty()) {
+                d.grab().save(f);
+                techdraw::writePdf(d.sheet(), f + QStringLiteral(".pdf"), tr8("Kapak"));
+            }
+            return;
+        }
         if (stage == 4) m_check->setChecked(true);
         else {
             start(CMold);
@@ -2731,6 +2752,21 @@ bool ModelWorkspace::selfTest(QString *why) {
     };
     if (!SolidModel::available()) return true;
     const QJsonObject keep = m_model.toJson();
+    // Kapak: çıkma kontrolü, kalıp ve teknik resim
+    buildDemo(4);
+    if (!m_model.errors.empty()) return bad(tr8("kapak: ") + m_model.errors.begin()->second);
+    if (m_checkPanel->isHidden() || m_checkFaces.size() != m_model.faces().size()) return bad(tr8("çıkma kontrolü çalışmadı"));
+    m_check->setChecked(false);
+    if (!m_checkPanel->isHidden()) return bad(tr8("çıkma kontrolü kapanmadı"));
+    buildDemo(5);
+    if (!accept() || m_model.bodyCount() != 2 || !m_model.errors.empty()) return bad(tr8("kalıp ayrılamadı"));
+    undo();
+    if (m_model.bodyCount() != 1) return bad(tr8("kalıp geri alınmadı"));
+    {
+        techdraw::Dialog d(m_model, tr8("Kapak"), QString(), this);
+        d.setSection(1);
+        if (d.sheet().items.size() < 60 || !d.sheet().notes.isEmpty()) return bad(tr8("teknik resim: %1 çizgi, %2").arg(d.sheet().items.size()).arg(d.sheet().notes.join(QLatin1Char(' '))));
+    }
     buildDemo(3);
     if (!m_model.errors.empty()) return bad(tr8("kol: ") + m_model.errors.begin()->second);
     if (!accept()) return bad(tr8("radüs kabul edilmedi"));

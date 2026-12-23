@@ -32,6 +32,7 @@ public:
     enum Command { CExtrude, CCut, CRevolve, CSweep, CLoft, CHole, CFillet, CChamfer, CShell, CDraft, CPattern, CMirror, CCombine, CBlock, CCylinder, CRemoveFaces, CTransform, CMold, CSketch, CommandCount };
     QAction *command(Command c) const { return m_cmdActs.value(int(c)); }
     QAction *checkAction() const { return m_check; }     // Çıkma kontrolü (açık / kapalı)
+    QAction *drawingAction() const { return m_drawing; } // Teknik resim
     QAction *finishAction() const { return m_finish; }
 
     ModelView *view() const { return m_view; }
@@ -56,7 +57,7 @@ public:
     bool importFile(const QString &path);
     bool isSketching() const { return m_view->sketchId() != 0; }
     // Tanıtım parçaları (belge görüntüsü ve test)
-    void buildDemo(int stage);                // 1 çizim, 2 yükseltme penceresi açık, 3 bitmiş model, 4 kapak (çıkma kontrolü), 5 kapağın kalıbı
+    void buildDemo(int stage);                // 1 çizim, 2 yükseltme penceresi açık, 3 bitmiş model, 4 kapak (çıkma kontrolü), 5 kapağın kalıbı, 6 kapağın teknik resmi
     bool selfTest(QString *why);
 
 signals:
@@ -161,6 +162,8 @@ private:
     QDoubleSpinBox *m_checkMin = nullptr;
     QLabel *m_checkArea[5] = {}, *m_checkText = nullptr;
     std::vector<std::pair<double, double>> m_checkFaces;
+
+    QAction *m_drawing = nullptr;
 
     // Alt kart
     QFrame *m_card = nullptr;
