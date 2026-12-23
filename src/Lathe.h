@@ -11,6 +11,7 @@
 #include <QPointF>
 #include <QString>
 #include <QStringList>
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <array>
@@ -201,6 +202,9 @@ OpKind sideVariant(OpKind k, bool internal);
 QString opKindName(OpKind k);
 ToolKind defaultToolKind(OpKind k);
 bool toolFits(OpKind op, ToolKind tool);
+// İşlem "Z aralığı" ayarını kullanır mı? Tek Z'de çalışan (alın, kesme, radyal delik) ya da derinliği zaten
+// kendi kutusunda olan (punta, eksenel delik, yan kanal) işlemlerde yoktur
+bool opHasZRange(OpKind k);
 // Profil dışı işlemlerde (alın, düz, kanal, kesme) işlem başı / sonu Giriş-Çıkış (açı + uzunluk)
 bool opHasSimpleLeads(OpKind k);
 
@@ -229,6 +233,10 @@ struct OpParams {
     double clearance = 2;    // Güvenlik mesafesi (malzemeden)
     bool limitZ = false;     // Eski "Kısmi işleme" Z sınırı: v0.38'den beri kullanılmaz (okunur, yok sayılır)
     double zFrom = 0, zTo = -50;
+    // Yalnız seçilen Z aralığını işle (açık değilse yola ve NC'ye etkisi yoktur). Z'ler parça alnına göre, zrFrom > zrTo.
+    // zrFrom >= 0: alından (kütük alnından) başlar. Aralığın önünde / arkasında kalan malzeme önceki işlemlerden bilinir, takım değmez
+    bool zRange = false;
+    double zrFrom = 0, zrTo = -20;
     bool profilePass = true; // Kaba: son paso profili izler (pay bırakarak)
     bool useCycle = false;   // Kaba: G71 çevrimi (profil uygunsa)
     double startDia = 0;     // İç kaba başlangıç çapı (0 = otomatik: kütük deliği / matkap)
@@ -347,6 +355,10 @@ struct OpParams {
     int idSolidMode = 1;          // 0 Tek yön (merkezden dışa), 1 Zikzak (X yukarı - aşağı)
     double idSolidStep = 1.0;     // Z pasosu (mm)
 
+    // Dişin işlenen boyu ve girişteki başlangıç Z'si (Z aralığı varsa ona göre; adım adım kaydırılır ki diş aynı yerden tutsun)
+    double threadEndZ() const { return zRange ? std::max(threadZ1, zrTo) : threadZ1; }
+    double threadStartZ(int starts = 1) const;
+
     QJsonObject toJson() const;
     void fromJson(const QJsonObject &o);
 };
@@ -430,7 +442,8 @@ Operation makeOperation(OpKind k, const Job &job);
 bool compute(Operation &op, const Job &job, int index);
 bool isCMill(OpKind k);
 // C ekseni freze takım yolu (LatheMill.cpp)
-void computeCMill(Operation &op, const Job &job, const Tool &t);
+// openTop: alından frezede takımın hızlı inebileceği en alt Z (Z aralığı seçiliyken üstte malzeme kalmış olabilir)
+void computeCMill(Operation &op, const Job &job, const Tool &t, double openTop = -1e30);
 
 // ---- Simülasyon ----
 using Region = std::vector<Poly>;

@@ -775,7 +775,7 @@ static void computeSideIndexed(Operation &op, const Job &job, const Tool &t, int
     }
 }
 
-void computeCMill(Operation &op, const Job &job, const Tool &t) {
+void computeCMill(Operation &op, const Job &job, const Tool &t, double openTop) {
     const OpParams &p = op.p;
     const MillGeom &g = op.mill;
     if (!t.isLive()) {
@@ -857,7 +857,8 @@ void computeCMill(Operation &op, const Job &job, const Tool &t) {
                 polar(q.front(), r0, c0);
                 if (first) { mk(Move::Rapid, zSafe + 5, r0, c0); first = false; }
                 mk(Move::Rapid, zSafe, r0, c0);
-                mk(Move::Rapid, z + std::max(0.5, doc) + 0.5 < zSafe ? z + doc + 0.5 : zSafe, r0, c0);
+                const double zNear = std::max(z + doc, openTop) + 0.5;
+                mk(Move::Rapid, z + std::max(0.5, doc) + 0.5 < zSafe && zNear < zSafe ? zNear : zSafe, r0, c0);
                 plunge(z, r0, c0);
                 for (size_t i = 1; i < q.size(); ++i) {
                     double r, c;
