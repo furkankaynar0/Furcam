@@ -4,6 +4,7 @@
 #include "Snap.h"
 
 #include <QMatrix4x4>
+#include <QVector4D>
 #include <QOpenGLBuffer>
 #include <QOpenGLFunctions>
 #include <QOpenGLShaderProgram>
@@ -152,6 +153,21 @@ private:
     bool m_lathe = false;
     QColor m_bgTop{0xEEF2F5}, m_bgBottom{0xC6D2DB};
     void paintBackground();
+    // Gölge haritası, zemin gölgesi ve parçanın keskin kenar çizgileri
+    void initShadow();
+    bool paintShadow();
+    void paintFloor(const QMatrix4x4 &mvp);
+    void paintEdges(const QMatrix4x4 &mvp);
+    QVector4D clipPlane() const;
+    std::unique_ptr<QOpenGLShaderProgram> m_depthProg, m_floorProg;
+    QOpenGLVertexArrayObject m_edgeVao, m_floorVao;
+    QOpenGLBuffer m_edgeVbo{QOpenGLBuffer::VertexBuffer}, m_floorVbo{QOpenGLBuffer::VertexBuffer};
+    std::vector<QVector3D> m_edges;
+    bool m_edgesDirty = false;
+    bool m_shadowOk = false;
+    GLuint m_shadowFbo = 0, m_shadowTex = 0;
+    QMatrix4x4 m_shadowXf;
+    QVector3D m_lightDir{-0.36f, -0.26f, 0.9f};
     Bounds m_fitBox;
     QWidget *m_triad = nullptr;
     bool m_meshDirty = false;

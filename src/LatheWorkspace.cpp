@@ -88,8 +88,8 @@ bool cAxisOp(OpKind k) { return k == OpKind::CDrillAxial || k == OpKind::CDrillR
 }
 
 namespace {
-const QColor kStock(240, 196, 130), kStockEdge(190, 130, 60), kPart(176, 186, 200), kPartEdge(52, 64, 82);
-const QColor kRapid(31, 122, 224), kFeed(12, 140, 128), kThread(170, 60, 190), kChuck(95, 100, 110);
+const QColor kStock(240, 196, 130), kStockEdge(190, 130, 60), kPartEdge(52, 64, 82);
+const QColor kRapid(31, 122, 224), kFeed(12, 140, 128), kThread(170, 60, 190);
 
 QPolygonF polyTo(const Poly &p, const std::function<QPointF(double, double)> &f, bool mirror) {
     QPolygonF q;
@@ -197,30 +197,91 @@ void LatheView::paintEvent(QPaintEvent *) {
         for (double r = std::floor(w0.y() / step) * step; r <= w1.y(); r += step) p.drawLine(S(w0.x(), r), S(w1.x(), r));
     }
 
-    // ayna çeneleri
+    // Yuvarlak metal görünümü: ışık üstten gelir; üst ve alt kenarlar koyulaşır, parlak şerit eksenin üstündedir
+    auto cylinder = [&](double r, const QColor &c, int alpha = 255) {
+        QLinearGradient g(S(0, r), S(0, -r));
+        auto at = [&](double t, int f) {
+            QColor q = f >= 100 ? c.lighter(f) : c.darker(10000 / f);
+            q.setAlpha(alpha);
+            g.setColorAt(t, q);
+        };
+        at(0.0, 62);
+        at(0.10, 84);
+        at(0.24, 112);
+        at(0.31, 124);
+        at(0.40, 110);
+        at(0.62, 92);
+        at(0.86, 70);
+        at(0.95, 60);
+        at(1.0, 72);
+        return QBrush(g);
+    };
+
+    // ayna gövdesi ve çeneler
     {
         const double zc = st.chuckZ(), zb = st.faceAllow - st.length - 4;
         const double R = st.diameter / 2;
+        const double rBody = R + 60;
+        const QColor steel(118, 125, 136);
+        const QRectF body = QRectF(S(zb - 30, rBody), S(zb, -rBody)).normalized();
+        const double bev = std::min(4.0 * m_s, body.width() / 4);  // ön kenardaki pah
+        QPainterPath bp;
+        bp.moveTo(body.topLeft());
+        bp.lineTo(body.right() - bev, body.top());
+        bp.lineTo(body.right(), body.top() + bev);
+        bp.lineTo(body.right(), body.bottom() - bev);
+        bp.lineTo(body.right() - bev, body.bottom());
+        bp.lineTo(body.bottomLeft());
+        bp.closeSubpath();
+        p.setPen(QPen(QColor(38, 43, 51), 1));
+        p.setBrush(cylinder(rBody, steel));
+        p.drawPath(bp);
+        QLinearGradient face(body.right() - bev, 0, body.right(), 0);
+        face.setColorAt(0, QColor(255, 255, 255, 60));
+        face.setColorAt(1, QColor(255, 255, 255, 8));
+        p.fillRect(QRectF(body.right() - bev, body.top() + bev, bev, body.height() - 2 * bev), face);
+        p.setPen(QPen(QColor(20, 24, 30, 120), 1));
+        p.drawLine(QPointF(body.right() - bev, body.top()), QPointF(body.right() - bev, body.bottom()));
         for (int m : {1, -1}) {
-            QRectF jr(S(zb, m * (R + 18)), S(zc, m * R));
-            p.setPen(QPen(kChuck.darker(140), 1));
-            p.setBrush(kChuck);
-            p.drawRect(jr.normalized());
-            QRectF body(S(zb - 30, m * (R + 60)), S(zb, m * 2));
-            p.setBrush(kChuck.darker(120));
-            p.drawRect(body.normalized());
+            // basamaklı sert çene: arka yarısı daha yüksek
+            const double zs = zb + (zc - zb) * 0.45;
+            QPolygonF jaw{S(zb, m * R), S(zb, m * (R + 30)), S(zs - 1.5, m * (R + 30)), S(zs, m * (R + 28.5)), S(zs, m * (R + 18)), S(zc - 1.5, m * (R + 18)), S(zc, m * (R + 16.5)), S(zc, m * R)};
+            QLinearGradient g(S(0, m > 0 ? R + 30 : -R), S(0, m > 0 ? R : -R - 30));
+            g.setColorAt(0.0, m > 0 ? QColor(168, 176, 187) : QColor(112, 119, 130));
+            g.setColorAt(0.35, m > 0 ? QColor(140, 148, 160) : QColor(96, 103, 114));
+            g.setColorAt(1.0, m > 0 ? QColor(98, 105, 116) : QColor(66, 72, 82));
+            p.setPen(QPen(QColor(38, 43, 51), 1));
+            p.setBrush(g);
+            p.drawPolygon(jaw);
+            // bağlantı cıvatası
+            const double br = 4.2 * m_s;
+            const QPointF bc = S((zb + zs) / 2, m * (R + 15));
+            if (br > 3 && (zs - zb) > 11) {
+                p.setBrush(QColor(52, 58, 67));
+                p.drawEllipse(bc, br, br);
+                p.setPen(Qt::NoPen);
+                p.setBrush(QColor(22, 26, 32));
+                QPolygonF hex;
+                for (int k = 0; k < 6; ++k) hex << bc + QPointF(std::cos(k * M_PI / 3), std::sin(k * M_PI / 3)) * br * 0.55;
+                p.drawPolygon(hex);
+            }
         }
     }
 
-    // kütük (veya simülasyonda kalan malzeme)
-    for (int m : {1, -1}) {
-        p.setPen(QPen(kStockEdge, 1));
-        p.setBrush(QColor(kStock.red(), kStock.green(), kStock.blue(), m_remaining ? 235 : 150));
+    // kütük (veya simülasyonda kalan malzeme): iki yarı tek gövde olarak boyanır
+    const double stockR = st.diameter / 2;
+    {
         const Region reg = m_remaining ? *m_remaining : stockRegion(st);
-        QPainterPath path;
-        path.setFillRule(Qt::OddEvenFill);
-        for (const Poly &q : reg) path.addPolygon(polyTo(q, S, m < 0));
-        p.drawPath(path);
+        const QColor raw = m_remaining ? QColor(186, 194, 205) : kStock;
+        for (int m : {1, -1}) {
+            QPainterPath path;
+            path.setFillRule(Qt::OddEvenFill);
+            for (const Poly &q : reg) path.addPolygon(polyTo(q, S, m < 0));
+            path.closeSubpath();
+            p.setPen(QPen(m_remaining ? QColor(74, 84, 98) : kStockEdge, 1));
+            p.setBrush(cylinder(stockR, raw, m_remaining ? 255 : 150));
+            p.drawPath(path);
+        }
     }
 
     // parça kesiti
@@ -228,10 +289,12 @@ void LatheView::paintEvent(QPaintEvent *) {
         const Poly sec = pr.section();
         for (int m : {1, -1}) {
             QPolygonF poly = polyTo(sec, S, m < 0);
-            p.setPen(Qt::NoPen);
-            p.setBrush(QColor(kPart.red(), kPart.green(), kPart.blue(), m_remaining ? 70 : 200));
-            if (!m_remaining || m < 0) p.drawPolygon(poly);
-            p.setPen(QPen(kPartEdge, m_remaining ? 1.0 : 1.6));
+            if (!m_remaining) {
+                p.setPen(Qt::NoPen);
+                p.setBrush(cylinder(pr.maxR, QColor(188, 196, 207), 240));
+                p.drawPolygon(poly);
+            }
+            p.setPen(QPen(kPartEdge, m_remaining ? 1.0 : 1.4));
             p.setBrush(Qt::NoBrush);
             p.drawPolygon(poly);
         }
@@ -295,18 +358,26 @@ void LatheView::paintEvent(QPaintEvent *) {
     // takım
     if (m_tool) {
         // tutucu (gerçek ölçülü sap + kafa), sonra kesici uç
-        p.setPen(QPen(QColor(55, 60, 70), 1));
+        auto metal = [](const QRectF &r, const QColor &c) {  // çelik / karbür yüzeyi: sol üstten ışık
+            QLinearGradient g(r.topLeft(), r.width() > r.height() ? r.bottomLeft() : r.topRight());
+            g.setColorAt(0.0, c.darker(118));
+            g.setColorAt(0.22, c.lighter(135));
+            g.setColorAt(0.5, c);
+            g.setColorAt(1.0, c.darker(150));
+            return QBrush(g);
+        };
+        p.setPen(QPen(QColor(34, 39, 47), 1));
         for (const Poly &hp : m_tool->holder2D()) {
             QPolygonF hpoly;
             for (const QPointF &q : hp) hpoly << S(q.x() + m_tz, q.y() + m_tr);
-            p.setBrush(QColor(110, 116, 128, 215));
+            p.setBrush(metal(hpoly.boundingRect(), QColor(92, 99, 111)));
             p.drawPolygon(hpoly);
         }
         const Poly sh = m_tool->shape2D();
         QPolygonF poly;
         for (const QPointF &q : sh) poly << S(q.x() + m_tz, q.y() + m_tr);
-        p.setPen(QPen(QColor(120, 90, 20), 1.5));
-        p.setBrush(m_tool->isLive() ? QColor(80, 170, 90, 230) : QColor(214, 168, 60, 235));
+        p.setPen(QPen(QColor(96, 70, 14), 1.2));
+        p.setBrush(metal(poly.boundingRect(), m_tool->isLive() ? QColor(96, 168, 106) : QColor(218, 170, 58)));
         p.drawPolygon(poly);
         p.setPen(QPen(QColor(200, 40, 40), 1.5));
         const QPointF o = S(m_tz, m_tr);
@@ -1943,7 +2014,7 @@ void LatheWorkspace::updateMachine3D() {
 void LatheWorkspace::rebuild3DMesh() {
     if (!m_view3d) return;
     Mesh scene;
-    const QVector3D partCol(0.80f, 0.72f, 0.92f), stockCol(0.82f, 0.84f, 0.88f), chuckCol(0.52f, 0.55f, 0.60f);
+    const QVector3D partCol(0.76f, 0.79f, 0.83f), stockCol(0.82f, 0.84f, 0.88f), chuckCol(0.52f, 0.55f, 0.60f);
     if (m_simOn) appendColored(scene, revolveRegion(m_sim.remaining, 64), stockCol);
     else if (!m_partWorld.empty()) appendColored(scene, m_partWorld, partCol);
     if (!machineView()) appendColored(scene, chuckMesh(m_job.stock), chuckCol);

@@ -1,11 +1,15 @@
 #include "Viewer.h"
 
 #include <QMouseEvent>
+#include <QOpenGLContext>
+#include <QOpenGLExtraFunctions>
+#include <QtMath>
 #include <QVector4D>
 #include <QPainter>
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
+#include <unordered_map>
 
 namespace {
 
@@ -16,40 +20,109 @@ layout(location = 2) in vec3 aColor;
 uniform mat4 uMvp;
 uniform mat4 uView;
 uniform mat4 uModel;
+uniform mat4 uShadow;
 uniform vec3 uOffset;
 out vec3 vNormal;
+out vec3 vWorldN;
 out vec3 vColor;
 out vec3 vWorld;
+out vec3 vShadow;
+out vec2 vNdc;
 void main() {
-    vNormal = mat3(uView) * (mat3(uModel) * aNormal);
+    vWorldN = mat3(uModel) * aNormal;
+    vNormal = mat3(uView) * vWorldN;
     vColor = aColor;
     vWorld = (uModel * vec4(aPos, 1.0)).xyz + uOffset;
+    vShadow = (uShadow * vec4(vWorld, 1.0)).xyz * 0.5 + 0.5;
     gl_Position = uMvp * vec4(vWorld, 1.0);
+    vNdc = gl_Position.xy / gl_Position.w;
 })";
 
+// Metal görünümü: stüdyo ışığının (üstte geniş, yanlarda dar şerit ışıklar) yüzeydeki yansıması + gölge haritası
 const char *kMeshFs = R"(#version 330 core
 in vec3 vNormal;
+in vec3 vWorldN;
 in vec3 vColor;
 in vec3 vWorld;
+in vec3 vShadow;
+in vec2 vNdc;
 uniform vec4 uClip;     // kesit düzlemi: dot(xyz, p) > w olan taraf gizlenir
 uniform int uClipOn;
+uniform int uShadowOn;
+uniform sampler2DShadow uShadowMap;
+uniform vec3 uLightDir;
+uniform float uTexel;
 out vec4 fragColor;
+float band(float x, float c, float w, float soft) { return smoothstep(c - w - soft, c - w + soft, x) * (1.0 - smoothstep(c + w - soft, c + w + soft, x)); }
+vec3 studio(vec3 r) {
+    vec3 e = mix(vec3(0.46, 0.48, 0.51), vec3(0.62, 0.65, 0.69), smoothstep(-0.85, 0.15, r.y));
+    e = mix(e, vec3(0.86, 0.89, 0.93), smoothstep(0.05, 0.95, r.y));
+    e += vec3(0.50, 0.50, 0.49) * band(r.x, -0.52, 0.17, 0.16) * smoothstep(-0.55, 0.35, r.y);
+    e += vec3(0.30, 0.29, 0.28) * band(r.x, 0.74, 0.08, 0.10) * smoothstep(-0.8, 0.1, r.y);
+    return e;
+}
+float shadow() {
+    if (uShadowOn == 0) return 1.0;
+    float s = 0.0;
+    for (int i = -2; i <= 2; ++i)
+        for (int j = -2; j <= 2; ++j) s += texture(uShadowMap, vec3(vShadow.xy + vec2(i, j) * uTexel * 1.3, vShadow.z - 0.0012));
+    return s / 25.0;
+}
 void main() {
     if (uClipOn != 0 && dot(uClip.xyz, vWorld) > uClip.w) discard;
-    vec3 uColor = vColor;
-    vec3 n = normalize(vNormal);
-    if (!gl_FrontFacing) n = -n;
+    vec3 n = normalize(vNormal), wn = normalize(vWorldN);
+    if (!gl_FrontFacing) { n = -n; wn = -wn; }
     if (uClipOn != 0 && !gl_FrontFacing) {  // kesit yüzü: içi görünen kısım düz renkte
         fragColor = vec4(0.86, 0.42, 0.30, 1.0);
         return;
     }
-    vec3 l = normalize(vec3(0.3, 0.5, 1.0));
-    vec3 l2 = normalize(vec3(-0.6, -0.2, 0.5));
-    float diff = max(dot(n, l), 0.0);
-    float diff2 = max(dot(n, l2), 0.0);
-    float hemi = 0.5 + 0.5 * n.y;  // gökyüzü / zemin ortam ışığı
-    float spec = pow(max(dot(reflect(-l, n), vec3(0, 0, 1)), 0.0), 32.0);
-    fragColor = vec4(uColor * (0.36 + 0.14 * hemi + 0.46 * diff + 0.16 * diff2) + vec3(0.10) * spec, 1.0);
+    float ndl = dot(wn, uLightDir);
+    float lit = smoothstep(0.0, 0.25, ndl) * shadow();
+    float occ = mix(0.80, 1.0, lit);
+    vec3 r = reflect(normalize(vec3(vNdc * vec2(0.42, 0.30), -1.0)), n);
+    float hemi = 0.5 + 0.5 * n.y;
+    vec3 diffuse = vColor * (0.46 + 0.20 * hemi + 0.30 * max(ndl, 0.0) * mix(0.35, 1.0, lit));
+    float fres = pow(1.0 - max(n.z, 0.0), 4.0);
+    vec3 refl = studio(r) * mix(vColor, vec3(1.0), 0.18 + 0.55 * fres);
+    vec3 h = normalize(vec3(-0.35, 0.62, 0.70) + vec3(0.0, 0.0, 1.0));
+    float spec = pow(max(dot(n, h), 0.0), 60.0) * 0.22 * lit;
+    fragColor = vec4((diffuse * 0.62 + refl * 0.52) * occ + vec3(spec), 1.0);
+})";
+
+const char *kDepthVs = R"(#version 330 core
+layout(location = 0) in vec3 aPos;
+uniform mat4 uShadow;
+uniform mat4 uModel;
+uniform vec3 uOffset;
+out vec3 vWorld;
+void main() {
+    vWorld = (uModel * vec4(aPos, 1.0)).xyz + uOffset;
+    gl_Position = uShadow * vec4(vWorld, 1.0);
+})";
+const char *kDepthFs = R"(#version 330 core
+in vec3 vWorld;
+uniform vec4 uClip;
+uniform int uClipOn;
+void main() { if (uClipOn != 0 && dot(uClip.xyz, vWorld) > uClip.w) discard; }
+)";
+
+// Zemindeki yumuşak gölge: parça havada durmasın
+const char *kFloorFs = R"(#version 330 core
+in vec3 vShadow;
+in vec3 vWorld;
+uniform sampler2DShadow uShadowMap;
+uniform float uTexel;
+uniform float uStrength;
+uniform vec3 uCenter;
+uniform float uRadius;
+out vec4 fragColor;
+void main() {
+    float s = 0.0;
+    for (int i = -4; i <= 4; ++i)
+        for (int j = -4; j <= 4; ++j) s += texture(uShadowMap, vec3(vShadow.xy + vec2(i, j) * uTexel * 3.2, vShadow.z - 0.001));
+    float k = 1.0 - s / 81.0;
+    k *= 1.0 - smoothstep(0.7, 1.0, length(vWorld.xy - uCenter.xy) / uRadius);
+    fragColor = vec4(0.05, 0.08, 0.12, k * uStrength);
 })";
 
 const char *kLineVs = R"(#version 330 core
@@ -69,6 +142,79 @@ void main() { fragColor = vec4(vColor, 1.0); })";
 
 }  // namespace
 
+namespace {
+// Düz üçgenlerden gerçek yüzey: aralarındaki açı küçük olan yüzler yumuşak birleşir, keskin köşeler çizgi olarak döner
+std::vector<QVector3D> refineMesh(Mesh &m) {
+    std::vector<QVector3D> edges;
+    const size_t n = m.triangles.size();
+    if (n == 0 || n > 700000) return edges;
+    const bool colored = m.colors.size() == n;  // renkli sahnede (ayna, tutucu) yalnız yüzey yumuşar, kenar çizilmez
+    struct Key {
+        qint64 x, y, z;
+        bool operator==(const Key &o) const { return x == o.x && y == o.y && z == o.z; }
+    };
+    struct Hash {
+        size_t operator()(const Key &k) const { return size_t(k.x * 73856093LL ^ k.y * 19349663LL ^ k.z * 83492791LL); }
+    };
+    std::unordered_map<Key, int, Hash> ids;
+    ids.reserve(n);
+    std::vector<int> vi(n * 3);
+    std::vector<QVector3D> pos;
+    for (size_t t = 0; t < n; ++t)
+        for (size_t i = 0; i < 3; ++i) {
+            const QVector3D &v = m.triangles[t].v[i];
+            const auto [it, fresh] = ids.try_emplace(Key{std::llround(v.x() * 1000.0), std::llround(v.y() * 1000.0), std::llround(v.z() * 1000.0)}, int(pos.size()));
+            if (fresh) pos.push_back(v);
+            vi[t * 3 + i] = it->second;
+        }
+    std::vector<QVector3D> fn(n);  // alanla ağırlıklı yüz normali
+    for (size_t t = 0; t < n; ++t) fn[t] = QVector3D::crossProduct(m.triangles[t].v[1] - m.triangles[t].v[0], m.triangles[t].v[2] - m.triangles[t].v[0]);
+    std::vector<QVector3D> un(n);
+    for (size_t t = 0; t < n; ++t) un[t] = fn[t].normalized();
+
+    // Kenarlar: komşu iki yüz 25 dereceden fazla dönüyorsa keskin
+    struct Half {
+        quint64 key;
+        int tri;
+    };
+    std::vector<Half> half;
+    half.reserve(n * 3);
+    for (size_t t = 0; t < n; ++t)
+        for (size_t i = 0; i < 3; ++i) {
+            const quint64 a = quint64(vi[t * 3 + i]), b = quint64(vi[t * 3 + (i + 1) % 3]);
+            if (a != b) half.push_back({std::min(a, b) << 32 | std::max(a, b), int(t)});
+        }
+    std::sort(half.begin(), half.end(), [](const Half &a, const Half &b) { return a.key < b.key; });
+    const float edgeCos = std::cos(qDegreesToRadians(25.0f));
+    for (size_t i = 0; i < half.size();) {
+        size_t j = i + 1;
+        while (j < half.size() && half[j].key == half[i].key) ++j;
+        if (!colored && j - i == 2 && QVector3D::dotProduct(un[size_t(half[i].tri)], un[size_t(half[i + 1].tri)]) < edgeCos) {
+            edges.push_back(pos[size_t(half[i].key >> 32)]);
+            edges.push_back(pos[size_t(half[i].key & 0xffffffffu)]);
+        }
+        i = j;
+    }
+    if (m.vnormals.size() == n * 3) return edges;
+
+    std::vector<int> start(pos.size() + 1, 0), list(n * 3);
+    for (int v : vi) ++start[size_t(v) + 1];
+    for (size_t i = 1; i < start.size(); ++i) start[i] += start[i - 1];
+    std::vector<int> fill(start.begin(), start.end() - 1);
+    for (size_t k = 0; k < vi.size(); ++k) list[size_t(fill[size_t(vi[k])]++)] = int(k / 3);
+    const float smoothCos = std::cos(qDegreesToRadians(30.0f));
+    m.vnormals.resize(n * 3);
+    for (size_t k = 0; k < vi.size(); ++k) {
+        const size_t t = k / 3, v = size_t(vi[k]);
+        QVector3D sum;
+        for (int q = start[v]; q < start[v + 1]; ++q)
+            if (QVector3D::dotProduct(un[size_t(list[size_t(q)])], un[t]) > smoothCos) sum += fn[size_t(list[size_t(q)])];
+        m.vnormals[k] = sum.lengthSquared() > 0 ? sum.normalized() : m.triangles[t].normal;
+    }
+    return edges;
+}
+}  // namespace
+
 Viewer::Viewer(QWidget *parent) : QOpenGLWidget(parent) {
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
@@ -86,11 +232,17 @@ Viewer::~Viewer() {
     m_lineVao.destroy();
     m_bgVbo.destroy();
     m_bgVao.destroy();
+    m_edgeVbo.destroy();
+    m_edgeVao.destroy();
+    if (m_shadowFbo) glDeleteFramebuffers(1, &m_shadowFbo);
+    if (m_shadowTex) glDeleteTextures(1, &m_shadowTex);
     doneCurrent();
 }
 
 void Viewer::setMesh(const Mesh &mesh) {
     m_mesh = mesh;
+    m_edges = refineMesh(m_mesh);
+    m_edgesDirty = true;
     m_meshDirty = true;
     m_linesDirty = true;
     update();
@@ -98,6 +250,8 @@ void Viewer::setMesh(const Mesh &mesh) {
 
 void Viewer::replaceMesh(const Mesh &mesh) {
     m_mesh = mesh;
+    m_edges.clear();
+    m_edgesDirty = true;
     m_meshDirty = true;
     update();
 }
@@ -360,6 +514,16 @@ void Viewer::initializeGL() {
     m_meshProg->addShaderFromSourceCode(QOpenGLShader::Fragment, kMeshFs);
     m_meshProg->link();
 
+    m_depthProg = std::make_unique<QOpenGLShaderProgram>();
+    m_depthProg->addShaderFromSourceCode(QOpenGLShader::Vertex, kDepthVs);
+    m_depthProg->addShaderFromSourceCode(QOpenGLShader::Fragment, kDepthFs);
+    m_depthProg->link();
+    m_floorProg = std::make_unique<QOpenGLShaderProgram>();
+    m_floorProg->addShaderFromSourceCode(QOpenGLShader::Vertex, kMeshVs);
+    m_floorProg->addShaderFromSourceCode(QOpenGLShader::Fragment, kFloorFs);
+    m_floorProg->link();
+    initShadow();
+
     m_lineProg = std::make_unique<QOpenGLShaderProgram>();
     m_lineProg->addShaderFromSourceCode(QOpenGLShader::Vertex, kLineVs);
     m_lineProg->addShaderFromSourceCode(QOpenGLShader::Fragment, kLineFs);
@@ -381,7 +545,7 @@ int Viewer::uploadTo(const Mesh &mesh, QOpenGLVertexArrayObject &vao, QOpenGLBuf
     data.reserve(mesh.triangles.size() * 27);
     const bool hasColors = mesh.colors.size() == mesh.triangles.size();
     const bool hasVn = mesh.vnormals.size() == mesh.triangles.size() * 3;
-    const QVector3D base(0.74f, 0.78f, 0.83f);
+    const QVector3D base(0.75f, 0.775f, 0.80f);
     for (size_t k = 0; k < mesh.triangles.size(); ++k) {
         const auto &t = mesh.triangles[k];
         const QVector3D c = hasColors ? mesh.colors[k] : base;
@@ -542,6 +706,139 @@ void Viewer::paintBackground() {
     glEnable(GL_DEPTH_TEST);
 }
 
+void Viewer::initShadow() {
+    constexpr int size = 2048;
+    glGenTextures(1, &m_shadowTex);
+    glBindTexture(GL_TEXTURE_2D, m_shadowTex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, size, size, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+    glGenFramebuffers(1, &m_shadowFbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_shadowFbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, m_shadowTex, 0);
+    const GLenum none = GL_NONE;
+    context()->extraFunctions()->glDrawBuffers(1, &none);
+    m_shadowOk = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
+}
+
+// Işık parçaya göre sabit (sol üst önden); derinlik haritası sahneyi tam kaplar
+bool Viewer::paintShadow() {
+    if (!m_shadowOk || !m_parts.empty()) return false;  // tezgahta sahne çok büyük, gölge kaba kalırdı
+    Bounds b = m_mesh.bounds();
+    if (!b.valid || m_meshVertexCount <= 0 || !m_meshVisible) return false;
+    const QVector3D c = b.center();
+    const float r = std::max(b.size().length() * 0.62f, 5.0f);
+    m_lightDir = (m_lathe ? QVector3D(-0.30f, -0.62f, 0.95f) : QVector3D(-0.42f, -0.30f, 1.0f)).normalized();
+    QMatrix4x4 lv, lp;
+    lv.lookAt(c + m_lightDir * r * 3.0f, c, QVector3D(0, 1, 0));
+    lp.ortho(-r, r, -r, r, r * 1.0f, r * 5.5f);
+    m_shadowXf = lp * lv;
+    glBindFramebuffer(GL_FRAMEBUFFER, m_shadowFbo);
+    glViewport(0, 0, 2048, 2048);
+    glClear(GL_DEPTH_BUFFER_BIT);
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(2.0f, 4.0f);
+    m_depthProg->bind();
+    m_depthProg->setUniformValue("uShadow", m_shadowXf);
+    m_depthProg->setUniformValue("uModel", QMatrix4x4());
+    m_depthProg->setUniformValue("uOffset", QVector3D());
+    m_depthProg->setUniformValue("uClipOn", m_clipAxis > 0 ? 1 : 0);
+    if (m_clipAxis > 0) m_depthProg->setUniformValue("uClip", clipPlane());
+    m_meshVao.bind();
+    glDrawArrays(GL_TRIANGLES, 0, m_meshVertexCount);
+    m_meshVao.release();
+    m_depthProg->setUniformValue("uClipOn", 0);
+    if (m_toolVertexCount > 0) {
+        m_depthProg->setUniformValue("uModel", m_toolXf);
+        m_depthProg->setUniformValue("uOffset", m_toolPos);
+        m_toolVao.bind();
+        glDrawArrays(GL_TRIANGLES, 0, m_toolVertexCount);
+        m_toolVao.release();
+    }
+    m_depthProg->release();
+    glDisable(GL_POLYGON_OFFSET_FILL);
+    glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
+    const qreal dpr = devicePixelRatioF();
+    glViewport(0, 0, int(std::lround(width() * dpr)), int(std::lround(height() * dpr)));
+    return true;
+}
+
+void Viewer::paintFloor(const QMatrix4x4 &mvp) {
+    const Bounds b = m_mesh.bounds();
+    const Bounds sb = sceneBounds();
+    const QVector3D c = b.center();
+    const float r = b.size().length() * 1.1f, z = std::min(b.min.z(), sb.min.z()) - 0.02f;
+    std::vector<float> d;
+    for (const auto &[x, y] : {std::pair{-1.f, -1.f}, {1.f, -1.f}, {1.f, 1.f}, {-1.f, -1.f}, {1.f, 1.f}, {-1.f, 1.f}}) d.insert(d.end(), {c.x() + x * r, c.y() + y * r, z, 0, 0, 1, 1, 1, 1});
+    if (!m_floorVao.isCreated()) m_floorVao.create(), m_floorVbo.create();
+    m_floorVao.bind();
+    m_floorVbo.bind();
+    m_floorVbo.allocate(d.data(), int(d.size() * sizeof(float)));
+    for (int i = 0; i < 3; ++i) {
+        glEnableVertexAttribArray(GLuint(i));
+        glVertexAttribPointer(GLuint(i), 3, GL_FLOAT, GL_FALSE, 9 * sizeof(float), reinterpret_cast<void *>(size_t(i) * 3 * sizeof(float)));
+    }
+    m_floorProg->bind();
+    m_floorProg->setUniformValue("uMvp", mvp);
+    m_floorProg->setUniformValue("uView", QMatrix4x4());
+    m_floorProg->setUniformValue("uModel", QMatrix4x4());
+    m_floorProg->setUniformValue("uShadow", m_shadowXf);
+    m_floorProg->setUniformValue("uOffset", QVector3D());
+    m_floorProg->setUniformValue("uShadowMap", 0);
+    m_floorProg->setUniformValue("uTexel", 1.0f / 2048.0f);
+    m_floorProg->setUniformValue("uStrength", lightBackground() ? 0.34f : 0.55f);
+    m_floorProg->setUniformValue("uCenter", c);
+    m_floorProg->setUniformValue("uRadius", r);
+    glEnable(GL_BLEND);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE);
+    glDepthMask(GL_FALSE);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    m_floorProg->release();
+    m_floorVao.release();
+}
+
+QVector4D Viewer::clipPlane() const {
+    QVector4D pl(0, 0, 0, 0);
+    if (m_clipAxis <= 0) return pl;
+    const float sgn = m_clipFlip ? -1.f : 1.f;
+    pl[m_clipAxis - 1] = sgn;
+    pl[3] = sgn * float(m_clipPos);
+    return pl;
+}
+
+void Viewer::paintEdges(const QMatrix4x4 &mvp) {
+    if (m_edgesDirty) {
+        std::vector<LineVertex> v;
+        v.reserve(m_edges.size());
+        for (const QVector3D &p : m_edges) v.push_back({p, QVector3D(0.17f, 0.21f, 0.26f)});
+        if (!m_edgeVao.isCreated()) m_edgeVao.create(), m_edgeVbo.create();
+        m_edgeVao.bind();
+        m_edgeVbo.bind();
+        m_edgeVbo.allocate(v.data(), int(v.size() * sizeof(LineVertex)));
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(LineVertex), nullptr);
+        glEnableVertexAttribArray(1);
+        glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(LineVertex), reinterpret_cast<void *>(sizeof(QVector3D)));
+        m_edgeVao.release();
+        m_edgesDirty = false;
+    }
+    if (m_edges.empty() || m_clipAxis > 0) return;  // kesitte kesilen taraftaki kenarlar havada kalmasın
+    m_lineProg->bind();
+    m_lineProg->setUniformValue("uMvp", mvp);
+    m_edgeVao.bind();
+    glDrawArrays(GL_LINES, 0, int(m_edges.size()));
+    m_edgeVao.release();
+    m_lineProg->release();
+}
+
 void Viewer::paintGL() {
     glEnable(GL_DEPTH_TEST);  // QPainter (yakalama işareti) durumu değiştirebilir
     glDisable(GL_BLEND);
@@ -557,6 +854,17 @@ void Viewer::paintGL() {
 
     const QMatrix4x4 view = viewMatrix();
     const QMatrix4x4 mvp = projMatrix() * view;
+    const bool shaded = paintShadow();
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, m_shadowTex);
+    if (shaded && !m_lathe && m_pitch > 1.0f) paintFloor(mvp);
+    m_meshProg->bind();
+    m_meshProg->setUniformValue("uShadow", m_shadowXf);
+    m_meshProg->setUniformValue("uShadowOn", shaded ? 1 : 0);
+    m_meshProg->setUniformValue("uShadowMap", 0);
+    m_meshProg->setUniformValue("uTexel", 1.0f / 2048.0f);
+    m_meshProg->setUniformValue("uLightDir", m_lightDir);
+    m_meshProg->release();
 
     if (m_meshVertexCount > 0 && m_meshVisible) {
         m_meshProg->bind();
@@ -565,13 +873,7 @@ void Viewer::paintGL() {
         m_meshProg->setUniformValue("uOffset", QVector3D());
         m_meshProg->setUniformValue("uModel", QMatrix4x4());
         m_meshProg->setUniformValue("uClipOn", m_clipAxis > 0 ? 1 : 0);
-        if (m_clipAxis > 0) {
-            QVector4D pl(0, 0, 0, 0);
-            const float sgn = m_clipFlip ? -1.f : 1.f;
-            pl[m_clipAxis - 1] = sgn;
-            pl[3] = sgn * float(m_clipPos);
-            m_meshProg->setUniformValue("uClip", pl);
-        }
+        if (m_clipAxis > 0) m_meshProg->setUniformValue("uClip", clipPlane());
         m_meshVao.bind();
         glEnable(GL_POLYGON_OFFSET_FILL);
         glPolygonOffset(1.0f, 1.0f);
@@ -580,6 +882,7 @@ void Viewer::paintGL() {
         m_meshVao.release();
         m_meshProg->setUniformValue("uClipOn", 0);
         m_meshProg->release();
+        paintEdges(mvp);
     }
 
     if (m_toolVertexCount > 0) {

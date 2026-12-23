@@ -377,7 +377,7 @@ void MainWindow::onSimulate(bool uptoSelected) {
     m_player = std::make_unique<SimPlayback>(list, ctx, std::max(res, 0.4));
     m_simUpto = uptoSelected;
     m_simShownTool = nullptr;
-    m_viewer->setMesh(m_player->stockMesh());
+    m_viewer->replaceMesh(m_player->stockMesh());
     m_viewer->setStockVisible(false);
     m_showingSim = true;
     updateViewCard();

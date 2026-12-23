@@ -149,7 +149,7 @@ MillMachine buildMill(const Bounds &sbIn) {
     {
         MeshBuild b(M.parts[MillMachine::Column]);
         b.cbox(V(0, 250, TT - 890), V(2300, 2500, 120), 15, cDark);
-        b.cbox(V(0, 300, TT - 530), V(1700, 2100, 600), 30, cCast);
+        b.cbox(V(0, 300, TT - 530), V(1700, 2100, 608), 30, cCast);  // üstü tablanın üstünden 4 mm yüksek: aynı düzlemde çizgili görünmesin
         b.cbox(V(0, 250, TT - 260), V(2200, 2300, 60), 10, cGrey);
         for (int s = -1; s <= 1; s += 2) {
             b.box(V(s * 330, 100, TT - 210), V(45, 1800, 40), cGround);

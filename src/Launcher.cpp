@@ -72,7 +72,7 @@ protected:
         QPainter p(this);
         p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
         const QPalette &pal = palette();
-        const QColor base = pal.color(QPalette::Base), accent = kModeColors[m_mode];
+        const QColor base = currentTheme().ribbon.field, accent = kModeColors[m_mode];  // düğme stili renk geçişli: paletten düz renk gelmez
         const bool dark = currentTheme().dark, hot = underMouse() || hasFocus();
         const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
         QPainterPath card;
@@ -98,7 +98,7 @@ protected:
         const QRectF foot(r.left() + 18, top.bottom(), r.width() - 36, footH);
         modeIcon(m_mode).paint(&p, QRect(int(foot.left()), int(foot.top() + 18), 52, 52));
         const double tx = foot.left() + 68, tw = foot.right() - tx;
-        p.setPen(pal.color(QPalette::Text));
+        p.setPen(currentTheme().ribbon.text);
         p.setFont(condensedFont(24));
         p.drawText(QRectF(tx, foot.top() + 8, tw, 32), Qt::AlignLeft | Qt::AlignVCenter, text());
         QFont f = font();
