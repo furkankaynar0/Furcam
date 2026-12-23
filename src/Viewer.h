@@ -103,7 +103,8 @@ protected:
     void mouseReleaseEvent(QMouseEvent *e) override;
     void wheelEvent(QWheelEvent *e) override;
 
-private:
+protected:  // modelleme görünümü (ModelView) kamerayı ve seçimi kullanır
+    bool m_gridOn = true;
     struct LineVertex {
         QVector3D pos;
         QVector3D color;

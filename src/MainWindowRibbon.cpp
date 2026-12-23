@@ -3,6 +3,7 @@
 #include "ProjectGuard.h"
 #include "Checks.h"
 #include "MainWindow.h"
+#include "ModelWorkspace.h"
 #include "ToolLibraryDialog.h"
 #include "CadImport.h"
 #include <QCursor>
@@ -46,6 +47,7 @@
 #include <QScrollArea>
 #include <QSettings>
 #include <QSignalBlocker>
+#include <QStackedWidget>
 #include <QStatusBar>
 #include <QSyntaxHighlighter>
 #include <QTextBrowser>
@@ -61,7 +63,7 @@ constexpr int kRoleOp = Qt::UserRole + 1;    // İşlem indeksi (MainWindow.cpp 
 constexpr int kRoleFeat = Qt::UserRole + 2;  // Unsur indeksi
 constexpr int kRoleTool = Qt::UserRole + 3;  // Takım değiştir düğümü: T numarası
 
-enum Page { PageFile, PageSetup, PageFeatures, PageMachining, PageSim, PageNc };
+enum Page { PageFile, PageSetup, PageFeatures, PageMachining, PageSim, PageNc, PageModel };
 
 Pic opPic(OpType t) {
     switch (t) {
@@ -295,11 +297,11 @@ void MainWindow::buildMenus() {
                        V{QStringLiteral("Üst"), Viewer::View::Top, QStringLiteral("1"), Cmd::ViewTop},
                        V{QStringLiteral("Ön"), Viewer::View::Front, QStringLiteral("2"), Cmd::ViewFront},
                        V{QStringLiteral("Sağ"), Viewer::View::Right, QStringLiteral("3"), Cmd::ViewRight}}) {
-        QAction *a = act(v.icon, v.name, QStringLiteral("%1 görünüm (%2)").arg(v.name, v.key), [this, vv = v.v] { m_viewer->setView(vv); });
+        QAction *a = act(v.icon, v.name, QStringLiteral("%1 görünüm (%2)").arg(v.name, v.key), [this, vv = v.v] { activeView()->setView(vv); });
         bindKey(a, v.key, QStringLiteral("Görünüm"));
         vt->addAction(a);
     }
-    QAction *fit = act(Cmd::Fit, QStringLiteral("Tümünü sığdır"), QStringLiteral("Tümünü ekrana sığdır (F)"), [this] { m_viewer->fitAll(); });
+    QAction *fit = act(Cmd::Fit, QStringLiteral("Tümünü sığdır"), QStringLiteral("Tümünü ekrana sığdır (F)"), [this] { modelActive() ? m_modeler->view()->fitModel() : m_viewer->fitAll(); });
     bindKey(fit, QStringLiteral("F"), QStringLiteral("Görünüm"));
     vt->addAction(fit);
     vt->addSeparator();
@@ -661,11 +663,13 @@ void MainWindow::buildMenus() {
                     QStringLiteral("Sonuçları\nTemizle"));
     }
 
+    buildModelPage();
     buildEditActions();
     buildShortcutPanel();
     applyTheme(QSettings().value(QStringLiteral("ui/theme"), 0).toInt());
     connect(m_ribbon, &Ribbon::pageChanged, this, &MainWindow::onRibbonPage);
     connect(m_ribbon, &Ribbon::stepClicked, this, [this](int page) {
+        if (page == PageModel && !modelActive()) onRibbonPage(page);  // başlangıç ekranından dönüş
         // Simülasyon adımı: her şey hesaplıysa hemen başlar
         if (page != PageSim || m_ops.empty() || m_showingSim) return;
         for (const auto &o : m_ops)
@@ -680,6 +684,21 @@ void MainWindow::showRibbonPage(int page) { m_ribbon->setCurrentPage(page); }
 
 void MainWindow::onRibbonPage(int page) {
     if (!m_setupDock) return;
+    if (page == PageModel) {
+        // Modelleme kendi panelleriyle tam ekran çalışır
+        for (QDockWidget *o : {m_setupDock, m_featDock, m_opsDock, m_ncDock})
+            if (o->isVisible() && !o->isFloating() && !o->visibleRegion().isEmpty()) m_dockWidth[m_dockWide] = o->width();
+        for (QDockWidget *o : {m_setupDock, m_featDock, m_opsDock, m_ncDock, m_layersDock, m_keysDock})
+            if (o && !o->isFloating()) o->hide();
+        m_centerStack->setCurrentIndex(2);
+        updateUndoActions();
+        return;
+    }
+    if (modelActive()) {
+        m_modeler->accept();
+        m_centerStack->setCurrentIndex(1);
+        updateUndoActions();
+    }
     QDockWidget *d = m_opsDock;
     if (page == PageSetup) d = m_setupDock;
     else if (page == PageFeatures) d = m_featDock;
@@ -1332,6 +1351,7 @@ void MainWindow::applyTheme(int index) {
     applyAppTheme(t);
     m_ribbon->setColors(t.ribbon);
     m_viewer->setBackground(t.view1, t.view2);
+    if (m_modeler) m_modeler->applyColors();
     refreshOverlay();
     QSettings().setValue(QStringLiteral("ui/theme"), index);
     // Panellerin palette() başvurulu stilleri yeni renklerle yeniden çizilsin

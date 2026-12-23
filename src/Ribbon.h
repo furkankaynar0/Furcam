@@ -49,6 +49,9 @@ public:
     QToolButton *addSmall(QAction *a, QMenu *menu = nullptr);
     // Resimli strateji kartı
     QToolButton *addCard(QAction *a, const QString &label = QString(), QMenu *menu = nullptr);
+    void addSeparator();                       // düğme kümeleri arasında ince çizgi
+    void setSmallRows(int n) { m_smallRows = n; }   // küçük düğmeler sütunda kaçar (2 ya da 3)
+    void setCardWidth(int w) { m_cardWidth = w; }
     QString title() const { return m_title; }
     const QList<Entry> &entries() const { return m_entries; }
 
@@ -57,7 +60,7 @@ private:
     QString m_title;
     QHBoxLayout *m_row = nullptr;
     QVBoxLayout *m_smallCol = nullptr;
-    int m_smallCount = 0;
+    int m_smallCount = 0, m_smallRows = 3, m_cardWidth = 112;
     QList<Entry> m_entries;
 };
 
@@ -68,8 +71,9 @@ public:
     RibbonGroup *addGroup(const QString &title);
     // Kategori: soldaki düğmeye basınca kartları görünür
     RibbonGroup *addTab(const QString &title);
-    // Sağdaki ana komut düğmesi (ikisi bir sütun)
-    void addSide(QAction *a, const QString &label = QString());
+    void setTabColumns(int n) { m_tabCols = n; }   // kategori düğmeleri yan yana kaç tane
+    // Sağdaki ana komut düğmesi (ikisi bir sütun). big: tek başına büyük turuncu düğme
+    void addSide(QAction *a, const QString &label = QString(), bool big = false);
     int currentTab() const;
     void setCurrentTab(int i);
     int tabCount() const { return int(m_tabGroups.size()); }
@@ -81,7 +85,7 @@ private:
     QButtonGroup *m_catButtons = nullptr;
     QStackedWidget *m_tabStack = nullptr;
     QList<RibbonGroup *> m_groups, m_tabGroups;
-    int m_sideCount = 0;
+    int m_sideCount = 0, m_tabCols = 3;
 };
 
 class Ribbon : public QWidget {
@@ -93,6 +97,8 @@ public:
     QToolBar *quickAccess() const { return m_quick; }
     // İlk sayfa "Dosya" menüsüdür; sonrakiler numaralı adım olur
     RibbonPage *addPage(const QString &title);
+    // İş adımlarından ayrı bölüm: düğmesi adımların solunda, numarasız
+    RibbonPage *addModePage(const QString &title, const QIcon &icon, const QString &tip);
     RibbonPage *page(int i) const;
     int pageCount() const;
     int currentPage() const;
@@ -116,6 +122,9 @@ private:
     QWidget *m_steps = nullptr;
     QHBoxLayout *m_stepRow = nullptr;
     QList<StepButton *> m_stepButtons;
+    QHBoxLayout *m_topRow = nullptr;
+    QToolButton *m_mode = nullptr;
+    int m_modePage = -1;
     QToolBar *m_quick = nullptr;
     QLineEdit *m_search = nullptr;
     QStandardItemModel *m_commands = nullptr;

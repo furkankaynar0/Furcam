@@ -1,5 +1,6 @@
 // Geri al / yinele, Del ile silme, işlem kısayolları ve soldaki "Kısayollar" sekmesi
 #include "MainWindow.h"
+#include "ModelWorkspace.h"
 #include "Ribbon.h"
 #include "RibbonIcons.h"
 #include "Art.h"
@@ -86,6 +87,7 @@ void MainWindow::restoreState(UndoState &s) {
 }
 
 void MainWindow::undo() {
+    if (modelActive()) return m_modeler->undo();
     if (m_undo.empty()) {
         statusBar()->showMessage(QStringLiteral("Geri alınacak bir şey yok."), 3000);
         return;
@@ -101,6 +103,7 @@ void MainWindow::undo() {
 }
 
 void MainWindow::redo() {
+    if (modelActive()) return m_modeler->redo();
     if (m_redo.empty()) {
         statusBar()->showMessage(QStringLiteral("Yinelenecek bir şey yok."), 3000);
         return;
@@ -116,6 +119,13 @@ void MainWindow::redo() {
 }
 
 void MainWindow::updateUndoActions() {
+    if (modelActive()) {
+        for (auto &k : {std::pair{m_aUndo, m_modeler->canUndo()}, std::pair{m_aRedo, m_modeler->canRedo()}})
+            if (k.first) k.first->setEnabled(k.second);
+        if (m_aUndo) m_aUndo->setToolTip(QStringLiteral("Geri al (Ctrl+Z)"));
+        if (m_aRedo) m_aRedo->setToolTip(QStringLiteral("Yinele (Ctrl+Y)"));
+        return;
+    }
     if (m_aUndo) {
         m_aUndo->setEnabled(!m_undo.empty());
         m_aUndo->setToolTip(m_undo.empty() ? QStringLiteral("Geri al (Ctrl+Z)")
@@ -132,6 +142,7 @@ void MainWindow::updateUndoActions() {
 // Seçili işlem: sil, kopyala, taşı
 // ============================================================================================
 void MainWindow::deleteSelectedOp() {
+    if (modelActive()) return m_modeler->deleteKey();
     const int idx = m_selectedOp;
     if (idx < 0 || idx >= static_cast<int>(m_ops.size())) {
         statusBar()->showMessage(QStringLiteral("Silmek için İşlem panelinde bir işlem seçin."), 3000);

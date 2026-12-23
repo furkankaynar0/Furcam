@@ -66,6 +66,12 @@ QPushButton#ribbonCat:hover { color: @text; background: @accentSoft; }
 QPushButton#ribbonCat:checked { background: @sel; color: @selText; }
 QToolButton#ribbonSide { background: @field; border: 1px solid @border; border-radius: 8px; padding: 3px 12px; font-weight: bold; color: @text; }
 QToolButton#ribbonSide:hover { border-color: @accentBright; background: @accentSoft; }
+QToolButton#ribbonBig { background: @accent; border: 1px solid @accent; border-radius: 9px; padding: 3px 18px; font-weight: bold; font-size: 14px; color: @onAccent; }
+QToolButton#ribbonBig:hover { background: @accentBright; border-color: @accentBright; }
+QToolButton#ribbonBig:disabled { background: @bg; border-color: @border; color: @disabled; }
+QToolButton#ribbonMode { background: @field; border: 1px solid @border; border-radius: 10px; padding: 0 14px 0 9px; font-family: '@cond'; font-weight: bold; font-size: 15px; color: @text; }
+QToolButton#ribbonMode:hover { border-color: @accentBright; background: @accentSoft; }
+QToolButton#ribbonMode:checked { background: @accent; border-color: @accent; color: @onAccent; }
 QToolButton#ribbonArrow { border: none; background: transparent; }
 QToolButton#ribbonArrow:hover { background: @bg; }
 QScrollArea#ribbonScroll, QWidget#ribbonScrollBody { background: transparent; border: none; }
@@ -302,7 +308,7 @@ QToolButton *RibbonGroup::addLarge(QAction *a, const QString &label, QMenu *menu
 }
 
 QToolButton *RibbonGroup::addSmall(QAction *a, QMenu *menu) {
-    if (!m_smallCol || m_smallCount >= 3) {
+    if (!m_smallCol || m_smallCount >= m_smallRows) {
         m_smallCol = new QVBoxLayout;
         m_smallCol->setSpacing(1);
         m_smallCol->setAlignment(Qt::AlignVCenter);
@@ -313,7 +319,8 @@ QToolButton *RibbonGroup::addSmall(QAction *a, QMenu *menu) {
     b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     b->setIconSize(QSize(17, 17));
     b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    b->setFixedHeight(25);
+    b->setFixedHeight(m_smallRows == 2 ? 36 : 25);
+    if (m_smallRows == 2) b->setIconSize(QSize(22, 22));
     m_smallCol->addWidget(b);
     ++m_smallCount;
     return b;
@@ -324,11 +331,21 @@ QToolButton *RibbonGroup::addCard(QAction *a, const QString &label, QMenu *menu)
     m_row->setSpacing(8);
     QToolButton *b = make(a, QStringLiteral("ribbonCard"), label, menu);
     b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-    b->setIconSize(QSize(100, 48));
-    b->setFixedSize(112, 74);
+    b->setIconSize(QSize(std::min(100, m_cardWidth - 6), 48));
+    b->setFixedSize(m_cardWidth, 74);
     b->setCursor(Qt::PointingHandCursor);
     m_row->addWidget(b);
     return b;
+}
+
+void RibbonGroup::addSeparator() {
+    m_smallCol = nullptr;
+    auto *sep = new QFrame;
+    sep->setObjectName(QStringLiteral("ribbonGroupSep"));
+    sep->setFixedSize(1, 56);
+    m_row->addSpacing(3);
+    m_row->addWidget(sep);
+    m_row->addSpacing(3);
 }
 
 // ============================================================================================
@@ -386,7 +403,7 @@ RibbonGroup *RibbonPage::addTab(const QString &title) {
     b->setAutoDefault(false);
     b->setFixedSize(74, 35);
     b->setCursor(Qt::PointingHandCursor);
-    m_cats->addWidget(b, i / 3, i % 3);
+    m_cats->addWidget(b, i / m_tabCols, i % m_tabCols);
     m_catButtons->addButton(b, i);
     auto *body = new QWidget;
     auto *row = new QHBoxLayout(body);
@@ -407,7 +424,7 @@ void RibbonPage::setCurrentTab(int i) {
     if (m_catButtons && m_catButtons->button(i)) m_catButtons->button(i)->setChecked(true);
 }
 
-void RibbonPage::addSide(QAction *a, const QString &label) {
+void RibbonPage::addSide(QAction *a, const QString &label, bool big) {
     if (!m_side) {
         auto *w = new QWidget;
         m_side = new QGridLayout(w);
@@ -416,16 +433,20 @@ void RibbonPage::addSide(QAction *a, const QString &label) {
         m_lay->addWidget(w);
     }
     auto *b = new QToolButton;
-    b->setObjectName(QStringLiteral("ribbonSide"));
+    b->setObjectName(big ? QStringLiteral("ribbonBig") : QStringLiteral("ribbonSide"));
     b->setDefaultAction(a);
     b->setFocusPolicy(Qt::NoFocus);
     b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     b->setIconSize(QSize(17, 17));
     b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    b->setFixedHeight(33);
+    b->setFixedHeight(big ? 44 : 33);
     const QString text = QLatin1Char(' ') + (label.isEmpty() ? a->text() : label);  // simge ile yazı arasında boşluk
     b->setText(text);
     connect(a, &QAction::changed, b, [b, text] { b->setText(text); });
+    if (big) {  // kullanılmadığında yer kaplamaz
+        b->setVisible(a->isEnabled());
+        connect(a, &QAction::changed, b, [b, a] { b->setVisible(a->isEnabled()); });
+    }
     m_side->addWidget(b, m_sideCount % 2, m_sideCount / 2);
     ++m_sideCount;
 }
@@ -484,6 +505,7 @@ Ribbon::Ribbon(QWidget *parent) : QWidget(parent) {
     m_stepRow->setContentsMargins(4, 3, 4, 3);
     m_stepRow->setSpacing(3);
     h->addWidget(m_steps, 0, Qt::AlignVCenter);
+    m_topRow = h;
 
     auto *right = new QWidget;
     auto *rh = new QHBoxLayout(right);
@@ -572,6 +594,32 @@ RibbonPage *Ribbon::addPage(const QString &title) {
     return p;
 }
 
+RibbonPage *Ribbon::addModePage(const QString &title, const QIcon &icon, const QString &tip) {
+    auto *p = new RibbonPage;
+    m_stack->addWidget(p);
+    m_pages.push_back(p);
+    m_stepButtons.push_back(nullptr);
+    const int i = m_modePage = int(m_pages.size()) - 1;
+    m_mode = new QToolButton;
+    m_mode->setObjectName(QStringLiteral("ribbonMode"));
+    m_mode->setText(QLatin1Char(' ') + title);
+    m_mode->setIcon(icon);
+    m_mode->setIconSize(QSize(21, 21));
+    m_mode->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_mode->setToolTip(tip);
+    m_mode->setCheckable(true);
+    m_mode->setFixedHeight(36);
+    m_mode->setFocusPolicy(Qt::NoFocus);
+    m_mode->setCursor(Qt::PointingHandCursor);
+    m_topRow->insertWidget(m_topRow->indexOf(m_steps), m_mode, 0, Qt::AlignVCenter);
+    connect(m_mode, &QToolButton::clicked, this, [this, i] {
+        setCurrentPage(i);
+        m_mode->setChecked(true);
+        emit stepClicked(i);
+    });
+    return p;
+}
+
 RibbonPage *Ribbon::page(int i) const { return m_pages.value(i); }
 int Ribbon::pageCount() const { return int(m_pages.size()); }
 int Ribbon::currentPage() const { return m_stack->currentIndex(); }
@@ -582,6 +630,7 @@ void Ribbon::setCurrentPage(int i) {
     m_stack->setCurrentIndex(i);
     for (int k = 0; k < m_stepButtons.size(); ++k)
         if (m_stepButtons[k]) m_stepButtons[k]->setChecked(k == i);
+    if (m_mode) m_mode->setChecked(i == m_modePage);
     if (changed) emit pageChanged(i);
 }
 

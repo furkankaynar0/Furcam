@@ -2,6 +2,7 @@
 // Katmanlar paneli (model, kütük, çizim, unsur tipleri, takım yolları göster / gizle),
 // Takip (anlık X Y Z, G54'e göre) ve Bilgi Penceresi (durum mesajları geçmişi), Pencereler menüsü.
 #include "MainWindow.h"
+#include "ModelWorkspace.h"
 #include "ProjectGuard.h"
 #include "Ribbon.h"
 #include "RibbonIcons.h"
@@ -107,6 +108,8 @@ QWidget *MainWindow::buildStartPage() {
     auto *c1 = new QVBoxLayout;
     c1->addWidget(head(QStringLiteral("Yeni Dosyalar")));
     c1->addWidget(tile(Cmd::Machine, QStringLiteral("Freze"), QStringLiteral("Freze ortamı için yeni bir oturum"), [this] { showWorkspace(); }));
+    if (SolidModel::available())
+        c1->addWidget(tile(Cmd::ImportDxf, QStringLiteral("Modelleme"), QStringLiteral("Parçayı kendin çiz: serbest çizim ve katı model"), [this] { openModeler(); }));
     c1->addWidget(tile(Cmd::Part, QStringLiteral("Torna"), QStringLiteral("FurCam Torna'yı açar"), [this] {
         QString exe = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("FurCamTorna"));
 #ifdef Q_OS_WIN
@@ -206,7 +209,10 @@ void MainWindow::openRecent(const QString &path) {
 }
 
 void MainWindow::showWorkspace() {
-    if (m_centerStack) m_centerStack->setCurrentIndex(1);
+    if (!m_centerStack) return;
+    // Yeni açılan parça Parça adımında görünür
+    if (m_modeler && m_ribbon && m_ribbon->currentPage() == 6) m_ribbon->setCurrentPage(1);
+    m_centerStack->setCurrentIndex(1);
 }
 
 void MainWindow::showStartPage() {

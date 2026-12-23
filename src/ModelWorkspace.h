@@ -1,0 +1,164 @@
+#pragma once
+// Modelleme bölümü: solda model ağacı, ortada çizim / katı ekranı, sağda açık adımın ayarları. İş adımlarından (Parça ... NC Kod) ayrıdır;
+// "Parçaya aktar" biten modeli Parça adımına STEP olarak verir.
+#include "ModelView.h"
+#include "SolidModel.h"
+
+#include <QList>
+#include <QWidget>
+#include <functional>
+#include <map>
+#include <vector>
+
+class QAction;
+class QBoxLayout;
+class QFrame;
+class QLabel;
+class QLineEdit;
+class QPushButton;
+class QScrollArea;
+class QTimer;
+class QVBoxLayout;
+
+class ModelWorkspace : public QWidget {
+    Q_OBJECT
+public:
+    explicit ModelWorkspace(QWidget *parent = nullptr);
+
+    // Komut şeridinin eylemleri
+    QAction *toolAction(ModelView::Tool t) const { return m_toolActs.value(int(t)); }
+    enum Command { CExtrude, CCut, CRevolve, CSweep, CLoft, CHole, CFillet, CChamfer, CShell, CDraft, CPattern, CMirror, CCombine, CBlock, CCylinder, CRemoveFaces, CTransform, CSketch, CommandCount };
+    QAction *command(Command c) const { return m_cmdActs.value(int(c)); }
+    QAction *finishAction() const { return m_finish; }
+
+    ModelView *view() const { return m_view; }
+    SolidModel &model() { return m_model; }
+    bool isEmpty() const { return m_model.features.empty(); }
+    QJsonObject toJson() const { return m_hist.empty() ? QJsonObject() : m_hist[size_t(m_pos)]; }  // son onaylanan hal
+    void load(const QJsonObject &o);          // proje açıldı (boş nesne: temiz sayfa)
+    void applyColors();                       // tema
+    void setFileName(const QString &n);
+    // Açık STEP parçasını düzenlemek için: veri yoksa boş döner
+    std::function<QByteArray()> currentPart;
+
+    bool canUndo() const { return m_pos > 0; }
+    bool canRedo() const { return m_pos + 1 < int(m_hist.size()); }
+    void undo();
+    void redo();
+    void deleteKey();
+    void start(Command c);
+    void newSketch();
+    bool accept();                            // açık pencereyi Tamam ile kapatır
+    void cancel();
+    bool importFile(const QString &path);
+    bool isSketching() const { return m_view->sketchId() != 0; }
+    // Tanıtım parçaları (belge görüntüsü ve test)
+    void buildDemo(int stage);                // 1 çizim, 2 yükseltme penceresi açık, 3 bitmiş model
+    bool selfTest(QString *why);
+
+signals:
+    void transferRequested();
+    void changed();                           // belge değişti (kayıtlı değil işareti, geri al düğmeleri)
+    void sketchModeChanged(bool on);
+    void message(const QString &text);
+
+protected:
+    bool eventFilter(QObject *o, QEvent *e) override;
+    void keyPressEvent(QKeyEvent *e) override;
+
+private:
+    // --- belge ---
+    void commit(const QString &label);
+    void restore(const QJsonObject &doc);
+    void rebuild(bool fit = false);
+    void rebuildSoon();
+    void refreshTree();
+    void refreshCard();
+    void refreshView();
+    void edit(int id, bool isNew);
+    void closePanel();
+    void removeFeature(int id);
+    void moveFeature(int id, int dir);
+    void featureMenu(int id, const QPoint &global);
+    QString subtitle(const ModelFeature &f) const;
+    QString edgeText(const ModelRef &r) const;
+    QString faceText(const ModelRef &r) const;
+    std::vector<int> sketchesBefore(int id) const;
+    // --- panel ---
+    void buildPanel();
+    void placePanel();
+    void clearPanel();
+    ModelFeature *cur() { return m_model.find(m_edit); }
+    void setParam(const char *key, const QJsonValue &v, bool rebuildPanel = false);
+    QLabel *section(const QString &t);
+    QWidget *row(const QString &label, QWidget *field, const QString &tip = QString());
+    QLineEdit *number(const QString &label, double value, const QString &unit, std::function<void(double)> set, const QString &tip = QString());
+    QLineEdit *param(const QString &label, const char *key, double def, const QString &unit, const QString &tip = QString());
+    void toggle(const QString &label, bool on, std::function<void(bool)> set, const QString &tip = QString());
+    void combo(const QString &label, const QStringList &items, int at, std::function<void(int)> set, const QString &tip = QString());
+    void segments(const QStringList &items, int at, std::function<void(int)> set);
+    void note(const QString &t, bool warn = false);
+    QPushButton *button(const QString &t, const QString &icon, std::function<void()> fn);
+    void refList(const char *key, bool face);
+    void sketchPanel();
+    void planePanel();
+    void sketchCombo(const char *key, const QString &label);
+    void extrudePanel(ModelFeature &f);
+    void holePanel(ModelFeature &f);
+    void edgePanel(ModelFeature &f);
+    void patternPanel(ModelFeature &f);
+    void refreshNote();
+    void refreshPick();
+    void refreshRegions();
+    void updateArrow();
+    void setPlane(int plane);
+    void beginSketchEdit(int id);
+    void onPicked(int face, int edge, QVector3D p, bool add);
+    void addHole(int face, const QVector3D &p);
+    void importDialog();
+    void saveStepDialog();
+    void editCurrentPart();
+    void syncTools();
+
+    SolidModel m_model;
+    ModelView *m_view = nullptr;
+    QMap<int, QAction *> m_toolActs, m_cmdActs;
+    QAction *m_finish = nullptr;
+
+    std::vector<QJsonObject> m_hist;
+    std::vector<QString> m_labels;
+    int m_pos = 0;
+
+    // Sol panel
+    QWidget *m_side = nullptr;
+    QLabel *m_file = nullptr;
+    QVBoxLayout *m_tree = nullptr;
+    QWidget *m_treeBody = nullptr;
+    QPushButton *m_new = nullptr, *m_import = nullptr, *m_save = nullptr;
+
+    // Sağ pencere
+    QFrame *m_panel = nullptr;
+    QLabel *m_title = nullptr;
+    QScrollArea *m_scroll = nullptr;
+    QVBoxLayout *m_form = nullptr;
+    QLabel *m_note = nullptr, *m_noteIcon = nullptr;
+    QFrame *m_noteBox = nullptr;
+    QPushButton *m_ok = nullptr, *m_cancel = nullptr, *m_trash = nullptr;
+    QLineEdit *m_height = nullptr;       // okla değişen kutu
+    std::map<int, QLineEdit *> m_dimEdits;
+
+    // Alt kart
+    QFrame *m_card = nullptr;
+    QLabel *m_cardText = nullptr;
+    QPushButton *m_transfer = nullptr;
+
+    int m_edit = 0;                      // düzenlenen adım
+    bool m_isNew = false, m_choosing = false;  // choosing: çizim düzlemi seçiliyor
+    QJsonObject m_before;
+    int m_beforePos = 0;
+    int m_pending = -1;                  // çizim bitince açılacak komut
+    bool m_sameSize = false, m_pickTo = false;
+    double m_lastR = 3, m_lastC = 1;
+    QTimer *m_timer = nullptr;
+    QString m_fileName;
+};

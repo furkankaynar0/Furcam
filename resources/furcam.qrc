@@ -36,6 +36,39 @@
     <file>ikon/drill.png</file>
     <file>ikon/eraser.png</file>
     <file>ikon/eye.png</file>
+    <file>ikon/m_aynala.png</file>
+    <file>ikon/m_cakistir.png</file>
+    <file>ikon/m_cizgi.png</file>
+    <file>ikon/m_cizim.png</file>
+    <file>ikon/m_cogalt.png</file>
+    <file>ikon/m_cokgen.png</file>
+    <file>ikon/m_daire.png</file>
+    <file>ikon/m_dik.png</file>
+    <file>ikon/m_dikdortgen.png</file>
+    <file>ikon/m_dusey.png</file>
+    <file>ikon/m_egri.png</file>
+    <file>ikon/m_es_merkez.png</file>
+    <file>ikon/m_esit.png</file>
+    <file>ikon/m_kanal.png</file>
+    <file>ikon/m_kenar_al.png</file>
+    <file>ikon/m_kirp.png</file>
+    <file>ikon/m_kose_pah.png</file>
+    <file>ikon/m_kose_r.png</file>
+    <file>ikon/m_modelleme.png</file>
+    <file>ikon/m_ofset.png</file>
+    <file>ikon/m_olcu.png</file>
+    <file>ikon/m_orta_nokta.png</file>
+    <file>ikon/m_paralel.png</file>
+    <file>ikon/m_sabitle.png</file>
+    <file>ikon/m_sec.png</file>
+    <file>ikon/m_simetrik.png</file>
+    <file>ikon/m_tasi.png</file>
+    <file>ikon/m_teget.png</file>
+    <file>ikon/m_uzat.png</file>
+    <file>ikon/m_yardimci.png</file>
+    <file>ikon/m_yatay.png</file>
+    <file>ikon/m_yay.png</file>
+    <file>ikon/m_yazi.png</file>
     <file>ikon/factory.png</file>
     <file>ikon/fence.png</file>
     <file>ikon/file-code.png</file>
@@ -156,6 +189,23 @@
     <file>resim/t_yandelik.png</file>
     <file>resim/t_yanfreze.png</file>
     <file>resim/taban.png</file>
+    <file>resim/m_aynala.png</file>
+    <file>resim/m_birlestir.png</file>
+    <file>resim/m_blok.png</file>
+    <file>resim/m_cogalt.png</file>
+    <file>resim/m_delik.png</file>
+    <file>resim/m_delik_kapat.png</file>
+    <file>resim/m_dondur.png</file>
+    <file>resim/m_egim.png</file>
+    <file>resim/m_gecis.png</file>
+    <file>resim/m_kabuk.png</file>
+    <file>resim/m_kes.png</file>
+    <file>resim/m_pah.png</file>
+    <file>resim/m_radus.png</file>
+    <file>resim/m_silindir.png</file>
+    <file>resim/m_supur.png</file>
+    <file>resim/m_tasi.png</file>
+    <file>resim/m_yukselt.png</file>
     <file>resim/troko.png</file>
     <file>resim/w_4eks.png</file>
     <file>resim/w_delik.png</file>

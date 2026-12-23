@@ -1,5 +1,6 @@
 #include "Pictograms.h"
 #include "MainWindow.h"
+#include "ModelWorkspace.h"
 #include "NcCheckDialog.h"
 #include "FixtureDialog.h"
 #include "ProjectGuard.h"
@@ -97,6 +98,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         cl->addWidget(m_simBar);
         m_centerStack->addWidget(new QWidget);  // 0: başlangıç ekranı (aşağıda kurulur)
         m_centerStack->addWidget(central);       // 1: 3B çalışma alanı
+        m_modeler = new ModelWorkspace;
+        m_centerStack->addWidget(m_modeler);     // 2: Modelleme
     }
     m_viewCard = new ViewCard(m_viewer);
     connect(m_viewCard->primary(), &QPushButton::clicked, this, [this] {
@@ -1063,6 +1066,41 @@ int MainWindow::selfTest() {
             QFile::remove(prj);
             m_projectPath.clear();
         }
+    }
+    // Modelleme: çizimden katıya, ölçü değişimi, geri al, bütün pencereler, Parça adımına aktarma, projeye kaydetme
+    if (SolidModel::available()) {
+        step(QStringLiteral("modelleme"));
+        auto fail = [&](const QString &why) {
+            ++failures;
+            fprintf(stderr, "SELFTEST modelleme: %s\n", why.toUtf8().constData());
+        };
+        const auto ops = m_ops;
+        openModeler();
+        QString why;
+        if (!m_modeler->selfTest(&why)) fail(why);
+        m_modeler->buildDemo(3);
+        m_modeler->accept();
+        modelToPart();
+        if (modelActive()) fail(QStringLiteral("aktarınca Parça adımı açılmadı"));
+        if (!m_mesh.hasSurface() || m_cadData.isEmpty()) fail(QStringLiteral("parça STEP olarak gelmedi"));
+        int holes = 0;
+        for (const Feature &f : m_features) holes += f.type == Feature::Hole;
+        if (m_features.empty()) fail(QStringLiteral("unsur bulunamadı"));
+        const QString prj = QDir::temp().filePath(QStringLiteral("furcam_model.fcam"));
+        const QJsonObject doc = m_modeler->toJson();
+        if (!saveProjectTo(prj)) fail(QStringLiteral("kaydedilemedi"));
+        m_modeler->load({});
+        loadTestPart(0);
+        if (!openProject(prj)) fail(QStringLiteral("proje açılamadı"));
+        else if (m_modeler->toJson() != doc) fail(QStringLiteral("proje açılınca model farklı"));
+        else if (std::abs(m_modeler->model().exactBounds().size().x() - 188) > 0.01) fail(QStringLiteral("açılan modelin ölçüsü"));
+        QFile::remove(prj);
+        m_projectPath.clear();
+        m_modeler->load({});
+        fprintf(stderr, "SELFTEST modelleme bitti: %d unsur, %d delik\n", int(m_features.size()), holes);
+        loadTestPart(1);
+        m_ops = ops;
+        refreshTree();
     }
     // Geri al / yinele: sil, kopyala, taşı; kısayollar çakışmamalı
     {
