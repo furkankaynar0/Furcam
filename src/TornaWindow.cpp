@@ -7,6 +7,7 @@
 #include "CadImport.h"
 #include "CrashGuard.h"
 #include "LatheDialogs.h"
+#include "LatheAutoDialog.h"
 #include "LatheProject.h"
 #include "LatheWorkspace.h"
 #include "ProjectGuard.h"
@@ -333,6 +334,10 @@ void TornaWindow::buildLathePage() {
                          QStringLiteral("Parçanın işlenebilecek yerlerini unsur olarak bul: torna profili, ön / arka yüzey, kanal, diş, iç çap, eksen deliği, C ekseni delikleri"),
                          [this] { m_lathe->findFeatures(true); });
 
+    QAction *aAuto = act(cmdIcon(Cmd::FindFeatures), QStringLiteral("Unsur İşle"),
+                         QStringLiteral("Bulunan unsurlardan bütün işlemleri kurallarla kendiliğinden hazırla: alın, delik, kaba, bitirme, kanal, C ekseni, kesme"),
+                         [this] { m_lathe->autoProgram(true); });
+
     // ================= AYAR =================
     {
         RibbonPage *pg = m_ribbon->addPage(QStringLiteral("Parça"));
@@ -380,6 +385,7 @@ void TornaWindow::buildLathePage() {
         RibbonPage *pg = m_ribbon->addPage(QStringLiteral("Unsurlar"));
         RibbonGroup *g = pg->addGroup(QStringLiteral("Unsur"));
         g->addLarge(aFind, QStringLiteral("Unsur\nBul"));
+        g->addLarge(aAuto, QStringLiteral("Unsur\nİşle"));
         g->addLarge(act(cmdIcon(Cmd::FeatTurn), QStringLiteral("Unsurlar"), QStringLiteral("Bulunan unsurlar paneli"),
                         [this] { raisePanel(LatheWorkspace::PanelFeatures); }),
                     QStringLiteral("Unsur\nPaneli"));
@@ -402,9 +408,9 @@ void TornaWindow::buildLathePage() {
                {OpKind::WaveTurn, "Dalgaformu"}, {OpKind::RoughProfile, "Kaba profil"}, {OpKind::ThreadProfile, "Diş profili"},
                {OpKind::FaceGrooveRough, "Yan kaba kanal"}, {OpKind::FaceGrooveFinish, "Yan finish kanal"}});
         cards(QStringLiteral("İç"), {{OpKind::RoughID, "İç kaba"}, {OpKind::FinishID, "İç bitirme"}, {OpKind::GrooveID, "İç kanal"}, {OpKind::ThreadID, "İç diş"}});
-        cards(QStringLiteral("Delik"), {{OpKind::CenterDrill, "Punta"}, {OpKind::Drill, "Delme"}});
+        cards(QStringLiteral("Delik"), {{OpKind::CenterDrill, "Punta"}, {OpKind::Drill, "Delme"}, {OpKind::Tap, "Kılavuz"}});
         cards(QStringLiteral("C ekseni"),
-              {{OpKind::CDrillAxial, "Alından delik"}, {OpKind::CDrillRadial, "Yandan delik"}, {OpKind::CMillFace, "Alından freze"}, {OpKind::CMillSide, "Yandan freze"}});
+              {{OpKind::CDrillAxial, "Alından delik"}, {OpKind::CDrillRadial, "Yandan delik"}, {OpKind::CTapAxial, "Alından kılavuz"}, {OpKind::CTapRadial, "Yandan kılavuz"}, {OpKind::CMillFace, "Alından freze"}, {OpKind::CMillSide, "Yandan freze"}});
         RibbonGroup *g = pg->addTab(QStringLiteral("Araçlar"));
         g->addLarge(aStore, QStringLiteral("Takım\ndeposu"));
         g->addLarge(aTurret, QStringLiteral("Programdaki\ntakımlar"));
@@ -420,6 +426,7 @@ void TornaWindow::buildLathePage() {
         g->addLarge(aCuts, QStringLiteral("Kesme\ndeğerlerim"));
         g->addLarge(a3d, QStringLiteral("2D / 3D\ngörünüm"));
         pg->addSide(aFind, QStringLiteral("Unsur bul"));
+        pg->addSide(aAuto, QStringLiteral("Unsur işle"));
         pg->addSide(aCalc, QStringLiteral("Tümünü hesapla"));
     }
 
@@ -839,6 +846,8 @@ void TornaWindow::latheDemo(double simFraction, int tab) {
             return;
         }
         d = fd;
+    } else if (dlg[0] == QLatin1String("auto")) {
+        d = new LatheAutoDialog(LatheWorkspace::autoRules(), [this](const lathe::AutoRules &r) { return m_lathe->autoPlan(r); }, {}, 0, this);
     } else if (dlg[0] == QLatin1String("post")) {
         qputenv("FURCAM_LATHE_POSTSHOT", file.toLocal8Bit());
         m_lathe->postSettingsDialog();

@@ -16,6 +16,8 @@ Kalıp işleme odaklı, Windows için C++ ile yazılmış CAM programı. İki ay
 - **İşlem şablonu (v0.76):** Freze ve Torna'da İşleme > Araçlar > İşlem şablonları. Beğenilen işlemler ayarları ve takımlarıyla saklanır; yeni parçada unsurlar (cep, aynı çapta delik, diş, kanal) yeniden eşleşir, derinlikler parçaya göre ayarlanır.
 - **Kesme değerlerim (v0.76):** işleme sağ tık > "Kesme değerlerini sakla". Aynı takım, malzeme ve işlem türünde yeni işlem bu devir ve ilerlemeyle açılır (yıldız işareti). Tornada kesme hızı saklanır, devir çapa göre hesaplanır.
 - **Tezgah başı kağıdı (v0.76):** NC Kod > Tezgah kağıdı. Resim, sıfır yeri, bağlama, takımlar, işlemler ve süre A4 PDF olarak; her bağlama ayrı sayfa.
+- **Tornada kılavuz (v0.82):** eksende (G84), C ekseninde alından (G84) ve yandan (G88) kılavuz. Rijit kılavuz kodu M29 yazılır, Tezgah Ayarı'ndan değiştirilir ya da boş bırakılır (yüzer tutucu). İlerleme adımdan gelir; ön delik yoksa, çapı uymuyorsa ya da kısa kalıyorsa uyarır. Depoya M4 - M20 kılavuzlar eklendi.
+- **Tornada Unsur İşle (v0.82):** bulunan unsurlardan alın, punta, delik, kaba, bitirme, kanal, C ekseni ve kesme işlemlerini takımlarıyla kendiliğinden hazırlar. Liste eklenmeden önce gösterilir, takım numaraları orada verilir. Diş ve kılavuz modelden kesin anlaşılmadığı için işaretsiz gelir.
 
 Hedef makine: **Wellon VMC 1160, Mitsubishi M80 kontrol**, takım tutucu **BT40 ER32 pens**.
 

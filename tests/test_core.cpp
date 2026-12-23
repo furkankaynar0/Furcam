@@ -17,6 +17,7 @@
 #include "MachineModel.h"
 #include "MillMachine.h"
 #include "LatheFeatures.h"
+#include "LatheStrategy.h"
 #include "LatheProject.h"
 #include "ImageRelief.h"
 #include "Material.h"
@@ -4777,6 +4778,174 @@ static bool insideMesh(const Mesh &m, const QVector3D &p) {
     return n % 2 == 1;
 }
 
+// Tornada kılavuz: eksende G84 (M29), C ekseninde alından G84 / yandan G88, ön delik denetimi
+static void testLatheTap() {
+    using namespace lathe;
+    using lathe::Operation;
+    Job job;
+    QString err;
+    Mesh m = revolve(Poly{{0, 30}, {-60, 30}, {-60, 0}}, Poly{{0, 4.25}, {-30, 4.25}, {-32.6, 0}}, 96);
+    job.setup.axis = 2;
+    CHECK(extractProfile(m, job.setup, job.profile, &err));
+    job.stock.diameter = 62; job.stock.length = 90; job.stock.faceAllow = 1; job.stock.grip = 20;
+    int st = 1;
+    auto add = [&](ToolKind k, double d, bool tap) {
+        for (lathe::Tool t : standardCatalog())
+            if (t.kind == k && t.tap == tap && !t.endMill && std::abs(t.dia - d) < 1e-6) { t.station = st++; job.tools.push_back(t); return t.station; }
+        lathe::Tool t;
+        t.kind = k; t.dia = d; t.station = st++; t.vc = 25; t.feed = 0.1; t.name = QStringLiteral("Matkap");
+        job.tools.push_back(t);
+        return t.station;
+    };
+    const int d85 = add(ToolKind::Drill, 8.5, false), m10 = add(ToolKind::Drill, 10, true);
+    const int a5 = add(ToolKind::LiveAxial, 5, false), am6 = add(ToolKind::LiveAxial, 6, true);
+    const int r5 = add(ToolKind::LiveRadial, 5, false), rm6 = add(ToolKind::LiveRadial, 6, true);
+    // kılavuz ile matkap birbirinin yerine seçilmez, depo kaydı kılavuzu korur
+    CHECK(makeOperation(OpKind::Drill, job).p.station == d85 && makeOperation(OpKind::Tap, job).p.station == m10);
+    CHECK(makeOperation(OpKind::CDrillAxial, job).p.station == a5 && makeOperation(OpKind::CTapAxial, job).p.station == am6);
+    CHECK(makeOperation(OpKind::CDrillRadial, job).p.station == r5 && makeOperation(OpKind::CTapRadial, job).p.station == rm6);
+    lathe::Tool copy;
+    copy.fromJson(job.tool(m10)->toJson());
+    CHECK(copy.tap && near(copy.pitch, 1.5));
+
+    auto push = [&](OpKind k) { job.ops.push_back(makeOperation(k, job)); return job.ops.size() - 1; };
+    const size_t iD = push(OpKind::Drill);
+    job.ops[iD].p.depth = 30; job.ops[iD].p.fullDiaDepth = true;
+    const size_t iT = push(OpKind::Tap);
+    CHECK(near(job.ops[iT].p.depth, 25) && near(job.ops[iT].p.pitch, 1.5));
+    const size_t iA = push(OpKind::CDrillAxial);
+    job.ops[iA].p.depth = 20; job.ops[iA].p.holeCount = 3; job.ops[iA].p.pcd = 40;
+    const size_t iAT = push(OpKind::CTapAxial);
+    CHECK(job.ops[iAT].p.holeCount == 3 && near(job.ops[iAT].p.pcd, 40));
+    const size_t iR = push(OpKind::CDrillRadial);
+    job.ops[iR].p.depth = 15; job.ops[iR].p.holeCount = 2; job.ops[iR].p.radialZ = -45;
+    const size_t iRT = push(OpKind::CTapRadial);
+    for (size_t i = 0; i < job.ops.size(); ++i) {
+        CHECK(compute(job.ops[i], job, int(i)));
+        for (const QString &w : job.ops[i].warnings) std::fprintf(stderr, "  %s: %s\n", qPrintable(job.ops[i].title()), qPrintable(w));
+        CHECK(job.ops[i].warnings.isEmpty());
+    }
+    const PostSettings ps;
+    const QString code = postFanuc(job, ps);
+    if (qEnvironmentVariableIsSet("FURCAM_DUMP2")) std::fprintf(stderr, "%s\n", qPrintable(code));
+    const nc::Program np = nc::read(code, nc::Dialect::Lathe);  // NC Kontrol kendi kodumuza uyarı vermez
+    for (const nc::Issue &i : np.issues) std::fprintf(stderr, "  NC %d: %s\n", i.line, qPrintable(i.text));
+    CHECK(np.count(nc::Issue::Warning) == 0 && np.count(nc::Issue::Error) == 0);
+    const int rpm = job.ops[iT].p.rpm;
+    CHECK(code.contains(QStringLiteral("M05\nG00 X0. Z16. M08\nZ6.\nM29 S%1\nG84 X0. Z-25. F1.5\nG80\n").arg(rpm)));
+    const int la = job.ops[iAT].p.liveRpm, lr = job.ops[iRT].p.liveRpm;
+    CHECK(code.count(QStringLiteral("M29 S%1\nG84 Z-").arg(la)) == 3 && code.count(QStringLiteral("M29 S%1\nG88 X").arg(lr)) == 2);
+    CHECK(code.contains(QStringLiteral(" F%1.").arg(la)));  // M6x1: mm/dk = devir
+    const lathe::SimResult sr = simulate(job);
+    for (const QString &w : sr.warnings) std::fprintf(stderr, "  kılavuz sim: %s\n", qPrintable(w));
+    CHECK(sr.warnings.isEmpty());
+    // yüzer tutucu: M29 yazılmaz; ayar kayıtta kalır
+    PostSettings p2 = ps;
+    p2.tapM.clear();
+    p2.liveTapM.clear();
+    PostSettings p3;
+    p3.fromJson(p2.toJson());
+    CHECK(p3.tapM.isEmpty() && !postFanuc(job, p3).contains(QStringLiteral("M29")));
+    // uyarılar: ön delik yok / yanlış çap / kısa delik
+    Job b = job;
+    b.ops = {job.ops[iT]};
+    compute(b.ops[0], b, 0);
+    CHECK(b.ops[0].warnings.join(' ').contains(QStringLiteral("Önce delik gerekli")));
+    b = job;
+    b.ops[iD].p.depth = 26;
+    compute(b.ops[iT], b, int(iT));
+    CHECK(b.ops[iT].warnings.join(' ').contains(QStringLiteral("dibe çarpabilir")));
+    for (lathe::Tool &t : b.tools) if (t.station == d85) t.dia = 9.5;
+    compute(b.ops[iT], b, int(iT));
+    CHECK(b.ops[iT].warnings.join(' ').contains(QStringLiteral("Ön delik")));
+    b = job;
+    b.ops[iAT].p.startAngle += 20;
+    compute(b.ops[iAT], b, int(iAT));
+    CHECK(!b.ops[iAT].warnings.isEmpty());
+}
+
+// Unsurlardan otomatik programlama: takımsız program, takımlar depodan
+static void testLatheAuto() {
+    using namespace lathe;
+    auto show = [](const char *name, const AutoPlan &p) {
+        std::fprintf(stderr, "%s\n", name);
+        for (const AutoRow &r : p.rows)
+            std::fprintf(stderr, "  [%c] T%d %s | %s | %s\n", r.ok ? 'x' : ' ', r.op.p.station, qPrintable(r.op.title()), qPrintable(r.target), qPrintable(r.note));
+        std::fprintf(stderr, "  eksik: %s | not: %s\n", qPrintable(p.missing.join("; ")), qPrintable(p.notes.join("; ")));
+    };
+    auto run = [](Job job, const AutoPlan &p) {  // işaretli satırlar programa girince simülasyon temiz olmalı
+        job.tools = p.tools;
+        job.ops.clear();
+        for (const AutoRow &r : p.rows)
+            if (r.ok) job.ops.push_back(r.op);
+        const lathe::SimResult sr = simulate(job);
+        for (const QString &w : sr.warnings) std::fprintf(stderr, "  sim: %s\n", qPrintable(w));
+        CHECK(sr.gougeArea < 0.05);
+        CHECK(!postFanuc(job, PostSettings()).isEmpty());
+    };
+    auto count = [](const AutoPlan &p, OpKind k) { int n = 0; for (const AutoRow &r : p.rows) n += r.op.kind == k; return n; };
+    const std::vector<lathe::Tool> depot = standardCatalog();
+    QString err;
+    Job job;
+    CHECK(extractProfile(makeTestShaft(), job.setup, job.profile, &err));
+    job.stock.diameter = 55; job.stock.length = 130; job.stock.faceAllow = 1; job.stock.grip = 30;
+    const std::vector<LatheFeature> fs = findLatheFeatures(job, nullptr, LatheFeatureOptions());
+    const AutoPlan p = planLatheAuto(job, fs, depot, AutoRules());
+    show("oto: mil", p);
+    CHECK(count(p, OpKind::Face) == 1 && count(p, OpKind::RoughOD) == 1 && count(p, OpKind::FinishOD) == 1 && count(p, OpKind::GrooveOD) >= 1);
+    CHECK(count(p, OpKind::Drill) == 1 && count(p, OpKind::CenterDrill) == 1 && count(p, OpKind::Part) == 1);
+    CHECK(p.rows.front().op.kind == OpKind::Face && p.rows.back().op.kind == OpKind::Part);
+    for (const AutoRow &r : p.rows) CHECK(r.ok == (r.op.kind != OpKind::ThreadOD));  // diş tahmini işaretsiz
+    std::set<int> st;
+    for (const lathe::Tool &t : p.tools) CHECK(st.insert(t.station).second);
+    CHECK(p.fromDepot.size() == p.tools.size());
+    run(job, p);
+    // programdaki takım önce ve kendi numarasıyla
+    Job j2 = job;
+    j2.tools = standardTools();
+    const AutoPlan p2 = planLatheAuto(j2, fs, depot, AutoRules());
+    show("oto: mil, programda takım var", p2);
+    for (const AutoRow &r : p2.rows)
+        if (r.op.kind == OpKind::Face || r.op.kind == OpKind::RoughOD) CHECK(r.op.p.station == 1);
+    run(j2, p2);
+    // kurallar: yalnız bitirme; JSON gidiş dönüş
+    AutoRules ru;
+    ru.face = ru.rough = ru.groove = ru.drill = ru.thread = ru.part = false;
+    AutoRules rj;
+    rj.fromJson(ru.toJson());
+    const AutoPlan p3 = planLatheAuto(job, fs, depot, rj);
+    CHECK(p3.rows.size() == 1 && p3.rows[0].op.kind == OpKind::FinishOD);
+    // burç: içi tornalanan boydan boya kademeli delik, ön matkap küçük seçilir
+    Job b;
+    b.setup.axis = 2;
+    CHECK(extractProfile(revolve(Poly{{0, 29}, {-1, 30}, {-50, 30}}, Poly{{0, 20}, {-20, 20}, {-20, 15}, {-50, 15}}, 96), b.setup, b.profile, &err));
+    b.stock.diameter = 65; b.stock.length = 100; b.stock.faceAllow = 1; b.stock.grip = 25;
+    const AutoPlan pb = planLatheAuto(b, findLatheFeatures(b, nullptr, LatheFeatureOptions()), depot, AutoRules());
+    show("oto: burç", pb);
+    CHECK(count(pb, OpKind::RoughID) == 1 && count(pb, OpKind::FinishID) == 1);
+    for (const AutoRow &r : pb.rows)
+        for (const lathe::Tool &t : pb.tools)
+            if (t.station == r.op.p.station && r.op.kind == OpKind::Drill) CHECK(t.dia <= 29 && t.dia >= 16);
+    run(b, pb);
+    // diş altı çapında kör delik: matkap + işaretsiz kılavuz önerisi
+    Job c;
+    c.setup.axis = 2;
+    CHECK(extractProfile(revolve(Poly{{0, 20}, {-40, 20}, {-40, 0}}, Poly{{0, 4.25}, {-25, 4.25}, {-27.6, 0}}, 96), c.setup, c.profile, &err));
+    c.stock.diameter = 45; c.stock.length = 80; c.stock.faceAllow = 1; c.stock.grip = 20;
+    if (qEnvironmentVariableIsSet("FURCAM_DUMP2")) for (const QPointF &q : c.profile.inner) std::fprintf(stderr, "  ic %.3f %.3f\n", q.x(), q.y());
+    const AutoPlan pc = planLatheAuto(c, findLatheFeatures(c, nullptr, LatheFeatureOptions()), depot, AutoRules());
+    show("oto: M10 delik", pc);
+    CHECK(count(pc, OpKind::Tap) == 1);
+    for (const AutoRow &r : pc.rows) if (r.op.kind == OpKind::Tap) CHECK(!r.ok && r.op.p.depth < 25 - 2 * 1.5 + 1e-6);
+    run(c, pc);
+    // boru kütük: matkap yok
+    b.stock.boreDia = 28;
+    const AutoPlan pt = planLatheAuto(b, findLatheFeatures(b, nullptr, LatheFeatureOptions()), depot, AutoRules());
+    show("oto: boru", pt);
+    CHECK(count(pt, OpKind::Drill) == 0 && count(pt, OpKind::FinishID) == 1);
+    run(b, pt);
+}
+
 static void testLatheCMill() {
     using namespace lathe;
     QTemporaryDir dir;
@@ -6523,6 +6692,7 @@ int main() {
     if (qEnvironmentVariableIsSet("FURCAM_TEST_MEM")) { testOpMemory(tmp.path()); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_A4")) { testAxis4(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_NC")) { testNcReader(); testPocketContourDrill(); testLathe(); testLatheCMill(); testWireEdm(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_LTAP")) { testLatheTap(); testLatheAuto(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_WIRE")) { testWireEdm(); testWireV059(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_ROUGH")) { testRoughV042(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_ZRANGE")) { testLatheZRange(); return g_fail ? 1 : 0; }
@@ -6573,6 +6743,8 @@ int main() {
     testLatheV038();
     testLatheZRange();
     testLatheHolders();
+    testLatheTap();
+    testLatheAuto();
     testLatheCMill();
     testLatheProjectFile();
     testMachineSim();

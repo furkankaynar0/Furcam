@@ -52,7 +52,7 @@ Poly hull(std::vector<QPointF> s) {
     return h;
 }
 
-bool isCAxis(OpKind k) { return k == OpKind::CDrillAxial || k == OpKind::CDrillRadial || isCMill(k); }
+bool isCAxis(OpKind k) { return isCDrill(k) || isCMill(k); }
 // C ekseni hareketinin dünya noktası (freze: alında kutupsal, yanda silindir üstünde)
 QVector3D cPoint(const Move &m) {
     const double c = m.c * kPi / 180;
@@ -302,7 +302,7 @@ QJsonObject PostSettings::toJson() const {
     o["programNumber"] = programNumber; o["programName"] = programName; o["shopName"] = shopName;
     o["maxRpm"] = maxRpm; o["spindleCCW"] = spindleCCW; o["g28Home"] = g28Home; o["g28OneLine"] = g28OneLine; o["toolChangeX"] = toolChangeX;
     o["toolChangeZ"] = toolChangeZ; o["optionalStop"] = optionalStop; o["chipConveyor"] = chipConveyor;
-    o["arcs"] = arcs; o["tolerance"] = tolerance; o["cAxisOn"] = cAxisOn; o["cAxisOff"] = cAxisOff; o["liveDir"] = liveDir; o["workOffset"] = workOffset; o["polarRapidFeed"] = polarRapidFeed;
+    o["arcs"] = arcs; o["tolerance"] = tolerance; o["cAxisOn"] = cAxisOn; o["cAxisOff"] = cAxisOff; o["liveDir"] = liveDir; o["tapM"] = tapM; o["liveTapM"] = liveTapM; o["workOffset"] = workOffset; o["polarRapidFeed"] = polarRapidFeed;
     o["barFeed"] = barFeed; o["barStopStation"] = barStopStation; o["barStopZ"] = barStopZ; o["barDwell"] = barDwell;
     o["barOpenM"] = barOpenM; o["barCloseM"] = barCloseM; o["barPushM"] = barPushM; o["partCountM"] = partCountM; o["barLoop"] = barLoop;
     o["catcherInM"] = catcherInM; o["catcherOutM"] = catcherOutM;
@@ -325,6 +325,8 @@ void PostSettings::fromJson(const QJsonObject &o) {
     cAxisOn = o.value("cAxisOn").toString(cAxisOn);
     cAxisOff = o.value("cAxisOff").toString(cAxisOff);
     liveDir = o.value("liveDir").toInt(liveDir);
+    tapM = o.value("tapM").toString(tapM);
+    liveTapM = o.value("liveTapM").toString(liveTapM);
     polarRapidFeed = std::clamp(o.value("polarRapidFeed").toDouble(polarRapidFeed), 100.0, 20000.0);
     workOffset = std::clamp(o.value("workOffset").toInt(workOffset), 54, 59);
     barFeed = o.value("barFeed").toBool(barFeed);
@@ -780,6 +782,17 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
                     if (lastC > 1e29 && p.coolant) e.add(QStringLiteral("M08"));
                     lastC = m.c;
                 }
+                if (isTap(op.kind) && m.type != Move::Rapid) {
+                    // iniş ve ters dönüşle çıkış tek çevrim: alından G84, yandan G88. İlerleme mm/dk = adım x devir
+                    if (!s.liveTapM.isEmpty()) e.add(QStringLiteral("%1 S%2").arg(s.liveTapM).arg(std::max(1, p.liveRpm)));
+                    const QString tf = num(p.pitch * std::max(1, p.liveRpm), 3);
+                    e.add(op.kind == OpKind::CTapAxial ? QStringLiteral("G84 Z%1 F%2").arg(num(m.z), tf) : QStringLiteral("G88 X%1 F%2").arg(num(2 * m.r), tf));
+                    e.add(QStringLiteral("G80"));
+                    e.lastG.clear();
+                    e.lastF.clear();
+                    if (i + 1 < op.moves.size() && op.moves[i + 1].type != Move::Rapid) ++i;
+                    continue;
+                }
                 e.move(m.type == Move::Rapid ? QStringLiteral("G00") : QStringLiteral("G01"), m.z, m.r, m.type == Move::Rapid ? QString() : LF);
             }
             e.add(QStringLiteral("M67"));
@@ -799,7 +812,9 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
             // devir tek yerden: işlemdeki Devir (G97). Sınır: tezgah ayarındaki iş mili en yüksek devri
             const int rpm = (threadOp || drillOp) && !p.rpmDirect ? (threadOp ? threadRpm(p, s.maxRpm) : drillRpm(p, t, s.maxRpm))
                             : p.css ? rpmFromVc(p.vc, rpmRefDia(op, job), s.maxRpm) : std::min(p.rpm, s.maxRpm);
-            if (!contTool || std::max(1, rpm) != lastRpm) e.add(QStringLiteral("G97 S%1 %2").arg(std::max(1, rpm)).arg(M3));
+            if (op.kind == OpKind::Tap && !s.tapM.isEmpty()) {  // rijit kılavuz: iş mili durur, dönüşü M29 + G84 verir
+                e.add(QStringLiteral("M05"));
+            } else if (!contTool || std::max(1, rpm) != lastRpm) e.add(QStringLiteral("G97 S%1 %2").arg(std::max(1, rpm)).arg(M3));
             lastRpm = std::max(1, rpm);
         }
         // yaklaşma: dış işlemde parça boyu içindeyse önce kütük çapının dışında Z'ye, sonra X'e
@@ -851,6 +866,21 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
             e.lastG = QStringLiteral("G00");
             e.lastX = xStart;
             e.lastZ = zs + 5;
+        } else if (op.kind == OpKind::Tap) {
+            // Kılavuz: G84 (G99'da F = adım). Çevrim başladığı Z'de biter, iş mili durur
+            const double zInit = op.moves.size() > 1 ? op.moves[1].z : job.stock.faceAllow + p.clearance;
+            double zEnd = zInit;
+            for (const Move &m : op.moves) zEnd = std::min(zEnd, m.z);
+            e.add(QStringLiteral("Z%1").arg(num(zInit)));
+            if (!s.tapM.isEmpty()) e.add(QStringLiteral("%1 S%2").arg(s.tapM).arg(lastRpm));
+            e.add(QStringLiteral("G84 X0. Z%1 F%2").arg(num(zEnd), num(p.pitch, 4)));
+            e.add(QStringLiteral("G80"));
+            e.add(QStringLiteral("G00 Z%1").arg(num(op.moves.back().z)));
+            e.lastG = QStringLiteral("G00");
+            e.lastX = 0;
+            e.lastZ = op.moves.back().z;
+            e.lastF.clear();
+            lastRpm = -1;
         } else if (op.kind == OpKind::Drill && ((p.drillCycle == 0 && p.peck > 0) || (p.drillCycle >= 1 && p.drillCycle <= 3))) {
             // Delme çevrimleri: G74 (gagalama, talaş kırma), G83 (gagalama / tek dalış), G81 (tek dalış)
             double zEnd = 1e30;
