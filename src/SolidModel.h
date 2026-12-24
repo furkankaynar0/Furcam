@@ -44,7 +44,7 @@ struct ModelRef {
 struct ModelFeature {
     enum Type {
         SketchF, Extrude, Revolve, Sweep, Loft, Hole, Fillet, Chamfer, Shell, Draft, Pattern, Mirror, Combine, Transform,
-        Block, Cylinder, Import, RemoveFaces, Mold, Standard, Gear, TypeCount
+        Block, Cylinder, Import, RemoveFaces, Mold, Standard, Gear, Electrode, TypeCount
     };
     enum Op { Add, Cut, NewBody };
     int id = 0;

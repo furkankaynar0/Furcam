@@ -57,6 +57,7 @@ void MainWindow::buildModelPage() {
     z->addCard(m_modeler->checkAction());
     z->addCard(m_modeler->command(W::CMold));
     z->addCard(m_modeler->command(W::CStandard));
+    z->addCard(m_modeler->command(W::CElectrode));
     z->addSeparator();
     z->addCard(m_modeler->command(W::CGear));
     z->addSeparator();

@@ -16,6 +16,8 @@
 //            slide (yan maça çıkar), slm (kenar payı), sla (yan yüz açısı), slp (bölme yüzeyine kadar)
 //  Standard  kind (moldparts::Kind), size, d, fit, head, headH, plate, len, seal, play, away, what 0 delik + eleman / 1 yalnız delik / 2 yalnız eleman,
 //            face ya da plane+offset, pts [[x,y]]
+//  Electrode faces[] (kıvılcım yüzeyleri), side (yana taşma), ext (uzatma), base, bm (tabanın payı), bh (yüksekliği), fin / rough (tek yönde boşluk),
+//            which 0 finiş / 1 kaba / 2 ikisi, out 0 parçanın üstünde / 1 işlemeye hazır (yüzü yukarı)
 //  Gear      mod, teeth, pa, shift, play, inner, width, bore, key, x, y, z, axis, phase, op
 #include "SolidModel.h"
 #include "DraftCheck.h"
@@ -48,6 +50,7 @@
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepBuilderAPI_MakeSolid.hxx>
+#include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepBuilderAPI_Sewing.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
@@ -60,6 +63,7 @@
 #include <BRepLib.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepOffsetAPI_DraftAngle.hxx>
+#include <BRepOffset_MakeOffset.hxx>
 #include <BRepOffsetAPI_MakePipeShell.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
 #include <BRepOffsetAPI_ThruSections.hxx>
@@ -156,7 +160,7 @@ ModelFeature ModelFeature::fromJson(const QJsonObject &o) {
 
 QString ModelFeature::typeName(Type t) {
     static const char *n[] = {"Çizim", "Yükselt", "Döndür", "Süpür", "Geçiş", "Delik", "Radüs", "Pah", "Kabuk", "Eğim", "Çoğalt", "Aynala", "Birleştir",
-                              "Taşı / Ölçekle", "Blok", "Silindir", "STEP parça", "Yüzey sil", "Kalıp", "Kalıp elemanı", "Dişli"};
+                              "Taşı / Ölçekle", "Blok", "Silindir", "STEP parça", "Yüzey sil", "Kalıp", "Kalıp elemanı", "Dişli", "Elektrot"};
     return QString::fromUtf8(n[t]);
 }
 
@@ -1053,6 +1057,56 @@ MoldHalves splitMold(const Body &part, double z, double mx, double my, double up
         }
     }
     return o;
+}
+
+// a'nın yüzeyinden örnek noktaların b'nin yüzeyine en küçük ve en büyük uzaklığı
+std::pair<double, double> spread(const TopoDS_Shape &a, const TopoDS_Shape &b) {
+    const Mesh m = meshOf(a, 0.02);
+    const size_t step = std::max<size_t>(1, m.triangles.size() / 150);
+    TopoDS_Compound faces;   // katının içi değil, yüzeyi
+    BRep_Builder B;
+    B.MakeCompound(faces);
+    for (TopExp_Explorer ex(b, TopAbs_FACE); ex.More(); ex.Next()) B.Add(faces, ex.Current());
+    std::pair<double, double> r{1e300, 0};
+    for (size_t i = 0; i < m.triangles.size(); i += step) {
+        const QVector3D c = (m.triangles[i].v[0] + m.triangles[i].v[1] + m.triangles[i].v[2]) / 3;
+        BRepExtrema_DistShapeShape d(BRepBuilderAPI_MakeVertex(gp_Pnt(c.x(), c.y(), c.z())).Vertex(), faces);
+        if (!d.IsDone()) return {0, 1e300};
+        r.first = std::min(r.first, d.Value());
+        r.second = std::max(r.second, d.Value());
+    }
+    return r;
+}
+
+// Elektrotu her yandan kıvılcım boşluğu kadar küçültür (üst yüzü de iner). Olmazsa boş döner
+Body shrunk(const Body &e, double gap) {
+    GProp_GProps g;
+    BRepGProp::SurfaceProperties(e.s, g);
+    const double v0 = volumeOf(e.s), want = g.Mass() * gap;
+    for (const GeomAbs_JoinType join : {GeomAbs_Intersection, GeomAbs_Arc})
+        for (const bool full : {false, true}) {
+            try {
+                BRepOffset_MakeOffset mk;
+                mk.Initialize(e.s, -gap, 1e-4, BRepOffset_Skin, full, Standard_False, join);
+                mk.MakeOffsetShape();
+                if (!mk.IsDone() || mk.Shape().IsNull()) continue;
+                std::vector<TopoDS_Shape> v;
+                solidsOf(mk.Shape(), v);
+                if (v.empty())
+                    for (TopExp_Explorer ex(mk.Shape(), TopAbs_SHELL); ex.More(); ex.Next()) v.push_back(BRepBuilderAPI_MakeSolid(TopoDS::Shell(ex.Current())).Solid());
+                if (v.size() != 1) continue;
+                if (volumeOf(v[0]) < 0) v[0].Reverse();
+                // Hacim yaklaşık alan x boşluk kadar azalmalı; bozuk sonuç burada elenir
+                const double d = v0 - volumeOf(v[0]);
+                if (d < 0.7 * want || d > 1.05 * want || !BRepCheck_Analyzer(v[0]).IsValid()) continue;
+                // Her noktada boşluk var mı, fazla küçülen yer var mı (köşede en çok kök üç katı)
+                if (spread(v[0], e.s).first < gap - 0.025 || spread(e.s, v[0]).second > 1.8 * gap + 0.05) continue;
+                Body r;
+                r.s = v[0];
+                return r;
+            } catch (const Standard_Failure &) {}
+        }
+    return {};
 }
 
 bool readStep(const QByteArray &data, TopoDS_Shape &out) {
@@ -2011,6 +2065,138 @@ struct SolidModel::Impl {
             out.info += QStringLiteral("Bölüm dairesi Ø%1, diş ucu Ø%2, diş dibi Ø%3.").arg(mm(g.pitch), mm(f.flag("inner") ? g.root : g.tip), mm(f.flag("inner") ? g.tip : g.root));
             if (g.span > 0) out.info += QStringLiteral(" Kontrol: %1 diş üstünden %2 mm.").arg(g.span).arg(mm(g.w));
             if (g.undercut && !f.flag("inner")) out.info += QStringLiteral(" Diş sayısı az: diş dibi oyuluyor.");
+            break;
+        }
+        case ModelFeature::Electrode: {
+            needBody();
+            std::set<QString> keys;
+            Bnd_Box bb;
+            bb.SetGap(0);
+            for (const ModelRef &r : f.refs("faces")) {
+                const TopoDS_Face fc = findFace(in, r);
+                if (fc.IsNull()) continue;
+                keys.insert(in.names.get(fc));
+                BRepBndLib::AddOptimal(fc, bb, Standard_False, Standard_False);
+            }
+            if (keys.empty()) stop("Elektrotun işleyeceği cebin içine tıklayın.");
+            double x0, y0, z0, x1, y1, z1;
+            bb.Get(x0, y0, z0, x1, y1, z1);
+            const double side = std::max(0.0, f.num("side")), ext = f.num("ext", 5), bm = f.num("bm", 5), bh = f.num("bh", 15);
+            x0 -= side, x1 += side, y0 -= side, y1 += side;
+            if (x1 - x0 < 0.05 || y1 - y0 < 0.05 || z1 - z0 < 0.01) stop("Seçilen yüzeyler tek başına bir hacim çevirmiyor. Cebin tabanını ve duvarlarını birlikte seçin ya da Yana taşma verin.");
+            if (ext <= 0) stop("Uzatma sıfırdan büyük olmalı: taban parçaya değmemeli.");
+            const bool plate = f.flag("base", true);
+            if (plate && (bm < 0 || bh <= 0)) stop("Taban yüksekliği sıfırdan büyük olmalı.");
+            // ---- Boşluğun dolusu ----
+            Body box;
+            // Kutu yanlardan ve alttan biraz büyük: elektrotun yüzeyleri kutudan değil cepten gelsin
+            const double lap = 0.02;
+            BRepPrimAPI_MakeBox mb(gp_Pnt(x0 - lap, y0 - lap, z0 - lap), gp_Pnt(x1 + lap, y1 + lap, z1));
+            box.s = mb.Solid();
+            nameRest(box, tag + QStringLiteral("k"));
+            const Body fill = boolean(box, in, 1);
+            std::vector<TopoDS_Shape> sl;
+            solidsOf(fill.s, sl);
+            const double defl = std::clamp(diagonal(in.s) * 1e-4, 0.005, 0.05);
+            const draft::Columns col(meshOf(in.s, defl), {0, 0, 1});
+            double hit = 0, all = 0;
+            std::vector<Body> pieces;
+            for (const TopoDS_Shape &s : sl) {
+                Body p;
+                p.s = s;
+                bool mine = false;
+                for (TopExp_Explorer ex(s, TopAbs_FACE); ex.More(); ex.Next()) mine = mine || keys.count(fill.names.get(ex.Current()));
+                if (!mine) continue;
+                for (const Triangle &t : meshOf(s, defl).triangles) {
+                    const QVector3D c = (t.v[0] + t.v[1] + t.v[2]) / 3 - t.normal * float(3 * defl);
+                    const double a = QVector3D::crossProduct(t.v[1] - t.v[0], t.v[2] - t.v[0]).length() / 2;
+                    all += a;
+                    if (col.blocked({c.x(), c.y(), c.z()}, 1)) hit += a;
+                }
+                pieces.push_back(std::move(p));
+            }
+            if (pieces.empty()) stop("Seçilen yerde elektrotun gireceği boşluk yok.");
+            if (hit > std::max(0.5, 0.01 * all)) stop("Seçilen yerin üstü kapalı, elektrot yukarıdan giremez. Parçayı Taşı, ölçekle ile çevirip yeniden seçin.");
+            // ---- Boşluk verilmiş uçlar, uzatma ve taban ----
+            const int which = f.integer("which"), show = f.integer("out");
+            bool failed = false;
+            const double zb = z1 + ext, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+            const auto make = [&](double gap, const QString &nm) {
+                Body r;
+                for (const Body &p : pieces) {
+                    Body e = p;
+                    double top = z1;
+                    const auto topsOf = [&](const Body &b) {
+                        std::vector<TopoDS_Face> t;
+                        for (TopExp_Explorer ex(b.s, TopAbs_FACE); ex.More(); ex.Next()) {
+                            const ModelFace i = faceInfo(TopoDS::Face(ex.Current()));
+                            if (i.kind == ModelFace::Plane && i.normal.z > 0.9999 && std::abs(i.center.z - top) < 1e-4) t.push_back(TopoDS::Face(ex.Current()));
+                        }
+                        if (t.empty()) stop("Elektrotun üstü bulunamadı.");
+                        return t;
+                    };
+                    if (gap > 1e-6) {
+                        const Body q = shrunk(p, gap);
+                        if (q.s.IsNull()) failed = true;
+                        else e = q, top = z1 - gap;
+                    }
+                    // Üst yüzleri yukarı uzat
+                    for (const TopoDS_Face &t : topsOf(e)) {
+                        Body u;
+                        u.s = BRepPrimAPI_MakePrism(t, gp_Vec(0, 0, zb - top)).Shape();
+                        orient(u.s);
+                        e = boolean(e, u, 0);
+                    }
+                    r = r.s.IsNull() ? e : apply(r, e, ModelFeature::NewBody);
+                }
+                if (plate) {
+                    // Köşesi kesik taban: elektrot tezgaha ters bağlanmasın (parçada X- Y- köşesi)
+                    const double a = x0 - bm, b = x1 + bm, c = y0 - bm, d2 = y1 + bm, k = std::min({5.0, (b - a) / 4, (d2 - c) / 4});
+                    BRepBuilderAPI_MakePolygon mp;
+                    for (const auto &q : {gp_Pnt(a + k, c, zb), gp_Pnt(b, c, zb), gp_Pnt(b, d2, zb), gp_Pnt(a, d2, zb), gp_Pnt(a, c + k, zb)}) mp.Add(q);
+                    mp.Close();
+                    Body t;
+                    t.s = BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(mp.Wire()).Face(), gp_Vec(0, 0, bh)).Shape();
+                    orient(t.s);
+                    r = boolean(t, r, 0);
+                }
+                r.names = Names();
+                nameRest(r, tag + nm);
+                return r;
+            };
+            const double gf = f.num("fin", 0.1), gr = f.num("rough", 0.25);
+            if (gf < 0 || gr < 0 || gf > 2 || gr > 2) stop("Boşluk 0 ile 2 mm arasında olmalı (tek yönde).");
+            std::vector<std::pair<Body, double>> made;
+            if (which != 1) made.push_back({make(gf, QStringLiteral("f")), gf});
+            if (which != 0 && (show == 1 || which == 1)) made.push_back({make(gr, QStringLiteral("r")), gr});
+            bool crash = false;
+            try {
+                const Body hitBody = boolean(made[0].first, in, 2);
+                crash = volumeOf(hitBody.s) > 0.01;
+            } catch (const Err &) {}
+            if (show == 0) {
+                gp_Trsf t;
+                t.SetTranslation(gp_Vec(0, 0, (z1 - z0) + 20));
+                out.body = apply(in, moved(made[0].first, t, QString()), ModelFeature::NewBody);
+            } else {
+                out.body = Body();
+                double row = 0;
+                for (const auto &m2 : made) {  // merkezi X0 Y0, taban altı Z0, işleyen yüz üstte
+                    gp_Trsf t, r;
+                    t.SetTranslation(gp_Vec(-cx, -cy, -(plate ? zb + bh : zb)));
+                    r.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(1, 0, 0)), M_PI);
+                    gp_Trsf s;
+                    s.SetTranslation(gp_Vec(row, 0, 0));
+                    const Body b = moved(m2.first, s * r * t, QString());
+                    out.body = out.body.s.IsNull() ? b : apply(out.body, b, ModelFeature::NewBody);
+                    row += x1 - x0 + 2 * (plate ? bm : 0) + 20;
+                }
+            }
+            const auto mm = [](double v) { return QString::number(v, 'f', 2); };
+            out.info = QStringLiteral("Tezgahta (parça sıfırına göre): elektrot ortası X%1 Y%2, cebin dibi Z%3. ").arg(mm(cx), mm(cy), mm(z0));
+            out.info += plate ? QStringLiteral("Tabanın parçaya bakan yüzü tam derinlikte Z%1. Kesik köşe parçada X- Y- tarafı.").arg(mm(zb)) : QStringLiteral("Uzatmanın ucu tam derinlikte Z%1.").arg(mm(zb));
+            if (crash) out.note = QStringLiteral("Taban ya da uzatma parçaya çarpıyor. Uzatmayı büyütün ya da taban payını küçültün.");
+            else if (failed) out.note = QStringLiteral("Boşluk bu şekle verilemedi (köşe radüsü boşluktan küçük olabilir). Elektrot tam ölçüde çizildi: frezede yüzeye payı eksi boşluk kadar yazın.");
             break;
         }
         case ModelFeature::TypeCount: break;
