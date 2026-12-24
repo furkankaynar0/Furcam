@@ -1,5 +1,6 @@
 #include "LatheMilled.h"
 #include "Lathe3D.h"
+#include "LatheSpecial.h"
 
 #include "clipper2/clipper.h"
 #include <manifold/manifold.h>
@@ -18,7 +19,7 @@ constexpr double kPiM = 3.14159265358979323846;
 double rad(double deg) { return deg * kPiM / 180.0; }
 
 // Çalışma koordinatı: x, y = yarıçap bileşenleri (C = 0 yönü +x), z = torna Z
-bool isMilling(OpKind k) { return k == OpKind::CMillFace || k == OpKind::CMillSide || isCDrill(k); }
+bool isMilling(OpKind k) { return k == OpKind::CMillFace || k == OpKind::CMillSide || isCDrill(k) || k == OpKind::Polygon || k == OpKind::KeySlot; }
 
 int circleSegments(double r) { return std::clamp(int(std::ceil(2 * kPiM * std::sqrt(std::max(0.5, r)) * 2.2)), 20, 72); }
 
@@ -64,10 +65,39 @@ struct MilledStock::Impl {
     int op = 0, move = 0;             // cut bu işlemin bu hareketine kadar (dahil)
     std::map<int, Manifold> atStart;  // işlem başındaki hacim
 
+    void merge(std::vector<Manifold> parts) {
+        if (parts.empty()) return;
+        parts.push_back(cut);
+        cut = Manifold::BatchBoolean(parts, manifold::OpType::Add);
+        cut.Status();
+    }
+
+    // Poligon: kesit dışında kalan halka. Kama kanalı: kalem genişliğinde kutu
+    void addShaped(const Job &job, const Operation &op, const Tool &t, int from, int to) {
+        const double edge = t.refLeft ? 0 : -std::max(0.5, t.width);  // sol köşe
+        std::vector<Manifold> parts;
+        for (int i = std::max(1, from + 1); i <= to && i < int(op.moves.size()); ++i) {
+            const Move &a = op.moves[size_t(i - 1)], &b = op.moves[size_t(i)];
+            if (b.type == Move::Rapid || a.z - b.z < 1e-4 || std::abs(a.r - b.r) > 1e-6) continue;  // yalnız aynaya doğru kesme
+            if (op.kind == OpKind::KeySlot) {
+                parts.push_back(Manifold::Cube(vec3(b.r, op.p.keyWidth > 0 ? t.width : 1, a.z - b.z), false).Translate({0, -t.width / 2, b.z}).Rotate(0, 0, b.c));
+                continue;
+            }
+            manifold::SimplePolygon ring, hole;
+            const double R = job.stock.diameter / 2 + 2;
+            for (int k = 0; k < 96; ++k) ring.push_back({R * std::cos(2 * kPiM * k / 96), R * std::sin(2 * kPiM * k / 96)});
+            for (const QPointF &q : polygonSection(b.r, t.dia, t.teeth, 0, 240)) hole.push_back({q.x(), q.y()});
+            std::reverse(hole.begin(), hole.end());
+            parts.push_back(Manifold::Extrude({ring, hole}, a.z - b.z).Translate({0, 0, b.z + edge}));
+        }
+        merge(std::move(parts));
+    }
+
     // (from, to] hareketlerinin süpürdüğü hacmi ekler
     void add(const Job &job, const Operation &op, int from, int to) {
         const Tool *t = job.tool(op.p.station);
         if (!t || !isMilling(op.kind) || op.moves.empty()) return;
+        if (op.kind == OpKind::Polygon || op.kind == OpKind::KeySlot) { addShaped(job, op, *t, from, to); return; }
         const bool axial = op.kind == OpKind::CMillFace || op.kind == OpKind::CDrillAxial || op.kind == OpKind::CTapAxial;
         Cutter k;
         k.r = std::max(0.05, (t->tap ? t->tapDrillDia() : t->dia) / 2);

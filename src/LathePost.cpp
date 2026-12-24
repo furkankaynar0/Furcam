@@ -1,5 +1,6 @@
 // Torna: 2D malzeme simülasyonu, çevrim süresi ve Fanuc 0i-TF Plus postu (SMEC SL2500BM)
 #include "Lathe.h"
+#include "LatheSpecial.h"
 
 #include "clipper2/clipper.h"
 
@@ -52,7 +53,7 @@ Poly hull(std::vector<QPointF> s) {
     return h;
 }
 
-bool isCAxis(OpKind k) { return isCDrill(k) || isCMill(k); }
+bool isCAxis(OpKind k) { return isCDrill(k) || isCMill(k) || k == OpKind::KeySlot; }
 // C ekseni hareketinin dünya noktası (freze: alında kutupsal, yanda silindir üstünde)
 QVector3D cPoint(const Move &m) {
     const double c = m.c * kPi / 180;
@@ -168,8 +169,8 @@ SimResult simulate(const Job &job, int upToOp, int upToMove, SimCache *cache) {
         const Operation &op = job.ops[oi];
         const bool resumeHere = resumed && oi == startOp;
         if (!resumeHere) gouge.clear();
-        if (isCAxis(op.kind)) continue;
-        const bool threadOp = op.kind == OpKind::ThreadOD || op.kind == OpKind::ThreadID || op.kind == OpKind::ThreadProfile;  // diş modelde yok
+        if (isCAxis(op.kind) || op.kind == OpKind::Polygon) continue;  // dönel değil: LatheMilled keser
+        const bool threadOp = op.kind == OpKind::ThreadOD || op.kind == OpKind::ThreadID || op.kind == OpKind::ThreadProfile || op.kind == OpKind::Knurl;  // diş ve tırtıl modelde yok
         const Tool *t = job.tool(op.p.station);
         if (!t || op.moves.empty()) continue;
         const Poly shape = t->shape2D();
@@ -313,6 +314,7 @@ QJsonObject PostSettings::toJson() const {
     o["barFeed"] = barFeed; o["barStopStation"] = barStopStation; o["barStopZ"] = barStopZ; o["barDwell"] = barDwell;
     o["barOpenM"] = barOpenM; o["barCloseM"] = barCloseM; o["barPushM"] = barPushM; o["partCountM"] = partCountM; o["barLoop"] = barLoop;
     o["catcherInM"] = catcherInM; o["catcherOutM"] = catcherOutM;
+    o["polyOnM"] = polyOnM; o["polyOffM"] = polyOffM; o["waveOnM"] = waveOnM; o["waveOffM"] = waveOffM;
     return o;
 }
 void PostSettings::fromJson(const QJsonObject &o) {
@@ -348,6 +350,10 @@ void PostSettings::fromJson(const QJsonObject &o) {
     barLoop = o.value("barLoop").toBool(barLoop);
     catcherInM = o.value("catcherInM").toString(catcherInM);
     catcherOutM = o.value("catcherOutM").toString(catcherOutM);
+    polyOnM = o.value("polyOnM").toString(polyOnM);
+    polyOffM = o.value("polyOffM").toString(polyOffM);
+    waveOnM = o.value("waveOnM").toString(waveOnM);
+    waveOffM = o.value("waveOffM").toString(waveOffM);
 }
 
 namespace {
@@ -626,7 +632,8 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
         }
         const OpParams &p = op.p;
         const int nj = nextOp(oi);
-        const bool keepTool = nj >= 0 && job.ops[size_t(nj)].p.station == p.station && !isCAxis(op.kind) && !isCAxis(job.ops[size_t(nj)].kind);
+        const bool keepTool = nj >= 0 && job.ops[size_t(nj)].p.station == p.station && !isCAxis(op.kind) && !isCAxis(job.ops[size_t(nj)].kind) &&
+                              op.kind != OpKind::Polygon && job.ops[size_t(nj)].kind != OpKind::Polygon;
         e.add(QString());
         if (contTool) {
             e.add(QStringLiteral("(%1 - AYNI TAKIM %2)").arg(up(op.title()), t->tCode()));
@@ -777,7 +784,9 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
             if (!s.cAxisOn.isEmpty()) e.add(s.cAxisOn);
             e.add(QStringLiteral("G28 H0."));
             e.add(QStringLiteral("G98"));
-            e.add(QStringLiteral("G97 S%1 M%2").arg(std::max(1, p.liveRpm)).arg(s.liveDir));
+            const bool keySlot = op.kind == OpKind::KeySlot;  // iş mili ve tahrikli takım durur, yalnız vuruş
+            if (keySlot) e.add(QStringLiteral("(KAMA KANALI: DELIK %1 GENISLIK %2 DERINLIK %3)").arg(num(p.keyBore), num(p.keyWidth), num(p.keyDepth)));
+            else e.add(QStringLiteral("G97 S%1 M%2").arg(std::max(1, p.liveRpm)).arg(s.liveDir));
             const QString LF = num(p.liveFeed, 1);
             double lastC = 1e30;
             for (size_t i = 0; i < op.moves.size(); ++i) {
@@ -803,7 +812,7 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
                 e.move(m.type == Move::Rapid ? QStringLiteral("G00") : QStringLiteral("G01"), m.z, m.r, m.type == Move::Rapid ? QString() : LF);
             }
             e.add(QStringLiteral("M67"));
-            e.add(QStringLiteral("M15"));
+            if (!keySlot) e.add(QStringLiteral("M15"));
             if (p.coolant) e.add(QStringLiteral("M09"));
             if (!s.cAxisOff.isEmpty()) e.add(s.cAxisOff);
             e.add(QStringLiteral("G99"));
@@ -824,6 +833,10 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
             } else if (!contTool || std::max(1, rpm) != lastRpm) e.add(QStringLiteral("G97 S%1 %2").arg(std::max(1, rpm)).arg(M3));
             lastRpm = std::max(1, rpm);
         }
+        // Devir dalgalandırma: sabit devirli tornalama, kanal, kesme ve delikte. Diş, poligon ve çubuk çekmede olmaz
+        const bool wave = p.speedWave && !s.waveOnM.isEmpty() && opHasSpeedWave(op.kind) && !pulling;
+        if (p.speedWave && pulling && warnings) *warnings << QStringLiteral("%1: çubuk çekmeli kesmede devir dalgalandırma yazılmadı").arg(op.title());
+        if (wave) e.add(QStringLiteral("%1 (DEVIR DALGALANMA ACIK)").arg(up(s.waveOnM)));
         // yaklaşma: dış işlemde parça boyu içindeyse önce kütük çapının dışında Z'ye, sonra X'e
         // aynı takımla devam: takım önceki işlemin güvenli noktasında (dış: kütük çapı dışı, iç: delik ortası alın önü)
         const QString m08 = p.coolant && !coolantOn ? QStringLiteral(" M08") : QString();
@@ -862,17 +875,38 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
             const int mm = std::clamp(1 + p.springPasses, 1, 99);
             const int rr = std::clamp(int(std::lround(p.chamferOut * 10)), 0, 99);
             const double zs = p.threadStartZ();
-            const double xStart = outside ? 2 * (op.threadMajorR + 1) : 2 * (op.threadMajorR - op.threadHeight - 1);
+            // konik diş: X dişin sonundaki dip çapı, R başlangıç ile son arasındaki yarıçap farkı (dışta aynaya doğru büyür: eksi)
+            const double gS = threadGrow(p, outside, zs), gE = threadGrow(p, outside, p.threadEndZ());
+            const double xStart = outside ? 2 * (op.threadMajorR + 1 + std::max(gS, gE)) : 2 * (op.threadMajorR - op.threadHeight - 1 + std::min(gS, gE));
             if (std::abs(xStart - 2 * first.r) > 1e-3 || std::abs(zs - first.z) > 1e-3) e.lines << QStringLiteral("G00 X%1 Z%2").arg(num(xStart), num(zs));
             e.add(QStringLiteral("G76 P%1%2%3 Q%4 R%5").arg(mm, 2, 10, QChar('0')).arg(rr, 2, 10, QChar('0')).arg(p.infeedAngle, 2, 10, QChar('0'))
                       .arg(int(std::lround(p.minCut * 1000))).arg(num(p.finishAllow)));
-            e.add(QStringLiteral("G76 X%1 Z%2 P%3 Q%4 F%5").arg(num(2 * op.threadRootR), num(p.threadEndZ()))
+            e.add(QStringLiteral("G76 X%1 Z%2%3 P%4 Q%5 F%6").arg(num(2 * (op.threadRootR + gE)), num(p.threadEndZ()), std::abs(gS - gE) > 5e-4 ? QStringLiteral(" R") + num(gS - gE) : QString())
                       .arg(int(std::lround(op.threadHeight * 1000))).arg(int(std::lround(p.firstCut * 1000))).arg(num(P, 4)));
             e.lines << QStringLiteral("G00 X%1").arg(num(xStart));
             e.lines << QStringLiteral("Z%1").arg(num(zs + 5));
             e.lastG = QStringLiteral("G00");
             e.lastX = xStart;
             e.lastZ = zs + 5;
+        } else if (op.kind == OpKind::Knurl) {
+            // Tırtıl: dal, dipte dişler otursun diye dön, boyuna yürü, yine dön
+            const QString wait = p.dwell > 0 ? QStringLiteral("G04 U%1").arg(num(p.dwell, 2)) : QString();
+            for (size_t i = 1; i < op.moves.size(); ++i) {
+                const Move &m = op.moves[i];
+                e.move(m.type == Move::Rapid ? QStringLiteral("G00") : QStringLiteral("G01"), m.z, m.r, m.type == Move::Rapid ? QString() : num(p.feed * m.feedPct / 100.0, 3));
+                if (m.type == Move::Feed && !wait.isEmpty()) e.add(wait);
+            }
+        } else if (op.kind == OpKind::Polygon) {
+            // Poligon: takım ekseni milin 2 katı döner (P1 Q2), G50.2 ile ayrılır
+            if (!s.polyOnM.isEmpty()) e.add(QStringLiteral("%1 (POLIGON ACIK)").arg(up(s.polyOnM)));
+            e.add(QStringLiteral("G51.2 P1 Q%1 (%2 KOSE, ANAHTAR AGZI %3)").arg(p.polyReverse ? -2 : 2).arg(p.polySides).arg(num(p.polyAF)));
+            e.add(QStringLiteral("G04 U1."));
+            for (size_t i = 1; i < op.moves.size(); ++i) {
+                const Move &m = op.moves[i];
+                e.move(m.type == Move::Rapid ? QStringLiteral("G00") : QStringLiteral("G01"), m.z, m.r, m.type == Move::Rapid ? QString() : num(p.feed * m.feedPct / 100.0, 3));
+            }
+            e.add(QStringLiteral("G50.2"));
+            if (!s.polyOffM.isEmpty()) e.add(QStringLiteral("%1 (POLIGON KAPALI)").arg(up(s.polyOffM)));
         } else if (op.kind == OpKind::Tap) {
             // Kılavuz: G84 (G99'da F = adım). Çevrim başladığı Z'de biter, iş mili durur
             const double zInit = op.moves.size() > 1 ? op.moves[1].z : job.stock.faceAllow + p.clearance;
@@ -1108,6 +1142,7 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
             }
             flushChain();
         }
+        if (wave && !s.waveOffM.isEmpty()) e.add(QStringLiteral("%1 (DEVIR DALGALANMA KAPALI)").arg(up(s.waveOffM)));
         if (catcher && !s.catcherOutM.isEmpty()) e.add(QStringLiteral("%1 (PARCA TUTUCU GERI)").arg(up(s.catcherOutM)));
         if (t->isInternal()) {
             // bara delik içindeyse önce X'te delik ortasına (yolun çıkış çapına), sonra Z ile dışarı; G28 U0. ondan sonra

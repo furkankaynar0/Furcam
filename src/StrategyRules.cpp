@@ -573,7 +573,7 @@ struct Planner {
         const Feature &f = feats[size_t(fi)];
         const MillRule *rule = nullptr;
         for (const MillRule &r : rules.mills)
-            if (r.enabled && r.type == f.type) {
+            if (r.enabled && r.type == (f.variant == Feature::FreeIsland ? Feature::Cavity : f.type)) {
                 rule = &r;
                 break;
             }
@@ -581,6 +581,9 @@ struct Planner {
         const bool outside = f.type == Feature::OuterContour || f.type == Feature::Island;
         const double width = outside ? 1e9 : inscribedDiameter(f.boundary, f.islands);
         const double depth = std::max(0.0, f.topZ - f.bottomZ);
+        const QString what = f.variant == Feature::Plain ? rule->name : f.typeName();
+        if (f.variant == Feature::ContourOnly)
+            plan.notes << QStringLiteral("%1: ortadaki parça kopar, kontur işlemine tutma köprüsü ekleyin.").arg(f.describe());
         if (!outside && width < 0.5) {
             plan.notes << QStringLiteral("%1: çok dar, atlandı.").arg(f.describe());
             return;
@@ -598,7 +601,8 @@ struct Planner {
             if (t->stickout + 1e-6 < depth)
                 plan.notes << QStringLiteral("%1: T%2 boyu (%3) derinliğe (%4) yetmiyor.").arg(rule->name).arg(t->number).arg(num(t->stickout), num(depth));
             PlannedOp p;
-            p.type = s.op;
+            p.type = f.variant == Feature::ContourOnly && s.op == OpType::Pocket2D ? OpType::Contour2D : s.op;
+            p.toolOutside = f.variant == Feature::FreeIsland;
             p.stage = s.kind == MillKind::Rough ? 1 : 2;
             p.toolNumber = t->number;
             p.xyAllow = s.xyAllow;
@@ -606,7 +610,7 @@ struct Planner {
             p.stepOverPct = s.stepOverPct;
             p.stepDown = s.stepDown > 0 ? s.stepDown : std::max(0.5, t->diameter / 2.0);
             p.side = outside ? ContourSide::Outside : ContourSide::Inside;
-            p.name = QStringLiteral("%1 %2").arg(rule->name, millKindName(s.kind).toLower());
+            p.name = QStringLiteral("%1 %2").arg(what, millKindName(s.kind).toLower());
             add(p, fi, s.op == OpType::Pocket2D || s.op == OpType::Contour2D);
         }
         if (rules.opt.chamferEdges && (f.type == Feature::Pocket || f.type == Feature::OuterContour))
@@ -662,6 +666,7 @@ Plan planFeatures(const std::vector<Feature> &features, const std::vector<int> &
 
 void sortPlan(Plan &plan, const RuleSet &rules) {
     std::stable_sort(plan.ops.begin(), plan.ops.end(), [&](const PlannedOp &a, const PlannedOp &b) {
+        if (a.indexA != b.indexA) return a.indexA < b.indexA;  // her yüz bitince tabla döner
         if (a.stage != b.stage) return a.stage < b.stage;
         if (rules.opt.orderByTool && a.toolNumber != b.toolNumber) return a.toolNumber < b.toolNumber;
         return false;

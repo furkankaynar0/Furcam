@@ -2653,7 +2653,14 @@ std::vector<Feature> indexedFaceFeatures(const Mesh &mesh, double aDeg, double a
     Mesh m = mesh;
     m.transform(rotaryMatrix(aDeg, aY, aZ));
     std::vector<Feature> all = recognizeFeatures(m);
-    return filterFeatures(all, FeatureSearchOptions{});
+    std::vector<Feature> out = filterFeatures(all, FeatureSearchOptions{});
+    // Silindirik gövdedeki delikler sona eklenir (eski projelerdeki sıra değişmez)
+    for (const Feature &b : verticalBores(m))
+        if (std::none_of(out.begin(), out.end(), [&](const Feature &f) {
+                return f.diameter > 0 && std::hypot(f.center.x() - b.center.x(), f.center.y() - b.center.y()) < 0.1 && b.topZ < f.topZ + 0.1 && b.bottomZ > f.bottomZ - 0.1;
+            }))
+            out.push_back(b);
+    return out;
 }
 
 static bool computePath(Operation &op, const MachiningContext &ctx) {

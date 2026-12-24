@@ -25,7 +25,7 @@ public:
     MillOptionsDialog(FeatureSearchOptions &opts, QWidget *parent = nullptr);
 private:
     FeatureSearchOptions &m_opts;
-    QCheckBox *m_topZ;
+    QCheckBox *m_cap, *m_contourPocket, *m_contourIsland, *m_island3D;
 };
 
 class HoleOptionsDialog : public QDialog {
@@ -34,6 +34,6 @@ public:
     HoleOptionsDialog(FeatureSearchOptions &opts, QWidget *parent = nullptr);
 private:
     FeatureSearchOptions &m_opts;
-    QCheckBox *m_through, *m_blind, *m_group, *m_coaxial;
+    QCheckBox *m_through, *m_blind, *m_group, *m_coaxial, *m_radial;
     QDoubleSpinBox *m_maxDia;
 };

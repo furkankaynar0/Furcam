@@ -253,10 +253,10 @@ void addFace(std::vector<Feature> &out, const PolyPathD &node, double z, const H
 QString Feature::typeName() const {
     switch (type) {
     case Hole: return QStringLiteral("Delik");
-    case Pocket: return QStringLiteral("Cep");
+    case Pocket: return variant == ContourOnly ? QStringLiteral("Kontür cep") : QStringLiteral("Cep");
     case Cavity: return QStringLiteral("Serbest form boşluk");
     case Flat: return QStringLiteral("Düz yüzey");
-    case Island: return QStringLiteral("Ada");
+    case Island: return variant == FreeIsland ? QStringLiteral("3 boyut ada") : variant == EdgeIsland ? QStringLiteral("Kontür ada") : QStringLiteral("Ada");
     case OpenPocket: return QStringLiteral("Açık cep");
     case OuterContour: return QStringLiteral("Dış kontür");
     case StepBore: return coneAngle > 0 ? QStringLiteral("Havşa") : QStringLiteral("Delik havuzu");
@@ -281,10 +281,10 @@ QString Feature::describe() const {
             .arg(diameter, 0, 'f', 2)
             .arg(depth)
             .arg(topZ, 0, 'f', 2);
-    case Pocket: return QStringLiteral("Cep %1, %2 (Z%3)").arg(size, depth).arg(topZ, 0, 'f', 2);
+    case Pocket: return QStringLiteral("%1 %2, %3 (Z%4)").arg(typeName(), size, depth).arg(topZ, 0, 'f', 2);
     case Cavity: return QStringLiteral("Serbest form boşluk %1, %2 (Z%3)").arg(size, depth).arg(topZ, 0, 'f', 2);
     case Flat: return QStringLiteral("Düz yüzey Z%1, %2 mm²").arg(topZ, 0, 'f', 2).arg(area, 0, 'f', 0);
-    case Island: return QStringLiteral("Ada %1, yükseklik %2 (Z%3)").arg(size).arg(topZ - bottomZ, 0, 'f', 2).arg(topZ, 0, 'f', 2);
+    case Island: return QStringLiteral("%1 %2, yükseklik %3 (Z%4)").arg(typeName(), size).arg(topZ - bottomZ, 0, 'f', 2).arg(topZ, 0, 'f', 2);
     case OpenPocket: return QStringLiteral("Açık cep %1, %2 (Z%3)").arg(size, depth).arg(topZ, 0, 'f', 2);
     case OuterContour: return QStringLiteral("Dış kontür %1").arg(size);
     }
@@ -408,6 +408,29 @@ std::vector<Feature> recognizeFeatures(const Mesh &mesh, double res) {
                     extra.push_back(o);
                 }
             } else {
+                // Kenara dayanan çıkıntı: dışındaki şeridin bir kısmında daha alçak malzeme var, daha yüksek malzeme yok
+                {
+                    std::vector<std::vector<QPointF>> polys;
+                    for (double d : {0.4, 1.5})
+                        for (auto &q : inset(f.boundary, -d)) polys.push_back(q);
+                    std::vector<float> low;
+                    size_t all = 0, high = 0;
+                    forCells(polys, hm, [&](int i, int j) {
+                        const float h = hm.at(i, j);
+                        ++all;
+                        if (h > f.topZ + 0.3) ++high;
+                        else if (h > mb.min.z() + 0.05 && h < f.topZ - 0.3) low.push_back(h);
+                    });
+                    if (low.size() * 10 >= all && low.size() > 5 && high * 20 < all) {
+                        std::nth_element(low.begin(), low.begin() + static_cast<long>(low.size() / 2), low.end());
+                        Feature o = f;
+                        o.type = Feature::Island;
+                        o.variant = Feature::EdgeIsland;
+                        o.islands.clear();
+                        o.bottomZ = low[low.size() / 2];
+                        extra.push_back(o);
+                    }
+                }
                 // Model kenarına dayanan alçak düz yüzey: komşu (içerideki) yükseklik daha yüksekse açık cep
                 const double inside = ringMedian(f.boundary, true, any);
                 if (any && inside > f.topZ + 0.3) {
@@ -418,6 +441,38 @@ std::vector<Feature> recognizeFeatures(const Mesh &mesh, double res) {
                     o.topZ = inside;
                     extra.push_back(o);
                 }
+            }
+        }
+        // 3 boyut ada: düz yüzeyin ortasından yükselen, tepesinin çoğu düz olmayan bölge
+        for (const Feature &f : out) {
+            if (f.type != Feature::Flat) continue;
+            for (const auto &loop : f.islands) {
+                const double la = std::abs(Area(toPath(loop)));
+                if (la < 20.0) continue;
+                double top = f.topZ;
+                size_t n = 0, up = 0;
+                forCells(inset(loop, 0.3 + hm.res), hm, [&](int i, int j) {
+                    ++n;
+                    if (hm.at(i, j) > f.topZ + 0.1) ++up;
+                    top = std::max<double>(top, hm.at(i, j));
+                });
+                if (n < 5 || up * 10 < n * 9 || top < f.topZ + 0.3) continue;
+                double flatArea = 0;
+                for (const Feature &g : out)
+                    if (g.type == Feature::Flat && g.topZ > f.topZ + 0.3 && regionContains({loop}, g.boundary.front())) flatArea = std::max(flatArea, g.area);
+                if (flatArea > 0.5 * la) continue;
+                Feature o;
+                o.type = Feature::Island;
+                o.variant = Feature::FreeIsland;
+                o.boundary = loop;
+                if (Area(toPath(loop)) < 0) std::reverse(o.boundary.begin(), o.boundary.end());
+                o.topZ = top;
+                o.bottomZ = f.topZ;
+                o.area = la;
+                QPointF mn2, mx2;
+                bbox(loop, mn2, mx2);
+                o.center = (mn2 + mx2) / 2;
+                extra.push_back(o);
             }
         }
         // Dış kontür: tüm üçgenlerin XY izdüşümünün dış sınırı
@@ -530,7 +585,7 @@ std::vector<Feature> filterFeatures(const std::vector<Feature> &all, const Featu
         case Feature::Pocket: keep = o.pocket2D; break;
         case Feature::Cavity: keep = o.pocket3D; break;
         case Feature::Flat: keep = o.flatSurfaces; break;
-        case Feature::Island: keep = o.island2D; break;
+        case Feature::Island: keep = f.variant == Feature::FreeIsland ? o.island3D : f.variant == Feature::EdgeIsland ? o.contourIsland : o.island2D; break;
         case Feature::OpenPocket: keep = o.openPocket; break;
         case Feature::OuterContour: keep = o.openContour; break;
         case Feature::StepBore: {  // deliğiyle birlikte kalır
@@ -541,7 +596,24 @@ std::vector<Feature> filterFeatures(const std::vector<Feature> &all, const Featu
         }
         // Büyük dairesel açıklıklar delik değil cep olarak listelenir
         if (f.type == Feature::Hole && f.diameter > o.maxHoleDiameter) keep = o.pocket2D;
-        if (keep) out.push_back(f);
+        if (!keep) continue;
+        out.push_back(f);
+        Feature &k = out.back();
+        if (o.contourPocket && k.type == Feature::Pocket && k.through) k.variant = Feature::ContourOnly;
+        if (o.capPockets && k.type == Feature::Flat) {
+            const auto opening = [&](const std::vector<QPointF> &loop) {
+                const double la = std::abs(Area(toPath(loop)));
+                return std::any_of(all.begin(), all.end(), [&](const Feature &g) {
+                    return (g.type == Feature::Hole || g.type == Feature::Pocket || g.type == Feature::Cavity) && std::abs(g.topZ - k.topZ) < 0.05 &&
+                           std::abs(g.area - la) < 0.05 * la + 0.5 && regionContains({loop}, g.center);
+                });
+            };
+            for (size_t i = k.islands.size(); i-- > 0;)
+                if (opening(k.islands[i])) {
+                    k.area += std::abs(Area(toPath(k.islands[i])));
+                    k.islands.erase(k.islands.begin() + std::ptrdiff_t(i));
+                }
+        }
     }
     return out;
 }

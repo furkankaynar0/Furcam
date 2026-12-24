@@ -6,6 +6,7 @@
 #include <memory>
 #include "Simulation.h"
 #include "Features.h"
+#include "StrategyRules.h"
 #include "Geometry2D.h"
 #include "Material.h"
 #include "Mesh.h"
@@ -114,7 +115,8 @@ public:
     void setPartLayout(const PartLayout &l);
     void setupDemo();  // ekran görüntüsü
     void undercutDemo();
-    void tabDemo(bool dialog);  // tutma köprülü kontur
+    void tabDemo(bool dialog);
+    bool radialDemo();  // tutma köprülü kontur
     void backgroundDemo();
     void reviseDemo();
     void pathEditDemo(int pass);
@@ -202,8 +204,10 @@ private:
     void applyTheme(int index);                 // Theme.h listesindeki tema; seçim kalıcı
     QMenu *makeThemeMenu();
     void syncOriginFromUi();
-    void moveSetup(const QVector3D &d, bool part, bool stock);
+    void moveSetup(const QVector3D &d, bool part, bool stock, int fixture = -1);  // fixture: -1 kütükle birlikte
     void rotateSetup(int axis, double degrees, bool part, bool stock);
+    bool moveFixture(const QVector3D &d);  // kütüğe göre; mengene yalnız çene boyunca ve yukarı aşağı kayar
+    void turnFixture(double degrees);
     QString originDescription() const;
     void invalidateAfterTransform(const QMatrix4x4 &moved);  // moved: parçaya uygulanan dönüşüm
     void updateInfo();
@@ -214,6 +218,9 @@ private:
     void updateFeatureSelectionInTree();
     // Seçili unsurlar (yoksa boş): işlem sadece bunlarda çalışır
     std::vector<int> selectedFeatures() const;
+    struct SideFace { double a = 0; std::vector<Feature> features; std::vector<int> holes; };
+    std::vector<SideFace> sideHoles() const;
+    strat::Plan radialPlan(const strat::RuleSet &rules, const ToolLibrary &tools) const;
     // index: işlemin listedeki yeri (op listede değilse eklenecek / değişecek yer; -1: sona). Artık kaba öncekilere bakar.
     bool computeOp(Operation &op, int index = -1);
     // Yüzey seçerek işleme (MainWindowFaces.cpp)
@@ -390,7 +397,7 @@ private:
     std::vector<QAbstractButton *> m_gridZ;   // 3 düğme: üst, orta, alt
     class QRadioButton *m_refStock = nullptr;
     class QRadioButton *m_refPartBtn = nullptr;
-    QCheckBox *m_movePart = nullptr, *m_moveStock = nullptr, *m_rotPart = nullptr, *m_rotStock = nullptr;
+    QCheckBox *m_movePart = nullptr, *m_moveStock = nullptr, *m_rotPart = nullptr, *m_rotStock = nullptr, *m_moveFix = nullptr, *m_rotFix = nullptr;
     QDoubleSpinBox *m_moveStep = nullptr, *m_rotAngle = nullptr;
     int m_pickMode = 0;  // 0 yok, 1 sıfır noktası seç, 2 dönme merkezi seç
     bool m_rotCenterSet = false;

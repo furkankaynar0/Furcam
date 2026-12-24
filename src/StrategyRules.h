@@ -100,6 +100,9 @@ struct PlannedOp {
     double stepOverPct = 45, stepDown = 2;
     ContourSide side = ContourSide::Inside;
     double chamferWidth = 0.5;
+    bool toolOutside = false;  // takım, unsur sınırının dışında da gezer (3 boyut ada)
+    bool indexed = false;      // unsurlar parça indexA'ya döndürülünce görünen yüzdedir (radyal delik)
+    double indexA = 0;
 };
 
 struct Plan {

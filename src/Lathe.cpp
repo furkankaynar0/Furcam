@@ -1,5 +1,6 @@
 // Torna modu: profil çıkarma, takımlar, işlemler ve takım yolları (Lathe.h)
 #include "Lathe.h"
+#include "LatheSpecial.h"
 
 #include <QRegularExpression>
 
@@ -564,7 +565,8 @@ QStringList toolKindNames() {
     return {QStringLiteral("Dış tornalama"), QStringLiteral("İç tornalama (bara)"), QStringLiteral("Dış kanal"),
             QStringLiteral("İç kanal"),      QStringLiteral("Kesme"),              QStringLiteral("Dış diş"),
             QStringLiteral("İç diş"),        QStringLiteral("Matkap"),             QStringLiteral("Punta matkabı"),
-            QStringLiteral("Tahrikli eksenel"), QStringLiteral("Tahrikli radyal")};
+            QStringLiteral("Tahrikli eksenel"), QStringLiteral("Tahrikli radyal"), QStringLiteral("Tırtıl"),
+            QStringLiteral("Poligon kafası"), QStringLiteral("Kama kanalı kalemi")};
 }
 QString toolKindName(ToolKind k) { return toolKindNames().value(int(k)); }
 
@@ -717,6 +719,11 @@ Poly Tool::shape2D() const {
         s = {{0, 0}, {tip, r}, {L, r}, {L, -r}, {tip, -r}};
         return s;
     }
+    case ToolKind::Knurl: case ToolKind::Polygon: {  // teker / uç dairesi: referans parçaya en yakın köşe
+        const double w = std::max(0.5, width), z0 = refLeft ? 0 : -w, h = std::max(4.0, dia);
+        return {{z0, 0}, {z0 + w, 0}, {z0 + w, h}, {z0, h}};
+    }
+    case ToolKind::Broach: return {{0, 0}, {6, 0}, {6, -std::max(1.0, depthMax)}, {0, -std::max(1.0, depthMax)}};
     default: {
         const double r = std::max(0.1, (tap ? tapDrillDia() : dia) / 2);
         s = {{0, -r}, {30, -r}, {30, r}, {0, r}};
@@ -748,8 +755,15 @@ void Tool::deriveHolder() {
         if (D < 6 || D > 60) D = dia > 1 ? std::clamp(std::round(dia / 1.25), 8.0, 40.0) : 20.0;
         shankB = shankH = D;
         holderL = lenOf(L, 200);
-        holderF = kind == ToolKind::IDGroove ? std::max(0.68 * D, D / 2 + depthMax + 0.5) : 0.68 * D;
+        holderF = kind == ToolKind::IDGroove || kind == ToolKind::Broach ? std::max(0.68 * D, D / 2 + depthMax + 0.5) : 0.68 * D;
         headL = 0;
+        return;
+    }
+    if (kind == ToolKind::Polygon) {
+        roundShank = true;
+        shankB = shankH = 40;
+        holderL = 60;
+        holderF = headL = 0;
         return;
     }
     if (kind == ToolKind::Drill || kind == ToolKind::CenterDrill || isLive()) {
@@ -777,6 +791,7 @@ void Tool::deriveHolder() {
     const bool groove = kind == ToolKind::ODGroove || kind == ToolKind::Parting;
     holderF = groove ? shankB : shankB + 7;           // PCLNR 2525M12: f = 32
     headL = groove ? std::max(8.0, depthMax) + 12 : 32;
+    if (kind == ToolKind::Knurl) { holderF = (width + shankB) / 2; headL = dia + 12; }
 }
 
 QString Tool::shankText() const {
@@ -819,12 +834,13 @@ std::vector<Poly> Tool::holder2D() const {
     }
     case ToolKind::IDTurn:
     case ToolKind::IDThread:
-    case ToolKind::IDGroove: {
+    case ToolKind::IDGroove:
+    case ToolKind::Broach: {
         // yuvarlak saplı bara: eksen Z boyunca, bara ekseni uçtan f kadar merkeze doğru
         const double c = sg * f;  // bara ekseni (yerel r)
         double z0 = std::max(1.0, 0.25 * std::max(edgeLen, 4.0));
-        if (kind == ToolKind::IDGroove) {
-            const double w = std::max(0.2, width), zb = refLeft ? 0 : -w;
+        if (kind == ToolKind::IDGroove || kind == ToolKind::Broach) {
+            const double w = kind == ToolKind::Broach ? 6.0 : std::max(0.2, width), zb = refLeft || kind == ToolKind::Broach ? 0 : -w;
             z0 = zb;
             out.push_back({{zb, 0.0}, {zb + w, 0.0}, {zb + w, c + sg * b / 2}, {zb, c + sg * b / 2}});  // bıçak
             z0 = zb + w;
@@ -845,6 +861,17 @@ std::vector<Poly> Tool::holder2D() const {
         out.push_back({{z0, -b / 2}, {z0 + L, -b / 2}, {z0 + L, b / 2}, {z0, b / 2}});
         break;
     }
+    case ToolKind::Knurl: {
+        const double w = std::max(0.5, width), z0 = refLeft ? 0 : -w, h = std::max(headL, dia + 6), zs = z0 + w / 2 - b / 2;
+        out.push_back({{z0 - 4, dia * 0.35}, {z0 + w + 4, dia * 0.35}, {z0 + w + 4, h}, {z0 - 4, h}});  // çatal
+        out.push_back({{zs, h}, {zs + b, h}, {zs + b, L}, {zs, L}});
+        break;
+    }
+    case ToolKind::Polygon: {
+        const double w = std::max(0.5, width), z0 = (refLeft ? 0 : -w) + w, c = dia / 2;
+        out.push_back({{z0, c - b / 2}, {z0 + L, c - b / 2}, {z0 + L, c + b / 2}, {z0, c + b / 2}});
+        break;
+    }
     default: break;
     }
     return out;
@@ -861,6 +888,8 @@ QJsonObject Tool::toJson() const {
     o["centerline"] = centerline; o["feedPerMin"] = feedPerMin; o["clampDesc"] = clampDesc; o["groupCode"] = groupCode;
     o["codeNo"] = codeNo; o["library"] = library;
     o["endMill"] = endMill; if (tap) { o["tap"] = true; o["pitch"] = pitch; }
+    if (kind == ToolKind::Knurl) o["pitch"] = pitch;
+    if (kind == ToolKind::Polygon) o["teeth"] = teeth;
     o["fluteLen"] = fluteLen; o["roundShank"] = roundShank; o["shankB"] = shankB; o["shankH"] = shankH; o["holderL"] = holderL;
     o["holderF"] = holderF; o["headL"] = headL;
     if (favorite) o["favorite"] = true;
@@ -892,6 +921,7 @@ void Tool::fromJson(const QJsonObject &o) {
     endMill = o.value("endMill").toBool(endMill);
     tap = o.value("tap").toBool(false);
     pitch = o.value("pitch").toDouble(pitch);
+    teeth = std::clamp(o.value("teeth").toInt(teeth), 1, 12);
     fluteLen = o.value("fluteLen").toDouble(fluteLen);
     if (!o.contains("shankB")) deriveHolder();  // eski kayıt: tutucu kodundan
     else {
@@ -1079,6 +1109,34 @@ std::vector<Tool> standardCatalog() {
         tap(ToolKind::Drill, d, pt);
     for (ToolKind k : {ToolKind::LiveAxial, ToolKind::LiveRadial})
         for (const auto &[d, pt] : std::initializer_list<std::pair<double, double>>{{4, 0.7}, {5, 0.8}, {6, 1}, {8, 1.25}, {10, 1.5}}) tap(k, d, pt);
+    // Tırtıl tekerleri, poligon kafası, kama kanalı kalemleri
+    for (double pt : {0.6, 0.8, 1.0, 1.2, 1.6}) {
+        Tool t;
+        t.kind = ToolKind::Knurl; t.pitch = pt; t.width = 10; t.dia = 20; t.noseR = 0; t.shape = 'R'; t.edgeLen = 0;
+        t.vc = 25; t.feed = 0.15; t.doc = 0;
+        t.insert = QStringLiteral("Teker Ø20x10");
+        t.holder = QStringLiteral("Tırtıl kateri 2525");
+        t.name = QStringLiteral("Tırtıl %1 mm").arg(pt);
+        v.push_back(t);
+    }
+    for (const auto &[n, what] : std::initializer_list<std::pair<int, const char *>>{{3, "altıgen"}, {2, "kare"}, {4, "sekizgen"}}) {
+        Tool t;
+        t.kind = ToolKind::Polygon; t.teeth = n; t.dia = 80; t.width = 6; t.noseR = 0; t.shape = 'S'; t.edgeLen = 0;
+        t.vc = 200; t.feed = 0.05; t.doc = 0.5;
+        t.insert = QStringLiteral("%1 uç").arg(n);
+        t.holder = QStringLiteral("Poligon kafası Ø80");
+        t.name = QStringLiteral("Poligon kafası Ø80 %1 uç (%2)").arg(n).arg(QString::fromUtf8(what));
+        v.push_back(t);
+    }
+    for (const auto &[kw, bore, dm] : std::initializer_list<std::tuple<double, double, double>>{{4, 11, 3}, {5, 13, 3.5}, {6, 18, 4}, {8, 23, 5}, {10, 31, 5}, {12, 39, 5}, {14, 45, 6}}) {
+        Tool t;
+        t.kind = ToolKind::Broach; t.width = kw; t.dia = bore; t.depthMax = dm; t.noseR = 0; t.shape = 'S'; t.edgeLen = 0;
+        t.vc = 5; t.feed = 0; t.doc = 0;
+        t.insert = QStringLiteral("HSS-Co %1 mm").arg(kw);
+        t.holder = QStringLiteral("Kama kalemi Ø%1").arg(std::round(bore / 1.25));
+        t.name = QStringLiteral("Kama kanalı kalemi %1 mm").arg(kw);
+        v.push_back(t);
+    }
     int st = 1;
     for (Tool &t : v) t.station = st++ > 99 ? 99 : st - 1;
     for (Tool &t : v) t.station = 0;  // depoda istasyon yok: tarete eklerken verilir
@@ -1097,7 +1155,8 @@ QStringList opKindNames() {
             QStringLiteral("Dalgaformu Tornalama"),    QStringLiteral("Kaba Profil"),           QStringLiteral("Diş Profili"),
             QStringLiteral("Finish Kanal"),            QStringLiteral("Yan Kaba Kanal"),        QStringLiteral("Yan Finish Kanal"),
             QStringLiteral("Alından Freze (G12.1)"),  QStringLiteral("Yandan Freze (C ekseni)"),
-            QStringLiteral("Kılavuz (eksende)"),       QStringLiteral("Alından Kılavuz (C ekseni)"), QStringLiteral("Yandan Kılavuz (C ekseni)")};
+            QStringLiteral("Kılavuz (eksende)"),       QStringLiteral("Alından Kılavuz (C ekseni)"), QStringLiteral("Yandan Kılavuz (C ekseni)"),
+            QStringLiteral("Tırtıl"), QStringLiteral("Poligon Tornalama"), QStringLiteral("Kama Kanalı Vurma (iç)")};
 }
 QString opKindName(OpKind k) { return opKindNames().value(int(k)); }
 
@@ -1117,6 +1176,9 @@ ToolKind defaultToolKind(OpKind k) {
     case OpKind::CMillFace: return ToolKind::LiveAxial;
     case OpKind::CMillSide: return ToolKind::LiveRadial;
     case OpKind::ThreadProfile: return ToolKind::ODThread;
+    case OpKind::Knurl: return ToolKind::Knurl;
+    case OpKind::Polygon: return ToolKind::Polygon;
+    case OpKind::KeySlot: return ToolKind::Broach;
     case OpKind::FinishGroove: case OpKind::FaceGrooveRough: case OpKind::FaceGrooveFinish: return ToolKind::ODGroove;
     default: return ToolKind::ODTurn;
     }
@@ -1124,7 +1186,7 @@ ToolKind defaultToolKind(OpKind k) {
 
 bool opIsOutside(OpKind k, const Tool *t) {
     switch (k) {
-    case OpKind::RoughID: case OpKind::FinishID: case OpKind::GrooveID: case OpKind::ThreadID: return false;
+    case OpKind::RoughID: case OpKind::FinishID: case OpKind::GrooveID: case OpKind::ThreadID: case OpKind::KeySlot: return false;
     case OpKind::StraightTurn: case OpKind::WaveTurn: case OpKind::RoughProfile: case OpKind::ThreadProfile:
     case OpKind::FinishGroove:
         return !t || !t->isInternal();
@@ -1148,6 +1210,11 @@ bool opHasSimpleLeads(OpKind k) {
     case OpKind::Part: case OpKind::FaceGrooveRough: case OpKind::FaceGrooveFinish: return true;
     default: return false;
     }
+}
+
+bool opHasSpeedWave(OpKind k) {
+    return !isCDrill(k) && !isCMill(k) && !isTap(k) && k != OpKind::ThreadOD && k != OpKind::ThreadID && k != OpKind::ThreadProfile && k != OpKind::Knurl && k != OpKind::Polygon &&
+           k != OpKind::KeySlot;
 }
 
 bool toolFits(OpKind op, ToolKind t) {
@@ -1206,6 +1273,8 @@ QJsonObject OpParams::toJson() const {
     J(grooveFinishAllow) J(grooveFinishPass) J(grooveOrder) J(fgInnerDia) J(fgOuterDia) J(fgDepth) J(fgFaceZ) J(drillCycle) J(rpmDirect)
     J(millDoc) J(millStepPct) J(millSideAllow) J(millFloorAllow) J(millPlungePct) J(millSideMode)
     J(zRange) J(zrFrom) J(zrTo)
+    J(threadStd) J(threadSize) J(threadTaper) J(speedWave) J(knurlDia) J(knurlZ0) J(knurlZ1) J(knurlDepth) J(knurlCross)
+    J(polySides) J(polyAF) J(polyDia) J(polyZ0) J(polyZ1) J(polyReverse) J(keyBore) J(keyWidth) J(keyDepth) J(keyZ0) J(keyZ1) J(keyStep)
     J(partCorner) J(barPull) J(pullCount) J(pullDepth) J(pullZ) J(pullLast) J(pullCounter) J(pullM30Counts) J(pullDwellStop) J(pullDwellOpen) J(pullDwellClose) J(pullDwellStart)
 #undef J
     return o;
@@ -1231,6 +1300,8 @@ void OpParams::fromJson(const QJsonObject &o) {
     JD(grooveFinishAllow) JB(grooveFinishPass) JI(grooveOrder) JD(fgInnerDia) JD(fgOuterDia) JD(fgDepth) JD(fgFaceZ) JI(drillCycle) JB(rpmDirect)
     JD(millDoc) JD(millStepPct) JD(millSideAllow) JD(millFloorAllow) JD(millPlungePct) JI(millSideMode)
     JB(zRange) JD(zrFrom) JD(zrTo)
+    JI(threadStd) threadSize = o.value("threadSize").toString(threadSize); JD(threadTaper) JB(speedWave) JD(knurlDia) JD(knurlZ0) JD(knurlZ1) JD(knurlDepth) JB(knurlCross)
+    JI(polySides) JD(polyAF) JD(polyDia) JD(polyZ0) JD(polyZ1) JB(polyReverse) JD(keyBore) JD(keyWidth) JD(keyDepth) JD(keyZ0) JD(keyZ1) JD(keyStep)
     JI(partCorner) JB(barPull) JI(pullCount) JD(pullDepth) JD(pullZ) JB(pullLast) JB(pullCounter) JB(pullM30Counts) JD(pullDwellStop) JD(pullDwellOpen) JD(pullDwellClose) JD(pullDwellStart)
     // v0.38: "İlerleme Yüzdesi" kaldırıldı (ilerleme tek yerde): eski yüzde ilerlemeye katılır
     if (std::abs(feedPct - 100) > 1e-6) {
@@ -2596,7 +2667,10 @@ void computeThread(Operation &op, const Job &, const Tool &t, const ZSpan &span)
     if (p.threadZ1 >= p.threadZ0) { op.warnings << QStringLiteral("Diş sonu başlangıçtan geride olmalı"); return; }
     if (span.on && ze >= std::min(p.threadZ0, span.zt) - 1e-6) { op.warnings << QStringLiteral("Seçilen Z aralığında diş yok"); return; }
     threadEntryCheck(op, span, outside, rRoot, zs);
-    const double rOut = rStart + sg * 1.0;
+    // konik diş: çap Z ile değişir, takım bütün pasolardan sonra en yüksek yerin dışına çıkar
+    auto grow = [&](double z) { return threadGrow(p, outside, z); };
+    if (p.threadTaper > 0 && rRoot + std::min(grow(zs), grow(ze)) < 0.5) { op.warnings << QStringLiteral("Konik diş bu boyda eksene varıyor"); return; }
+    const double rOut = rStart + sg * (1.0 + (outside ? std::max(grow(zs), grow(ze)) : -std::min(grow(zs), grow(ze))));
     std::vector<double> depths;
     const double total = h;
     const double fc = std::clamp(p.firstCut, 0.02, total);
@@ -2612,8 +2686,8 @@ void computeThread(Operation &op, const Job &, const Tool &t, const ZSpan &span)
     rapid(op.moves, zs, rOut);
     for (double d : depths) {
         const double r = rStart - sg * d;
-        rapid(op.moves, zs, r);
-        Move m; m.type = Move::Thread; m.z = ze; m.r = r; op.moves.push_back(m);
+        rapid(op.moves, zs, r + grow(zs));
+        Move m; m.type = Move::Thread; m.z = ze; m.r = r + grow(ze); op.moves.push_back(m);
         rapid(op.moves, ze, rOut);
         rapid(op.moves, zs, rOut);
     }
@@ -2748,7 +2822,7 @@ void checkTapHole(Operation &op, const Job &job, const Tool &t, int index) {
 void applyFeedRates(Operation &op, const Tool &t) {
     const OpParams &p = op.p;
     const OpKind k = op.kind;
-    if (k == OpKind::ThreadOD || k == OpKind::ThreadID || k == OpKind::ThreadProfile || isCDrill(k) || isTap(k))
+    if (k == OpKind::ThreadOD || k == OpKind::ThreadID || k == OpKind::ThreadProfile || k == OpKind::KeySlot || isCDrill(k) || isTap(k))
         return;
     const double fp = std::clamp(p.feedPct, 1.0, 1000.0) / 100.0;
     const bool turning = k == OpKind::RoughOD || k == OpKind::RoughID || k == OpKind::FinishOD || k == OpKind::FinishID ||
@@ -2888,6 +2962,52 @@ Operation makeOperation(OpKind k, const Job &job) {
         }
         break;
     }
+    case OpKind::Knurl: {
+        p.dwell = 1;
+        p.clearance = 2;
+        p.pitch = best ? best->pitch : 1.0;
+        if (best) p.feed = best->feed;
+        // en uzun silindir
+        double len = 0;
+        for (size_t i = 0; i + 1 < prof.outer.size(); ++i) {
+            const QPointF a = prof.outer[i], b = prof.outer[i + 1];
+            if (std::abs(a.y() - b.y()) < 1e-3 && a.y() > 2 && a.x() - b.x() > len + 1e-6) { len = a.x() - b.x(); p.knurlDia = std::round(200 * a.y()) / 100; p.knurlZ0 = a.x(); p.knurlZ1 = b.x(); }
+        }
+        break;
+    }
+    case OpKind::Polygon: {
+        p.clearance = 2;
+        p.doc = best && best->doc > 0 ? best->doc : 0.5;
+        if (best) p.polySides = polygonSides(*best);
+        // alındaki silindir: köşeler bu çapta
+        double z1 = -10, r = 0;
+        for (size_t i = 0; i + 1 < prof.outer.size(); ++i) {
+            const QPointF a = prof.outer[i], b = prof.outer[i + 1];
+            if (std::abs(a.y() - b.y()) < 1e-3 && a.y() > 2 && a.x() - b.x() > 2) { r = a.y(); z1 = b.x(); break; }
+        }
+        p.polyDia = r > 0 ? std::round(200 * r) / 100 : 0;
+        p.polyZ1 = z1;
+        p.polyAF = std::floor((r > 0 ? p.polyDia : job.stock.diameter) * std::cos(kPi / p.polySides));
+        break;
+    }
+    case OpKind::KeySlot: {
+        p.clearance = 3;
+        p.holeCount = 1;
+        p.springPasses = 2;
+        p.liveFeed = 4000;  // mm/dk vuruş hızı
+        // delik: iç profilin en dar silindiri
+        double r = 1e30;
+        for (size_t i = 0; i + 1 < prof.inner.size(); ++i) {
+            const QPointF a = prof.inner[i], b = prof.inner[i + 1];
+            if (std::abs(a.y() - b.y()) < 1e-3 && a.y() > 2 && a.x() - b.x() > 3 && a.y() < r) { r = a.y(); p.keyZ1 = b.x(); }
+        }
+        if (r < 1e29) p.keyBore = std::round(200 * r) / 100;  // ağdan gelen çap: 0,01'e yuvarla
+        if (prof.valid() && p.keyZ1 < prof.zMin + 0.05) p.keyZ1 = prof.zMin - 2;  // boydan boya: arkadan çıkar
+        if (const KeySize k = keyForBore(p.keyBore); k.width > 0) { p.keyWidth = k.width; p.keyDepth = k.depth; }
+        for (const Tool &t : job.tools)  // genişliği uyan kalem
+            if (t.kind == ToolKind::Broach && std::abs(t.width - p.keyWidth) < 0.005) p.station = t.station;
+        break;
+    }
     case OpKind::CMillFace: case OpKind::CMillSide:
         p.css = false;
         p.clearance = 2;
@@ -2941,6 +3061,9 @@ double rpmRefDia(const Operation &op, const Job &job) {
     case OpKind::StraightTurn: return std::max(p.straightDia, job.stock.diameter);
     case OpKind::Drill: case OpKind::CenterDrill: case OpKind::Tap: return t ? std::max(1.0, t->dia) : 10.0;
     case OpKind::ThreadOD: case OpKind::ThreadID: case OpKind::ThreadProfile: return std::max(1.0, p.threadDia);
+    case OpKind::Knurl: return std::max(1.0, p.knurlDia);
+    case OpKind::Polygon: return std::max(1.0, p.polyAF + 2 * (t ? t->dia : 80.0));  // uç parçaya göre milin tersine de ilerler
+    case OpKind::KeySlot: return std::max(1.0, p.keyBore);
     default: break;
     }
     if (internal) {
@@ -3138,6 +3261,7 @@ bool compute(Operation &op, const Job &job, int index) {
     const bool needProfile = op.kind != OpKind::Face && op.kind != OpKind::Drill && op.kind != OpKind::CenterDrill &&
                              op.kind != OpKind::ThreadOD && op.kind != OpKind::ThreadID && op.kind != OpKind::CDrillAxial &&
                              op.kind != OpKind::Tap && op.kind != OpKind::CTapAxial &&
+                             op.kind != OpKind::Knurl && op.kind != OpKind::Polygon && op.kind != OpKind::KeySlot &&
                              op.kind != OpKind::StraightTurn && op.kind != OpKind::ThreadProfile &&
                              op.kind != OpKind::FaceGrooveRough && op.kind != OpKind::FaceGrooveFinish && !isCMill(op.kind);
     op.compContour.clear();
@@ -3174,10 +3298,13 @@ bool compute(Operation &op, const Job &job, int index) {
     case OpKind::Tap: computeDrill(op, job, *t, span); checkTapHole(op, job, *t, index); break;
     case OpKind::CTapAxial: case OpKind::CTapRadial: computeCDrill(op, job, *t); checkTapHole(op, job, *t, index); break;
     case OpKind::CMillFace: case OpKind::CMillSide: computeMillSpan(op, job, *t, span); break;
+    case OpKind::Knurl: computeKnurl(op, job, *t); break;
+    case OpKind::Polygon: computePolygon(op, job, *t); break;
+    case OpKind::KeySlot: computeKeySlot(op, job, *t); break;
     default: break;
     }
     if (opHasSimpleLeads(op.kind)) simpleLeads(op, opIsOutside(op.kind, t));
-    if (t->isInternal()) safeInternalEnds(op, job);
+    if (t->isInternal() && op.kind != OpKind::KeySlot) safeInternalEnds(op, job);
     if (!isCMill(op.kind)) applyFeedRates(op, *t);
     if (op.moves.empty() && op.warnings.isEmpty()) op.warnings << QStringLiteral("Takım yolu boş");
     return !op.moves.empty();

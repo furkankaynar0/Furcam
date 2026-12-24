@@ -55,6 +55,7 @@ private:
     void updatePictures();
     void setUnits(bool inch);
     void findInLibrary();
+    void readFromModel();
     void suggestCuts();
     void help();
     void tryAccept();
@@ -85,7 +86,7 @@ private:
     QTabWidget *m_tabs = nullptr;
     // Genel
     QLineEdit *m_name = nullptr, *m_mount = nullptr, *m_desc = nullptr, *m_group = nullptr, *m_code = nullptr;
-    QCheckBox *m_fromModel = nullptr, *m_sphere = nullptr;
+    QCheckBox *m_sphere = nullptr;
     QSpinBox *m_number = nullptr, *m_offset = nullptr;
     QButtonGroup *m_catGroup = nullptr;
     QComboBox *m_type = nullptr, *m_units = nullptr, *m_feedMode = nullptr;

@@ -96,6 +96,9 @@ enum class ToolKind {
     CenterDrill,// Punta matkabı
     LiveAxial,  // Tahrikli takım, eksenel (alından) — C ekseni
     LiveRadial, // Tahrikli takım, radyal (yandan) — C ekseni
+    Knurl,      // Tırtıl (teker): width = teker genişliği, dia = teker çapı, pitch = adım
+    Polygon,    // Poligon tornalama kafası (tahrikli, ekseni mile paralel): dia = uç dairesi, teeth = uç sayısı
+    Broach,     // Kama kanalı vurma kalemi: width = kanal genişliği, dia = en küçük delik
     Count
 };
 QStringList toolKindNames();
@@ -139,7 +142,8 @@ struct Tool {
     bool endMill = false;   // Tahrikli takım: parmak freze (değilse matkap)
     double fluteLen = 20;   // Parmak freze kesme boyu
     bool tap = false;       // Kılavuz (Matkap ya da tahrikli takım türünde): çap = diş anma çapı
-    double pitch = 1.25;    // Kılavuz adımı (mm)
+    double pitch = 1.25;    // Kılavuz / tırtıl adımı (mm)
+    int teeth = 3;          // Poligon kafasında uç sayısı
     double tapDrillDia() const { return std::max(0.1, dia - pitch); }  // Diş altı matkabı (metrik)
     double vc = 200;        // Önerilen kesme hızı (m/dk)
     double feed = 0.25;     // Önerilen ilerleme (mm/dev)
@@ -154,7 +158,7 @@ struct Tool {
     bool applyIsoInsert(const QString &code);
     double maxDescentDeg() const;    // Kopyalamada inebileceği en büyük açı (derece)
     bool isTurning() const { return kind == ToolKind::ODTurn || kind == ToolKind::IDTurn; }
-    bool isInternal() const { return kind == ToolKind::IDTurn || kind == ToolKind::IDGroove || kind == ToolKind::IDThread; }
+    bool isInternal() const { return kind == ToolKind::IDTurn || kind == ToolKind::IDGroove || kind == ToolKind::IDThread || kind == ToolKind::Broach; }
     bool isLive() const { return kind == ToolKind::LiveAxial || kind == ToolKind::LiveRadial; }
     // Simülasyonda takım şekli: referans noktası (yol noktası) orijinde, (z, r)
     Poly shape2D() const;
@@ -198,6 +202,9 @@ enum class OpKind {
     Tap,            // Eksende kılavuz (G84, ana mil)
     CTapAxial,      // C ekseni alından kılavuz (G84, tahrikli takım)
     CTapRadial,     // C ekseni yandan kılavuz (G88, tahrikli takım)
+    Knurl,          // Tırtıl
+    Polygon,        // Poligon tornalama (G51.2)
+    KeySlot,        // Delik içine kama kanalı vurma (iş mili durur, C ekseni kilitli)
     Count
 };
 QStringList opKindNames();
@@ -214,6 +221,8 @@ bool toolFits(OpKind op, const Tool &t);  // kılavuz / matkap / parmak freze ay
 bool opHasZRange(OpKind k);
 // Profil dışı işlemlerde (alın, düz, kanal, kesme) işlem başı / sonu Giriş-Çıkış (açı + uzunluk)
 bool opHasSimpleLeads(OpKind k);
+// Devir dalgalandırma (M180) seçilebilen işlemler
+bool opHasSpeedWave(OpKind k);
 
 struct Move {
     enum Type { Rapid, Feed, Thread } type = Feed;
@@ -287,6 +296,26 @@ struct OpParams {
     int infeedAngle = 60;    // Takım açısı (G76 P..aa)
     double chamferOut = 1.0; // Diş çıkış pahı (adım katı, G76 P..rr /10)
     bool autoThread = true;  // Diş çapı ve boyu profilden
+    int threadStd = 0;       // Standart diş tablosu (ThreadStd), 0 = elle
+    QString threadSize;      // Tablodaki ölçü ("R 1/2")
+    double threadTaper = 0;  // Konik diş: çapta koniklik (1:16 = 0.0625); threadDia başlangıç Z'sindeki çap
+    bool speedWave = false;  // Devir dalgalandırma (M180 / M181): titreşimi keser
+
+    // Tırtıl (adım: pitch, dipte bekleme: dwell)
+    double knurlDia = 30;    // Tırtıldan önceki çap
+    double knurlZ0 = 0, knurlZ1 = -15;
+    double knurlDepth = 0;   // Dalma, yarıçapta (0 = adımdan)
+    bool knurlCross = false; // Çapraz (RGE), değilse düz (RAA)
+    // Poligon
+    int polySides = 6;
+    double polyAF = 17;      // Anahtar ağzı
+    double polyDia = 0;      // Önce tornalanan çap (0 = kütük çapı)
+    double polyZ0 = 0, polyZ1 = -10;
+    bool polyReverse = false;// Takım dönüş yönü ters (Q eksi)
+    // Kama kanalı vurma (adet: holeCount, açı: startAngle, boş vuruş: springPasses, hız: liveFeed)
+    double keyBore = 20, keyWidth = 6, keyDepth = 2.8;
+    double keyZ0 = 0, keyZ1 = -20;
+    double keyStep = 0.05;   // Her vuruşta dalma (yarıçapta)
 
     // Delme
     double depth = 20;       // Delik derinliği (uç)
@@ -521,6 +550,8 @@ struct PostSettings {
     bool barLoop = true;         // Sonda M99 ile başa dön (yoksa M30)
     // Parça tutucu (part catcher): kesme işleminde öne / geri
     QString catcherInM, catcherOutM;
+    QString polyOnM = QStringLiteral("M61"), polyOffM = QStringLiteral("M62");   // Poligon aç (ana mil - tahrikli) / kapat
+    QString waveOnM = QStringLiteral("M180"), waveOffM = QStringLiteral("M181"); // Devir dalgalandırma aç / kapat
     QJsonObject toJson() const;
     void fromJson(const QJsonObject &o);
 };

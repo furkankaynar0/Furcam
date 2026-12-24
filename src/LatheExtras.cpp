@@ -5,12 +5,20 @@
 #include "ToolLifeDialog.h"
 #include "Art.h"
 #include "LatheAutoDialog.h"
+#include "DialogCheck.h"
 #include "LatheDialogs.h"
+#include "LatheSketchDialog.h"
+#include "LatheSpecial.h"
 #include "OpMemoryDialogs.h"
 #include "OpMemoryLathe.h"
 #include "SetupSheet.h"
 
+#include <QComboBox>
+#include <QCoreApplication>
 #include <QDateTime>
+#include <QPushButton>
+#include <QRegularExpression>
+#include <QSlider>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QMenu>
@@ -483,4 +491,120 @@ void LatheWorkspace::compareDialog() {
     auto *d = new NcCompareDialog(ready ? postFanuc(m_job, m_post, nullptr) : QString(), QStringLiteral("O%1 (projedeki kod)").arg(m_post.programNumber, 4, 10, QLatin1Char('0')), this);
     d->setAttribute(Qt::WA_DeleteOnClose);
     d->show();
+}
+
+// ---------------- v0.95 işlemleri: tanıtım ve pencere sınaması ----------------
+bool LatheWorkspace::specialDemo(int kind, double frac) {
+    lathe::LatheSketch s;
+    s.outer = {{40, 0, 0, 5, 1, 1}, {40, -30, 0, 5, 1, 1}, {60, -30, 0, 5, 1, 1}, {60, -80}};
+    if (kind == 3) s.inner = {{20, 0, 0, 5, 1, 1}, {20, -80}};
+    if (!useSketch(s.toJson())) return false;
+    m_job.stock.diameter = 60; m_job.stock.length = 110; m_job.stock.faceAllow = 0; m_job.stock.grip = 28;
+    if (kind == 3) m_job.stock.boreDia = 20;
+    m_job.tools.clear();
+    bool turn = false;
+    int st = 1;
+    for (Tool t : standardCatalog()) {
+        const bool want = t.kind == ToolKind::ODTurn ? !turn : (t.kind == ToolKind::Knurl && t.pitch == 1.0) || (t.kind == ToolKind::Polygon && t.teeth == 3) || (t.kind == ToolKind::Broach && t.width == 6) ||
+                          (t.kind == ToolKind::ODThread && t.insert == QStringLiteral("16ER AG60")) || (t.kind == ToolKind::IDThread && t.dia == 18);
+        if (!want) continue;
+        turn = turn || t.kind == ToolKind::ODTurn;
+        t.station = st++;
+        m_job.tools.push_back(t);
+    }
+    m_job.ops.clear();
+    Operation rough = makeOperation(OpKind::RoughOD, m_job);
+    rough.p.allowX = rough.p.allowZ = 0;
+    m_job.ops.push_back(rough);
+    Operation op = makeOperation(kind == 1 ? OpKind::Knurl : kind == 2 ? OpKind::Polygon : OpKind::KeySlot, m_job);
+    if (kind == 1) { op.p.knurlDia = 40; op.p.knurlZ0 = 0; op.p.knurlZ1 = -24; op.p.knurlCross = true; }
+    if (kind == 2) { op.p.polyAF = 34; op.p.polyZ1 = -22; }
+    if (kind == 3) op.p.holeCount = 2;
+    m_job.ops.push_back(op);
+    syncStockToUi();
+    refreshTools();
+    computeAll();
+    m_sel = 1;
+    refreshOps();
+    generateNc();
+    showTab(PanelOps);
+    if (frac >= 0) {
+        startSimulation();
+        simTo(frac);
+    }
+    return true;
+}
+
+QStringList LatheWorkspace::specialSelfTest() {
+    QStringList bad;
+    auto check = [&](bool ok, const char *what) { if (!ok) bad << QString::fromUtf8(what); };
+    auto press = [](QDialog &d) {
+        for (QPushButton *b : d.findChildren<QPushButton *>())
+            if (b->text().startsWith(QStringLiteral("Tamam"))) { b->click(); return; }
+    };
+    for (int kind = 1; kind <= 3; ++kind) {
+        check(specialDemo(kind, 1.0), "tanıtım işi");
+        const Operation &op = m_job.ops.back();
+        if (!op.warnings.isEmpty()) bad << op.title() + QStringLiteral(": ") + op.warnings.join(QStringLiteral("; "));
+        check(simulate(m_job).warnings.isEmpty(), "tanıtım işinde simülasyon uyarısı");
+        check(kind == 1 || !m_milled.empty(), "3B talaş");
+        closeSim();
+        LatheOpDialog d(m_job.ops.back(), m_job, this);
+        d.show();
+        QCoreApplication::processEvents();
+        dialogcheck::shoot(&d, QStringLiteral("torna-%1").arg(kind == 1 ? QStringLiteral("tirtil") : kind == 2 ? QStringLiteral("poligon") : QStringLiteral("kama")));
+        bad << dialogcheck::clipped(&d);
+        const QJsonObject before = op.p.toJson();
+        press(d);
+        const QJsonObject after = m_job.ops.back().p.toJson();
+        for (const QString &key : after.keys())
+            if (key != QLatin1String("vc") && after[key] != before[key]) bad << QStringLiteral("pencere değer değiştiriyor: %1 %2").arg(op.title(), key);
+    }
+    for (OpKind k : {OpKind::ThreadOD, OpKind::ThreadID}) {  // standart seçince alanlar dolar
+        m_job.ops = {makeOperation(k, m_job)};
+        LatheOpDialog d(m_job.ops[0], m_job, this);
+        d.show();
+        for (QComboBox *c : d.findChildren<QComboBox *>())
+            if (c->findText(threadStdNames()[int(ThreadStd::NPT)]) >= 0) c->setCurrentIndex(int(ThreadStd::NPT));
+        for (QComboBox *c : d.findChildren<QComboBox *>())
+            if (const int i = c->findText(QStringLiteral("NPT 1/2")); i >= 0) c->setCurrentIndex(i);
+        QCoreApplication::processEvents();
+        dialogcheck::shoot(&d, k == OpKind::ThreadOD ? QStringLiteral("torna-dis") : QStringLiteral("torna-icdis"));
+        bad << dialogcheck::clipped(&d);
+        press(d);
+        const OpParams &p = m_job.ops[0].p;
+        check(p.threadSize == QStringLiteral("NPT 1/2") && p.threadStd == int(ThreadStd::NPT) && std::abs(p.pitch - 1.8143) < 1e-3 && std::abs(p.threadTaper - 0.0625) < 1e-9 && p.infeedAngle == 60, "NPT 1/2 seçimi");
+        check(std::abs(p.threadZ0 - p.threadZ1 - 13.556) < 0.01, "NPT diş boyu");
+        compute(m_job.ops[0], m_job, 0);
+        check(postFanuc(m_job, m_post).contains(QRegularExpression(QStringLiteral("G76 X.* R"))), "konik G76");
+    }
+    // Profil Çiz: nokta ekle, geri al, hata, parça olarak kullan
+    SketchDialog d(sketchExample(0), 60, this);
+    d.show();
+    QCoreApplication::processEvents();
+    dialogcheck::shoot(&d, QStringLiteral("profil-ciz"));
+    bad << dialogcheck::clipped(&d);
+    const LatheSketch first = d.sketch();
+    for (QPushButton *b : d.findChildren<QPushButton *>())
+        if (b->text() == QStringLiteral("Nokta ekle")) b->click();
+    check(d.sketch().outer.size() == first.outer.size() + 1 && !d.drawing().empty(), "nokta ekleme");
+    d.undo();
+    check(d.sketch() == first, "profilde geri al");
+    d.redo();
+    check(d.sketch().outer.size() == first.outer.size() + 1, "profilde yinele");
+    d.setSketch(sketchExample(1));
+    QCoreApplication::processEvents();
+    dialogcheck::shoot(&d, QStringLiteral("profil-ciz-burc"));
+    LatheSketch wrong = sketchExample(0);
+    wrong.outer[2].z = 5;
+    d.setSketch(wrong);
+    check(d.drawing().empty(), "hatalı profil");
+    d.undo();
+    check(useSketch(d.sketch().toJson()) && std::abs(m_job.profile.maxR - 25) < 0.01 && std::abs(m_job.profile.zMin + 45) < 1e-6 && !m_job.profile.inner.empty(), "profil parçaya aktarma");
+    const QJsonObject saved = projectState();
+    newProject();
+    restoreProject(saved, nullptr, nullptr);
+    check(m_job.profile.valid() && m_sketch == d.sketch().toJson(), "çizilen profil projede");
+    newProject();
+    return bad;
 }

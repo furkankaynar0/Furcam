@@ -82,7 +82,7 @@ double Fixture::gripFor(const Bounds &stock) const { return grip > 0 ? grip : st
 
 QJsonObject Fixture::toJson() const {
     return {{"kind", int(kind)}, {"name", name}, {"jawWidth", jawWidth}, {"jawHeight", jawHeight}, {"jawThick", jawThick}, {"maxOpen", maxOpen},
-            {"bodyHeight", bodyHeight}, {"bodyLength", bodyLength}, {"grip", grip}, {"turned", turned}, {"count", count}, {"spacing", spacing},
+            {"bodyHeight", bodyHeight}, {"bodyLength", bodyLength}, {"grip", grip}, {"turned", turned}, {"count", count}, {"spacing", spacing}, {"shift", shift},
             {"clampHeight", clampHeight}, {"clampLength", clampLength}, {"clampWidth", clampWidth}, {"tableGap", tableGap}, {"hidden", hidden}};
 }
 
@@ -92,7 +92,7 @@ Fixture Fixture::fromJson(const QJsonObject &o) {
     f.kind = Kind(std::clamp(o.value("kind").toInt(0), 0, 3));
     f.name = o.value("name").toString();
     d("jawWidth", f.jawWidth, 10, 1000); d("jawHeight", f.jawHeight, 5, 300); d("jawThick", f.jawThick, 3, 150); d("maxOpen", f.maxOpen, 10, 1200);
-    d("bodyHeight", f.bodyHeight, 10, 400); d("bodyLength", f.bodyLength, 50, 1500); d("grip", f.grip, 0, 300); d("spacing", f.spacing, 20, 1000);
+    d("bodyHeight", f.bodyHeight, 10, 400); d("bodyLength", f.bodyLength, 50, 1500); d("grip", f.grip, 0, 300); d("spacing", f.spacing, 20, 1000); d("shift", f.shift, -1000, 1000);
     d("clampHeight", f.clampHeight, 3, 200); d("clampLength", f.clampLength, 10, 300); d("clampWidth", f.clampWidth, 10, 200); d("tableGap", f.tableGap, 0, 300);
     f.turned = o.value("turned").toBool();
     f.hidden = o.value("hidden").toBool();
@@ -111,6 +111,7 @@ QStringList fixtureIssues(const Bounds &sb, const Fixture &f) {
     if (g < 3) out << QStringLiteral("Tutma derinliği çok az (%1 mm).").arg(n(g));
     if (g >= s.z() - 1e-6) out << QStringLiteral("Çeneler kütüğün üst yüzünü geçiyor (kütük %1 mm).").arg(n(s.z()));
     if (f.count > 1 && (f.count - 1) * f.spacing > along) out << QStringLiteral("Dıştaki mengeneler kütüğün dışında kalıyor: ara %1 mm, kütük %2 mm.").arg(n(f.spacing), n(along));
+    if (std::abs(f.shift) + (f.count - 1) * f.spacing / 2 > along / 2 + f.jawWidth / 2 - 5) out << QStringLiteral("Mengene %1 mm kaydırılmış: çene kütüğü tutmuyor.").arg(n(f.shift));
     return out;
 }
 
@@ -126,7 +127,9 @@ MillMachine buildMill(const Bounds &sbIn, const Fixture &fixture) {
     Fixture fx = fixture;
     if (fx.kind == Fixture::Auto) {
         const Fixture std;
+        const double shift = fx.shift;
         fx = Fixture();
+        fx.shift = shift;
         fx.kind = ss.y() <= std.maxOpen && ss.x() <= 700 ? Fixture::Vise : Fixture::Clamps;
     }
     // Kapalı bağlama: mengene / pabuç yok, parça takoz üstünde durur (boydan boya delikler tablaya değmesin)
@@ -181,7 +184,7 @@ MillMachine buildMill(const Bounds &sbIn, const Fixture &fixture) {
             const double screwR = std::min({15.0, (W - 2 * rail) * 0.28, bodyH * 0.16});
             const QMatrix4x4 world = b.xf;
             for (int v = 0; v < fx.count; ++v) {
-                const double off = (v - (fx.count - 1) / 2.0) * fx.spacing;
+                const double off = fx.shift + (v - (fx.count - 1) / 2.0) * fx.spacing;
                 b.xf = world;
                 b.xf.translate(float(tx), float(ty), 0);
                 if (fx.turned) b.xf.rotate(90, 0, 0, 1);
@@ -607,12 +610,16 @@ Mount mountOf(const lathe::Tool &t) {
     case ToolKind::IDTurn:
     case ToolKind::IDThread:
     case ToolKind::IDGroove:
+    case ToolKind::Broach:
         // bara: arka ucu bloğun arkasında, bloktan dışarı uzanan boy = L − 160
         axial(b, -f, std::max(L - (55 - kFront), std::min(L - 20, 3 * b)));
         break;
     case ToolKind::Drill:
     case ToolKind::CenterDrill:
         axial(b, 0, 40);  // matkap gövdesi 0..40, tutucu 40'tan sonra blokta
+        break;
+    case ToolKind::Polygon:
+        axial(b, t.dia / 2, std::max(0.5, t.width) + 12);  // kafa ekseni uçtan yarım çap yukarıda
         break;
     case ToolKind::LiveAxial:
         axial(42, 0, liveStick(t) + 20);  // ER somunu bloğun ön yüzünde
@@ -679,15 +686,50 @@ Mesh latheToolSolid(const lathe::Tool &t, bool withCutter) {
         b.revolve({{R, 40}, {bS / 2, 40}, {bS / 2, 40 + std::max(20.0, t.holderL)}, {0, 40 + std::max(20.0, t.holderL)}}, 48, cHolder);
         return m;
     }
+    if (t.kind == ToolKind::Knurl || t.kind == ToolKind::Polygon) {
+        // eksen parçanınkine paralel: yerel Z = dünya X, merkez uçtan yarım çap yukarıda
+        const double R = std::max(2.0, t.dia / 2), w = std::max(0.5, t.width), z0 = t.refLeft ? 0 : -w;
+        QMatrix4x4 ax;
+        ax.translate(0, 0, float(R));
+        b.xf = ax * axisX();
+        if (t.kind == ToolKind::Polygon) {
+            b.revolve({{0, z0 + 1}, {R - 3, z0 + 1}, {R - 3, z0 + w + 6}, {bS / 2, z0 + w + 6}, {bS / 2, z0 + w + std::max(20.0, t.holderL)}, {0, z0 + w + std::max(20.0, t.holderL)}}, 64, cHolder);
+            for (int i = 0; i < std::max(1, t.teeth); ++i) {
+                QMatrix4x4 turn;
+                turn.rotate(float(360.0 * i / std::max(1, t.teeth)), 0, 0, 1);
+                b.xf = ax * axisX() * turn;
+                b.box(V(R - 5, 0, z0 + w / 2), V(10, 5, w), cGold);
+            }
+            return m;
+        }
+        b.revolve({{0, z0}, {R - 0.6, z0}, {R, z0 + 0.6}, {R, z0 + w - 0.6}, {R - 0.6, z0 + w}, {0, z0 + w}}, 48, cGold);
+        for (int i = 0; i < 48; ++i) {  // dişler
+            QMatrix4x4 turn;
+            turn.rotate(float(7.5 * i), 0, 0, 1);
+            b.xf = ax * axisX() * turn;
+            b.box(V(R - 0.1, 0, z0 + w / 2), V(0.7, 0.7, w - 1.2), cDark);
+        }
+        b.xf = planeXf();
+        const auto h = t.holder2D();
+        if (h.size() >= 2) {
+            const double fz0 = h[0][0].x(), fz1 = h[0][1].x(), r0 = h[0][0].y(), r1 = h[0][2].y();
+            b.prism({{fz0, r0}, {z0 - 0.3, r0}, {z0 - 0.3, r1}, {fz0, r1}}, -8, 8, cHolder);  // çatal kolları
+            b.prism({{z0 + w + 0.3, r0}, {fz1, r0}, {fz1, r1}, {z0 + w + 0.3, r1}}, -8, 8, cHolder);
+            b.prism({{fz0, 2 * R + 1}, {fz1, 2 * R + 1}, {fz1, r1}, {fz0, r1}}, -H / 2, H / 2, cHolder);
+            b.prism(h[1], -H / 2, H / 2, cHolder);
+        }
+        return m;
+    }
     b.xf = planeXf();
     // kesici uç (talaş yüzü Y = 0'ın biraz üstünde)
-    b.prism(t.shape2D(), -0.3, 4.76, cGold);
+    if (t.kind == ToolKind::Broach) b.prism(t.shape2D(), -t.width / 2, t.width / 2, cGold);
+    else b.prism(t.shape2D(), -0.3, 4.76, cGold);
     const auto hp = t.holder2D();
     if (t.isInternal()) {
         // yuvarlak bara: eksen (z, r = -f), Y = 0; baş kısmı yarım (talaş yüzü açık)
         const double f = std::max(0.0, t.holderF), L = std::max(20.0, t.holderL), c = sg * f;
         double z0 = std::max(1.0, 0.25 * std::max(t.edgeLen, 4.0));
-        if (t.kind == ToolKind::IDGroove && !hp.empty()) {
+        if ((t.kind == ToolKind::IDGroove || t.kind == ToolKind::Broach) && !hp.empty()) {
             b.prism(hp.front(), 0, std::min(H, bS) * 0.45, cHolder);
             z0 = hp.front()[1].x();
         }

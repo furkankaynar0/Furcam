@@ -9,6 +9,7 @@
 #include "PostTemplateDialog.h"
 #include <QLineEdit>
 #include "MainWindow.h"
+#include "CadImport.h"
 #include "NcCompareDialog.h"
 #include "Thumbnail.h"
 #include "ToolLifeDialog.h"
@@ -845,6 +846,25 @@ void MainWindow::editPath(int index) {
 }
 
 // Belge görüntüsü: tutma köprülü 2D kontur (FURCAM_TABDEMO=1, 2: işlem penceresi)
+// Yandan delikli mil (tanıtım ve sınama): Unsur Bul > Radyal delikler açıkken Unsur İşle
+bool MainWindow::radialDemo() {
+    m_quiet = true;
+    const QString path = QDir::temp().filePath(QStringLiteral("furcam_radyal.step"));
+    if (!cadimport::makeCAxisTestPart(path) || !openModel(path)) return false;
+    QFile::remove(path);
+    rotateSetup(1, 90, true, true);
+    m_tools = ToolLibrary::defaults();
+    m_featOpts = FeatureSearchOptions();
+    m_featOpts.radialHoles = true;
+    m_featOpts.openContour = false;
+    recomputeFeatures();
+    onAutoDrillHoles();
+    int n = 0;
+    for (const Operation &o : m_ops)
+        if (o.type == OpType::Drilling && o.p.axis4Mode == 1 && o.p.featAtA && o.path.cycles.size() == 1) ++n;
+    return n >= 1;
+}
+
 void MainWindow::tabDemo(bool dialog) {
     m_quiet = true;
     m_mesh = Mesh();

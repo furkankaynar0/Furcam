@@ -659,7 +659,7 @@ void paramsFromJson(const QJsonObject &o, OpParams &v) {
 }
 constexpr int kparamsFieldCount = 326;
 
-// ---- FeatureSearchOptions (13 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
+// ---- FeatureSearchOptions (17 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
 QJsonObject featOptsToJson(const FeatureSearchOptions &v) {
     QJsonObject o;
     o["pocket2D"] = v.pocket2D;
@@ -674,7 +674,11 @@ QJsonObject featOptsToJson(const FeatureSearchOptions &v) {
     o["blindHoles"] = v.blindHoles;
     o["mergeCoaxial"] = v.mergeCoaxial;
     o["groupSimilarHoles"] = v.groupSimilarHoles;
-    o["toTopZ"] = v.toTopZ;
+    o["capPockets"] = v.capPockets;
+    o["contourPocket"] = v.contourPocket;
+    o["contourIsland"] = v.contourIsland;
+    o["island3D"] = v.island3D;
+    o["radialHoles"] = v.radialHoles;
     return o;
 }
 void featOptsFromJson(const QJsonObject &o, FeatureSearchOptions &v) {
@@ -690,9 +694,13 @@ void featOptsFromJson(const QJsonObject &o, FeatureSearchOptions &v) {
     if (o.contains("blindHoles")) v.blindHoles = o["blindHoles"].toBool();
     if (o.contains("mergeCoaxial")) v.mergeCoaxial = o["mergeCoaxial"].toBool();
     if (o.contains("groupSimilarHoles")) v.groupSimilarHoles = o["groupSimilarHoles"].toBool();
-    if (o.contains("toTopZ")) v.toTopZ = o["toTopZ"].toBool();
+    if (o.contains("capPockets")) v.capPockets = o["capPockets"].toBool();
+    if (o.contains("contourPocket")) v.contourPocket = o["contourPocket"].toBool();
+    if (o.contains("contourIsland")) v.contourIsland = o["contourIsland"].toBool();
+    if (o.contains("island3D")) v.island3D = o["island3D"].toBool();
+    if (o.contains("radialHoles")) v.radialHoles = o["radialHoles"].toBool();
 }
-constexpr int kfeatOptsFieldCount = 13;
+constexpr int kfeatOptsFieldCount = 17;
 
 // ---- Stock (20 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
 QJsonObject stockToJson(const Stock &v) {

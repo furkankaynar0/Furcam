@@ -350,6 +350,100 @@ void refineFeaturesFromSurface(const Mesh &mesh, std::vector<Feature> &features)
     }
 }
 
+std::vector<Feature> verticalBores(const Mesh &mesh) {
+    std::vector<Feature> out;
+    if (!mesh.surface) return out;
+    const QMatrix4x4 &M = mesh.surfaceXf;
+    struct Bore { QPointF c; double r, z0, z1, sweep; };
+    std::vector<Bore> bores;
+    for (const SurfaceModel::Face &f : mesh.surface->faces) {
+        try {
+            BRepAdaptor_Surface a(f.face);
+            if (a.GetType() != GeomAbs_Cylinder) continue;
+            const gp_Cylinder cy = a.Cylinder();
+            const gp_Dir ad = cy.Axis().Direction();
+            const QVector3D d = M.mapVector(QVector3D(float(ad.X()), float(ad.Y()), float(ad.Z()))).normalized();
+            if (std::abs(d.z()) < 0.9999f) continue;
+            // İç yüzey: malzeme eksenden dışarıda
+            const bool inner = (f.face.Orientation() == TopAbs_REVERSED) == cy.Direct();
+            if (!inner) continue;
+            double lo = 1e30, hi = -1e30;
+            for (double v : {a.FirstVParameter(), a.LastVParameter()})
+                for (int k = 0; k <= 8; ++k) {
+                    const gp_Pnt p = a.Value(a.FirstUParameter() + (a.LastUParameter() - a.FirstUParameter()) * k / 8, v);
+                    const double z = M.map(QVector3D(float(p.X()), float(p.Y()), float(p.Z()))).z();
+                    lo = std::min(lo, z);
+                    hi = std::max(hi, z);
+                }
+            const gp_Pnt l = cy.Location();
+            const QVector3D c = M.map(QVector3D(float(l.X()), float(l.Y()), float(l.Z())));
+            const Bore b{QPointF(c.x(), c.y()), cy.Radius(), lo, hi, std::abs(a.LastUParameter() - a.FirstUParameter())};
+            auto same = std::find_if(bores.begin(), bores.end(), [&](const Bore &o) {
+                return std::hypot(o.c.x() - b.c.x(), o.c.y() - b.c.y()) < 0.02 && std::abs(o.r - b.r) < 0.005 && b.z0 < o.z1 + 0.05 && b.z1 > o.z0 - 0.05;
+            });
+            if (same == bores.end()) { bores.push_back(b); continue; }
+            same->z0 = std::min(same->z0, b.z0);
+            same->z1 = std::max(same->z1, b.z1);
+            same->sweep += b.sweep;
+        } catch (const Standard_Failure &) {
+        }
+    }
+    for (const Bore &b : bores) {
+        if (b.sweep < 5.5 || b.r > 30) continue;  // köşe yuvarlaması değil, tam tur
+        if (std::any_of(bores.begin(), bores.end(), [&](const Bore &o) {  // borunun karşı duvarı: öbür yüzden delinir
+                return &o != &b && o.z0 > b.z1 && std::abs(o.r - b.r) < 0.005 && std::hypot(o.c.x() - b.c.x(), o.c.y() - b.c.y()) < 0.02;
+            }))
+            continue;
+        double top = -1e30, floor = -1e30;  // eksendeki en üst malzeme ve deliğin dibindeki yüzey
+        for (const Triangle &t : mesh.triangles) {
+            const double x = b.c.x(), y = b.c.y();
+            const auto cr = [&](int i, int j) { return (t.v[j].x() - t.v[i].x()) * (y - t.v[i].y()) - (t.v[j].y() - t.v[i].y()) * (x - t.v[i].x()); };
+            const double w0 = cr(1, 2), w1 = cr(2, 0), w2 = cr(0, 1), s = w0 + w1 + w2;
+            if (std::abs(s) < 1e-9 || !((w0 >= 0 && w1 >= 0 && w2 >= 0) || (w0 <= 0 && w1 <= 0 && w2 <= 0))) continue;
+            const double z = (w0 * t.v[0].z() + w1 * t.v[1].z() + w2 * t.v[2].z()) / s;
+            top = std::max(top, z);
+            if (z < b.z1 - 0.05) floor = std::max(floor, z);
+        }
+        if (top > b.z1 - 0.05) continue;  // ağzı kapalı
+        Feature f;
+        f.type = Feature::Hole;
+        f.center = b.c;
+        f.diameter = 2 * b.r;
+        f.topZ = b.z1;
+        f.bottomZ = b.z0;
+        f.through = floor < b.z0 - b.r * 1.5;  // dibinde matkap konisinden fazla boşluk
+        f.area = M_PI * b.r * b.r;
+        for (int k = 0; k < 96; ++k) f.boundary.emplace_back(b.c.x() + b.r * std::cos(2 * M_PI * k / 96), b.c.y() + b.r * std::sin(2 * M_PI * k / 96));
+        out.push_back(f);
+    }
+    std::stable_sort(out.begin(), out.end(), [](const Feature &a, const Feature &b) { return a.center.x() < b.center.x() - 1e-6; });
+    return out;
+}
+
+std::vector<double> radialHoleAngles(const Mesh &mesh) {
+    if (!mesh.surface) return {90, 180, 270};
+    std::vector<double> out;
+    for (const SurfaceModel::Face &f : mesh.surface->faces) {
+        try {
+            BRepAdaptor_Surface a(f.face);
+            if (a.GetType() != GeomAbs_Cylinder) continue;
+            const gp_Dir ad = a.Cylinder().Axis().Direction();
+            const QVector3D d = mesh.surfaceXf.mapVector(QVector3D(float(ad.X()), float(ad.Y()), float(ad.Z()))).normalized();
+            if (std::abs(d.x()) > 1e-3f) continue;
+            for (int s : {1, -1}) {  // iki ağız da denenir
+                double A = std::atan2(s * d.y(), s * d.z()) * 180 / M_PI;
+                A = std::round(A * 1000) / 1000;
+                if (A < -1e-6) A += 360;
+                if (A < 0.01 || A > 359.99) continue;
+                if (std::none_of(out.begin(), out.end(), [&](double o) { return std::abs(o - A) < 0.02; })) out.push_back(A);
+            }
+        } catch (const Standard_Failure &) {
+        }
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
 namespace cadimport {
 bool available() { return true; }
 
@@ -589,4 +683,6 @@ bool load(const QString &path, Mesh &, double, QString *error, std::vector<CadPo
 bool Mesh::surfaceZ(const Triangle &, double, double, double &) const { return false; }
 bool Mesh::surfaceContact(const Triangle &, double, double, double, double, double &) const { return false; }
 void refineFeaturesFromSurface(const Mesh &, std::vector<Feature> &) {}
+std::vector<Feature> verticalBores(const Mesh &) { return {}; }
+std::vector<double> radialHoleAngles(const Mesh &) { return {90, 180, 270}; }
 #endif
