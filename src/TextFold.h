@@ -7,6 +7,10 @@ inline QString lowerTr(QString s) {
     return s.replace(QChar(0x0130), QLatin1Char('i')).replace(QLatin1Char('I'), QChar(0x0131)).toLower();
 }
 
+inline QString upperTr(QString s) {
+    return s.replace(QLatin1Char('i'), QChar(0x0130)).replace(QChar(0x0131), QLatin1Char('I')).toUpper();
+}
+
 inline QString searchKey(const QString &s) {
     static const QString from = QStringLiteral("ÇĞIİÖŞÜçğıöşüÂâÎîÛû"), to = QStringLiteral("cgiiosucgiosuaaiiuu");
     QString r = s.simplified();

@@ -498,7 +498,7 @@ QString sentenceCase(const QString &s) {
     QStringList words = s.simplified().split(QLatin1Char(' '));
     for (int i = 1; i < words.size(); ++i) {
         const QString &w = words[i];
-        if (w.isEmpty() || !w[0].isLetter() || w == tr.toUpper(w)) continue;
+        if (w.isEmpty() || !w[0].isLetter() || w == upperTr(w)) continue;
         words[i] = lowerTr(w.left(1)) + w.mid(1);
     }
     return words.join(QLatin1Char(' '));
