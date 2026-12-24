@@ -431,6 +431,7 @@ LatheWorkspace::LatheWorkspace(QWidget *parent) : QWidget(parent) {
         // Takım listesi boş başlar: her programda takımı ve T numarasını kullanıcı verir. Yalnız post ayarları kayıtlı
         QSettings s;
         m_post.fromJson(QJsonDocument::fromJson(s.value(QStringLiteral("lathe/post")).toByteArray()).object());
+        applyCycleSettings();
     }
     auto *h = new QHBoxLayout(this);
     h->setContentsMargins(0, 0, 0, 0);

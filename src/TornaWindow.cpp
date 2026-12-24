@@ -488,6 +488,8 @@ void TornaWindow::buildLathePage() {
             RibbonGroup *w = pg->addGroup(QStringLiteral("Atölye"));
             w->addLarge(act(art::line(QStringLiteral("coins")), QStringLiteral("Süre ve Maliyet"), QStringLiteral("Parça maliyeti, adet fiyatı ve müşteriye teklif PDF'i"), [this] { m_lathe->costDialog(m_projectPath); }),
                         QStringLiteral("Maliyet\nteklif"));
+            w->addLarge(act(art::line(QStringLiteral("clock")), QStringLiteral("Tezgah Süresi"), QStringLiteral("Tezgahın hızları ve ölçülen süreler: tahminler gerçeğe yaklaşır"), [this] { m_lathe->cycleDialog(); }),
+                        QStringLiteral("Tezgah\nsüresi"));
             w->addLarge(act(art::line(QStringLiteral("hourglass")), QStringLiteral("Takım Ömrü"), QStringLiteral("Takımların kaç dakika kestiği, sınırı ve kalan parça sayısı"), [this] { m_lathe->toolLifeDialog(); }),
                         QStringLiteral("Takım\nömrü"));
         }

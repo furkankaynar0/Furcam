@@ -138,6 +138,30 @@ void MainWindow::buildSimBar() {
     toolBtn->setChecked(!m_simMachineBtn->isChecked());
     m_simSectionBtn = m_simModes->add(QStringLiteral("Kesit"), QStringLiteral("Kesit görünümü: parça bir düzlemle kesilir, kesilen yüz renkli görünür"));
     m_simResultBtn = m_simModes->add(QStringLiteral("Kalan talaş"), QStringLiteral("Sona gider ve sonucu renkli gösterir: oyma kırmızı, kalan malzeme mavi"));
+    m_simFineBtn = m_simModes->add(QStringLiteral("Hassas bölge"), QStringLiteral("Parçada bir yere tıklayın: yalnız o bölge yüzde birlik ızgarayla yeniden kesilir.\n"
+                                                                                  "Takım izleri, ince kalan malzeme ve küçük dalmalar görünür."));
+    auto *finePanel = new QWidget;
+    auto *fl = new QHBoxLayout(finePanel);
+    fl->setContentsMargins(8, 0, 6, 0);
+    m_simFineSize = new QComboBox;
+    for (int mm : {5, 10, 20, 40, 80}) m_simFineSize->addItem(QStringLiteral("%1 × %1 mm").arg(mm), mm);
+    m_simFineSize->setCurrentIndex(2);
+    m_simFineSize->setToolTip(QStringLiteral("Bölgenin boyu. Küçük bölge daha ince hesaplanır: 10 mm'de 0,01 mm"));
+    fl->addWidget(m_simFineSize);
+    m_simModes->addPanel(finePanel);
+    finePanel->hide();
+    connect(m_simFineBtn, &QToolButton::toggled, finePanel, [this, finePanel](bool on) {
+        finePanel->setVisible(on);
+        m_simModes->place();
+    });
+    connect(m_simFineBtn, &QToolButton::clicked, this, [this](bool on) {
+        simSetPlaying(false);
+        if (on) statusBar()->showMessage(QStringLiteral("Yakından bakılacak yere tıklayın."), 8000);
+        else simFineOff();
+    });
+    connect(m_simFineSize, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] {
+        if (m_simFineShown) simFineAt(m_simFinePoint);
+    });
     auto *secPanel = new QWidget;
     auto *sl = new QHBoxLayout(secPanel);
     sl->setContentsMargins(8, 0, 6, 0);
@@ -267,6 +291,7 @@ bool MainWindow::prepareSimOps(bool uptoSelected, std::vector<const Operation *>
         QMessageBox::information(this, QStringLiteral("Simülasyon"), QStringLiteral("Önce en az bir işlem ekleyin."));
         return false;
     }
+    if (!finishBackground()) return false;
     for (auto &op : m_ops)
         if (op.dirty) {
             computeOp(op);
@@ -301,6 +326,7 @@ bool MainWindow::prepareSimOps(bool uptoSelected, std::vector<const Operation *>
 // 4. eksen işlemi varsa simülasyon radyal (A ekseni çevresinde) modelle yapılır: tüm işlemler aynı kütükte
 bool MainWindow::maybeRotarySim(bool uptoSelected, double fraction) {
     if (!m_stock.rotary || m_ops.empty()) return false;
+    if (!finishBackground()) return true;
     for (auto &op : m_ops)
         if (op.dirty) {
             computeOp(op);
@@ -455,6 +481,7 @@ void MainWindow::simTick() {
 
 void MainWindow::simSeek(double s, bool forceMesh) {
     if (!m_player) return;
+    simFineReset();
     m_player->seek(s);
     if (m_simResultBtn) m_simResultBtn->setChecked(false);
     const Tool *t = m_player->currentTool();
@@ -624,7 +651,101 @@ void MainWindow::simFinish() {
     simUpdateUi();
 }
 
+// Hassas bölge: tıklanan yerin çevresi ince ızgarayla bütün işlemler için yeniden kesilir
+void MainWindow::simFineAt(const QVector3D &p) {
+    if (!m_player || m_simRunning) return;
+    std::vector<const Operation *> list;
+    double coarse = 0;
+    if (!prepareSimOps(m_simUpto, list, coarse)) return;
+    const double size = m_simFineSize->currentData().toDouble();
+    const MachiningContext ctx = context();
+    simSetPlaying(false);
+    m_simRunning = true;
+    std::atomic<int> progress{0};
+    std::atomic<bool> cancel{false};
+    SimResult r;
+    QString failure;
+    QThread *worker = QThread::create([&] {
+        try {
+            r = simulateRegion(list, ctx, QPointF(p.x(), p.y()), size, [&](double f) {
+                progress = int(f * 1000);
+                return !cancel.load();
+            });
+        } catch (const std::exception &e) {
+            failure = QString::fromLocal8Bit(e.what());
+        }
+    });
+    QProgressDialog &dlg = progressDialog();
+    dlg.setLabelText(QStringLiteral("Hassas bölge hesaplanıyor..."));
+    dlg.setRange(0, 1000);
+    dlg.setMinimumDuration(0);
+    dlg.setValue(0);
+    m_cancelFlag = &cancel;
+    QTimer timer;
+    connect(&timer, &QTimer::timeout, &dlg, [&] { dlg.setValue(std::min(999, progress.load())); });
+    QEventLoop loop;
+    connect(worker, &QThread::finished, &loop, &QEventLoop::quit);
+    worker->start();
+    timer.start(100);
+    if (!m_quiet) dlg.show();
+    if (!worker->isFinished()) loop.exec();
+    worker->wait();
+    delete worker;
+    timer.stop();
+    m_cancelFlag = nullptr;
+    dlg.hide();
+    m_simRunning = false;
+    if (!m_simFineShown) m_simFineBtn->setChecked(true);
+    if (!failure.isEmpty() || r.cancelled || r.mesh.empty()) {
+        statusBar()->showMessage(!failure.isEmpty() ? QStringLiteral("Hassas bölge hesaplanamadı: %1").arg(failure)
+                                 : r.cancelled ? QStringLiteral("Hassas bölge iptal edildi.") : QStringLiteral("Burada kütük yok, parçanın üstüne tıklayın."), 6000);
+        return;
+    }
+    m_simFineShown = true;
+    m_simFinePoint = p;
+    m_simResultBtn->setChecked(false);
+    m_viewer->setParts({});
+    m_viewer->setToolMesh(Mesh());
+    m_viewer->setOverlay({});  // yol çizgileri ince izleri örter
+    m_viewer->setMesh(r.mesh);
+    Bounds b = r.mesh.bounds();
+    // Yalnız üst yüzeyin bulunduğu yükseklik ekrana sığar (kütüğün altı değil)
+    const auto z = std::minmax_element(r.stock.z.begin(), r.stock.z.end());
+    b.min.setZ(std::max(b.min.z(), std::min(*z.first, *z.second - float(size) * 0.1f)));
+    b.max.setZ(*z.second);
+    m_viewer->setFitBox(b);
+    m_viewer->fitAll();
+    m_showingSim = true;
+    const auto mm = [](double v, int dec) { return QString::number(v, 'f', dec).replace(QLatin1Char('.'), QLatin1Char(',')); };
+    QList<QPair<QString, QString>> rows{{QStringLiteral("Bölge"), QStringLiteral("%1 × %1 mm").arg(size)},
+                                        {QStringLiteral("Izgara"), QStringLiteral("%1 mm").arg(mm(r.stock.res, 3))}};
+    if (r.hasModel) {
+        rows.push_back({QStringLiteral("Dalma"), r.gougeCells ? QStringLiteral("en fazla %1 mm (kırmızı)").arg(mm(r.maxGouge, 3)) : QStringLiteral("yok")});
+        rows.push_back({QStringLiteral("Kalan"), r.maxRemaining > 0.001 ? QStringLiteral("en fazla %1 mm (mavi)").arg(mm(r.maxRemaining, 3)) : QStringLiteral("yok")});
+    }
+    m_simCard->setInfo(!r.hasModel ? SimCard::Plain : r.gougeCells ? SimCard::Bad : SimCard::Good, QStringLiteral("Hassas bölge"), rows);
+    statusBar()->showMessage(QStringLiteral("Hassas bölge: 0,02 mm'den çok kalan yerler mavi, dalma kırmızı. Bütün parçaya dönmek için Hassas bölge'ye yeniden basın."), 9000);
+}
+
+void MainWindow::simFineReset() {
+    if (m_simFineBtn && !m_simRunning) m_simFineBtn->setChecked(false);
+    if (!m_simFineShown) return;
+    m_simFineShown = false;
+    if (m_simMachineBtn->isChecked()) simApplyMachine(true, true);
+    else m_viewer->setFitBox(Bounds());
+    m_simShownTool = nullptr;  // takım yeniden çizilir
+    m_viewer->replaceMesh(m_player->stockMesh());
+    refreshOverlay();
+    m_viewer->fitAll();
+}
+
+void MainWindow::simFineOff() {
+    if (m_simFineShown && m_player) simSeek(m_player->position(), true);
+}
+
 void MainWindow::simClose() {
+    m_simFineShown = false;
+    if (m_simFineBtn) m_simFineBtn->setChecked(false);
     simSetPlaying(false);
     m_player.reset();
     m_movesOp = m_movesRow = -1;
@@ -669,6 +790,12 @@ void MainWindow::simulateDemo(double fraction) {
         m_movesDock->show();
         m_movesDock->raise();
         refreshMovesList();
+    }
+    // Ekran görüntüsü: FURCAM_SIMFINE=x,y,boy hassas bölge
+    if (const QStringList f = qEnvironmentVariable("FURCAM_SIMFINE").split(QLatin1Char(',')); f.size() == 3) {
+        const QSignalBlocker block(m_simFineSize);
+        m_simFineSize->setCurrentIndex(std::max(0, m_simFineSize->findData(f[2].toInt())));
+        simFineAt(QVector3D(f[0].toFloat(), f[1].toFloat(), 0));
     }
     // Tanıtım / ekran görüntüsü: FURCAM_SIMVIEW=close takım çevresine yakınlaştırır
     if (qEnvironmentVariable("FURCAM_SIMVIEW") == QLatin1String("close") && m_player) {

@@ -89,6 +89,7 @@ void MainWindow::activateSetup(int i) {
     m_viewer->setView(Viewer::View::Iso);
     if (m_ncView && !m_ncView->toPlainText().isEmpty()) onGcodePreview();
     statusBar()->showMessage(QStringLiteral("%1 (G%2): %3 işlem").arg(m_setups[size_t(i)].name).arg(m_setups[size_t(i)].wcs).arg(m_ops.size()), 5000);
+    if (std::any_of(m_ops.begin(), m_ops.end(), [](const Operation &o) { return o.queued; })) pumpBackground();
 }
 
 void MainWindow::resetSetups() {

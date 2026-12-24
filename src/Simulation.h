@@ -3,6 +3,7 @@
 #include "Mesh.h"
 #include "Operations.h"
 
+#include <QPointF>
 #include <QStringList>
 #include <functional>
 #include <memory>
@@ -34,6 +35,11 @@ using SimProgress = std::function<bool(double)>;
 // Arayüzden bağımsızdır; arka plan iş parçacığında çalıştırılabilir (ops ve ctx bu sırada değiştirilmemeli).
 SimResult simulate(const std::vector<const Operation *> &ops, const MachiningContext &ctx, double res = 0.5, double remainingTol = 0.35,
                    const SimProgress &progress = {});
+
+// Hassas bölge: yalnız center çevresindeki size x size mm alan, size / 1000 mm ızgarayla baştan kesilir. Takımın yüzeyde
+// bıraktığı iz ve yüzde birlik kalan malzeme görünür. Çarpışma denetimi yapılmaz (bütün parça simülasyonunun işi).
+SimResult simulateRegion(const std::vector<const Operation *> &ops, const MachiningContext &ctx, const QPointF &center, double size,
+                         const SimProgress &progress = {});
 
 // Adım adım oynatma: takım yolu boyunca uzunluğa göre ilerler, ham parçadan malzemeyi kademeli kaldırır.
 // İşlemlerin hareketlerini ve takımlarını kopyalar; işlemler sonradan değişse de güvenlidir.

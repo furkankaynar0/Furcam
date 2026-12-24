@@ -268,8 +268,15 @@ SimResult simulate(const Job &job, int upToOp, int upToMove, SimCache *cache) {
     return res;
 }
 
+CycleRates &cycleRates() {
+    static CycleRates r;
+    return r;
+}
+
 double cycleMinutes(const Job &job, double rapidMmMin) {
-    double min = 0;
+    const CycleRates k = rapidMmMin > 0 ? CycleRates{rapidMmMin, 0.05, 1} : cycleRates();
+    rapidMmMin = k.rapid;
+    double min = 0, changes = 0;
     for (const Operation &op : job.ops) {
         for (size_t i = 1; i < op.moves.size(); ++i) {
             const Move &a = op.moves[i - 1], &b = op.moves[i];
@@ -292,9 +299,9 @@ double cycleMinutes(const Job &job, double rapidMmMin) {
             else rpm = op.p.css ? rpmFromVc(op.p.vc, rpmRefDia(op, job), std::min(op.p.maxRpm, 4000)) : rpmAt(op.p, 0.5 * (a.r + b.r), 4000);
             min += L / std::max(1.0, f * rpm);
         }
-        min += 0.05;  // takım değişimi
+        changes += k.toolChangeMin;
     }
-    return min;
+    return min * k.factor + changes;
 }
 
 QJsonObject PostSettings::toJson() const {

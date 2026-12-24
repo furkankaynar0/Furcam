@@ -106,6 +106,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         m_centerStack->addWidget(m_modeler);     // 2: Modelleme
     }
     m_viewCard = new ViewCard(m_viewer);
+    applyCycleSettings();
     connect(m_viewCard->primary(), &QPushButton::clicked, this, [this] {
         if (m_selectedOp >= 0) onEditOperation(m_selectedOp);
         else showRibbonPage(3);  // seçili unsurlara işlem ekle: İşleme adımı
@@ -373,6 +374,7 @@ QProgressDialog &MainWindow::progressDialog() {
         m_progressDlg->setAutoClose(false);
         m_progressDlg->reset();  // kurulurken başlayan 4 sn'lik kendiliğinden açılma zamanlayıcısı durur
         connect(m_progressDlg, &QProgressDialog::canceled, this, [this] {
+            if (m_waitFlag) m_waitFlag->store(true);
             if (m_cancelFlag) {
                 m_cancelFlag->store(true);
                 m_progressDlg->setLabelText(QStringLiteral("İptal ediliyor..."));
@@ -384,9 +386,38 @@ QProgressDialog &MainWindow::progressDialog() {
     return *m_progressDlg;
 }
 
+void MainWindow::addPreDrill(const Operation &op) {
+    // Ön delik çizgileri: dalış yerleri çizime daire olarak eklenir (aynı yerde varsa tekrar eklenmez)
+    if (!op.path.preDrill.empty()) {
+        double dia = 10;
+        for (const Tool &tl : m_tools.tools)
+            if (tl.number == op.p.toolNumber) dia = tl.diameter;
+        int added = 0;
+        for (const QVector3D &q : op.path.preDrill) {
+            bool dup = false;
+            for (const Polyline2D &pl : m_drawing.items)
+                dup = dup || (pl.isCircle && std::hypot(pl.center.x() - q.x(), pl.center.y() - q.y()) < 0.01 && std::abs(pl.diameter - dia) < 1e-3);
+            if (dup) continue;
+            Polyline2D c;
+            c.closed = true;
+            c.isCircle = true;
+            c.center = QPointF(q.x(), q.y());
+            c.diameter = dia;
+            c.layer = op.p.preDrillGroup + QStringLiteral(" / ") + op.p.preDrillLayer;
+            for (int k = 0; k < 48; ++k)
+                c.pts.emplace_back(q.x() + dia / 2 * std::cos(2 * M_PI * k / 48), q.y() + dia / 2 * std::sin(2 * M_PI * k / 48));
+            m_drawing.items.push_back(std::move(c));
+            ++added;
+        }
+        if (added && m_drawing.name.isEmpty()) m_drawing.name = QStringLiteral("Ön delikler");
+    }
+}
+
 bool MainWindow::computeOp(Operation &op, int index) {
     // Hesap arka plan iş parçacığında yapılır: arayüz donmaz, uzun hesaplarda ilerleme penceresi açılır ve iptal edilebilir.
     m_lastCancelled = false;
+    op.queued = false;  // arka planda sıradaysa o iş düşer
+    op.job = 0;
     MachiningContext ctx = context();
     if (op.type == OpType::RestRough && op.p.restSource == 1) {
         for (size_t k = 0; k < m_ops.size() && index < 0; ++k)
@@ -477,30 +508,7 @@ bool MainWindow::computeOp(Operation &op, int index) {
         return false;
     }
     op = std::move(work);
-    // Ön delik çizgileri: dalış yerleri çizime daire olarak eklenir (aynı yerde varsa tekrar eklenmez)
-    if (!op.path.preDrill.empty()) {
-        double dia = 10;
-        for (const Tool &tl : m_tools.tools)
-            if (tl.number == op.p.toolNumber) dia = tl.diameter;
-        int added = 0;
-        for (const QVector3D &q : op.path.preDrill) {
-            bool dup = false;
-            for (const Polyline2D &pl : m_drawing.items)
-                dup = dup || (pl.isCircle && std::hypot(pl.center.x() - q.x(), pl.center.y() - q.y()) < 0.01 && std::abs(pl.diameter - dia) < 1e-3);
-            if (dup) continue;
-            Polyline2D c;
-            c.closed = true;
-            c.isCircle = true;
-            c.center = QPointF(q.x(), q.y());
-            c.diameter = dia;
-            c.layer = op.p.preDrillGroup + QStringLiteral(" / ") + op.p.preDrillLayer;
-            for (int k = 0; k < 48; ++k)
-                c.pts.emplace_back(q.x() + dia / 2 * std::cos(2 * M_PI * k / 48), q.y() + dia / 2 * std::sin(2 * M_PI * k / 48));
-            m_drawing.items.push_back(std::move(c));
-            ++added;
-        }
-        if (added && m_drawing.name.isEmpty()) m_drawing.name = QStringLiteral("Ön delikler");
-    }
+    addPreDrill(op);
     statusBar()->showMessage(QStringLiteral("%1 hesaplandı (%2 sn)").arg(op.name).arg(t.elapsed() / 1000.0, 0, 'f', 1));
     return ok;
 }
@@ -648,12 +656,14 @@ void MainWindow::onAddOperation(OpType type) {
                 at = k + 1;
                 break;
             }
-    computeOp(res, static_cast<int>(at));
+    res.queued = false;
+    if (!backgroundOn()) computeOp(res, static_cast<int>(at));
     if (!res.p.faces.empty() || !res.p.guardFaces.empty()) endFaceSelect();
     before.label = QStringLiteral("\"%1\" eklendi").arg(res.name);
     commitUndo(std::move(before));
     m_ops.insert(m_ops.begin() + static_cast<std::ptrdiff_t>(at), std::move(res));
     m_selectedOp = static_cast<int>(at);
+    if (backgroundOn()) queueCompute(at);
     refreshTree();
     refreshOverlay();
     updateInfo();
@@ -668,19 +678,20 @@ void MainWindow::onEditOperation(int index) {
     std::unique_ptr<OpDialogBase> dlg(createOpDialog(m_ops[static_cast<size_t>(index)], context(), m_material, m_maxRpm, this));
     if (dlg->exec() != QDialog::Accepted) return;
     Operation res = dlg->result();
-    computeOp(res, index);
+    if (!backgroundOn()) computeOp(res, index);
     commitUndo(std::move(before));
     m_ops[static_cast<size_t>(index)] = std::move(res);
     m_selectedOp = index;
+    if (backgroundOn()) queueCompute(static_cast<size_t>(index));
     refreshTree();
     refreshOverlay();
     updateInfo();
 }
 
 void MainWindow::onRecomputeAll() {
-    for (auto &op : m_ops) {
-        computeOp(op);
-        if (m_lastCancelled) break;
+    for (size_t k = 0; k < m_ops.size(); ++k) {
+        computeIndex(k);
+        if (!backgroundOn() && m_lastCancelled) break;
     }
     refreshTree();
     refreshOverlay();
@@ -719,7 +730,7 @@ void MainWindow::onTreeContextMenu(const QPoint &pos) {
         });
     }
     menu.addAction(QStringLiteral("Yeniden hesapla\tF5"), this, [this, idx] {
-        computeOp(m_ops[static_cast<size_t>(idx)]);
+        computeIndex(static_cast<size_t>(idx));
         refreshTree();
         refreshOverlay();
         updateInfo();
@@ -800,6 +811,10 @@ void MainWindow::onPointPicked(QVector3D p, bool additive) {
         m_pickMode = 0;
         return;
     }
+    if (m_player && m_simFineBtn && m_simFineBtn->isChecked()) {
+        simFineAt(p);
+        return;
+    }
     if (m_faces.on) {
         toggleFace(m_viewer->pickedTriangle(), additive || m_faceBar->guardMode());
         return;
@@ -823,6 +838,7 @@ int MainWindow::selfTest() {
     if (qEnvironmentVariable("FURCAM_SELFTEST_ONLY") == QLatin1String("yenile")) {
         reviseSelfTest(failures);
         faceSelfTest(failures);
+        backgroundSelfTest(failures);
         return failures;
     }
     for (int part : {0, 3, 1}) {
@@ -1211,6 +1227,7 @@ int MainWindow::selfTest() {
     step(QStringLiteral("model yenileme, kaydetme kontrolü"));
     reviseSelfTest(failures);
     faceSelfTest(failures);
+    backgroundSelfTest(failures);
     // Bağlamalar: parçayı çevir, işlem ekle, geç, kaydet / aç, tek programda G54 + M00 + G55
     {
         step(QStringLiteral("bağlamalar"));
@@ -1598,6 +1615,7 @@ void MainWindow::updateInfo() {
 
 
 bool MainWindow::generateGcode(QString &code, QStringList &warnings, const QString &programName, bool allSetups) {
+    if (!finishBackground()) return false;
     allSetups = allSetups && m_postAllSetups && m_setups.size() > 1;
     if (allSetups) {
         // Bekleyen bağlamalardaki hesaplanmamış işlemler

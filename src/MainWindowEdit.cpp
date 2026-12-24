@@ -6,6 +6,7 @@
 #include "Art.h"
 #include "Pictograms.h"
 #include "OpDialogBase.h"
+#include <QTimer>
 #include <QCoreApplication>
 #include <QFile>
 #include <memory>
@@ -58,6 +59,7 @@ MainWindow::UndoState MainWindow::snapshot(const QString &label) const {
 }
 
 void MainWindow::commitUndo(UndoState s) {
+    settleJobs(s.ops);  // pencere açıkken biten arka plan hesapları
     m_undo.push_back(std::move(s));
     if (m_undo.size() > kUndoLimit) m_undo.erase(m_undo.begin());
     m_redo.clear();
@@ -71,7 +73,9 @@ void MainWindow::clearUndo() {
 }
 
 void MainWindow::restoreState(UndoState &s) {
+    settleJobs(s.ops);
     std::swap(m_ops, s.ops);
+    if (std::any_of(m_ops.begin(), m_ops.end(), [](const Operation &o) { return o.queued; })) QTimer::singleShot(0, this, &MainWindow::pumpBackground);
     for (size_t i = 0; i < std::min(m_setups.size(), s.otherTools.size()); ++i)
         for (size_t k = 0; k < std::min(m_setups[i].ops.size(), s.otherTools[i].size()); ++k) {
             std::swap(m_setups[i].ops[k].p.toolNumber, s.otherTools[i][k].first);
@@ -662,7 +666,7 @@ void MainWindow::buildEditActions() {
        [this] { sortOpsByTool(); });
     mk(QStringLiteral("İşlemi Hesapla"), QStringLiteral("Seçili işlemin takım yolunu yeniden hesapla"), QStringLiteral("F5"), gEdit, [this] {
         if (m_selectedOp < 0 || m_selectedOp >= static_cast<int>(m_ops.size())) return;
-        computeOp(m_ops[static_cast<size_t>(m_selectedOp)]);
+        computeIndex(static_cast<size_t>(m_selectedOp));
         refreshTree();
         refreshOverlay();
         updateInfo();

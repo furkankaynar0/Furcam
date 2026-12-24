@@ -118,10 +118,10 @@ void MainWindow::applyFacesToOp() {
     op.p.guardFaces = markedFaces(2);
     op.p.guardClear = m_faceBar->guardClear();
     endFaceSelect();
-    computeOp(op, idx);
-    if (m_lastCancelled) return;
+    if (!backgroundOn()) computeOp(op, idx);
     commitUndo(std::move(before));
     m_ops[size_t(idx)] = std::move(op);
+    if (backgroundOn()) queueCompute(size_t(idx));
     m_selectedOp = idx;
     refreshTree();
     refreshOverlay();

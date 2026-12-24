@@ -62,7 +62,7 @@ double estimateSeconds(const Toolpath &tp, const OpParams &p, const MachineLimit
         per += c.dwell + 1.0;                     // dönüş, konumlama
         t += per * c.holes.size();
     }
-    return t;
+    return t * m.timeFactor;
 }
 
 double estimateProgramSeconds(const std::vector<const Operation *> &ops, const MachineLimits &m) {

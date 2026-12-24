@@ -92,6 +92,7 @@ void MainWindow::closeEvent(QCloseEvent *e) {
         e->ignore();
         return;
     }
+    stopBackground();
     if (m_guard) m_guard->closed();
     e->accept();
 }
@@ -350,6 +351,7 @@ bool MainWindow::openProject(const QString &path) {
     m_drawing = std::move(d.drawing);
     m_stock = d.stock;
     m_machine = d.machine;
+    applyCycleSettings();  // hız ve ivme tezgahındır, dosyanın değil
     m_featOpts = d.featOpts;
     m_material = static_cast<MaterialGroup>(d.material);
     m_maxRpm = d.maxRpm;
