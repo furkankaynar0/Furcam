@@ -1,5 +1,6 @@
 #include "BackupMenu.h"
 #include "Theme.h"
+#include "BugReport.h"
 #include "CrashGuard.h"
 #include "MainWindow.h"
 #include "Viewer.h"
@@ -39,12 +40,7 @@ int main(int argc, char *argv[]) {
     // Önceki oturum çökmüşse nedenini göster
     const QString crash = CrashGuard::pendingReport();
     if (!crash.isEmpty() && !selftest) {
-        QMessageBox box(QMessageBox::Warning, QStringLiteral("FurCam Freze önceki oturumda beklenmedik şekilde kapandı"),
-                        QStringLiteral("Çökme kaydı aşağıda. 'Ayrıntılar'ı açıp kopyalayarak geliştiriciye iletirseniz sorunu bulabilirim.\n\n"
-                                       "Kayıt dosyası: %LOCALAPPDATA%\\FurCAM\\FurCAM\\crash.log.eski"),
-                        QMessageBox::Ok, &w);
-        box.setDetailedText(crash);
-        box.exec();
+        bugreport::offerCrash(&w, QStringLiteral("FurCam Freze"), crash);
     }
 
     // Çökme / elektrik kesintisinden kalan iş: geri yüklenirse komut satırındaki dosya açılmaz

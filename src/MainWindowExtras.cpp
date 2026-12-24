@@ -1,5 +1,12 @@
 // Freze: işlem şablonları, saklanan kesme değerleri, tezgah başı kağıdı
+#include "Guide.h"
+#include "TrialDialog.h"
+#include "BugReport.h"
 #include "CycleTime.h"
+#include <QRegularExpression>
+#include <QSettings>
+#include "ProjectGuard.h"
+#include "PostTemplateDialog.h"
 #include <QLineEdit>
 #include "MainWindow.h"
 #include "NcCompareDialog.h"
@@ -666,6 +673,89 @@ void MainWindow::extrasSelfTest(int &failures) {
         nd.setText(0, older.join(QLatin1Char('\n')), QStringLiteral("eski.nc"));
         check(!nd.view()->result().same() && nd.view()->result().added >= 1, "NC farkı bulunmadı");
         view(nd, QStringLiteral("nc-karsilastir"));
+        // Program başı ve sonu: hatalı satır saklanamaz, düzeltilen satır koda girer
+        PostTemplateDialog pd(m_postTpl, [this](const PostTemplate &t) { return postPreview(t); }, this);
+        pd.select(PostTemplate::Change);
+        pd.setText(QStringLiteral("G91\nT{T} M06"));
+        check(!pd.findChild<QPushButton *>(QStringLiteral("ok"))->isEnabled(), "G91 açık kalan takım değişimi kabul edildi");
+        view(pd, QStringLiteral("program-basi-hata"));
+        pd.setText(QStringLiteral("G90 G94 G17\nT{T} M06 ({TAKIM} D{CAP})\nG{SIFIR}\nT{SONRAKI}\nM51 (HAVA)\nG49"));
+        check(pd.findChild<QPushButton *>(QStringLiteral("ok"))->isEnabled(), "geçerli takım değişimi reddedildi");
+        view(pd, QStringLiteral("program-basi"));
+        const PostTemplate was2 = m_postTpl;
+        m_postTpl = pd.value();
+        check(generateGcode(code, w, QStringLiteral("PARCA")) && code.contains(QStringLiteral("\nM51 (HAVA)\n")), "yeni satır koda girmedi");
+        m_postTpl = was2;
+        // İş arşivi: kaydet, bul, değiştir, eski kaydı geri aç
+        archive::setRoot(tmp.filePath(QStringLiteral("arşiv")));
+        const archive::Hooks hooks = archiveHooks();
+        const QString opName = m_ops[0].name;
+        for (const auto &[customer, part, rev] : {std::tuple{"Örnek Kalıp", "KP-1042", "A"}, {"Deneme Makina", "FL-7 flanş", "2"}, {"Örnek Kalıp", "KP-1042", "A"}}) {
+            archive::SaveDialog ad(hooks, this);
+            ad.fill({QString::fromUtf8(customer), QString::fromUtf8(part), QString::fromUtf8(rev), QString(), QString(), QString()});
+            view(ad, QStringLiteral("arsive-kaydet"));
+            archive::Save s;
+            QString err;
+            check(ad.run(&s, &err), "arşive kaydedilmedi");
+            check(s.files.size() == 2 && !s.picture.isEmpty(), "arşivde NC, kağıt ya da resim yok");
+            if (QString::fromUtf8(part).startsWith(QStringLiteral("FL"))) m_ops[0].name = QStringLiteral("değişti");
+        }
+        {
+            archive::BrowseDialog bd(hooks, this);
+            check(bd.count() == 2, "arşiv listesi");
+            view(bd, QStringLiteral("is-arsivi"));
+            bd.search(QStringLiteral("flanş"));
+            check(bd.count() == 1 && bd.openCurrent() && !m_ops.empty() && m_ops[0].name == opName && m_projectPath.isEmpty(), "arşivden açılan iş");
+        }
+        QSettings().remove(QStringLiteral("arsiv/klasor"));
+        // Hata bildirimi
+        bugreport::Dialog rd({QStringLiteral("FurCam Freze"), QStringLiteral("fcam"), m_guard->hooks().writer(), grab(), QString()}, this);
+        view(rd, QStringLiteral("hata-bildir"));
+        const QByteArray zip = rd.data();
+        for (const char *n : {"aciklama.txt", "bilgi.txt", "oturum.log", "ekran.png", "proje.fcam"}) check(zip.contains(n), "hata bildiriminde dosya eksik");
+        // Tezgah denemeleri: işaret saklanır, program görünür
+        {
+            trial::Machine tm;
+            trial::Dialog td(trial::Program::Mill, tm, this);
+            td.select(QStringLiteral("dort-eksen"));
+            td.mark(trial::State::Problem);
+            td.select(QStringLiteral("coklu-g541"));
+            td.mark(trial::State::Works);
+            td.select(QStringLiteral("coklu-g52"));
+            check(td.text().contains(QStringLiteral("M98 H8001")) && trial::result(QStringLiteral("coklu-g541")).state == trial::State::Works, "tezgah denemesi");
+            view(td, QStringLiteral("denemeler-freze"));
+            trial::Dialog ld(trial::Program::Lathe, tm, this), wd(trial::Program::Wire, tm, this);
+            ld.select(QStringLiteral("kutupsal"));
+            view(ld, QStringLiteral("denemeler-torna"));
+            view(wd, QStringLiteral("denemeler-tel"));
+            for (const char *id : {"dort-eksen", "coklu-g541"}) trial::setResult(QString::fromLatin1(id), {});
+        }
+        // Kılavuz: konular, resimler, bağlantılar, arama, örnek iş
+        const auto &tp = guide::topics();
+        check(tp.size() >= 30, "kılavuz konuları okunmadı");
+        for (const guide::Topic &t : tp) {
+            const QString h = guide::html(t);
+            check(!h.contains(QRegularExpression(QStringLiteral("\\{[a-z0-9-]+\\}|\\*\\*"))), "kılavuzda kopuk bağlantı");
+            for (auto it = QRegularExpression(QStringLiteral("src='(.+?)'")).globalMatch(h); it.hasNext();) check(QFile::exists(it.next().captured(1)), "kılavuz resmi yok");
+        }
+        {
+            guide::Dialog gd(QLatin1Char('F'), [] {}, this);
+            for (int p = 0; p <= 6; ++p) gd.showPage(p), check(!gd.current().isEmpty(), "adımın kılavuz sayfası yok");
+            gd.showPage(4);
+            check(gd.current() == QLatin1String("simulasyon"), "simülasyon sayfası");
+            view(gd, QStringLiteral("kilavuz"));
+            gd.search(QStringLiteral("ARTIK"));
+            check(gd.current() == QLatin1String("kaba"), "kılavuz araması");
+            gd.search(QStringLiteral("musteri degisiklik"));
+            check(gd.current() == QLatin1String("yenile"), "aksansız arama");
+            view(gd, QStringLiteral("kilavuz-ara"));
+            gd.search(QStringLiteral("zzz"));
+            check(gd.listed() == 0, "boş arama");
+            check(!gd.showTopic(QStringLiteral("islem-t")), "başka programın konusu");
+            guide::Dialog td(QLatin1Char('T'), [] {}, this), wd(QLatin1Char('W'), [] {}, this);
+            for (int p = 0; p <= 5; ++p) td.showPage(p), check(td.current().endsWith(QLatin1String("-t")), "torna kılavuz sayfası");
+            for (int p = 0; p <= 4; ++p) wd.showPage(p), check(wd.current().endsWith(QLatin1String("-w")), "tel kılavuz sayfası");
+        }
         // Tezgah süresi: ölçüm tahmini düzeltir
         const cycle::Settings keep = cycle::load(QStringLiteral("freze"));
         const double raw = cuttingMinutes(m_ops[0].path, m_ops[0].p), was = estimateSeconds(m_ops[0].path, m_ops[0].p, m_machine);

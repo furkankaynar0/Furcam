@@ -199,6 +199,7 @@ QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @field,
 QPushButton:hover { border-color: @accentBright; }
 QPushButton:pressed, QPushButton:checked { background: @accentSoft; border-color: @accentBright; }
 QPushButton#ok, QDialogButtonBox QPushButton#ok, QDialogButtonBox QPushButton:default { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @accentHi, stop:1 @accent); border-color: @accent; color: @onAccent; font-weight: bold; }
+QPushButton#ok:disabled, QDialogButtonBox QPushButton#ok:disabled, QDialogButtonBox QPushButton:default:disabled { background: @bg; color: @disabled; border-color: @border; }
 QPushButton#ok:hover, QDialogButtonBox QPushButton:default:hover { background: @accentBright; border-color: @accentBright; }
 QDialogButtonBox { button-layout: 3; }
 QToolButton#simPlay { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @accentHi, stop:1 @accent); border: 1px solid @accent; border-radius: 8px; }

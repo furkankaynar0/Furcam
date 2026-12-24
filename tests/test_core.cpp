@@ -3,6 +3,11 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <functional>
+#include "JobArchive.h"
+#include "Trial.h"
+#include <QRegularExpression>
+#include "ZipFile.h"
+#include <QtEndian>
 #include "OpMemoryLathe.h"
 #include "OpMemoryMill.h"
 #include "NcReader.h"
@@ -4699,6 +4704,148 @@ static void testRestV088() {
     }
 }
 
+// Program başı / takım değişimi / son satırları
+static void testPostTemplate(const QString &dir) {
+    const PostTemplate def;
+    CHECK(def.check().errors.isEmpty() && def.check().warnings.isEmpty());
+    auto bad = [&](int block, const char *text) {
+        PostTemplate t;
+        t.text[size_t(block)] = QString::fromUtf8(text);
+        return !t.check().errors.isEmpty();
+    };
+    CHECK(bad(PostTemplate::Change, "G90\nT{T} M06\nG{SIFR}"));
+    CHECK(bad(PostTemplate::Change, "G90\nT{T} M06"));                 // iş sıfırı yok
+    CHECK(bad(PostTemplate::Change, "T{T} M06\nG{SIFIR}"));            // G91 kalıyor
+    CHECK(bad(PostTemplate::Change, "G90\nT{T} M06\nG{SIFIR}\nG91"));
+    CHECK(bad(PostTemplate::Start, "G20 G90"));
+    CHECK(bad(PostTemplate::Start, "G90 (yorum"));
+    CHECK(bad(PostTemplate::Start, "G90 (TAKIM ÖLÇ)"));
+    CHECK(bad(PostTemplate::Start, "{T}"));
+    CHECK(bad(PostTemplate::End, "M9\nM5"));
+    CHECK(!bad(PostTemplate::End, "M09\nM05\nG53 G0 Z0\n{A_SIFIR}\nM99"));
+    CHECK(!bad(PostTemplate::Change, "G90 G94\nM6 T{T}\nG{SIFIR}\nG200"));
+    PostTemplate t;
+    t.text[PostTemplate::Leave] = QStringLiteral("M9");
+    CHECK(t.check().errors.isEmpty() && t.check().warnings.size() == 1);
+    CHECK(t.lines(PostTemplate::Change, {{QStringLiteral("T"), QStringLiteral("5")}, {QStringLiteral("TAKIM"), QStringLiteral("X")}, {QStringLiteral("SIFIR"), QStringLiteral("55")}}) ==
+          QStringList({QStringLiteral("G90 G94"), QStringLiteral("T5 M06 (X)"), QStringLiteral("G55"), QStringLiteral("G49")}));
+    QSettings st(dir + QStringLiteral("/satir.ini"), QSettings::IniFormat);
+    t.save(st);
+    CHECK(PostTemplate::load(st) == t);
+    PostTemplate broken;
+    broken.text[PostTemplate::End] = QStringLiteral("M5");
+    broken.save(st);
+    CHECK(PostTemplate::load(st) == def);
+    def.save(st);
+    CHECK(!st.contains(QStringLiteral("post/satirlar")));
+}
+
+// Tezgah denemeleri: programlar hatasız okunur, güvenli bölgede kalır, kullandığı kod tanınır; sonuç uyarıyı kapatır
+static void testTrials(const QString &dir) {
+    // Sonuçlar QSettings'te: firma adı olmadan Windows'ta hiçbir şey saklanmaz; kayıt defteri yerine geçici ini
+    const QString org = QCoreApplication::organizationName();
+    const QSettings::Format format = QSettings::defaultFormat();
+    QCoreApplication::setOrganizationName(QStringLiteral("FurCamSinama"));
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir + QStringLiteral("/ayar"));
+    using namespace trial;
+    trial::Machine m;
+    m.wire = wire::defaults(wire::Machine::Sodick);
+    auto dialect = [](trial::Program p) { return p == trial::Program::Mill ? nc::Dialect::Mill : p == trial::Program::Lathe ? nc::Dialect::Lathe : nc::Dialect::Wire; };
+    for (int variant = 0; variant < 3; ++variant) {
+        if (variant == 1) m.aClamp = m.inverseTime = true, m.wcs = 56, m.lathe.g28OneLine = true, m.wire = wire::defaults(wire::Machine::MitsubishiFx);
+        if (variant == 2) m.lathe.tapM.clear(), m.lathe.liveTapM.clear(), m.wire.tabSkims = false;
+        for (const Item &i : trial::items()) {
+            const QString c = trial::code(i.id, m);
+            if (qEnvironmentVariableIsSet("FURCAM_DUMP")) std::fprintf(stderr, "==== %s\n%s\n", qPrintable(i.id), qPrintable(c));
+            CHECK(!c.isEmpty() && i.prepare.size() >= 2 && !i.expect.isEmpty());
+            const bool silent = i.id == QStringLiteral("ters-aci") || i.id == QStringLiteral("tel-bag");  // koddan anlaşılmaz
+            CHECK(silent ? used(i.program, c).filter(i.id).isEmpty() : used(i.program, c).contains(i.id));
+            const nc::Program p = nc::read(c, dialect(i.program));
+            CHECK(i.program == trial::Program::Mill || p.steps.size() >= 3);  // frezede takım Z'de başlangıca çıkar, yer bilinmez
+            for (const nc::Issue &s : p.issues) {
+                if (i.program == trial::Program::Mill && (s.text.startsWith(QStringLiteral("İş mili dönmeden")) || s.text.startsWith(QStringLiteral("Takımın yeri")))) continue;  // boşta deneme
+                if (s.level == nc::Issue::Error) std::fprintf(stderr, "%s %d: %s\n", qPrintable(i.id), s.line, qPrintable(s.text));
+                CHECK(s.level != nc::Issue::Error);
+            }
+            if (i.program == trial::Program::Mill) CHECK(!c.contains(QStringLiteral("M3")) || c.contains(QStringLiteral("M30")));
+            if (i.program == trial::Program::Mill && i.id != QStringLiteral("ters-aci")) CHECK(!QString(c).remove(QRegularExpression(QStringLiteral("\\([^)]*\\)"))).contains(QRegularExpression(QStringLiteral("Z(?!0\\n)"))));
+            if (i.program == trial::Program::Lathe)
+                for (auto it = QRegularExpression(QStringLiteral("Z([0-9.-]+)")).globalMatch(QString(c).remove(QRegularExpression(QStringLiteral("\\([^)]*\\)")))); it.hasNext();) CHECK(it.next().captured(1).toDouble() >= 30);
+        }
+    }
+    CHECK(trial::code(QStringLiteral("dort-eksen"), m).contains(QStringLiteral("G93\nG1 X30. A180. F10.\nG94")));
+    CHECK(trial::code(QStringLiteral("coklu-g541"), m).contains(QStringLiteral("G54.1 P2")) && trial::code(QStringLiteral("coklu-g52"), m).contains(QStringLiteral("\nG56\n")));
+    CHECK(trial::code(QStringLiteral("tel-konik"), m).contains(QStringLiteral(" A1")) && trial::items(trial::Program::Wire).size() == 3);
+    // Uyarı: denenmedi, sorun var, çalıştı
+    const QString nc = QStringLiteral("G0 X0. Y0.\n(M98 H1 YORUM)\nG54.1 P1\nM30");
+    const QString id = QStringLiteral("coklu-g541");
+    const Result keep = trial::result(id);
+    trial::setResult(id, {});
+    CHECK(used(trial::Program::Mill, nc) == QStringList{id} && trial::warnings(trial::Program::Mill, nc).value(0).contains(QStringLiteral("denenmemiş")));
+    trial::setResult(id, {State::Problem, QDate(2026, 12, 24), QStringLiteral("P62")});
+    CHECK(trial::warnings(trial::Program::Mill, nc).value(0).contains(QStringLiteral("24.12.2026")) && trial::warnings(trial::Program::Mill, nc).value(0).contains(QStringLiteral("P62")));
+    trial::setResult(id, {State::Works, QDate(2026, 12, 24), QString()});
+    CHECK(trial::warnings(trial::Program::Mill, nc).isEmpty());
+    trial::setResult(id, keep);
+    CHECK(QFile::exists(QFileInfo(QSettings().fileName()).absoluteFilePath()) && QSettings().fileName().startsWith(dir));
+    CHECK(trial::warnings(trial::Program::Mill, QStringLiteral("G0 X0.\nG1 Z-1. F100\nM30")).isEmpty());
+    QSettings::setDefaultFormat(format);
+    QCoreApplication::setOrganizationName(org);
+}
+
+// İş arşivi: klasör adları, yarım kayıt, arama, eski kaydın durması
+static void testArchive(const QString &dir) {
+    using namespace archive;
+    CHECK(safeName(QStringLiteral(" A/B:C*. ")) == QStringLiteral("A-B-C-"));
+    CHECK(safeName(QStringLiteral("con")) == QStringLiteral("_con") && safeName(QStringLiteral("..")) == QStringLiteral("_") && safeName(QStringLiteral("Çelik İş")) == QStringLiteral("Çelik İş"));
+    const QString r = dir + QStringLiteral("/arşiv");
+    auto put = [&](const Info &i, const char *text, bool good = true) {
+        Save s;
+        QString err;
+        const bool ok = store(r, i, QStringLiteral("0.90.0"), [&](const QString &d) {
+            Written w;
+            QFile f(d + QStringLiteral("/p.fcam"));
+            if (f.open(QIODevice::WriteOnly)) f.write(text);
+            w.project = QStringLiteral("p.fcam");
+            if (!good) w.error = QStringLiteral("disk dolu");
+            return w;
+        }, &s, &err);
+        CHECK(ok == good && (good || err == QStringLiteral("disk dolu")));
+        return s;
+    };
+    const Info a{QStringLiteral("Işık Kalıp"), QStringLiteral("KP-12/3"), QStringLiteral("A"), QStringLiteral("plaka"), QStringLiteral("ilk hali"), QStringLiteral("freze")};
+    Info b = a, c = a;
+    b.note = QStringLiteral("cep derinleşti");
+    c.customer = QString(), c.part = QStringLiteral("mil"), c.program = QStringLiteral("torna");
+    const Save s1 = put(a, "bir"), s2 = put(b, "iki");
+    put(c, "uc");
+    put(a, "yarim", false);
+    CHECK(s1.dir != s2.dir);
+    QFile first(s1.dir + QStringLiteral("/p.fcam"));
+    CHECK(first.open(QIODevice::ReadOnly) && first.readAll() == "bir");
+    const std::vector<Job> all = scan(r);
+    CHECK(all.size() == 2 && scan(r, QStringLiteral("torna")).size() == 1);
+    const std::vector<Job> mill = scan(r, QStringLiteral("freze"));
+    CHECK(mill.size() == 1 && mill[0].saves.size() == 2 && mill[0].saves[0].info.note == b.note && mill[0].info.part == a.part);
+    CHECK(filter(all, QStringLiteral("ışık kp-12")).size() == 1 && filter(all, QStringLiteral("DERİNLEŞTİ")).size() == 1 && filter(all, QStringLiteral("ışık mil")).empty() && filter(all, QString()).size() == 2);
+    CHECK(scan(dir + QStringLiteral("/yok")).empty());
+}
+
+// Hata bildirimi zip'i: başlıklar, CRC ve sıkıştırma
+static void testZip() {
+    const QByteArray big = QByteArray("takim yolu ").repeated(5000);
+    const QByteArray z = zipfile::pack({{QStringLiteral("açıklama.txt"), QByteArray("abc")}, {QStringLiteral("b.bin"), big}, {QStringLiteral("bos"), QByteArray()}});
+    CHECK(z.startsWith("PK\3\4") && z.size() < big.size() / 4);
+    CHECK(quint32(qFromLittleEndian<quint32>(z.constData() + 14)) == 0x352441C2u);  // crc32("abc")
+    const qsizetype end = z.lastIndexOf("PK\5\6");
+    CHECK(end == z.size() - 22 && qFromLittleEndian<quint16>(z.constData() + end + 10) == 3 && z.mid(qFromLittleEndian<quint32>(z.constData() + end + 16), 4) == "PK\1\2");
+    if (const QString out = qEnvironmentVariable("FURCAM_ZIPOUT"); !out.isEmpty()) {
+        QFile f(out);
+        CHECK(f.open(QIODevice::WriteOnly) && f.write(z) == z.size());
+    }
+}
+
 // Simülasyon: çıkıntı altındaki boşluk ve hassas bölge
 static void testSimV089() {
     ToolLibrary lib;
@@ -7914,12 +8061,17 @@ int main() {
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V083")) { testStepHoles(); testFaz5(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_WIRE")) { testWireEdm(); testWireV059(); testWireTabs(); testWireStep(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_ROUGH")) { testRoughV042(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_V090")) { testTrials(tmp.path()); testPostTemplate(tmp.path()); testArchive(tmp.path()); testZip(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V089")) { testSimV089(); testUndercut(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V088")) { if (qEnvironmentVariable("FURCAM_TEST_V088") != "yuzey") testRestV088(); testFacesV088(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_ZRANGE")) { testLatheZRange(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LATHE")) { testLathe(); testLatheInternalExit(); testLatheFeatures(); testLatheCycles(); testLatheV038(); testLatheHolders(); testLatheCMill(); testLatheZRange(); if (qEnvironmentVariableIsEmpty("FURCAM_TEST_LATHE_ONLY")) testCadImport(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_TOOLS")) { testToolsPerProject(tmp.path()); return g_fail ? 1 : 0; }
     testSafety(tmp.path());
+    testTrials(tmp.path());
+    testPostTemplate(tmp.path());
+    testArchive(tmp.path());
+    testZip();
     testSimV089();
     testRestV088();
     testFacesV088();

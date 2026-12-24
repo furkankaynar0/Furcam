@@ -1,4 +1,6 @@
 #pragma once
+#include "JobArchiveDialog.h"
+#include "PostTemplate.h"
 #include "FeatureMatch.h"
 #include "NcSaveCheck.h"
 #include <memory>
@@ -309,6 +311,13 @@ private:
     double m_postTolerance = 0.01;  // G-code nokta birleştirme toleransı (mm)
     bool m_postArcs = true;         // G2/G3 yay çıkışı
     QString m_shopName;             // G-code başlığında firma adı
+    PostTemplate m_postTpl;         // program başı / sonu satırları
+    void postTemplateDialog();
+    archive::Hooks archiveHooks();
+    void openGuide();
+    void trialDialog();  // tezgah deneme programları
+    bool openSampleJob();  // kılavuz: işlemleri hazır örnek kalıp plakası
+    QString postPreview(const PostTemplate &t);
     bool m_postHighSpeed = false;   // G5 P10000 yüksek hız modu
     bool m_postAClamp = false;      // 4. eksen freni (M10 / M11)
     QString m_postAClampOn = QStringLiteral("M10"), m_postAClampOff = QStringLiteral("M11");

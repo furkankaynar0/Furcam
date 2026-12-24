@@ -41,6 +41,11 @@ Kalıp işleme odaklı, Windows için C++ ile yazılmış CAM programı. İki ay
 - **Freze: arka planda hesap (v0.89):** işlem listeye hemen eklenir, yolu arka planda hesaplanır; bu sırada yeni işlem hazırlanabilir. Listede yüzde ve sıra görünür, alt çubuktaki Durdur hesabı keser. Simülasyon ve NC kodu sıradakilerin bitmesini bekler.
 - **Freze: hassas bölge (v0.89):** simülasyonda Hassas bölge'ye basıp parçaya tıklayınca yalnız o yer 0,005 - 0,08 mm ızgarayla yeniden kesilir; takım izi, ince kalan malzeme ve küçük dalma görünür. T kanal, lolipop ve kırlangıç frezesinin çıkıntı altında açtığı boşluk da çizilir.
 - **Tezgah süresi (v0.89):** Freze ve Torna'da NC Kod > Tezgah süresi. Hızlı hareket, ivme ve takım değişimi tezgaha göre girilir; tezgahta ölçülen süre yazılınca sonraki tahminler, tezgah kağıdı ve maliyet hesabı buna göre düzeltilir.
+- **İş arşivi (v0.90):** üç programda Dosya > Arşive Kaydet. Proje, NC kodu ve tezgah kağıdı müşteri, parça no ve revizyona göre saklanır; her kayıt ayrı durur, İş Arşivi'nden aranıp geri açılır.
+- **Freze: program başı ve sonu (v0.90):** dişli menüsü > Program başı ve sonu. Program başı, takım değişimi ve program sonu satırları düzenlenir, programdaki hali yanında görünür; tehlikeli satır (G91 açık kalması gibi) kabul edilmez.
+- **Kılavuz (v0.90):** F1. Aranabilir, resimli; bulunulan adımın sayfası açılır, örnek iş tek tıkla açılır. Kısayol listesi Shift+F1 oldu. Konular: `resources/kilavuz/kilavuz.txt`.
+- **Hata bildir (v0.90):** dişli menüsü. Açıklama, ekran görüntüsü, proje ve program kaydı tek zip dosyasında; program hiçbir yere göndermez.
+- **Tezgah denemeleri (v0.91):** üç programda NC Kod > Tezgah denemeleri. Tezgahta doğrulanmamış kodlar (G52 / G54.1 P çoklu parça, ters açı, 4. eksen, M29 kılavuz, G12.1 / G07.1, çubuk çekme, tel tutma bağı, konik, 4 eksen) için parçasız çalışan kısa programlar ve kontrol listesi. "Çalıştı" işaretlenene kadar bu kodu kullanan program kaydedilirken uyarılır.
 - **Ayar yedeği (v0.87):** dişli menüsü > Ayar yedeği. Takım deposu, kesme değerleri, şablonlar ve ayarlar tek dosyada; her gün kendiliğinden yedeklenir, yeni bilgisayara taşınır.
 
 Hedef makine: **Wellon VMC 1160, Mitsubishi M80 kontrol**, takım tutucu **BT40 ER32 pens**.

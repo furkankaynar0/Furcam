@@ -34,6 +34,7 @@ public:
     ProjectGuard(QWidget *window, const QString &program, const QString &suffix, Hooks hooks);
     ~ProjectGuard() override;
 
+    const Hooks &hooks() const { return m_h; }  // iş arşivi ve hata bildirimi aynı yazma / açma işlevlerini kullanır
     void markSaved();             // şu anki durum kayıtlı sayılır
     void markUnsaved();           // geri yüklenen iş: kaydedilene kadar değişmiş sayılır
     bool isModified() const;

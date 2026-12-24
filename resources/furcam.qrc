@@ -239,5 +239,24 @@
     <file>ikon/ok-sag.png</file>
     <file>ikon/onay.png</file>
     <file>tel-kosul-aktar.ps1</file>
+    <file>kilavuz/kilavuz.txt</file>
+    <file>kilavuz/artik-kaba.jpg</file>
+    <file>kilavuz/deneme.jpg</file>
+    <file>kilavuz/f-isleme.jpg</file>
+    <file>kilavuz/f-model.jpg</file>
+    <file>kilavuz/f-nc.jpg</file>
+    <file>kilavuz/f-parca.jpg</file>
+    <file>kilavuz/f-sim.jpg</file>
+    <file>kilavuz/f-unsur.jpg</file>
+    <file>kilavuz/hassas.jpg</file>
+    <file>kilavuz/is-arsivi.jpg</file>
+    <file>kilavuz/program-basi.jpg</file>
+    <file>kilavuz/t-isleme.jpg</file>
+    <file>kilavuz/t-sim.jpg</file>
+    <file>kilavuz/tezgah-suresi.jpg</file>
+    <file>kilavuz/w-kesim.jpg</file>
+    <file>kilavuz/w-sim.jpg</file>
+    <file>kilavuz/yenile.jpg</file>
+    <file>kilavuz/yuzey.jpg</file>
   </qresource>
 </RCC>

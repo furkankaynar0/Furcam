@@ -1,6 +1,7 @@
 #pragma once
 // FurCam Tel Erozyon: DXF / DWG çiziminden ya da STL modelden Sodick VZ300L / Mitsubishi FX30 tel programı.
 // Düzen FurCam Freze / Torna gibi: üstte şerit, solda Unsur Ağacı, ortada kesim ayarları + önizleme + NC.
+#include "JobArchiveDialog.h"
 #include "CostDialog.h"
 #include <QMainWindow>
 #include "Geometry2D.h"
@@ -70,6 +71,7 @@ private:
     bool m_recovering = false;
     void buildGuard();
     bool onSaveProject(bool saveAs);
+    archive::Hooks archiveHooks();
     void onOpenProject();
     void newProject();
 };

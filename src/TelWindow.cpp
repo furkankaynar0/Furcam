@@ -1,3 +1,6 @@
+#include "TrialDialog.h"
+#include "Guide.h"
+#include "BugReport.h"
 #include "BackupMenu.h"
 #include "TelWindow.h"
 #include "CadImport.h"
@@ -243,6 +246,17 @@ void TelWindow::buildRibbon() {
         g->addLarge(aSaveAs, QStringLiteral("Farklı\nKaydet"));
     }
     {
+        RibbonGroup *g = pg->addGroup(QStringLiteral("Arşiv"));
+        auto *arc = new QAction(art::line(QStringLiteral("package-open")), QStringLiteral("İş Arşivi"), this);
+        arc->setToolTip(QStringLiteral("Müşteri, parça no ve revizyona göre eski işler: ara, aç, önceki kayda dön"));
+        connect(arc, &QAction::triggered, this, [this] { archive::browse(archiveHooks(), this); });
+        auto *put = new QAction(art::line(QStringLiteral("package")), QStringLiteral("Arşive Kaydet"), this);
+        put->setToolTip(QStringLiteral("Proje ve NC kodu birlikte arşive yeni kayıt olarak eklenir"));
+        connect(put, &QAction::triggered, this, [this] { archive::saveCurrent(archiveHooks(), this); });
+        g->addLarge(arc, QStringLiteral("İş\nArşivi"));
+        g->addLarge(put, QStringLiteral("Arşive\nKaydet"));
+    }
+    {
         RibbonGroup *g = pg->addGroup(QStringLiteral("Çizim"));
         g->addLarge(aNew);
         g->addLarge(aOpen, QStringLiteral("Çizim\nAç"));
@@ -355,6 +369,14 @@ void TelWindow::buildRibbon() {
             d->show();
         });
         g->addLarge(c, QStringLiteral("NC\nkarşılaştır"));
+        {
+            QAction *a = new QAction(art::line(QStringLiteral("list-checks")), QStringLiteral("Tezgah Denemeleri"), this);
+            a->setToolTip(QStringLiteral("Tezgahta doğrulanmamış kodlar için kısa boşta deneme programları; sonucu işaretlenir"));
+            connect(a, &QAction::triggered, this, [this] { trial::Machine t;
+                if (m_wire) t.wire = m_wire->currentSettings();
+                trial::Dialog(trial::Program::Wire, t, this).exec(); });
+            g->addLarge(a, QStringLiteral("Tezgah\ndenemeleri"));
+        }
         auto *m = new QAction(art::line(QStringLiteral("coins")), QStringLiteral("Süre ve Maliyet"), this);
         m->setToolTip(QStringLiteral("Parça maliyeti, adet fiyatı ve müşteriye teklif PDF'i"));
         connect(m, &QAction::triggered, this, [this] {
@@ -382,6 +404,16 @@ void TelWindow::buildRibbon() {
     tm->addSeparator();
     tm->addMenu(m_guard->makeMenu(tm));
     tm->addMenu(backup::makeMenu(this, tm));
+    QAction *help = tm->addAction(art::line(QStringLiteral("circle-help")), QStringLiteral("Kılavuz"), this, [this] {
+        guide::open(this, QLatin1Char('W'), m_ribbon->currentPage(), [this] {
+            if (m_guard->maybeSave()) loadSample();
+        });
+    });
+    help->setShortcut(QKeySequence(QStringLiteral("F1")));
+    addAction(help);
+    tm->addAction(art::line(QStringLiteral("triangle-alert")), QStringLiteral("Hata bildir…"), this, [this] {
+        bugreport::open(this, QStringLiteral("FurCam Tel Erozyon"), QStringLiteral("telcam"), !m_drawing.empty() && m_wire ? m_guard->hooks().writer() : std::function<bool(const QString &)>());
+    });
     tm->addSeparator();
     auto *updater = new Updater(this);
     updater->addTo(tm);
@@ -945,4 +977,17 @@ int TelWindow::selfTest() {
             }
         }
     return fails == 0 ? 0 : 1;
+}
+
+archive::Hooks TelWindow::archiveHooks() {
+    archive::Hooks h;
+    h.program = QStringLiteral("tel");
+    h.suffix = QStringLiteral("telcam");
+    h.guard = m_guard;
+    h.nc = [this](QString *ext) {
+        *ext = QStringLiteral("nc");
+        return m_wire ? m_wire->ncText() : QString();
+    };
+    h.picture = [this] { return centralWidget()->grab().toImage().scaled(480, 480, Qt::KeepAspectRatio, Qt::SmoothTransformation); };
+    return h;
 }

@@ -1,4 +1,7 @@
 // FurCam Torna: ana pencere, şerit ve .tcam proje dosyası
+#include "Guide.h"
+#include "BugReport.h"
+#include "SetupSheet.h"
 #include "BackupMenu.h"
 #include "DialogCheck.h"
 #include "TornaWindow.h"
@@ -233,6 +236,15 @@ void TornaWindow::buildQuickAccess() {
     gm->addSeparator();
     gm->addAction(cmdIcon(Cmd::Machine), QStringLiteral("Tezgah / post ayarları…"), this, [this] { m_lathe->postSettingsDialog(); });
     gm->addAction(art::line(QStringLiteral("star")), QStringLiteral("Kesme değerlerim…"), this, [this] { m_lathe->cutListDialog(); });
+    QAction *help = gm->addAction(art::line(QStringLiteral("circle-help")), QStringLiteral("Kılavuz"), this, [this] {
+        guide::open(this, QLatin1Char('T'), m_ribbon->currentPage(), [this] { openSampleJob(); });
+    });
+    help->setShortcut(QKeySequence(QStringLiteral("F1")));
+    addAction(help);
+    gm->addAction(art::line(QStringLiteral("triangle-alert")), QStringLiteral("Hata bildir…"), this, [this] {
+        const bool any = m_lathe->job().profile.valid() || !m_lathe->job().ops.empty();
+        bugreport::open(this, QStringLiteral("FurCam Torna"), QStringLiteral("tcam"), any ? m_guard->hooks().writer() : std::function<bool(const QString &)>());
+    });
     gm->addSeparator();
     auto *updater = new Updater(this);
     updater->addTo(gm);
@@ -271,6 +283,17 @@ void TornaWindow::buildFilePage() {
         g->addLarge(act(Cmd::SaveStl, QStringLiteral("Farklı Kaydet"), QStringLiteral("Projeyi yeni bir .tcam dosyasına kaydet"), QStringLiteral("Ctrl+Shift+S"),
                         [this] { onSaveProject(true); }),
                     QStringLiteral("Farklı\nKaydet"));
+    }
+    {
+        RibbonGroup *g = pg->addGroup(QStringLiteral("Arşiv"));
+        auto *arc = new QAction(art::line(QStringLiteral("package-open")), QStringLiteral("İş Arşivi"), this);
+        arc->setToolTip(QStringLiteral("Müşteri, parça no ve revizyona göre eski işler: ara, aç, önceki kayda dön"));
+        connect(arc, &QAction::triggered, this, [this] { archive::browse(archiveHooks(), this); });
+        auto *put = new QAction(art::line(QStringLiteral("package")), QStringLiteral("Arşive Kaydet"), this);
+        put->setToolTip(QStringLiteral("Proje, NC kodu ve tezgah kağıdı birlikte arşive yeni kayıt olarak eklenir"));
+        connect(put, &QAction::triggered, this, [this] { archive::saveCurrent(archiveHooks(), this); });
+        g->addLarge(arc, QStringLiteral("İş\nArşivi"));
+        g->addLarge(put, QStringLiteral("Arşive\nKaydet"));
     }
     {
         RibbonGroup *g = pg->addGroup(QStringLiteral("Parça"));
@@ -485,6 +508,12 @@ void TornaWindow::buildLathePage() {
                 connect(a, &QAction::triggered, this, [this] { m_lathe->compareDialog(); });
                 g->addLarge(a, QStringLiteral("NC\nKarşılaştır"));
             }
+        {
+            QAction *a = new QAction(art::line(QStringLiteral("list-checks")), QStringLiteral("Tezgah Denemeleri"), this);
+            a->setToolTip(QStringLiteral("Tezgahta doğrulanmamış kodlar için kısa boşta deneme programları; sonucu işaretlenir"));
+            connect(a, &QAction::triggered, this, [this] { m_lathe->trialDialog(); });
+            g->addLarge(a, QStringLiteral("Tezgah\ndenemeleri"));
+        }
             RibbonGroup *w = pg->addGroup(QStringLiteral("Atölye"));
             w->addLarge(act(art::line(QStringLiteral("coins")), QStringLiteral("Süre ve Maliyet"), QStringLiteral("Parça maliyeti, adet fiyatı ve müşteriye teklif PDF'i"), [this] { m_lathe->costDialog(m_projectPath); }),
                         QStringLiteral("Maliyet\nteklif"));
@@ -1173,5 +1202,31 @@ int TornaWindow::selfTest() {
     }
     m_modified = false;
     step(QStringLiteral("TAMAM, hata %1").arg(failures));
+    check(openSampleJob() && m_lathe->job().ops.size() >= 8 && m_projectPath.isEmpty(), QStringLiteral("kılavuzdaki örnek iş açılmadı"));
     return failures;
+}
+
+archive::Hooks TornaWindow::archiveHooks() {
+    archive::Hooks h;
+    h.program = QStringLiteral("torna");
+    h.suffix = QStringLiteral("tcam");
+    h.guard = m_guard;
+    h.nc = [this](QString *ext) {
+        *ext = QStringLiteral("nc");
+        if (m_lathe->job().ops.empty()) return QString();
+        m_lathe->generateNc();
+        return m_lathe->ncText();
+    };
+    h.sheet = [this](const QString &path) { return m_lathe->job().profile.valid() && sheet::writePdf(m_lathe->buildSheet(), path); };
+    return h;
+}
+
+bool TornaWindow::openSampleJob() {
+    if (!maybeSave()) return false;
+    newProject();
+    m_lathe->demo(-1);
+    m_guard->markSaved();
+    updateWindowTitle();
+    statusBar()->showMessage(QStringLiteral("Örnek iş açıldı: kademeli mil, %1 işlem. Adımları sırayla gezin.").arg(m_lathe->job().ops.size()), 12000);
+    return true;
 }

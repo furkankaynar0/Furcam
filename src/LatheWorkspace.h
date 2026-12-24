@@ -103,6 +103,7 @@ public:
     bool saveNc(const QString &path = QString());
     void startSimulation();
     void postSettingsDialog();
+    void trialDialog();  // tezgah deneme programları
     // Şablonlar, saklanan kesme değerleri, tezgah başı kağıdı (LatheExtras.cpp)
     void rememberCut(int index);
     void cutListDialog();

@@ -1,5 +1,6 @@
 // FurCam Tel Erozyon: DXF / DWG çiziminden tel erozyon programı (Sodick VZ300L, Mitsubishi FX30)
 #include "BackupMenu.h"
+#include "BugReport.h"
 #include "CrashGuard.h"
 #include "ProjectGuard.h"
 #include "TelWindow.h"
@@ -31,12 +32,7 @@ int main(int argc, char *argv[]) {
     if (args.contains(QStringLiteral("--selftest"))) return w.selfTest();
     const QString crash = CrashGuard::pendingReport();
     if (!crash.isEmpty()) {
-        QMessageBox box(QMessageBox::Warning, QStringLiteral("FurCam Tel Erozyon önceki oturumda beklenmedik şekilde kapandı"),
-                        QStringLiteral("Çökme kaydı aşağıda. 'Ayrıntılar'ı açıp kopyalayarak geliştiriciye iletirseniz sorunu bulabilirim.\n\n"
-                                       "Kayıt dosyası: %LOCALAPPDATA%\\FurCAM\\FurCAM\\tel-crash.log.eski"),
-                        QMessageBox::Ok, &w);
-        box.setDetailedText(crash);
-        box.exec();
+        bugreport::offerCrash(&w, QStringLiteral("FurCam Tel Erozyon"), crash);
     }
 
     if (w.guard()->offerRecovery()) return app.exec();

@@ -1,6 +1,7 @@
 // FurCam Torna: CNC torna CAM programı (proje dosyası .tcam)
 #include "BackupMenu.h"
 #include "Theme.h"
+#include "BugReport.h"
 #include "CrashGuard.h"
 #include "ProjectGuard.h"
 #include "TornaWindow.h"
@@ -39,12 +40,7 @@ int main(int argc, char *argv[]) {
     const bool selftest = args.contains(QStringLiteral("--selftest"));
     const QString crash = CrashGuard::pendingReport();
     if (!crash.isEmpty() && !selftest) {
-        QMessageBox box(QMessageBox::Warning, QStringLiteral("FurCam Torna önceki oturumda beklenmedik şekilde kapandı"),
-                        QStringLiteral("Çökme kaydı aşağıda. 'Ayrıntılar'ı açıp kopyalayarak geliştiriciye iletirseniz sorunu bulabilirim.\n\n"
-                                       "Kayıt dosyası: %LOCALAPPDATA%\\FurCAM\\FurCAM\\torna-crash.log.eski"),
-                        QMessageBox::Ok, &w);
-        box.setDetailedText(crash);
-        box.exec();
+        bugreport::offerCrash(&w, QStringLiteral("FurCam Torna"), crash);
     }
 
     if (!selftest && w.guard()->offerRecovery()) return app.exec();
