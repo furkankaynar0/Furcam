@@ -1033,6 +1033,7 @@ int TelWindow::selfTest() {
     loadSample();
     // Geri al / yinele: her ayar, seçim, tezgah ve çizim açma
     {
+        const QJsonObject keep = m_wire->state();  // ayarlar bilgisayarda saklanır: sınama iz bırakmasın
         clearUndo();
         settleUndo();
         check(m_undo.empty(), QStringLiteral("geri al: değişiklik yokken adım yazıldı"));
@@ -1053,8 +1054,8 @@ int TelWindow::selfTest() {
         };
         step("kontur seçimi", [&] { setChecks(std::vector<bool>(m_drawing.items.size(), true)); });
         step("başlangıç deliği", [&] { set("starts", QJsonArray{QJsonArray{1, 30.0, 40.0}}); });
-        step("kesim ayarı", [&] { set("lead", 4.5); });
-        step("kesim tipi", [&] { set("kind", 1); });
+        step("kesim ayarı", [&] { set("lead", 9.5 - m_wire->state().value("lead").toDouble()); });
+        step("kesim tipi", [&] { set("kind", 1 - m_wire->state().value("kind").toInt()); });
         step("tezgah", [&] { set("machine", 1 - m_wire->state().value("machine").toInt()); });
         step("\"baska.dxf\" açıldı", [&] {
             Drawing2D d;
@@ -1075,6 +1076,7 @@ int TelWindow::selfTest() {
             for (size_t i = 0; i < states.size(); ++i) stepUndo(m_redo, m_undo, QStringLiteral("Yinelendi"));
             check(m_wire->state() == last && m_drawing.items.size() == 1, QStringLiteral("yinele: son hal gelmedi"));
         }
+        m_wire->restoreState(keep);
         loadSample();
         clearUndo();
     }
