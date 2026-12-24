@@ -128,8 +128,8 @@ void WireSimDialog::rebuild(double height) {
         size_t j = i + 1;
         while (j < st.size() && st[j].kind != wire::SimStep::Move) ++j;
         const wire::Run &r = runs[size_t(st[i].run)];
-        tp.push_back({int(st[i].t0 / total() * kBar), int(st[j - 1].t1 / total() * kBar), QString::number(r.cut + 1),
-                      r.tab ? QStringLiteral("Bağ %1").arg(r.cut + 1) : QStringLiteral("Kontur %1").arg(r.cut + 1), st[j - 1].t1 - st[i].t0});
+        tp.push_back({int(st[i].t0 / total() * kBar), int(st[j - 1].t1 / total() * kBar), QString::number(wire::contourNo(m_cuts, r.cut)),
+                      r.tab ? QStringLiteral("Bağ %1").arg(wire::contourNo(m_cuts, r.cut)) : QStringLiteral("Kontur %1").arg(wire::contourNo(m_cuts, r.cut)), st[j - 1].t1 - st[i].t0});
         i = j;
     }
     m_bar->setParts(std::move(tp));
@@ -226,5 +226,5 @@ void WireSimDialog::setTime(double t) {
     }
     QString part;
     if (m_s.tabs && pr.day > 0) part = s.run < pr.day ? QStringLiteral("  ·  Gece bölümü") : QStringLiteral("  ·  Bağ bölümü (başında durun)");
-    m_info->setText(QStringLiteral("<b>Kontur %1 / %2</b>  ·  %3%4  ·  %5 / %6").arg(r.cut + 1).arg(m_cuts.size()).arg(what, part, simClock(m_t), simClock(total())));
+    m_info->setText(QStringLiteral("<b>Kontur %1 / %2</b>  ·  %3%4  ·  %5 / %6").arg(wire::contourNo(m_cuts, r.cut)).arg(wire::contourNo(m_cuts, int(m_cuts.size()) - 1)).arg(what, part, simClock(m_t), simClock(total())));
 }

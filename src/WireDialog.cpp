@@ -191,7 +191,7 @@ protected:
             g.drawEllipse(T(c.start), 3.5, 3.5);
             g.setBrush(Qt::NoBrush);
             g.setPen(ink);
-            g.drawText(T(c.start) + QPointF(5, -5), QString::number(k++));
+            if (!c.cont) g.drawText(T(c.start) + QPointF(5, -5), QString::number(k++));  // ağızlı matriste iki kesim tek kontur
             prev = c.start;
         }
         for (const auto &t : m_tabs) {
@@ -331,7 +331,12 @@ WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(pare
     auto *af = new QFormLayout(ax);
     m_axes = new QComboBox;
     m_axes->addItems({QStringLiteral("2 eksen (dik kesim)"), QStringLiteral("Sabit açı (konik, G51 / G52 A)"),
-                      QStringLiteral("4 eksen: üst / alt farklı profil (XYUV, STL)")});
+                      QStringLiteral("4 eksen: üst / alt farklı profil (XYUV, STL)"), QStringLiteral("Ağız düz, altı konik (matris)")});
+    m_land = dspin(0.5, 200, 2, 1, QStringLiteral(" mm"));
+    m_land->setToolTip(QStringLiteral("Kesen ağzın dik kalan boyu. Geri kalanı konik açıyla genişler, göbek ve kesilen parça rahat düşer."));
+    m_landSide = new QComboBox;
+    m_landSide->addItems({QStringLiteral("Ağız üstte"), QStringLiteral("Ağız altta")});
+    m_landSide->setToolTip(QStringLiteral("Kesen ağız parça tezgaha bağlandığında hangi yüzde"));
     m_taper = dspin(-30, 30, 3, 0.25, QStringLiteral("°"));
     m_taper->setToolTip(QStringLiteral("Pozitif: kesilen şekil alttan geniş (matriste boşluk açısı). Negatif: üstten geniş."));
     m_uv = new QComboBox;
@@ -340,6 +345,8 @@ WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(pare
     m_axInfo->setWordWrap(true);
     af->addRow(QStringLiteral("Mod"), m_axes);
     af->addRow(QStringLiteral("Konik açı"), m_taper);
+    af->addRow(QStringLiteral("Ağız boyu"), m_land);
+    af->addRow(QStringLiteral("Ağız yeri"), m_landSide);
     af->addRow(QStringLiteral("U V biçimi"), m_uv);
     af->addRow(m_axInfo);
     left->addWidget(ax);
@@ -471,9 +478,9 @@ WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(pare
 
     auto re = [this] { if (!m_loading) rebuild(); };
     connect(m_machine, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { if (!m_loading) machineChanged(); });
-    for (QComboBox *c : {m_kind, m_dir, m_leadType, m_order, m_axes, m_uv}) connect(c, qOverload<int>(&QComboBox::currentIndexChanged), this, re);
+    for (QComboBox *c : {m_kind, m_dir, m_leadType, m_order, m_axes, m_uv, m_landSide}) connect(c, qOverload<int>(&QComboBox::currentIndexChanged), this, re);
     connect(m_kind, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int k) { if (!m_loading) emit kindChanged(k); });
-    connect(m_taper, qOverload<double>(&QDoubleSpinBox::valueChanged), this, re);
+    for (QDoubleSpinBox *b : {m_taper, m_land}) connect(b, qOverload<double>(&QDoubleSpinBox::valueChanged), this, re);
     connect(m_noCore, &QCheckBox::toggled, this, re);
     m_preview->onPick = [this](QPointF w, bool right) { pickStart(w, right); };
     for (QLineEdit *e : {m_name, m_c0}) connect(e, &QLineEdit::textChanged, this, re);
@@ -521,6 +528,7 @@ void WireDialog::setStage(int stage) {
     if (stage == 2) m_split->setSizes({m_split->width() / 2, m_split->width() / 2});
 }
 void WireDialog::setKind(int kind) { m_kind->setCurrentIndex(kind); }
+QString WireDialog::programName() const { return m_name->text().trimmed(); }
 void WireDialog::setAxes(int mode) { m_axes->setCurrentIndex(mode); }
 void WireDialog::showConditions() { m_tabs->setCurrentIndex(1); }
 
@@ -619,6 +627,8 @@ wire::Settings WireDialog::settings() const {
     s.tabSkims = m_tabSkims->isChecked();
     s.axes = wire::Axes(m_axes->currentIndex());
     s.taperAngle = m_taper->value();
+    s.landLen = m_land->value();
+    s.landBottom = m_landSide->currentIndex() == 1;
     s.uvMode = m_uv->currentIndex();
     s.partHeight = m_height;
     auto txt = [&](int r, int c) { return m_passes->item(r, c) ? m_passes->item(r, c)->text().trimmed() : QString(); };
@@ -683,6 +693,8 @@ void WireDialog::loadSettings() {
     m_axes->setCurrentIndex(q.value(QStringLiteral("axes"), 0).toInt());
     m_taper->setValue(q.value(QStringLiteral("taper"), d.taperAngle).toDouble());
     m_uv->setCurrentIndex(q.value(QStringLiteral("uv"), 0).toInt());
+    m_land->setValue(q.value(QStringLiteral("land"), d.landLen).toDouble());
+    m_landSide->setCurrentIndex(q.value(QStringLiteral("landSide"), 0).toInt());
     const wire::Settings ds = wire::defaults(wire::Machine::Sodick), dm = wire::defaults(wire::Machine::MitsubishiFx);
     m_c0->setText(q.value(QStringLiteral("c0"), ds.condApproach).toString());
     m_h0->setValue(q.value(QStringLiteral("h0"), ds.offApproach).toDouble());
@@ -738,6 +750,8 @@ void WireDialog::saveSettings() {
     q.setValue(QStringLiteral("tabSkims"), m_tabSkims->isChecked());
     q.setValue(QStringLiteral("axes"), m_axes->currentIndex());
     q.setValue(QStringLiteral("taper"), m_taper->value());
+    q.setValue(QStringLiteral("land"), m_land->value());
+    q.setValue(QStringLiteral("landSide"), m_landSide->currentIndex());
     q.setValue(QStringLiteral("uv"), m_uv->currentIndex());
     q.setValue(QStringLiteral("c0"), m_c0->text());
     q.setValue(QStringLiteral("h0"), m_h0->value());
@@ -761,7 +775,7 @@ QJsonObject WireDialog::state() const {
                   {"lead", m_lead->value()}, {"angle", m_angle->value()}, {"core", m_core->isChecked()}, {"adj", m_adj->value()},
                   {"leadType", m_leadType->currentIndex()}, {"leadR", m_leadR->value()}, {"order", m_order->currentIndex()},
                   {"noCore", m_noCore->isChecked()}, {"noCoreDia", m_noCoreDia->value()}, {"noCoreStep", m_noCoreStep->value()},
-                  {"axes", m_axes->currentIndex()}, {"taper", m_taper->value()}, {"uv", m_uv->currentIndex()}, {"height", m_height},
+                  {"axes", m_axes->currentIndex()}, {"taper", m_taper->value()}, {"land", m_land->value()}, {"landSide", m_landSide->currentIndex()}, {"uv", m_uv->currentIndex()}, {"height", m_height},
                   {"tabs", m_tabs2->isChecked()}, {"tabLen", m_tabLen->value()}, {"tabSkims", m_tabSkims->isChecked()},
                   {"c0", m_c0->text()}, {"h0", m_h0->value()}, {"tp", m_tp->value()}, {"tn", m_tn->value()},
                   {"z1", m_z1->value()}, {"z2", m_z2->value()}, {"z5", m_z5->value()}, {"back", m_back->value()}, {"rate", m_rate->value()}};
@@ -788,9 +802,9 @@ void WireDialog::restoreState(const QJsonObject &o) {
     loadDb();
     m_loading = true;
     m_name->setText(o.value("name").toString());
-    combo(m_kind, "kind"); combo(m_dir, "dir"); combo(m_leadType, "leadType"); combo(m_order, "order"); combo(m_axes, "axes"); combo(m_uv, "uv");
+    combo(m_kind, "kind"); combo(m_dir, "dir"); combo(m_leadType, "leadType"); combo(m_order, "order"); combo(m_axes, "axes"); combo(m_uv, "uv"); combo(m_landSide, "landSide");
     num(m_lead, "lead"); num(m_angle, "angle"); num(m_adj, "adj"); num(m_leadR, "leadR"); num(m_noCoreDia, "noCoreDia"); num(m_noCoreStep, "noCoreStep");
-    num(m_taper, "taper"); num(m_h0, "h0"); num(m_tp, "tp"); num(m_tn, "tn"); num(m_z1, "z1"); num(m_z2, "z2"); num(m_z5, "z5"); num(m_back, "back"); num(m_rate, "rate");
+    num(m_taper, "taper"); num(m_land, "land"); num(m_h0, "h0"); num(m_tp, "tp"); num(m_tn, "tn"); num(m_z1, "z1"); num(m_z2, "z2"); num(m_z5, "z5"); num(m_back, "back"); num(m_rate, "rate");
     m_core->setChecked(o.value("core").toBool(true));
     m_noCore->setChecked(o.value("noCore").toBool());
     m_tabs2->setChecked(o.value("tabs").toBool());
@@ -1057,7 +1071,7 @@ void WireDialog::rebuild() {
     const wire::Settings s = settings();
     QStringList notes;
     std::vector<wire::Cut> cuts = ids.empty() ? std::vector<wire::Cut>{} : wire::plan(m_drawing, s, ids, &notes, m_starts);
-    m_nc = cuts.empty() ? QString() : wire::post(cuts, s);
+    m_nc = cuts.empty() ? QString() : wire::post(cuts, s, &m_marks);
     QString shown = m_nc;
     shown.remove(QLatin1Char('\r'));
     m_text->setPlainText(shown);
@@ -1066,18 +1080,21 @@ void WireDialog::rebuild() {
     m_cuts = cuts;
     m_tabLen->setEnabled(s.tabs);
     m_tabSkims->setEnabled(s.tabs && !s.skims.empty());
-    QString info = QStringLiteral("%1 kontur, kesim uzunluğu %2 mm").arg(cuts.size()).arg(wire::cutLength(cuts), 0, 'f', 2);
+    QString info = QStringLiteral("%1 kontur, kesim uzunluğu %2 mm").arg(std::count_if(cuts.begin(), cuts.end(), [](const wire::Cut &c) { return !c.relief; })).arg(wire::cutLength(cuts), 0, 'f', 2);
     if (s.machine == wire::Machine::MitsubishiFx) info += QStringLiteral(", tahmini süre %1 dk").arg(wire::cutMinutes(cuts, s), 0, 'f', 1);
     if (s.tabs && !cuts.empty()) {
         const wire::Program pr = wire::schedule(cuts, s);
         const int tabs = int(std::count_if(cuts.begin(), cuts.end(), [](const wire::Cut &c) { return wire::canTab(c); }));
-        const int day = int(std::count_if(cuts.begin(), cuts.end(), [](const wire::Cut &c) { return !wire::canTab(c) && !c.open && c.rough.empty(); }));
+        const int day = int(std::count_if(cuts.begin(), cuts.end(), [](const wire::Cut &c) { return !wire::canTab(c) && !c.open && !c.cont && c.rough.empty(); }));
         info += QStringLiteral(", %1 bağ").arg(tabs);
         if (s.machine == wire::Machine::MitsubishiFx) info += QStringLiteral(" (gece %1 dk, bağlar %2 dk)").arg(pr.nightMin, 0, 'f', 1).arg(pr.dayMin, 0, 'f', 1);
-        if (day) notes << QStringLiteral("%1 konturda bağ bırakılamıyor (4 eksen / çizgi üstü): bağlarla birlikte gündüz kesilir.").arg(day);
+        if (day) notes << QStringLiteral("%1 konturda bağ bırakılamıyor (4 eksen, ağızlı kesim ya da çizgi üstü): bağlarla birlikte gündüz kesilir.").arg(day);
     }
     info += QStringLiteral(". Koordinatlar çizimin sıfırına göre.");
-    m_taper->setEnabled(s.axes == wire::Axes::Taper);
+    const bool step = s.axes == wire::Axes::Step;
+    m_taper->setEnabled(s.axes == wire::Axes::Taper || step);
+    m_land->setEnabled(step);
+    m_landSide->setEnabled(step);
     m_uv->setEnabled(s.axes == wire::Axes::Xyuv);
     {
         const bool sod = s.machine == wire::Machine::Sodick;
@@ -1085,7 +1102,13 @@ void WireDialog::rebuild() {
         if (s.axes == wire::Axes::Taper)
             t = sod ? QStringLiteral("TP: tabladan ölçünün tutulacağı düzleme, TN: konik bölgenin öbür ucuna (Koşullar sekmesi).")
                     : QStringLiteral("Z1 / Z2 / Z5 kılavuz ve parça yüksekliklerine göre olmalı (Koşullar sekmesi).");
-        else if (s.axes == wire::Axes::Xyuv) {
+        else if (step) {
+            const double h = wire::partThickness(s), low = std::max(0.0, h - s.landLen) * std::tan(std::fabs(s.taperAngle) * 3.14159265358979 / 180);
+            t = QStringLiteral("Parça %1 mm: ağız %2 mm düz, kalan %3 mm konik. Dar uçta tam ölçü, geniş uçta her yanda %4 mm boşluk. Önce boşluk, sonra ağız kesilir. ")
+                    .arg(h, 0, 'f', 2).arg(s.landLen, 0, 'f', 2).arg(std::max(0.0, h - s.landLen), 0, 'f', 2).arg(low, 0, 'f', 3);
+            t += sod ? QStringLiteral("TP ölçü düzlemi, TN öbür yüz: farkları parça kalınlığı olmalı (Koşullar sekmesi).")
+                     : QStringLiteral("Z1 parça altı, Z2 parça üstü olmalı (Koşullar sekmesi).");
+        } else if (s.axes == wire::Axes::Xyuv) {
             const int nUv = int(std::count_if(cuts.begin(), cuts.end(), [](const wire::Cut &c) { return c.xyuv(); }));
             t = QStringLiteral("%1 kontur 4 eksen (X Y alt profil, U V üst profil).").arg(nUv);
             if (m_height > 0) t += QStringLiteral(" Parça yüksekliği %1 mm.").arg(m_height, 0, 'f', 3);
@@ -1099,7 +1122,7 @@ void WireDialog::rebuild() {
     if (!notes.isEmpty()) info += QStringLiteral("\n") + notes.join(QStringLiteral("\n"));
     m_info->setText(info);
     saveSettings();
-    emit rebuilt(int(cuts.size()), wire::cutLength(cuts), s.machine == wire::Machine::MitsubishiFx ? wire::cutMinutes(cuts, s) : -1.0);
+    emit rebuilt(int(std::count_if(cuts.begin(), cuts.end(), [](const wire::Cut &c) { return !c.cont; })), wire::cutLength(cuts), s.machine == wire::Machine::MitsubishiFx ? wire::cutMinutes(cuts, s) : -1.0);
 }
 
 void WireDialog::saveNc() {
@@ -1107,21 +1130,28 @@ void WireDialog::saveNc() {
         QMessageBox::information(this, windowTitle(), QStringLiteral("Kesilecek kapalı kontur seçilmedi."));
         return;
     }
+    saveCode(window(), m_nc, m_name->text().trimmed(), {});
+}
+
+bool WireDialog::saveCode(QWidget *parent, const QString &code, const QString &name, QStringList trials) {
+    if (settings().tabs) trials << QStringLiteral("tel-bag");
+    if (std::any_of(m_cuts.begin(), m_cuts.end(), [](const wire::Cut &c) { return c.relief; })) trials << QStringLiteral("tel-agiz");
     ncsave::Part part;
-    part.code = m_nc;
+    part.code = code;
     part.dialect = nc::Dialect::Wire;
-    if (ncsave::confirm(window(), {part}, trial::warnings(trial::Program::Wire, m_nc, settings().tabs ? QStringList{QStringLiteral("tel-bag")} : QStringList()), false) != ncsave::Answer::Save) return;
+    if (ncsave::confirm(parent, {part}, trial::warnings(trial::Program::Wire, code, trials), false) != ncsave::Answer::Save) return false;
     QSettings q;
     const QString dir = q.value(QStringLiteral("wire/dir")).toString();
     const QString ext = m_machine->currentIndex() == 0 ? QStringLiteral("nc") : QStringLiteral("NC");
-    const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("Tel erozyon programını kaydet"),
-                                                      QStringLiteral("%1/%2.%3").arg(dir, m_name->text().trimmed(), ext),
+    const QString path = QFileDialog::getSaveFileName(parent, QStringLiteral("Tel erozyon programını kaydet"),
+                                                      QStringLiteral("%1/%2.%3").arg(dir, name, ext),
                                                       QStringLiteral("NC programı (*.nc *.NC);;Tüm dosyalar (*)"));
-    if (path.isEmpty()) return;
+    if (path.isEmpty()) return false;
     QString err;
-    if (!safefile::write(path, m_nc.toLatin1(), &err)) {
-        QMessageBox::warning(this, windowTitle(), err);
-        return;
+    if (!safefile::write(path, code.toLatin1(), &err)) {
+        QMessageBox::warning(parent, windowTitle(), err);
+        return false;
     }
     q.setValue(QStringLiteral("wire/dir"), QFileInfo(path).absolutePath());
+    return true;
 }

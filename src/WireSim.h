@@ -49,7 +49,4 @@ private:
     Bounds m_bounds;
 };
 
-// Ayarlardan parça kalınlığı: STL / STEP yüksekliği, yoksa tezgah ayarındaki
-double partThickness(const Settings &s);
-
 }  // namespace wire

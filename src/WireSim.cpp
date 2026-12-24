@@ -102,12 +102,6 @@ Mesh meshOf(const Manifold &m) {
 double dist(QVector3D a, QVector3D b) { return double((a - b).length()); }
 }  // namespace
 
-double partThickness(const Settings &s) {
-    if (s.partHeight > 0.01) return s.partHeight;
-    const double h = s.machine == Machine::Sodick ? std::fabs(s.tp - s.tn) : s.z2 - s.z1;
-    return h > 0.5 ? h : 20;
-}
-
 struct Sim::Impl {
     Manifold stock;
     std::vector<Manifold> holes;  // her düşen parçanın plakada bıraktığı boşluk
@@ -119,10 +113,7 @@ struct Sim::Impl {
 
 Sim::Sim(const Drawing2D &draw, const std::vector<wire::Cut> &cuts, const Settings &s, double height) : d(new Impl), m_h(height), m_prog(schedule(cuts, s)) {
     const double kerf = std::max(0.05, 2 * std::fabs(s.offCut + s.offAdjust));
-    const double tanA = s.axes == Axes::Taper ? std::tan(s.taperAngle * kPi / 180) : 0;
-    // Çizim ölçüsünün tutulduğu düzlem: Sodick'te TP, Mitsubishi'de parça altı
-    const double zp = s.machine == Machine::Sodick ? std::clamp(s.tp - std::min(s.tp, s.tn), 0.0, height) : 0.0;
-    const auto grow = [&](double z) { return -(z - zp) * tanA; };  // pozitif açı: alt geniş
+    const double zp = refPlane(s, height);  // çizim ölçüsünün tutulduğu düzlem
 
     // ---- Plaka: kesilmeyen dış kontur varsa o, yoksa çizimi saran dikdörtgen ----
     Ring outline;
@@ -179,6 +170,8 @@ Sim::Sim(const Drawing2D &draw, const std::vector<wire::Cut> &cuts, const Settin
     for (int ri = 0; ri < int(m_prog.runs.size()); ++ri) {
         const Run &r = m_prog.runs[size_t(ri)];
         const wire::Cut &c = cuts[size_t(r.cut)];
+        const double tanA = std::tan(c.taper * kPi / 180);
+        const auto grow = [&](double z) { return -(z - zp) * tanA; };  // pozitif açı: alt geniş
         const double feed = r.pass > 1 && s.skims[size_t(r.pass) - 2].feed > 0 ? s.skims[size_t(r.pass) - 2].feed : r.pass > 1 ? 4.0 : rough;
         const double comp = c.comp ? std::fabs((r.pass > 1 ? s.skims[size_t(r.pass) - 2].off : s.offCut) + s.offAdjust) : 0;
         if (r.thread) {
@@ -264,6 +257,12 @@ Sim::Sim(const Drawing2D &draw, const std::vector<wire::Cut> &cuts, const Settin
             const Manifold body = make(inner) - drill;
             // Boşluk plakanın yüzlerinden biraz taşar ki ince zar kalmasın
             Manifold hole = make(outer);
+            // Ağızlı matris: göbek düştükten sonra ağız dik kesilir, boşlukta kalan ince pay da gider
+            if (c.relief && size_t(r.cut) + 1 < cuts.size() && cuts[size_t(r.cut) + 1].cont) {
+                Ring v = clean(tessellate(cuts[size_t(r.cut) + 1], 0.01));
+                if (areaOf(v) < 0) std::reverse(v.begin(), v.end());
+                hole += solid(v, {}, 0, height);
+            }
             const double k = (height + 0.02) / height;
             hole = hole.Scale({1, 1, k}).Translate({0, 0, -0.01});
             if (!body.IsEmpty() && !hole.IsEmpty()) {

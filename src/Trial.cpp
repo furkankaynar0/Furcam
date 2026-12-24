@@ -68,6 +68,18 @@ QString wireCode(const QString &id, const Machine &m) {
         s.tabLen = 2;
         s.programName = QStringLiteral("DENEME1");
         d.items = {square(0, 10), square(20, 10)};
+    } else if (id == QLatin1String("tel-agiz")) {
+        s.axes = wire::Axes::Step;
+        s.taperAngle = 1;
+        s.landLen = std::min(5.0, wire::partThickness(s) / 2);
+        s.landBottom = false;
+        s.programName = QStringLiteral("DENEME4");
+        d.items = {square(0, 10)};
+    } else if (id == QLatin1String("tel-devam")) {
+        s.programName = QStringLiteral("DENEME5");
+        d.items = {square(0, 10), square(20, 10)};
+        const wire::Resume r = wire::resume(wire::plan(d, s), s, {0, 22});
+        return wire::post(r.cuts, s, nullptr, &r.program, QStringLiteral("DEVAM"));
     } else if (id == QLatin1String("tel-konik")) {
         s.axes = wire::Axes::Taper;
         s.taperAngle = 1;
@@ -144,6 +156,12 @@ const std::vector<Item> &items() {
         {QStringLiteral("tel-4eksen"), Program::Wire, QStringLiteral("4 eksen: alt ve üst farklı"), QStringLiteral("Altta 10 mm, üstte 9 mm kare (X Y ve U V)."),
          {dry, room, QStringLiteral("Kılavuz ve parça yükseklikleri şu anki Koşullar ayarından gelir, tezgahındakiyle aynı olsun.")},
          {QStringLiteral("U ve V köşelerde 0,5 mm değişir, çıkışta sıfıra döner."), QStringLiteral("U V satırlarında alarm çıkmaz.")}},
+        {QStringLiteral("tel-agiz"), Program::Wire, QStringLiteral("Ağız düz, altı konik matris"), QStringLiteral("10 mm'lik kare: önce 1 derece konik boşluk, sonra aynı telle dik ağız."),
+         {dry, room, QStringLiteral("Kılavuz ve parça yükseklikleri şu anki Koşullar ayarından gelir, tezgahındakiyle aynı olsun.")},
+         {QStringLiteral("İlk turda U ve V açık kalır, sonunda sıfıra döner ve program durur."), QStringLiteral("Devam edince tel kesilmeden kare bir kez daha dik çizilir."), QStringLiteral("Tel eğimi şekli ağzın karşı tarafında geniş kesecek yöndedir.")}},
+        {QStringLiteral("tel-devam"), Program::Wire, QStringLiteral("Kaldığı yerden devam"), QStringLiteral("10 mm'lik kare 22 mm kesilmiş sayılır: kalan kısım girişten ters yönde, sonra ikinci kare."),
+         {dry, room, QStringLiteral("Mitsubishi'de tel, G92 satırındaki noktada dursun.")},
+         {QStringLiteral("Tel girişten geriye doğru kalan 18 mm'yi çizer ve durur."), QStringLiteral("Telafi tarafı (G41 / G42) ilk pasoda normalin tersidir, alarm çıkmaz."), QStringLiteral("Sonra ikinci kare her zamanki yönde kesilir.")}},
     };
     return list;
 }
@@ -302,6 +320,7 @@ QStringList used(Program p, const QString &nc, const QStringList &extra) {
         if (nc.contains(QStringLiteral("DALGALANMA ACIK"))) out << QStringLiteral("devir-dalga");
     } else {
         if (has("\\bG5[12] A")) out << QStringLiteral("tel-konik");
+        if (nc.contains(QStringLiteral("(DEVAM"))) out << QStringLiteral("tel-devam");
         if (has("\\bU-?[0-9.]")) out << QStringLiteral("tel-4eksen");
     }
     out.removeDuplicates();

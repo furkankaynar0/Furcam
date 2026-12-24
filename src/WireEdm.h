@@ -20,7 +20,8 @@ enum class Machine { Sodick = 0, MitsubishiFx = 1 };
 // OnLine: tel merkezi tam çizginin üstünden gider, telafi yok (G40); açık çizgiler de kesilir.
 enum class CutKind { Die = 0, Punch = 1, OnLine = 2 };
 // Eksen modu: 2 eksen (dik), sabit açılı konik (G51/G52 A), 4 eksen üst/alt farklı profil (XYUV)
-enum class Axes { Two = 0, Taper = 1, Xyuv = 2 };
+// Step: matriste ağız (kesen kenar) düz, gerisi konik boşluk. Önce boşluk, sonra ağız kesilir.
+enum class Axes { Two = 0, Taper = 1, Xyuv = 2, Step = 3 };
 
 // Bitirme (ikinci ve sonraki) pasoları. Kaba paso condCut/eCode/feed/offCut'tur.
 struct Pass {
@@ -71,6 +72,8 @@ struct Settings {
     // ---- Açılı kesim (4 eksen) ----
     Axes axes = Axes::Two;
     double taperAngle = 1.0;  // sabit konik açı (derece). Pozitif: kesilen şekil alttan geniş (matriste boşluk açısı)
+    double landLen = 5.0;     // Step: düz ağzın boyu (mm)
+    bool landBottom = false;  // Step: ağız parçanın altında (false: üstünde)
     // XYUV: U V üst profil ile alt profilin farkı (0) ya da üst profilin kendi koordinatı (1)
     int uvMode = 0;
     // ---- Tutma bağı ----
@@ -101,6 +104,9 @@ struct Cut {
     std::vector<Seg> lead;  // start'tan entry'ye giriş (boşsa düz doğru)
     std::vector<Seg> rough; // pulsuz kesimde start'tan başlayıp start'ta biten boşaltma (telafisiz)
     bool comp = true;       // false: çizgi üstü kesim (G40, telafi yok)
+    double taper = 0;       // sabit konik açı (derece, pozitif: alttan geniş), 0 dik
+    bool relief = false;    // Step: konik boşluk kesimi, tek paso
+    bool cont = false;      // Step: ağız. Tel boşluk kesiminden takılı kalır, göbek zaten düşmüştür
     bool open = false;      // açık çizgi: tel sonda başlangıca dönmez, finish'te biter
     QPointF finish;         // telin işi bitirdiği nokta (kapalı konturda start)
     // 4 eksen XYUV: eşlenik alt / üst noktalar (ilki entry ve üst karşılığı, sonuncusu yine entry)
@@ -114,8 +120,6 @@ struct Cut {
 std::vector<Cut> plan(const Drawing2D &d, const Settings &s, const std::vector<int> &items = {}, QStringList *notes = nullptr,
                       const std::map<int, QPointF> &starts = {});
 
-// NC programı. Satır sonu CRLF (tezgahların beklediği gibi).
-QString post(const std::vector<Cut> &cuts, const Settings &s);
 
 // ---- İş sırası (tutma bağı, simülasyon) ----
 // Bir paso: tel from'dan (lead ile) on'a girer, segs'i keser, telafi kapanarak out'a çıkar.
@@ -126,6 +130,7 @@ struct Run {
     bool cutWire = false;       // sonunda tel kesilir
     bool release = false;       // segs bitince göbek serbest kalır
     bool stop = false;          // göbek için M00
+    bool custom = false;        // devam programının elle kurulan pasosu
     bool right = true, cw = true;
     QPointF from, on, out;
     std::vector<Seg> lead, segs;
@@ -136,12 +141,44 @@ struct Program {
     double nightMin = 0, dayMin = 0;
 };
 Program schedule(const std::vector<Cut> &cuts, const Settings &s);
+int contourNo(const std::vector<Cut> &cuts, int cut);  // 1'den: ağızlı matrisin iki kesimi tek konturdur
+int skimCount(const Cut &c, const Settings &s);  // bu konturun ince paso sayısı
+
+// NC programı. Satır sonu CRLF (tezgahların beklediği gibi).
+// marks: her N satırının hangi pasoya ait olduğu. program: schedule() yerine kesilecek pasolar (devam programı)
+struct NcMark {
+    int n = 0;     // N numarası
+    int run = 0;   // Program::runs sırası
+    int seg = -1;  // pasonun kaçıncı parçası; -1 konturdan önce, parça sayısı kadar: sonra
+};
+QString post(const std::vector<Cut> &cuts, const Settings &s, std::vector<NcMark> *marks = nullptr, const Program *program = nullptr, const QString &note = {});
+
+// ---- Kaldığı yerden devam ----
+struct ResumeAt {
+    int run = 0;     // schedule() sırası
+    double at = 0;   // pasoda kesilmiş boy (mm)
+};
+struct Resume {
+    std::vector<Cut> cuts;
+    Program program;
+    QPointF start;       // telin takılacağı yer
+    QPointF brk;         // kalınan nokta
+    double left = 0;     // bu pasoda kalan boy
+    bool backwards = false;  // kalan kısım girişten geriye doğru kesilir
+    QStringList notes;
+};
+ResumeAt resumeFromLine(const std::vector<NcMark> &marks, const Program &pr, int n);
+Resume resume(const std::vector<Cut> &cuts, const Settings &s, ResumeAt where);
 bool canTab(const Cut &c);
 double tabLength(const Cut &c, const Settings &s);
 double pathLength(QPointF from, const std::vector<Seg> &segs);
 
 // Toplam kesim uzunluğu (mm)
 double cutLength(const std::vector<Cut> &cuts);
+// Telin geçtiği yüzden ölçü düzleminin yüksekliği (parça altından): Sodick'te TP, Mitsubishi'de parça altı
+double refPlane(const Settings &s, double height);
+// Ayarlardan parça kalınlığı: STL / STEP yüksekliği, yoksa tezgah ayarındaki
+double partThickness(const Settings &s);
 
 // Mitsubishi sayı biçimi: 4 ondalık, sondaki sıfırlar ve baştaki 0 atılır (218.27, 5., .165, 0.)
 QString numFx(double v);

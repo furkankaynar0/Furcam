@@ -28,6 +28,7 @@ public:
     int selfTest();
     cost::Job costJob() const;
     class WireSimDialog *openSim();
+    class WireResumeDialog *openResume();  // kaldığı yerden devam programı
     WireDialog *wire() const { return m_wire; }
     class NcCheckDialog *openNcCheck(const QString &file = QString());
     // Proje (.telcam): çizim, seçilen konturlar, başlangıç delikleri, pasolar ve bütün ayarlar

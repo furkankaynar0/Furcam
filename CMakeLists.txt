@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.95.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.96.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -252,6 +252,7 @@ add_library(furcamui STATIC
   src/BackupMenu.cpp
   src/NcCompareDialog.cpp
   src/WireSimDialog.cpp
+  src/WireResumeDialog.cpp src/WireResumeDialog.h
   src/CostDialog.cpp
   src/ToolLifeDialog.cpp
   src/NcCheckDialog.h

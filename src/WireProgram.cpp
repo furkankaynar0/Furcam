@@ -82,6 +82,11 @@ QPointF offSide(QPointF from, const std::vector<Seg> &segs, bool right, double d
     const QPointF t = endDir(from, segs);
     return segs.back().end + (right ? QPointF(t.y(), -t.x()) : QPointF(-t.y(), t.x())) * d;
 }
+
+double runMinutes(const Run &r, const Settings &s) {
+    const double L = pathLength(r.on, r.segs), f = r.pass > 1 ? s.skims[size_t(r.pass) - 2].feed : 0;
+    return r.pass == 1 ? (s.areaRate > 0 ? L * std::max(0.1, s.z2 - s.z1) / s.areaRate : 0) : f > 0 ? L / f : 0;
+}
 }  // namespace
 
 double pathLength(QPointF from, const std::vector<Seg> &segs) {
@@ -93,7 +98,7 @@ double pathLength(QPointF from, const std::vector<Seg> &segs) {
     return L;
 }
 
-bool canTab(const Cut &c) { return c.comp && !c.open && c.rough.empty() && !c.xyuv() && !c.segs.empty() && pathLength(c.entry, c.segs) > 1.0; }
+bool canTab(const Cut &c) { return c.comp && !c.relief && !c.cont && !c.open && c.rough.empty() && !c.xyuv() && !c.segs.empty() && pathLength(c.entry, c.segs) > 1.0; }
 
 double tabLength(const Cut &c, const Settings &s) { return std::min(s.tabLen, 0.25 * pathLength(c.entry, c.segs)); }
 
@@ -102,12 +107,13 @@ Program schedule(const std::vector<Cut> &cuts, const Settings &s) {
     const bool sodick = s.machine == Machine::Sodick;
     const auto full = [&](int i) {
         const Cut &c = cuts[size_t(i)];
-        const int n = c.comp && !c.open ? 1 + int(s.skims.size()) : 1;
+        const int n = 1 + skimCount(c, s);
+        const bool keep = size_t(i) + 1 < cuts.size() && cuts[size_t(i) + 1].cont;
         for (int k = 1; k <= n; ++k) {
             Run r;
             r.cut = i;
             r.pass = k;
-            r.thread = k == 1;
+            r.thread = k == 1 && !c.cont;
             r.from = c.start;
             r.lead = c.lead;
             r.on = c.entry;
@@ -115,18 +121,15 @@ Program schedule(const std::vector<Cut> &cuts, const Settings &s) {
             r.right = c.rightComp;
             r.cw = s.cw;
             r.out = c.open ? c.finish : c.start;
-            r.release = k == 1 && !c.open && c.rough.empty();
-            r.stop = k == 1 && n > 1 && s.stopForCore && r.release;
-            r.cutWire = k == n;
+            r.release = k == 1 && !c.open && c.rough.empty() && !c.cont;
+            r.stop = k == 1 && (n > 1 || c.relief) && s.stopForCore && r.release;
+            r.cutWire = k == n && !keep;
             pr.runs.push_back(std::move(r));
         }
     };
     const auto finish = [&] {
-        const double t = std::max(0.1, s.z2 - s.z1);
         for (int i = 0; i < int(pr.runs.size()); ++i) {
-            const Run &r = pr.runs[size_t(i)];
-            const double L = pathLength(r.on, r.segs), f = r.pass > 1 ? s.skims[size_t(r.pass) - 2].feed : 0;
-            (i < pr.day ? pr.nightMin : pr.dayMin) += r.pass == 1 ? (s.areaRate > 0 ? L * t / s.areaRate : 0) : f > 0 ? L / f : 0;
+            (i < pr.day ? pr.nightMin : pr.dayMin) += runMinutes(pr.runs[size_t(i)], s);
         }
     };
     if (!s.tabs) {
@@ -218,5 +221,103 @@ Program schedule(const std::vector<Cut> &cuts, const Settings &s) {
     }
     finish();
     return pr;
+}
+
+// ---------------- Kaldığı yerden devam ----------------
+ResumeAt resumeFromLine(const std::vector<NcMark> &marks, const Program &pr, int n) {
+    ResumeAt w;
+    const NcMark *m = nullptr;
+    for (const NcMark &q : marks)
+        if (q.n <= n) m = &q;
+    if (!m || pr.runs.empty()) return w;
+    w.run = std::min(m->run, int(pr.runs.size()) - 1);
+    const Run &r = pr.runs[size_t(w.run)];
+    if (m->seg >= int(r.segs.size())) {  // paso bitmiş: sonraki pasonun başı
+        if (w.run + 1 < int(pr.runs.size())) ++w.run;
+        else w.at = pathLength(r.on, r.segs);
+        return w;
+    }
+    // Yarım kalan satır baştan kesilir
+    if (m->seg > 0) w.at = pathLength(r.on, std::vector<Seg>(r.segs.begin(), r.segs.begin() + m->seg));
+    return w;
+}
+
+Resume resume(const std::vector<Cut> &cuts, const Settings &s, ResumeAt where) {
+    Resume out;
+    out.cuts = cuts;
+    const Program all = schedule(cuts, s);
+    if (all.runs.empty()) return out;
+    int ri = std::clamp(where.run, 0, int(all.runs.size()) - 1);
+    Program &pr = out.program;
+    int next = ri;  // değişmeden devam eden ilk paso
+    const Run &r0 = all.runs[size_t(ri)];
+    const Cut &c = cuts[size_t(r0.cut)];
+    const double L = pathLength(r0.on, r0.segs), at = std::clamp(where.at, 0.0, L);
+    out.brk = r0.on;
+    {
+        QPointF b;
+        if (at > 1e-6 && !sub(r0.on, r0.segs, 0, at, b).empty()) out.brk = sub(r0.on, r0.segs, 0, at, b).back().end;
+    }
+    out.start = c.start;
+    out.left = L - at;
+    const bool simple = c.comp && !c.open && !c.xyuv() && (c.rough.empty() || r0.pass > 1);
+    if (s.tabs && canTab(c)) {
+        // İleri geri kesilen pasolar: telin takıldığı pasodan başlanır
+        while (ri > 0 && !all.runs[size_t(ri)].thread) --ri;
+        out.notes << QStringLiteral("Tutma bağında tel, konturun ilk pasosundan başlar ve açılmış yarıktan boş ilerler.");
+        next = ri;
+        out.left = L;
+    } else if (!simple) {
+        while (ri > 0 && all.runs[size_t(ri)].cut == r0.cut && all.runs[size_t(ri)].pass > 1) --ri;
+        out.notes << QStringLiteral("Bu kontur baştan kesilir (4 eksen, çizgi üstü ya da pulsuz kesim).");
+        next = ri;
+        out.left = L;
+    } else {
+        const double off = std::fabs(s.offCut + s.offAdjust), away = std::max({0.5, s.exitBack, 2 * off});
+        const double ov = std::min(0.5, 0.2 * L);  // kalınan yerde bindirme
+        int k = ri;
+        QPointF from = c.start;
+        for (; k < int(all.runs.size()) && all.runs[size_t(k)].cut == r0.cut; ++k) {
+            Run r = all.runs[size_t(k)];
+            r.custom = true;
+            r.thread = k == ri;
+            if (at > 0.01) {
+                out.backwards = true;
+                const double b = std::max(0.0, at - ov);
+                QPointF p;
+                if (k == ri) {  // kalan kısım girişten geriye: eski yarıktan geçilmez
+                    const std::vector<Seg> rest = sub(c.entry, c.segs, b, L, p);
+                    r.segs = reversed(p, rest);
+                    r.on = c.entry;
+                    r.right = !c.rightComp;
+                    r.cw = !s.cw;
+                    r.out = offSide(r.on, r.segs, r.right, away);
+                    from = r.out;
+                } else {        // sonraki pasolar kalınan noktadan tam tur
+                    r.segs = sub(c.entry, c.segs, b, L + b, p);
+                    r.on = p;
+                    r.from = r.out = from;
+                    r.lead.clear();
+                }
+            }
+            r.cutWire = false;
+            pr.runs.push_back(std::move(r));
+        }
+        pr.runs.back().cutWire = true;
+        next = k;
+        if (next < int(all.runs.size()) && out.cuts[size_t(all.runs[size_t(next)].cut)].cont) out.cuts[size_t(all.runs[size_t(next)].cut)].cont = false;
+        if (pr.runs.front().release) out.notes << QStringLiteral("Kalan kısım bitince göbek düşer: M00'da göbeği al.");
+    }
+    const int skip = ri;
+    for (int k = next; k < int(all.runs.size()); ++k) {
+        Run r = all.runs[size_t(k)];
+        if (r.pass == 1 && !out.cuts[size_t(r.cut)].cont && !(s.tabs && canTab(out.cuts[size_t(r.cut)]))) r.thread = true;
+        pr.runs.push_back(std::move(r));
+    }
+    // İlk kesilen ağızsa tel yeniden takılır
+    if (!pr.runs.empty()) out.cuts[size_t(pr.runs.front().cut)].cont = false;
+    pr.day = std::max(0, all.day - skip);
+    for (int i = 0; i < int(pr.runs.size()); ++i) (i < pr.day ? pr.nightMin : pr.dayMin) += runMinutes(pr.runs[size_t(i)], s);
+    return out;
 }
 }  // namespace wire

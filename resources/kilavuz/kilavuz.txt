@@ -299,7 +299,7 @@ Sonraki tahminler, tezgah kağıdı ve maliyet bu ölçümlere göre düzelir. B
 - **Dişi / matris:** iç konturlar. **Erkek / zımba:** dış konturlar. **Çizgi üstü:** tel tam çizginin üstünden gider, ofset yok.
 - **Başlangıç deliği:** çizimde tıklayarak yerini ver, sağ tık geri alır.
 - **Koşul tablosu:** malzeme, kalınlık ve tel çapına göre pasolar ve ofsetler.
-- **Konik:** sabit açı. **4 eksen:** alt ve üst profil farklı.
+- **Konik:** sabit açı. **4 eksen:** alt ve üst profil farklı. **Ağızlı matris:** kesen ağız düz, altı konik. {agiz-w}
 ! Konik ve 4 eksen programı tezgahta henüz denenmedi. Üst / alt düzlem yüksekliklerini kontrol et ve önce kısa programla dene: {deneme}
 
 @ gece | W | Kesim | Gece çalıştırma ve tutma bağı | - | göbek bağ m00 gece otomatik
@@ -308,6 +308,24 @@ Sonraki tahminler, tezgah kağıdı ve maliyet bu ölçümlere göre düzelir. B
 2 İnce pasoların gece kesilmesini istiyorsan alttaki seçeneği aç.
 3 Sabah göbekleri tutarak bağları kestir.
 ! Bu sıra tezgahta henüz denenmedi. Önce kısa programla dene: {deneme}
+
+@ agiz-w | W | Kesim | Ağızlı matris: ağız düz, altı konik | - | kademeli koniklik boşluk açısı ağız land kesme kalıbı matris
+Kesme kalıbında kesen ağız birkaç milim dik kalır, altı açılı genişler. Kesilen parça matriste sıkışmaz.
+1 Kesim adımında **Ağızlı matris**'i seç.
+2 **Konik açı** ve **Ağız boyu**'nu yaz. **Ağız yeri**, kesen ağzın tezgahta üstte mi altta mı durduğudur.
+3 Koşullar sekmesinde yükseklikleri kontrol et. Mitsubishi'de Z1 parça altı, Z2 parça üstüdür. Sodick'te TP ile TN farkı parça kalınlığı olmalı.
+- Önce konik boşluk tek pasoda kesilir ve göbek düşer. Program M00 ile durur, göbeği al. Sonra aynı telle ağız dik kesilir.
+- Yalnız **Dişi / matris** konturda yapılır. Tutma bağıyla birlikte kullanılamaz, bu konturlar gündüz kesilir.
+! Bu kesim tezgahta henüz denenmedi. Önce kısa programla dene: {deneme}
+
+@ devam-w | W | NC Kod | Tel koptu, elektrik gitti: kaldığı yerden devam | - | yarım kaldı kopma devam n satırı kesinti
+1 İşin projesini aç. Kesim ayarlarını değiştirme, yoksa N satırları tutmaz.
+2 **NC Kod > Kaldığı yerden devam**'a bas.
+3 Tezgah ekranında kalan **N satırı**'nı yaz ya da çizimde kalınan yere tıkla.
+4 **Devam programını kaydet…** ile USB'ye al.
+- Kalan kısım girişten ters yönde kesilir, tel eski yarıktan geçmez. Biten konturlar ve pasolar atlanır.
+- Tutma bağlı işte yarım kalan kontur ilk pasosundan başlar.
+! Mitsubishi'de program G92 ile başlar: tel, pencerede yazan noktada olmadan başlatma. Bu program tezgahta henüz denenmedi, önce kısa denemesini yap: {deneme}
 
 @ sim-w | W | Kesim | 3B simülasyon | - | f8 tel göbek düşer
 [resim] w-sim.jpg | Kesilen göbekler ve telin yolu
