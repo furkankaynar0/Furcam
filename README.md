@@ -36,6 +36,8 @@ Kalıp işleme odaklı, Windows için C++ ile yazılmış CAM programı. İki ay
 - **Modelleme: teknik resim (v0.86):** ön, üst, soldan, perspektif ve kesit; ölçüler, delik yazıları ya da çizelgesi, antet. PDF ve gerçek ölçüde DXF.
 - **Kaydederken kontrol (v0.87):** NC dosyası yazılmadan önce kod geri okunur, yolla ve parçayla karşılaştırılır; dalma, çarpma, eksik derinlik varsa kaydetmeden önce sorulur. Dosya yazıldıktan sonra diskten okunup denetlenir. NC kod seçeneklerinden kapatılabilir.
 - **Freze: modeli yenile (v0.87):** Dosya > Modeli Yenile. Parçanın değişmiş hali açılır, delik ve cepler yerine ve ölçüsüne göre eşlenir, yalnız etkilenen işlemler yeniden hesaplanır. Değişen yerler turuncu, yeni yerler yeşil, olmayanlar kırmızı görünür.
+- **Freze: yüzey seçerek işleme (v0.88):** İşleme > Yüzey seç. Modelde işlenecek (turkuaz) ve korunacak (kırmızı) yüzeylere tıklanır, bitirme yalnız seçilen yerde çalışır, takım korunan yüzeylerden koruma payı kadar uzak durur. Paralel, Z seviye, sabit aralık, yüzey formu, taban finiş, köşe temizleme ve son pasoda. Sonradan: işleme sağ tık > Yüzeylerini değiştir. Modeli Yenile'de yüzeyler yeniden eşlenir.
+- **Freze: gerçek kalan malzemeden artık kaba (v0.88):** Artık kaba > Kütük Tipi > Kalan Malzeme. Önceki bütün işlemler simüle edilir, yalnız gerçekten malzeme kalan yerlere gidilir. Önceki bir işlem değişirse artık kaba da yeniden hesaplanır.
 - **Ayar yedeği (v0.87):** dişli menüsü > Ayar yedeği. Takım deposu, kesme değerleri, şablonlar ve ayarlar tek dosyada; her gün kendiliğinden yedeklenir, yeni bilgisayara taşınır.
 
 Hedef makine: **Wellon VMC 1160, Mitsubishi M80 kontrol**, takım tutucu **BT40 ER32 pens**.

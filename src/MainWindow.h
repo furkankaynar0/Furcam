@@ -71,6 +71,7 @@ public:
     void addDemoOperations();
     // Unsur tanıtımı (komut satırı --demo-features): cep seçilir, adaptif kaba + otomatik delik programı eklenir
     void addFeatureDemo();
+    void faceDemo(bool guard);  // yüzey seçimi tanıtımı
     void simulateDemo(double fraction);
     void snapDemo();  // ekran görüntüsü: ilk deliğin merkezinde yakalama işareti  // ekran görüntüsü için: oynatmayı başlatıp konuma gider
     // Kendi kendine sınama (komut satırı --selftest): kullanıcı akışını (kaba işlem ekle, düzenle, otomatik delik) arayüzsüz çalıştırır; 0 = başarılı
@@ -204,7 +205,18 @@ private:
     void updateFeatureSelectionInTree();
     // Seçili unsurlar (yoksa boş): işlem sadece bunlarda çalışır
     std::vector<int> selectedFeatures() const;
-    bool computeOp(Operation &op);
+    // index: işlemin listedeki yeri (op listede değilse eklenecek / değişecek yer; -1: sona). Artık kaba öncekilere bakar.
+    bool computeOp(Operation &op, int index = -1);
+    // Yüzey seçerek işleme (MainWindowFaces.cpp)
+    void startFaceSelect(int op = -1);  // op: var olan işlemin yüzeyleri değişir
+    void endFaceSelect();
+    void toggleFace(int triangle, bool guard);
+    void showFaceMarks();
+    void applyFacesToOp();
+    std::vector<int> markedFaces(char kind) const;  // 1 işlenecek, 2 korunacak
+    void remapFaces(const Mesh &before, const Mesh &after, std::vector<Operation> &ops) const;
+    void faceSelfTest(int &failures);
+    void markStaleRest();  // öncesindeki yollar değişmiş artık kabaları "yeniden hesaplanacak" işaretler
     MachiningContext context() const;
     Bounds modelBounds() const;
     QString toolLibraryPath() const;
@@ -338,6 +350,13 @@ private:
     QLabel *m_info = nullptr;
     QLabel *m_opsTime = nullptr, *m_opsFoot = nullptr;  // işlem listesinin üstünde süre, altında malzeme / sıfır
 
+    class FaceBar *m_faceBar = nullptr;
+    struct {
+        bool on = false;
+        int op = -1, setup = 0;
+        std::vector<int> ids;    // üçgen -> yüzey
+        std::vector<char> mark;  // yüzey -> 0, 1 işlenecek, 2 korunacak
+    } m_faces;
     class ViewCard *m_viewCard = nullptr;  // 3B ekranda seçili işlem / unsur kartı
     void updateViewCard();
 

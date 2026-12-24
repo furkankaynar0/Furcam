@@ -24,6 +24,9 @@
 
 #include <memory>
 #include "PostM80.h"
+#include "FaceBar.h"
+#include "SurfaceSelect.h"
+#include "StockBody.h"
 #include "Simulation.h"
 #include "Snap.h"
 #include "TestParts.h"
@@ -381,10 +384,24 @@ QProgressDialog &MainWindow::progressDialog() {
     return *m_progressDlg;
 }
 
-bool MainWindow::computeOp(Operation &op) {
+bool MainWindow::computeOp(Operation &op, int index) {
     // Hesap arka plan iş parçacığında yapılır: arayüz donmaz, uzun hesaplarda ilerleme penceresi açılır ve iptal edilebilir.
     m_lastCancelled = false;
     MachiningContext ctx = context();
+    if (op.type == OpType::RestRough && op.p.restSource == 1) {
+        for (size_t k = 0; k < m_ops.size() && index < 0; ++k)
+            if (&m_ops[k] == &op) index = static_cast<int>(k);
+        const size_t n = index < 0 ? m_ops.size() : std::min(static_cast<size_t>(index), m_ops.size());
+        // Eskimiş önceki yollar önce yenilenir: kalan malzeme onlardan çıkar
+        for (size_t k = 0; k < n; ++k)
+            if (m_ops[k].dirty) {
+                computeOp(m_ops[k], static_cast<int>(k));
+                if (m_lastCancelled) return false;
+            }
+        auto prev = std::make_shared<std::vector<Operation>>(m_ops.begin(), m_ops.begin() + static_cast<std::ptrdiff_t>(n));
+        op.p.restKey = QString::fromLatin1(pathsKey(*prev).toHex());
+        ctx.before = std::move(prev);
+    }
     std::atomic<int> progress{-1};
     std::atomic<bool> cancel{false};
     ctx.progress = [&](double f) {
@@ -576,6 +593,7 @@ void MainWindow::onAddOperation(OpType type) {
                         prevAllow = o.p.allowance;
                     }
         if (prev) {
+            op.p.restSource = 1;
             op.p.refToolNumber = prev->number;
             op.p.refAllowance = prevAllow;
             op.p.allowance = prevAllow;
@@ -601,6 +619,11 @@ void MainWindow::onAddOperation(OpType type) {
     refreshTree();
     // Seçili unsurlar varsa işlem yalnız onlarda çalışır
     op.p.features = selectedFeatures();
+    if (m_faces.on && m_faces.op < 0 && facesel::supports(type)) {
+        op.p.faces = markedFaces(1);
+        op.p.guardFaces = markedFaces(2);
+        op.p.guardClear = m_faceBar->guardClear();
+    }
     if (m_activeTool <= 0 && (type == OpType::Drilling || type == OpType::GunDrill) && !op.p.features.empty()) {
         // Seçili deliklerin çapına en yakın matkabı öner
         double want = 0;
@@ -617,7 +640,6 @@ void MainWindow::onAddOperation(OpType type) {
     std::unique_ptr<OpDialogBase> dlg(createOpDialog(op, ctx, m_material, m_maxRpm, this));
     if (dlg->exec() != QDialog::Accepted) return;
     Operation res = dlg->result();
-    computeOp(res);
     // Seçili takımın son işleminin arkasına ekle (ağaçta o takımın altına düşer); yoksa sona
     size_t at = m_ops.size();
     if (m_activeTool > 0)
@@ -626,6 +648,8 @@ void MainWindow::onAddOperation(OpType type) {
                 at = k + 1;
                 break;
             }
+    computeOp(res, static_cast<int>(at));
+    if (!res.p.faces.empty() || !res.p.guardFaces.empty()) endFaceSelect();
     before.label = QStringLiteral("\"%1\" eklendi").arg(res.name);
     commitUndo(std::move(before));
     m_ops.insert(m_ops.begin() + static_cast<std::ptrdiff_t>(at), std::move(res));
@@ -644,7 +668,7 @@ void MainWindow::onEditOperation(int index) {
     std::unique_ptr<OpDialogBase> dlg(createOpDialog(m_ops[static_cast<size_t>(index)], context(), m_material, m_maxRpm, this));
     if (dlg->exec() != QDialog::Accepted) return;
     Operation res = dlg->result();
-    computeOp(res);
+    computeOp(res, index);
     commitUndo(std::move(before));
     m_ops[static_cast<size_t>(index)] = std::move(res);
     m_selectedOp = index;
@@ -705,6 +729,7 @@ void MainWindow::onTreeContextMenu(const QPoint &pos) {
     menu.addAction(QStringLiteral("Kopyala\tCtrl+D"), this, [this] { duplicateSelectedOp(); });
     menu.addAction(QStringLiteral("Taşı / Döndür / Aynala…"), this, [this] { transformSelectedOp(); });
     menu.addAction(QStringLiteral("Yolu Düzelt…"), this, [this, idx] { editPath(idx); });
+    if (facesel::supports(m_ops[static_cast<size_t>(idx)].type)) menu.addAction(QStringLiteral("Yüzeylerini değiştir…"), this, [this, idx] { startFaceSelect(idx); });
     menu.addAction(QStringLiteral("4. Eksen (A)…"), this, [this] { axis4SelectedOp(); });
     menu.addSeparator();
     QAction *up = menu.addAction(QStringLiteral("Yukarı taşı\tCtrl+Yukarı"), this, [this] { moveSelectedOp(-1); });
@@ -775,6 +800,10 @@ void MainWindow::onPointPicked(QVector3D p, bool additive) {
         m_pickMode = 0;
         return;
     }
+    if (m_faces.on) {
+        toggleFace(m_viewer->pickedTriangle(), additive || m_faceBar->guardMode());
+        return;
+    }
     if (m_features.empty() || m_showingSim) return;
     const int best = featureAtPoint(m_features, p);
     if (!additive) std::fill(m_featSel.begin(), m_featSel.end(), 0);
@@ -793,6 +822,7 @@ int MainWindow::selfTest() {
     auto step = [&](const QString &what) { CrashGuard::breadcrumb(QStringLiteral("SELFTEST ") + what); };
     if (qEnvironmentVariable("FURCAM_SELFTEST_ONLY") == QLatin1String("yenile")) {
         reviseSelfTest(failures);
+        faceSelfTest(failures);
         return failures;
     }
     for (int part : {0, 3, 1}) {
@@ -1180,6 +1210,7 @@ int MainWindow::selfTest() {
     extrasSelfTest(failures);
     step(QStringLiteral("model yenileme, kaydetme kontrolü"));
     reviseSelfTest(failures);
+    faceSelfTest(failures);
     // Bağlamalar: parçayı çevir, işlem ekle, geç, kaydet / aç, tek programda G54 + M00 + G55
     {
         step(QStringLiteral("bağlamalar"));
@@ -1436,7 +1467,7 @@ void MainWindow::refreshOverlay() {
             }
         }
     // Takım yolları: seçili işlem parlak, diğerleri soluk
-    for (int k = 0; k < static_cast<int>(m_ops.size()); ++k) {
+    for (int k = 0; k < static_cast<int>(m_ops.size()) && !m_faces.on; ++k) {  // yüzey seçerken yollar yüzeyleri örtmesin
         const Operation &op = m_ops[static_cast<size_t>(k)];
         if (!layerOn(QStringLiteral("tool:%1").arg(op.p.toolNumber))) continue;
         const bool selected = m_pathEdit ? k == m_pathEditOp : (m_selectedOp < 0) || k == m_selectedOp;
@@ -1469,6 +1500,15 @@ void MainWindow::refreshOverlay() {
 // Seçili işlem: devir, ilerleme, derinlik, süre. İşlem yoksa seçili unsurlar.
 void MainWindow::updateViewCard() {
     if (!m_viewCard) return;
+    if (m_faces.on) {
+        // Model / bağlama değiştiyse ya da simülasyon açıldıysa seçim biter
+        if (m_showingSim || m_faces.setup != m_setup || m_faces.ids.size() != m_mesh.triangles.size()) {
+            endFaceSelect();
+            return;
+        }
+        m_viewCard->hide();
+        return;
+    }
     if (!m_showingSim && m_selectedOp >= 0 && m_selectedOp < static_cast<int>(m_ops.size())) {
         const Operation &op = m_ops[static_cast<size_t>(m_selectedOp)];
         QList<QPair<QString, QString>> v = {{QStringLiteral("Devir"), QString::number(op.p.rpm)},
@@ -1538,6 +1578,8 @@ void MainWindow::updateInfo() {
     if (m_selectedOp >= 0 && m_selectedOp < static_cast<int>(m_ops.size())) {
         const Operation &op = m_ops[static_cast<size_t>(m_selectedOp)];
         if (!op.p.features.empty()) text += QStringLiteral("<hr>Unsur sınırlı: %1 unsur").arg(op.p.features.size());
+        if (!op.p.faces.empty() && facesel::supports(op.type)) text += QStringLiteral("<hr>Yüzey sınırlı: %1 yüzey").arg(op.p.faces.size());
+        if (!op.p.guardFaces.empty() && facesel::supports(op.type)) text += QStringLiteral("<br>Korunan: %1 yüzey").arg(op.p.guardFaces.size());
         const double feedLen = op.path.feedLength(), rapidLen = op.path.rapidLength();
         // Süre tahmini: ivmelenme ve köşelerde yavaşlama dahil
         text += QStringLiteral("<hr><b>%1</b> (%2)<br>T%3, S%4, F%5<br>Kesme yolu: %6 m, hızlı: %7 m<br>Tahmini süre: %8")

@@ -145,6 +145,10 @@ struct OpParams {
     // Artık işleme: önceki kaba işlemin takımı ve payı
     int refToolNumber = 1;
     double refAllowance = 0.3;
+    // Artık kabada kütük: 0 önceki takım (hesapla tahmin), 1 bu işlemden önceki bütün işlemlerden gerçekten kalan malzeme
+    int restSource = 0;
+    double restMin = 0.3;         // bundan ince kalan malzeme için takım gönderilmez (mm)
+    QString restKey;              // hesaplandığı anda önceki yolların parmak izi; değişirse işlem yeniden hesaplanır
 
     // Pah
     double chamferWidth = 0.5; // Pah genişliği (mm, 45°)
@@ -173,6 +177,9 @@ struct OpParams {
 
     // Seçilen unsurlar (MachiningContext::features indeksleri). Boş değilse işlem yalnızca bu unsurlarda yapılır.
     std::vector<int> features;
+    // 3D bitirme: yalnız bu yüzeyler işlenir (boş: tüm model; {-1}: seçili yüzey modelde kalmamış), guardFaces korunur
+    std::vector<int> faces, guardFaces;
+    double guardClear = 0.2;  // korunan yüzeylerden uzak durma (mm)
     bool zFromFeatures = true;  // 2D işlemlerde üst / alt Z unsurdan alınır
 
     // ---- İşlem penceresi sekmeleri (Genel / Derinlik / Kontrol / Yaklaşma) ----
@@ -452,6 +459,8 @@ struct Operation {
     QString typeName() const;
 };
 
+class HeightMap;
+
 struct MachiningContext {
     const Mesh *mesh = nullptr;
     const Drawing2D *drawing = nullptr;
@@ -476,6 +485,9 @@ struct MachiningContext {
         return x >= stock.min.x() - grow - 1e-9 && x <= stock.max.x() + grow + 1e-9 && y >= stock.min.y() - grow - 1e-9 && y <= stock.max.y() + grow + 1e-9;
     }
     const ToolLibrary *tools = nullptr;
+    // Bu işlemden önce yapılan işlemler (artık kaba: gerçek kalan malzeme) ve onlardan kalan malzemenin üst yüzeyi
+    std::shared_ptr<const std::vector<Operation>> before;
+    std::shared_ptr<const HeightMap> rest;
     const std::vector<Feature> *features = nullptr;  // Modelde bulunan unsurlar
     // İşleme sınırı (XY, çift-tek kuralı). Doluysa 3D işlemler takım merkezini bu bölgede tutar. computeOperation doldurur.
     const std::vector<std::vector<QPointF>> *region = nullptr;

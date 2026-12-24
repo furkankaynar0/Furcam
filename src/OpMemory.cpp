@@ -323,6 +323,8 @@ QJsonObject millTemplate(const QString &name, const std::vector<const Operation 
         o["cx"] = model.center().x();
         o["cy"] = model.center().y();
         p.features.clear();
+        if (!p.faces.empty()) p.faces = {-1};  // yüzey numarası yalnız bu modele aittir; yeni parçada seçilmesi gerekir
+        p.guardFaces.clear();
         p.geometry.clear();
         p.checkGeom.clear();
         p.fixtures.clear();
@@ -396,6 +398,10 @@ std::vector<MillRow> planMill(const QJsonObject &tpl, const std::vector<Feature>
                 r.target = QStringLiteral("yok");
                 notes.prepend(want.isEmpty() ? QStringLiteral("bu parçada uygun unsur bulunamadı") : QStringLiteral("bu parçada %1 delik yok").arg(want.join(QStringLiteral(" / "))));
             }
+        } else if (!p.faces.empty()) {
+            r.ok = false;
+            r.target = QStringLiteral("yüzey");
+            notes.prepend(QStringLiteral("yüzey seçimi aktarılamaz: ekledikten sonra işleme sağ tıklayıp yüzeylerini seçin"));
         } else if (o["hadGeometry"].toBool()) {
             r.ok = false;
             r.target = QStringLiteral("çizim");

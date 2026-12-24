@@ -1,4 +1,4 @@
-// ---- OpParams (316 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
+// ---- OpParams (322 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
 QJsonObject paramsToJson(const OpParams &v) {
     QJsonObject o;
     o["toolNumber"] = v.toolNumber;
@@ -25,6 +25,9 @@ QJsonObject paramsToJson(const OpParams &v) {
     o["zStep"] = v.zStep;
     o["refToolNumber"] = v.refToolNumber;
     o["refAllowance"] = v.refAllowance;
+    o["restSource"] = v.restSource;
+    o["restMin"] = v.restMin;
+    o["restKey"] = v.restKey;
     o["chamferWidth"] = v.chamferWidth;
     o["chamferTipClear"] = v.chamferTipClear;
     o["slotWidth"] = v.slotWidth;
@@ -41,6 +44,9 @@ QJsonObject paramsToJson(const OpParams &v) {
     o["insideOut"] = v.insideOut;
     { QJsonArray a; for (int x : v.geometry) a.append(x); o["geometry"] = a; }
     { QJsonArray a; for (int x : v.features) a.append(x); o["features"] = a; }
+    { QJsonArray a; for (int x : v.faces) a.append(x); o["faces"] = a; }
+    { QJsonArray a; for (int x : v.guardFaces) a.append(x); o["guardFaces"] = a; }
+    o["guardClear"] = v.guardClear;
     o["zFromFeatures"] = v.zFromFeatures;
     o["roughStrategy"] = v.roughStrategy;
     o["cutDir"] = v.cutDir;
@@ -344,6 +350,9 @@ void paramsFromJson(const QJsonObject &o, OpParams &v) {
     if (o.contains("zStep")) v.zStep = o["zStep"].toDouble();
     if (o.contains("refToolNumber")) v.refToolNumber = o["refToolNumber"].toInt();
     if (o.contains("refAllowance")) v.refAllowance = o["refAllowance"].toDouble();
+    if (o.contains("restSource")) v.restSource = o["restSource"].toInt();
+    if (o.contains("restMin")) v.restMin = o["restMin"].toDouble();
+    if (o.contains("restKey")) v.restKey = o["restKey"].toString();
     if (o.contains("chamferWidth")) v.chamferWidth = o["chamferWidth"].toDouble();
     if (o.contains("chamferTipClear")) v.chamferTipClear = o["chamferTipClear"].toDouble();
     if (o.contains("slotWidth")) v.slotWidth = o["slotWidth"].toDouble();
@@ -360,6 +369,9 @@ void paramsFromJson(const QJsonObject &o, OpParams &v) {
     if (o.contains("insideOut")) v.insideOut = o["insideOut"].toBool();
     if (o.contains("geometry")) { v.geometry.clear(); for (const auto &x : o["geometry"].toArray()) v.geometry.push_back(x.toInt()); }
     if (o.contains("features")) { v.features.clear(); for (const auto &x : o["features"].toArray()) v.features.push_back(x.toInt()); }
+    if (o.contains("faces")) { v.faces.clear(); for (const auto &x : o["faces"].toArray()) v.faces.push_back(x.toInt()); }
+    if (o.contains("guardFaces")) { v.guardFaces.clear(); for (const auto &x : o["guardFaces"].toArray()) v.guardFaces.push_back(x.toInt()); }
+    if (o.contains("guardClear")) v.guardClear = o["guardClear"].toDouble();
     if (o.contains("zFromFeatures")) v.zFromFeatures = o["zFromFeatures"].toBool();
     if (o.contains("roughStrategy")) v.roughStrategy = o["roughStrategy"].toInt();
     if (o.contains("cutDir")) v.cutDir = o["cutDir"].toInt();
@@ -637,7 +649,7 @@ void paramsFromJson(const QJsonObject &o, OpParams &v) {
     if (o.contains("xfKeepOrig")) v.xfKeepOrig = o["xfKeepOrig"].toBool();
     if (o.contains("pathEdits")) v.pathEdits = o["pathEdits"].toString();
 }
-constexpr int kparamsFieldCount = 316;
+constexpr int kparamsFieldCount = 322;
 
 // ---- FeatureSearchOptions (13 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
 QJsonObject featOptsToJson(const FeatureSearchOptions &v) {

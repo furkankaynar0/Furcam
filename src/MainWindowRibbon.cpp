@@ -18,6 +18,7 @@
 #include "Art.h"
 #include "NcPanel.h"
 #include "PostM80.h"
+#include "StockBody.h"
 #include "SimUi.h"
 #include "ToolMesh.h"
 #include "ViewCard.h"
@@ -639,6 +640,10 @@ void MainWindow::buildMenus() {
             connect(aEdit, &QAction::triggered, this, [this] { editPath(); });
             g->addLarge(aEdit, QStringLiteral("Yolu\ndüzelt"));
         }
+        QAction *aFaces = new QAction(art::line(QStringLiteral("mouse-pointer-click")), QStringLiteral("Yüzey Seç"), this);
+        aFaces->setToolTip(QStringLiteral("Modelde işlenecek ve korunacak yüzeylere tıklayın; bitirme yalnız seçtiğiniz yerde çalışır"));
+        connect(aFaces, &QAction::triggered, this, [this] { m_faces.on ? endFaceSelect() : startFaceSelect(); });
+        pg->addSide(aFaces, QStringLiteral("Yüzey seç"));
         pg->addSide(aAutoDrill, QStringLiteral("Unsurları otomatik işle"));
         pg->addSide(aRecompute, QStringLiteral("Tümünü hesapla"));
     }
@@ -911,7 +916,17 @@ void MainWindow::buildSetupPanel() {
 }
 
 // ---- İşlem listesi: takım başlığı (kRoleTool), altında o takımın işlemleri (kRoleOp) ----
+void MainWindow::markStaleRest() {
+    for (size_t k = 0; k < m_ops.size(); ++k) {
+        Operation &o = m_ops[k];
+        if (o.dirty || o.type != OpType::RestRough || o.p.restSource != 1) continue;
+        o.dirty = std::any_of(m_ops.begin(), m_ops.begin() + static_cast<std::ptrdiff_t>(k), [](const Operation &q) { return q.dirty; }) ||
+                  QString::fromLatin1(pathsKey(m_ops, k).toHex()) != o.p.restKey;
+    }
+}
+
 void MainWindow::refreshTree() {
+    markStaleRest();
     {
         const QSignalBlocker block(m_tree);
         m_tree->clear();

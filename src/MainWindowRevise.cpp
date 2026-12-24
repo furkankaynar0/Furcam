@@ -5,6 +5,7 @@
 #include "CrashGuard.h"
 #include "DialogCheck.h"
 #include "ProjectGuard.h"
+#include "SurfaceSelect.h"
 #include "TestParts.h"
 #include "Theme.h"
 #include "Viewer.h"
@@ -33,7 +34,7 @@ namespace {
 
 struct OpPlan {
     enum State { Keep, Recompute, Lost } state = Recompute;
-    std::vector<int> features;
+    std::vector<int> features, faces, guard;
     QString what;
 };
 
@@ -247,18 +248,31 @@ bool MainWindow::applyRevision(Mesh fresh, std::vector<cadimport::CadPoint> pts,
         double aY0 = 0, aZ0 = 0, aY1 = 0, aZ1 = 0;
         m_stock.rotaryCenter(modelBounds(), aY0, aZ0);
         m_stock.rotaryCenter(b, aY1, aZ1);
+        std::vector<facesel::Face> faceBefore, faceAfter;
+        if (std::any_of(m_ops.begin(), m_ops.end(), [](const Operation &o) { return !o.p.faces.empty() || !o.p.guardFaces.empty(); })) {
+            faceBefore = facesel::describe(m_mesh, facesel::faceIds(m_mesh));
+            faceAfter = facesel::describe(p.mesh, facesel::faceIds(p.mesh));
+        }
         for (const Operation &o : m_ops) {
             OpPlan s;
             std::vector<revise::Link> face;
             if (o.p.featAtA && !o.p.features.empty())
                 face = revise::match(indexedFaceFeatures(m_mesh, o.p.indexA, aY0, aZ0), indexedFaceFeatures(p.mesh, o.p.indexA, aY1, aZ1));
             const auto &links = o.p.featAtA ? face : p.links;
-            int gone = 0;
+            int gone = 0, goneFaces = 0, goneGuard = 0;
             s.features = revise::remap(o.p.features, links, &gone);
             double dia = 0;
             for (int n : {o.p.toolNumber, o.p.refToolNumber})
                 if (const Tool *t = m_tools.find(n)) dia = std::max(dia, t->diameter);
-            if (revise::allLost(s.features)) {
+            s.faces = facesel::remap(o.p.faces, faceBefore, faceAfter, &goneFaces);
+            s.guard = facesel::remap(o.p.guardFaces, faceBefore, faceAfter, &goneGuard);
+            const bool byFace = facesel::supports(o.type) && (!o.p.faces.empty() || !o.p.guardFaces.empty());
+            if (byFace && revise::allLost(s.faces)) {
+                s.state = OpPlan::Lost;
+                s.what = QStringLiteral("Yüzeyi yok, yol silinir");
+            } else if (byFace && (goneFaces || goneGuard)) {
+                s.what = QStringLiteral("%1 işlenen, %2 korunan yüzey yok; kalanlarla hesaplanacak").arg(goneFaces).arg(goneGuard);
+            } else if (revise::allLost(s.features)) {
                 s.state = OpPlan::Lost;
                 s.what = QStringLiteral("Unsuru yok, yol silinir");
             } else if (revise::stillValid(o, p.links, changes, dia)) {
@@ -291,6 +305,8 @@ bool MainWindow::applyRevision(Mesh fresh, std::vector<cadimport::CadPoint> pts,
         for (size_t k = 0; k < m_ops.size(); ++k) {
             Operation &o = m_ops[k];
             o.p.features = p.ops[k].features;
+            o.p.faces = p.ops[k].faces;
+            o.p.guardFaces = p.ops[k].guard;
             if (p.ops[k].state == OpPlan::Keep) {
                 ++keep;
                 continue;
@@ -299,7 +315,7 @@ bool MainWindow::applyRevision(Mesh fresh, std::vector<cadimport::CadPoint> pts,
             if (p.ops[k].state == OpPlan::Lost) {
                 ++lost;
                 o.path = Toolpath();
-                o.warnings = QStringList{QStringLiteral("İşlediği unsur yeni modelde yok; işlemi düzenleyip unsur seçin.")};
+                o.warnings = QStringList{QStringLiteral("İşlediği unsur ya da yüzey yeni modelde yok; işlemi düzenleyip yeniden seçin.")};
             } else ++redo;
         }
         m_revMarks.insert(m_revMarks.end(), p.marks.begin(), p.marks.end());
@@ -316,7 +332,7 @@ bool MainWindow::applyRevision(Mesh fresh, std::vector<cadimport::CadPoint> pts,
         for (int i = 0; i < count && !stop; ++i) {
             swapSetupData(i);
             for (Operation &o : m_ops) {
-                if (!o.dirty || revise::allLost(o.p.features)) continue;
+                if (!o.dirty || revise::allLost(o.p.features) || revise::allLost(o.p.faces)) continue;
                 computeOp(o);
                 if ((stop = m_lastCancelled)) break;
             }

@@ -302,6 +302,13 @@ void Viewer::replaceMesh(const Mesh &mesh) {
     update();
 }
 
+void Viewer::setFaceColors(std::vector<QVector3D> colors) {
+    if (!colors.empty() && colors.size() != m_mesh.triangles.size()) return;
+    m_mesh.colors = std::move(colors);
+    m_meshDirty = true;
+    update();
+}
+
 void Viewer::setToolMesh(const Mesh &mesh) {
     m_toolMesh = mesh;
     m_toolDirty = true;
@@ -635,7 +642,7 @@ int Viewer::uploadTo(const Mesh &mesh, QOpenGLVertexArrayObject &vao, QOpenGLBuf
     data.reserve(mesh.triangles.size() * 27);
     const bool hasColors = mesh.colors.size() == mesh.triangles.size();
     const bool hasVn = mesh.vnormals.size() == mesh.triangles.size() * 3;
-    const QVector3D base(0.75f, 0.775f, 0.80f);
+    const QVector3D base = kMeshColor;
     for (size_t k = 0; k < mesh.triangles.size(); ++k) {
         const auto &t = mesh.triangles[k];
         const QVector3D c = hasColors ? mesh.colors[k] : base;
@@ -1327,7 +1334,7 @@ void Viewer::mouseReleaseEvent(QMouseEvent *e) {
     updateHover(e->position().toPoint());
     QVector3D hit;
     if (m_hoverValid) emit pointPicked(m_hover.p, add);
-    else if (pick(e->position().toPoint(), hit)) emit pointPicked(hit, add);
+    else if (pick(e->position().toPoint(), hit, &m_pickedTri)) emit pointPicked(hit, add);
     else if (m_planeOn && width() > 0 && height() > 0) {
         // Çizim düzlemi ile ışın kesişimi
         const QMatrix4x4 inv = (projMatrix() * viewMatrix()).inverted();
@@ -1341,14 +1348,15 @@ void Viewer::mouseReleaseEvent(QMouseEvent *e) {
 }
 
 // Ekran noktasından ışın gönderip modelle en yakın kesişimi bulur (Möller–Trumbore)
-bool Viewer::pick(const QPoint &sp, QVector3D &hit) const {
+bool Viewer::pick(const QPoint &sp, QVector3D &hit, int *triangle) const {
     if (m_mesh.empty() || width() <= 0 || height() <= 0) return false;
     const QMatrix4x4 inv = (projMatrix() * viewMatrix()).inverted();
     const float nx = 2.0f * (sp.x() + 0.5f) / width() - 1.0f, ny = 1.0f - 2.0f * (sp.y() + 0.5f) / height();
     const QVector3D o = inv.map(QVector3D(nx, ny, -1.0f)), far = inv.map(QVector3D(nx, ny, 1.0f));
     const QVector3D d = far - o;
     float best = 2.0f;
-    for (const Triangle &t : m_mesh.triangles) {
+    for (size_t k = 0; k < m_mesh.triangles.size(); ++k) {
+        const Triangle &t = m_mesh.triangles[k];
         const QVector3D e1 = t.v[1] - t.v[0], e2 = t.v[2] - t.v[0];
         const QVector3D pv = QVector3D::crossProduct(d, e2);
         const float det = QVector3D::dotProduct(e1, pv);
@@ -1361,7 +1369,10 @@ bool Viewer::pick(const QPoint &sp, QVector3D &hit) const {
         const float v = QVector3D::dotProduct(d, qv) * id;
         if (v < 0 || u + v > 1) continue;
         const float tt = QVector3D::dotProduct(e2, qv) * id;
-        if (tt > 0 && tt < best) best = tt;
+        if (tt > 0 && tt < best) {
+            best = tt;
+            if (triangle) *triangle = int(k);
+        }
     }
     if (best > 1.0f) return false;
     hit = o + d * best;

@@ -59,7 +59,7 @@ QString withUnit(QString label, QWidget *field) {
     if (label.contains(QStringLiteral("Yüzdesi")) || label == QStringLiteral("Talaş İlerlemesi")) set(QStringLiteral(" %"));
     else if (label.contains(QStringLiteral("Açı"))) set(QStringLiteral("°"));
     else if (d && d->decimals() >= 2 && !label.contains(QStringLiteral("Oran"))) {
-        for (const char *k : {"Ofset", "Offset", "Derinli", "Mesafe", "Tolerans", "Yarıçap", "Genişli", "Çap", "Uzunluk", "Yüksekli", "Paso Miktarı", "Önceki Pay", "Radyus Yumuşat"})
+        for (const char *k : {"Ofset", "Offset", "Derinli", "Mesafe", "Tolerans", "Yarıçap", "Genişli", "Çap", "Uzunluk", "Yüksekli", "Paso Miktarı", "Önceki Pay", "En Az Kalan", "Radyus Yumuşat"})
             if (label.contains(QString::fromUtf8(k))) {
                 set(QStringLiteral(" mm"));
                 break;
