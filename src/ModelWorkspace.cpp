@@ -1,4 +1,6 @@
 #include "ModelWorkspace.h"
+#include "LatheSpecial.h"
+#include "MoldParts.h"
 #include "Art.h"
 #include "DwgImport.h"
 #include "TechDrawDialog.h"
@@ -194,9 +196,23 @@ const char *pictureOf(const MF &f) {
     case MF::Import: return "m_blok";
     case MF::RemoveFaces: return "m_delik_kapat";
     case MF::Mold: return "m_kalip";
+    case MF::Standard: return "m_eleman";
+    case MF::Gear: return "m_disli";
     case MF::TypeCount: break;
     }
     return "m_blok";
+}
+// Listeden seçilen elemanın ölçüleri ve olağan boyları
+QJsonObject standardDefaults(moldparts::Kind k, int i) {
+    const auto &t = moldparts::sizes(k);
+    const moldparts::Size &z = t[size_t(std::clamp(i, 0, int(t.size()) - 1))];
+    QJsonObject o{{QStringLiteral("kind"), int(k)}, {QStringLiteral("size"), z.name}, {QStringLiteral("d"), z.d}, {QStringLiteral("fit"), z.fit}, {QStringLiteral("head"), z.head}, {QStringLiteral("headH"), z.headH}, {QStringLiteral("what"), 0}};
+    if (k == moldparts::Pillar || k == moldparts::Bush) o[QStringLiteral("plate")] = 40;
+    if (k == moldparts::Pillar) o[QStringLiteral("len")] = 60;
+    if (k == moldparts::Bolt) o[QStringLiteral("plate")] = 30, o[QStringLiteral("len")] = std::ceil((30 - z.d + 1.5 * z.d) / 5) * 5;
+    if (k == moldparts::Dowel) o[QStringLiteral("len")] = std::round(z.d * 4);
+    if (k == moldparts::Ejector) o[QStringLiteral("seal")] = std::max(10.0, std::round(z.d * 3)), o[QStringLiteral("play")] = 0.5, o[QStringLiteral("away")] = 0;
+    return o;
 }
 }  // namespace
 
@@ -433,7 +449,9 @@ ModelWorkspace::ModelWorkspace(QWidget *parent) : QWidget(parent) {
         {CCylinder, "m_silindir", "Silindir", "Ölçüsünü yazarak silindir ekle"},
         {CRemoveFaces, "m_delik_kapat", "Delik kapat", "Gelen parçadaki deliği, cebi ya da radüsü kapat"},
         {CTransform, "m_tasi", "Taşı, ölçekle", "Parçayı taşı, döndür, çekme payı ver"},
-        {CMold, "m_kalip", "Kalıp ayır", "Parçadan üst blok (dişi) ve alt blok (maça) çıkar: çekme payı, düz bölme yüzeyi"},
+        {CMold, "m_kalip", "Kalıp ayır", "Parçadan üst blok (dişi) ve alt blok (maça) çıkar: çekme payı, düz bölme yüzeyi, yan maça"},
+        {CStandard, "m_eleman", "Kalıp elemanı", "Kolon, burç, itici, cıvata, merkezleme pimi: deliğini açar, gövdesini koyar"},
+        {CGear, "m_disli", "Dişli çark", "Modül ve diş sayısıyla düz dişli; Tel Erozyon için DXF"},
     };
     for (const CA &a : ca) {
         auto *q = new QAction(art::picture(tr8(a.icon)), tr8(a.name), this);
@@ -833,9 +851,15 @@ QString ModelWorkspace::subtitle(const MF &f) const {
     case MF::Import: return f.p[QStringLiteral("file")].toString();
     case MF::RemoveFaces: return tr8("%1 yüzey kapatıldı").arg(f.refs("faces").size());
     case MF::Mold: {
-        static const char *o[] = {"Üst ve alt blok", "Üst blok", "Alt blok", "Kapalı kalıp"};
-        return tr8(o[std::clamp(f.integer("out"), 0, 3)]) + tr8(", bölme Z") + num(f.num("z")) + (std::abs(f.num("shrink")) > 1e-9 ? tr8(", çekme %") + num(f.num("shrink")) : QString());
+        static const char *o[] = {"Üst ve alt blok", "Üst blok", "Alt blok", "Kapalı kalıp", "Yan maçalar"};
+        return tr8(o[std::clamp(f.integer("out"), 0, 4)]) + tr8(", bölme Z") + num(f.num("z")) + (std::abs(f.num("shrink")) > 1e-9 ? tr8(", çekme %") + num(f.num("shrink")) : QString());
     }
+    case MF::Standard: {
+        const int n = int(f.p[QStringLiteral("pts")].toArray().size());
+        const auto k = moldparts::Kind(f.integer("kind"));
+        return (n > 1 ? tr8("%1 adet ").arg(n) : QString()) + moldparts::kindName(k) + QLatin1Char(' ') + f.p[QStringLiteral("size")].toString() + (f.integer("what") == 1 ? tr8(", yalnız delik") : QString());
+    }
+    case MF::Gear: return tr8("Modül %1, %2 diş, genişlik %3").arg(num(f.num("mod", 2)), num(f.integer("teeth", 24)), num(f.num("width", 20)));
     case MF::TypeCount: break;
     }
     return {};
@@ -1004,7 +1028,7 @@ void ModelWorkspace::start(Command c) {
         newSketch();
         return;
     }
-    if (((c >= CHole && c <= CCombine) || c == CRemoveFaces || c == CTransform || c == CMold) && !solid) {
+    if (((c >= CHole && c <= CCombine) || c == CRemoveFaces || c == CTransform || c == CMold || c == CStandard) && !solid) {
         emit message(tr8("Önce bir parça gerekiyor: çizip Yükselt'e bas ya da Blok ekle."));
         return;
     }
@@ -1082,7 +1106,7 @@ void ModelWorkspace::start(Command c) {
         f.type = c == CPattern ? MF::Pattern : MF::Mirror;
         int src = 0;
         for (const auto &x : m_model.features)
-            if (x.type == MF::Extrude || x.type == MF::Revolve || x.type == MF::Hole || x.type == MF::Sweep || x.type == MF::Loft || x.type == MF::Block || x.type == MF::Cylinder) src = x.id;
+            if (x.type == MF::Extrude || x.type == MF::Revolve || x.type == MF::Hole || x.type == MF::Sweep || x.type == MF::Loft || x.type == MF::Block || x.type == MF::Cylinder || x.type == MF::Standard || x.type == MF::Gear) src = x.id;
         f.p = {{QStringLiteral("src"), src}};
         if (c == CPattern)
             for (const auto &k : {std::pair<const char *, double>{"nx", 2}, {"ny", 1}, {"nz", 1}, {"dx", 30}, {"dy", 30}, {"dz", 30}, {"n", 4}, {"angle", 360}, {"axis", 2}}) f.p[tr8(k.first)] = k.second;
@@ -1111,6 +1135,19 @@ void ModelWorkspace::start(Command c) {
         f.p[QStringLiteral("out")] = 0;
         break;
     }
+    case CStandard: {
+        f.type = MF::Standard;
+        f.p = QJsonDocument::fromJson(QSettings().value(QStringLiteral("model/standard")).toByteArray()).object();
+        if (!f.p.contains(QStringLiteral("d"))) f.p = standardDefaults(moldparts::Pillar, 2);
+        f.p[QStringLiteral("pts")] = QJsonArray();
+        break;
+    }
+    case CGear: {
+        f.type = MF::Gear;
+        f.p = {{QStringLiteral("mod"), 2}, {QStringLiteral("teeth"), 24}, {QStringLiteral("pa"), 20}, {QStringLiteral("width"), 20}, {QStringLiteral("bore"), 12}, {QStringLiteral("axis"), 2}, {QStringLiteral("op"), solid ? int(MF::NewBody) : op}};
+        if (solid) f.p[QStringLiteral("z")] = double(m_model.mesh().bounds().max.z());
+        break;
+    }
     case CSketch:
     case CommandCount: return;
     }
@@ -1118,7 +1155,7 @@ void ModelWorkspace::start(Command c) {
     const int id = m_model.add(f);
     m_before = before;
     edit(id, true);
-    if (c == CHole && sel.size() == 1 && sel[0].face) {
+    if ((c == CHole || c == CStandard) && sel.size() == 1 && sel[0].face) {
         const int k = m_model.faceIndex(sel[0].ref);
         if (k >= 0 && m_model.faces()[size_t(k)].kind == ModelFace::Plane) {
             cur()->p[QStringLiteral("face")] = sel[0].ref.toJson();
@@ -1286,8 +1323,13 @@ bool ModelWorkspace::accept() {
     }
     if (f->type == MF::Mold) {
         QJsonObject k;
-        for (const char *n : {"shrink", "mx", "my", "up", "dn"}) k[QLatin1String(n)] = f->p[QLatin1String(n)];
+        for (const char *n : {"shrink", "mx", "my", "up", "dn", "slide", "slm", "sla", "slp"}) if (f->p.contains(QLatin1String(n))) k[QLatin1String(n)] = f->p[QLatin1String(n)];
         QSettings().setValue(QStringLiteral("model/mold"), QJsonDocument(k).toJson(QJsonDocument::Compact));
+    }
+    if (f->type == MF::Standard) {
+        QJsonObject k = f->p;
+        for (const char *n : {"pts", "face", "plane", "offset"}) k.remove(QLatin1String(n));
+        QSettings().setValue(QStringLiteral("model/standard"), QJsonDocument(k).toJson(QJsonDocument::Compact));
     }
     const QString name = f->name;
     const bool isNew = m_isNew;
@@ -1360,6 +1402,7 @@ void ModelWorkspace::refreshPick() {
         case MF::Revolve:
         case MF::Sweep: p = ModelView::PickRegions; break;
         case MF::Hole:
+        case MF::Standard:
         case MF::Shell:
         case MF::Draft:
         case MF::RemoveFaces: p = ModelView::PickFaces; break;
@@ -1516,6 +1559,7 @@ void ModelWorkspace::onPicked(int face, int edge, QVector3D p, bool add) {
         break;
     }
     case MF::Hole:
+    case MF::Standard:
         if (face >= 0) addHole(face, p);
         break;
     default: break;
@@ -1525,10 +1569,11 @@ void ModelWorkspace::onPicked(int face, int edge, QVector3D p, bool add) {
 void ModelWorkspace::addHole(int face, const QVector3D &p) {
     MF *f = cur();
     const ModelFace &k = m_model.faces()[size_t(face)];
-    if (k.kind != ModelFace::Plane) return note(tr8("Delik için düz bir yüzeye tıkla."), true);
+    if (k.kind != ModelFace::Plane) return note(tr8("Düz bir yüzeye tıkla."), true);
+    if (k.ref.key.startsWith(QStringLiteral("f%1:").arg(m_edit))) return note(tr8("Bu yüzeyi bu adımın kendisi oluşturdu."), true);
     QJsonArray a = f->p[QStringLiteral("pts")].toArray();
     const QJsonObject old = f->p[QStringLiteral("face")].toObject();
-    if (!a.isEmpty() && ModelRef::fromJson(old).key != k.ref.key) return note(tr8("Bir adımdaki delikler aynı yüzeyde olur. Başka yüzey için yeni Delik ekle."), true);
+    if (!a.isEmpty() && ModelRef::fromJson(old).key != k.ref.key) return note((f->type == MF::Hole ? tr8("Bir adımdaki delikler aynı yüzeyde olur. Başka yüzey için yeni Delik ekle.") : tr8("Bir adımdaki elemanlar aynı yüzeyde olur. Başka yüzey için yeni Kalıp elemanı ekle.")), true);
     if (a.isEmpty()) f->p[QStringLiteral("face")] = k.ref.toJson();
     Frame fr;
     if (!m_model.frame(*f, fr)) return;
@@ -1830,7 +1875,10 @@ void ModelWorkspace::buildPanel() {
             break;
         case MF::Mold: {
             const int o = f->integer("out");
-            segments({tr8("Açık"), tr8("Üst"), tr8("Alt"), tr8("Kapalı")}, o, [this](int i) { setParam("out", i, true); });
+            const bool sl = f->flag("slide");
+            QStringList seg{tr8("Açık"), tr8("Üst"), tr8("Alt"), tr8("Kapalı")};
+            if (sl) seg << tr8("Yan");
+            segments(seg, o, [this](int i) { setParam("out", i, true); });
             section(tr8("Parça"));
             param(tr8("Çekme payı"), "shrink", 0, QStringLiteral("%"), tr8("Parça bu kadar büyütülür: ABS için 0,5, PP için 1,5 gibi"));
             param(tr8("Bölme yüzeyi Z"), "z", 0, tr8("mm"), tr8("Üst ve alt bloğun birleştiği yükseklik (parçanın kendi ölçüsünde)"));
@@ -1847,17 +1895,29 @@ void ModelWorkspace::buildPanel() {
             param(tr8("Yanlar Y"), "my", 30, tr8("mm"));
             param(tr8("Üst et"), "up", 30, tr8("mm"), tr8("Parçanın en üstünden bloğun üstüne"));
             param(tr8("Alt et"), "dn", 30, tr8("mm"), tr8("Parçanın en altından bloğun altına"));
+            section(tr8("Yan maça"));
+            toggle(tr8("Yan maça çıkar"), sl, [this](bool b) {
+                if (!b && cur()->integer("out") == 4) cur()->p[QStringLiteral("out")] = 0;
+                setParam("slide", b, true);
+            }, tr8("Yandan delik ya da cep gibi düz çıkmayan yerler için sürgü ayrılır; yönü kendiliğinden bulunur"));
+            if (sl) {
+                param(tr8("Kenar payı"), "slm", 5, tr8("mm"), tr8("Sürgü yüzü, delikten ya da cepten bu kadar taşar"));
+                param(tr8("Yan yüz açısı"), "sla", 5, QStringLiteral("°"), tr8("Sürgü dışa doğru bu açıyla genişler, açılırken sürtmez"));
+                toggle(tr8("Bölme yüzeyine otursun"), f->flag("slp", true), [this](bool b) { setParam("slp", b); }, tr8("Sürgü alt bloğun üstünde kayar. Kapalıyken yalnız ters açılı yerin çevresi ayrılır"));
+            }
             if (o == 0) {
                 section(tr8("Görünüm"));
                 param(tr8("Açıklık"), "gap", 60, tr8("mm"), tr8("Üst blok bu kadar yukarıda gösterilir"));
             }
-            if (o == 1) {
+            if (o == 1 || o == 4) {
                 section(tr8("İşleme"));
-                toggle(tr8("Gözü yukarı çevir"), f->flag("flip"), [this](bool b) { setParam("flip", b); }, tr8("Üst blok ters döner, bölme yüzeyi üste bakar; frezede böyle işlenir"));
+                toggle(o == 1 ? tr8("Gözü yukarı çevir") : tr8("Yüzü yukarı çevir"), f->flag("flip"), [this](bool b) { setParam("flip", b); }, o == 1 ? tr8("Üst blok ters döner, bölme yüzeyi üste bakar; frezede böyle işlenir") : tr8("Sürgülerin parçaya bakan yüzü üste gelir, yan yana dizilir; frezede böyle işlenir"));
             }
             break;
         }
         case MF::Import: opSeg(); break;
+        case MF::Standard: standardPanel(*f); break;
+        case MF::Gear: gearPanel(*f); break;
         case MF::RemoveFaces:
             section(tr8("Kapatılacak yüzeyler"));
             refList("faces", true);
@@ -2021,6 +2081,10 @@ void ModelWorkspace::holePanel(MF &f) {
         param(tr8("Derinlik"), "depth", 20, tr8("mm"), tr8("Silindirik kısmın derinliği; matkap ucu bunun altında kalır"));
         param(tr8("Uç açısı"), "tip", 118, QStringLiteral("°"), tr8("Matkap ucu 118 ya da 140; düz dip için 180"));
     }
+    pointList(f, true);
+}
+
+void ModelWorkspace::pointList(const MF &f, bool sketchCenters) {
     section(tr8("Yerleri"));
     const QJsonArray a = f.p[QStringLiteral("pts")].toArray();
     for (int i = 0; i < a.size() && i < 40; ++i) {
@@ -2052,7 +2116,7 @@ void ModelWorkspace::holePanel(MF &f) {
         m_form->addWidget(w);
     }
     if (!a.isEmpty()) {
-        button(tr8("Yanına bir delik daha"), QStringLiteral("plus"), [this] {
+        button(f.type == MF::Hole ? tr8("Yanına bir delik daha") : tr8("Yanına bir tane daha"), QStringLiteral("plus"), [this] {
             QJsonArray a = cur()->p[QStringLiteral("pts")].toArray();
             const QJsonArray q = a.last().toArray();
             a.append(QJsonArray{q[0].toDouble() + 20, q[1]});
@@ -2069,6 +2133,7 @@ void ModelWorkspace::holePanel(MF &f) {
             setParam("pts", a, true);
         });
     }
+    if (!sketchCenters) return;
     // Çizimdeki noktalar ve dairelerin merkezleri
     std::vector<int> sk;
     for (int s : sketchesBefore(f.id)) {
@@ -2098,6 +2163,103 @@ void ModelWorkspace::holePanel(MF &f) {
             }
         setParam("pts", a, true);
     });
+}
+
+void ModelWorkspace::standardPanel(MF &f) {
+    using namespace moldparts;
+    const Kind kind = Kind(std::clamp(f.integer("kind"), 0, int(KindCount) - 1));
+    segments({tr8("Delik + eleman"), tr8("Yalnız delik"), tr8("Eleman")}, f.integer("what"), [this](int i) { setParam("what", i); });
+    section(tr8("Eleman"));
+    QStringList l;
+    for (int k = 0; k < KindCount; ++k) l << kindName(Kind(k));
+    const auto swap = [this](Kind k, int i) {  // yeni ölçü, yerler aynı
+        MF *f = cur();
+        const QJsonObject n = standardDefaults(k, i), old = f->p;
+        f->p = n;
+        for (const char *q : {"pts", "face", "plane", "offset", "what"})
+            if (old.contains(QLatin1String(q))) f->p[QLatin1String(q)] = old[QLatin1String(q)];
+        if (Kind(old[QStringLiteral("kind")].toInt()) == k)
+            for (const char *q : {"plate", "len", "seal", "play", "away"})
+                if (old.contains(QLatin1String(q))) f->p[QLatin1String(q)] = old[QLatin1String(q)];
+        rebuildSoon();
+        QTimer::singleShot(0, this, &ModelWorkspace::buildPanel);
+    };
+    combo(tr8("Tür"), l, kind, [swap](int i) { swap(Kind(i), i == Pillar || i == Bush ? 2 : 4); });
+    const auto &sz = sizes(kind);
+    l.clear();
+    int at = 0;
+    for (size_t i = 0; i < sz.size(); ++i) {
+        l << sz[i].name;
+        if (sz[i].name == f.p[QStringLiteral("size")].toString()) at = int(i);
+    }
+    combo(tr8("Ölçü"), l, at, [swap, kind](int i) { swap(kind, i); }, standard(kind));
+    if (kind == Pillar || kind == Bush) {
+        param(kind == Pillar ? tr8("Kayan çap") : tr8("İç çap"), "d", 20, tr8("mm"));
+        param(tr8("Oturan çap"), "fit", 28, tr8("mm"), tr8("Plakadaki yatak çapı (H7)"));
+    }
+    if (kind != Bolt && kind != Dowel) {
+        param(tr8("Baş çapı"), "head", 32, tr8("mm"));
+        param(tr8("Baş yüksekliği"), "headH", 6, tr8("mm"));
+    }
+    section(tr8("Boy"));
+    if (kind == Pillar || kind == Bush) param(tr8("Plaka kalınlığı"), "plate", 40, tr8("mm"), tr8("Elemanın oturduğu plaka; yatak bu kadar derin açılır"));
+    if (kind == Pillar) param(tr8("Plakadan çıkan boy"), "len", 60, tr8("mm"));
+    if (kind == Bolt) {
+        param(tr8("Üst plaka"), "plate", 30, tr8("mm"), tr8("Buraya kadar boşluk deliği, altında diş altı matkap deliği açılır"));
+        param(tr8("Cıvata boyu"), "len", 40, tr8("mm"), tr8("Başın altından ölçülür"));
+    }
+    if (kind == Dowel) param(tr8("Pim boyu"), "len", 40, tr8("mm"));
+    if (kind == Ejector) {
+        param(tr8("H7 delik boyu"), "seal", 20, tr8("mm"), tr8("Kalıp yüzeyinden bu kadarı tam çapında, gerisi boşluklu"));
+        param(tr8("Arkadaki boşluk"), "play", 0.5, tr8("mm"), tr8("Deliğin geri kalanı pimden bu kadar büyük (çapta)"));
+        param(tr8("Başın uzaklığı"), "away", 0, tr8("mm"), tr8("İtici plakası bloktan bu kadar aşağıda; pim boyu buna göre uzar"));
+    }
+    pointList(f, true);
+}
+
+void ModelWorkspace::gearPanel(MF &f) {
+    segments({tr8("Ekle"), tr8("Çıkar"), tr8("Yeni gövde")}, f.integer("op"), [this](int i) {
+        cur()->p[QStringLiteral("inner")] = i == 1;  // kesilen dişli iç dişlidir
+        setParam("op", i, true);
+    });
+    const bool inner = f.flag("inner");
+    section(inner ? tr8("İç dişli") : tr8("Dişli"));
+    param(tr8("Modül"), "mod", 2, tr8("mm"));
+    number(tr8("Diş sayısı"), f.integer("teeth", 24), tr8("adet"), [this](double v) { setParam("teeth", int(std::lround(v))); });
+    param(tr8("Kavrama açısı"), "pa", 20, QStringLiteral("°"));
+    param(tr8("Profil kaydırma"), "shift", 0, QStringLiteral("×m"), tr8("x katsayısı; 17 dişten azında 0,3 - 0,5 verince diş dibi oyulmaz"));
+    param(tr8("Diş boşluğu"), "play", 0, tr8("mm"), tr8("Bölüm dairesinde dişin incelmesi. Eşiyle boşluk ikisine paylaştırılır"));
+    section(tr8("Gövde"));
+    param(tr8("Genişlik"), "width", 20, tr8("mm"));
+    if (!inner) {
+        param(tr8("Delik çapı"), "bore", 0, tr8("mm"), tr8("0: deliksiz"));
+        if (f.num("bore") > 0) toggle(tr8("Kama kanalı"), f.flag("key"), [this](bool b) { setParam("key", b); }, tr8("DIN 6885: genişlik ve derinlik delik çapına göre gelir"));
+    }
+    section(tr8("Yeri"));
+    combo(tr8("Ekseni"), {QStringLiteral("X"), QStringLiteral("Y"), QStringLiteral("Z")}, f.integer("axis", 2), [this](int i) { setParam("axis", i); });
+    param(QStringLiteral("X"), "x", 0, tr8("mm"));
+    param(QStringLiteral("Y"), "y", 0, tr8("mm"));
+    param(QStringLiteral("Z"), "z", 0, tr8("mm"));
+    param(tr8("Döndür"), "phase", 0, QStringLiteral("°"), tr8("Eşiyle dişleri denk getirmek için"));
+    button(tr8("Tel Erozyon için DXF kaydet"), QStringLiteral("save"), [this] { saveGearDxf(); });
+}
+
+void ModelWorkspace::saveGearDxf() {
+    const MF *f = cur();
+    if (!f || f->type != MF::Gear) return;
+    const gear::Spec s = gearSpec(*f);
+    const gear::Outline o = gear::outline(s);
+    if (!o.error.isEmpty()) return note(o.error, true);
+    QSettings st;
+    QString p = QFileDialog::getSaveFileName(this, tr8("Dişliyi DXF kaydet"), st.value(QStringLiteral("model/dir")).toString() + tr8("/disli-m%1-z%2.dxf").arg(num(s.module)).arg(s.teeth), QStringLiteral("DXF (*.dxf)"));
+    if (p.isEmpty()) return;
+    if (QFileInfo(p).suffix().isEmpty()) p += QStringLiteral(".dxf");
+    st.setValue(QStringLiteral("model/dir"), QFileInfo(p).absolutePath());
+    const double bore = s.inner ? 0 : f->num("bore");
+    const lathe::KeySize k = bore > 0 && f->flag("key") ? lathe::keyForBore(bore) : lathe::KeySize();
+    QString err;
+    if (!gear::writeDxf(p, o, f->num("phase"), bore, k.width, k.depth, &err)) QMessageBox::warning(this, tr8("DXF kaydedilemedi"), err);
+    else emit message(tr8("DXF kaydedildi: %1. FurCam Tel'de aç.").arg(QFileInfo(p).fileName()));
 }
 
 void ModelWorkspace::edgePanel(MF &f) {
@@ -2172,7 +2334,7 @@ void ModelWorkspace::patternPanel(MF &f) {
     ids.push_back(0);
     for (const auto &x : m_model.features) {
         if (x.id == f.id) break;
-        if (x.type == MF::Extrude || x.type == MF::Revolve || x.type == MF::Hole || x.type == MF::Sweep || x.type == MF::Loft || x.type == MF::Block || x.type == MF::Cylinder || x.type == MF::Pattern || x.type == MF::Mirror || x.type == MF::Import) {
+        if (x.type == MF::Extrude || x.type == MF::Revolve || x.type == MF::Hole || x.type == MF::Sweep || x.type == MF::Loft || x.type == MF::Block || x.type == MF::Cylinder || x.type == MF::Pattern || x.type == MF::Mirror || x.type == MF::Import || x.type == MF::Standard || x.type == MF::Gear) {
             l << x.name;
             ids.push_back(x.id);
         }
@@ -2371,11 +2533,12 @@ void ModelWorkspace::refreshNote() {
     const auto e = m_model.errors.find(f->id);
     if (e != m_model.errors.end() && !m_timer->isActive()) {
         // Henüz seçim yapılmadıysa hata değil, ne yapılacağı yazılır
-        const bool empty = ((f->type == MF::Fillet || f->type == MF::Chamfer) && f->p[QStringLiteral("items")].toArray().isEmpty()) || (f->type == MF::Hole && f->p[QStringLiteral("pts")].toArray().isEmpty()) ||
+        const bool empty = ((f->type == MF::Fillet || f->type == MF::Chamfer) && f->p[QStringLiteral("items")].toArray().isEmpty()) || ((f->type == MF::Hole || f->type == MF::Standard) && f->p[QStringLiteral("pts")].toArray().isEmpty()) ||
                            ((f->type == MF::Shell || f->type == MF::Draft || f->type == MF::RemoveFaces) && f->refs("faces").empty()) || m_pickTo;
         if (!empty) return note(e->second, true);
     }
     if (const auto w = m_model.notes.find(f->id); w != m_model.notes.end()) return note(w->second, true);
+    if (const auto w = m_model.infos.find(f->id); w != m_model.infos.end()) return note(w->second);
     switch (f->type) {
     case MF::Extrude:
         if (m_pickTo) return note(tr8("Bitiş yüzeyine tıkla."));
@@ -2394,6 +2557,7 @@ void ModelWorkspace::refreshNote() {
     case MF::Draft: return note(tr8("Eğim verilecek dik duvarlara tıkla."));
     case MF::RemoveFaces: return note(tr8("Kapatılacak deliğin, cebin ya da radüsün içine tıkla; bütün yüzeyleri birlikte seçilir."));
     case MF::Combine: return note(tr8("\"Çıkar\": son eklenen gövde ötekilerden çıkarılır (kalıp gözü açmak için)."));
+    case MF::Standard: return note(tr8("Elemanın oturacağı yüzeye tıkla. İtici için bloğun alt yüzeyine, kolon ve burç için plakanın arkasına."));
     case MF::Mold: return note(tr8("Parçanın içinde kalan boşluk maça olur, delikler iç yüzeyde kapanır. Frezeye aktarmak için Üst ya da Alt seç."));
     case MF::Transform: return note(tr8("Çekme payı için ölçeğe 100,5 gibi yaz. Ölçek sıfır noktasına göre uygulanır."));
     case MF::Sweep: return note(tr8("Kesit kapalı bir şekil, yol uç uca bağlı çizgiler olmalı; yol kesitin üstünden başlamalı."));
@@ -2619,7 +2783,52 @@ void ModelWorkspace::buildCover() {
 }
 
 void ModelWorkspace::buildDemo(int stage) {
-    if (stage >= 4 && stage <= 6) {
+    if (stage == 8) {  // sabit plaka: kolonlar, iticiler, cıvatalar
+        load({});
+        const auto put = [&](Command c, moldparts::Kind k, int size, double z, std::initializer_list<QPointF> at, std::initializer_list<std::pair<const char *, double>> more) {
+            start(c);
+            MF *f = cur();
+            const int id = m_edit;
+            f->p = standardDefaults(k, size);
+            QJsonArray a;
+            for (QPointF q : at) a.append(QJsonArray{q.x(), q.y()});
+            f->p[QStringLiteral("pts")] = a;
+            f->p[QStringLiteral("plane")] = 0;
+            f->p[QStringLiteral("offset")] = z;
+            for (const auto &x : more) f->p[tr8(x.first)] = x.second;
+            rebuild();
+            buildPanel();
+            return id;
+        };
+        start(CBlock);
+        for (const auto &k : {std::pair<const char *, double>{"w", 200}, {"d", 150}, {"h", 45}}) cur()->p[tr8(k.first)] = k.second;
+        rebuild();
+        accept();
+        put(CStandard, moldparts::Bolt, 4, 45, {{-45, 60}, {45, 60}, {-45, -60}, {45, -60}}, {{"plate", 25}, {"len", 30}});
+        accept();
+        put(CStandard, moldparts::Dowel, 4, 45, {{0, 62}, {0, -62}}, {{"len", 30}});
+        accept();
+        put(CStandard, moldparts::Bush, 1, 45, {{-82, 0}, {82, 0}}, {{"plate", 45}});
+        accept();
+        put(CStandard, moldparts::Pillar, 2, 45, {{-80, 55}, {80, 55}, {-80, -55}, {80, -55}}, {{"plate", 45}, {"len", 5}});
+        cur()->p[QStringLiteral("len")] = 60;
+        rebuild();
+        buildPanel();
+        m_view->setView(Viewer::View::Iso);
+        m_view->fitModel();
+        return;
+    }
+    if (stage == 9) {
+        load({});
+        start(CGear);
+        for (const auto &k : {std::pair<const char *, QJsonValue>{"mod", 3}, {"teeth", 24}, {"width", 22}, {"bore", 25}, {"key", true}}) cur()->p[tr8(k.first)] = k.second;
+        rebuild();
+        buildPanel();
+        m_view->setView(Viewer::View::Iso);
+        m_view->fitModel();
+        return;
+    }
+    if ((stage >= 4 && stage <= 6) || stage == 7) {
         buildCover();
         if (stage == 6) {  // pencerenin resmi: FURCAM_DRAWSHOT=dosya.png
             techdraw::Dialog d(m_model, tr8("Kapak"), QString(), this);
@@ -2636,6 +2845,11 @@ void ModelWorkspace::buildDemo(int stage) {
         else {
             start(CMold);
             setParam("shrink", 0.5);
+            setParam("slide", stage == 7);
+            if (const int o = qEnvironmentVariableIntValue("FURCAM_MOLDOUT")) {  // ekran görüntüsü: 4 yan maça
+                setParam("out", o);
+                setParam("flip", true);
+            }
             rebuild();
             buildPanel();
         }
@@ -2809,6 +3023,26 @@ bool ModelWorkspace::selfTest(QString *why) {
     if (!accept() || m_model.bodyCount() != 2 || !m_model.errors.empty()) return bad(tr8("kalıp ayrılamadı"));
     undo();
     if (m_model.bodyCount() != 1) return bad(tr8("kalıp geri alınmadı"));
+    buildDemo(7);
+    if (!accept() || m_model.bodyCount() != 3 || !m_model.errors.empty() || !m_model.notes.empty()) return bad(tr8("yan maça: %1 gövde, %2").arg(m_model.bodyCount()).arg(m_model.notes.empty() ? QString() : m_model.notes.begin()->second));
+    undo();
+    start(CStandard);  // alt yüzeye tıklayarak itici
+    cur()->p = standardDefaults(moldparts::Dowel, 0);
+    cur()->p[QStringLiteral("pts")] = QJsonArray();
+    for (size_t i = 0; i < m_model.faces().size(); ++i)
+        if (const ModelFace &k = m_model.faces()[i]; k.kind == ModelFace::Plane && k.normal.z > 0.99 && k.area > 500) {
+            onPicked(int(i), -1, k.center.q() + QVector3D(25, 22, 0), false);
+            break;
+        }
+    cur()->p[QStringLiteral("len")] = 5;
+    rebuild();
+    if (!accept() || m_model.bodyCount() != 2) return bad(tr8("kalıp elemanı eklenmedi: %1 gövde %2").arg(m_model.bodyCount()).arg(m_model.errors.empty() ? QString() : m_model.errors.begin()->second));
+    undo();
+    buildDemo(8);
+    if (!accept() || !m_model.errors.empty() || m_model.bodyCount() != 13) return bad(tr8("kalıp elemanları: %1 gövde").arg(m_model.bodyCount()));
+    buildDemo(9);
+    if (!accept() || !m_model.errors.empty() || m_model.bodyCount() != 1) return bad(tr8("dişli kurulamadı"));
+    buildCover();
     {
         techdraw::Dialog d(m_model, tr8("Kapak"), QString(), this);
         d.setSection(1);

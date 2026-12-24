@@ -44,7 +44,7 @@ struct ModelRef {
 struct ModelFeature {
     enum Type {
         SketchF, Extrude, Revolve, Sweep, Loft, Hole, Fillet, Chamfer, Shell, Draft, Pattern, Mirror, Combine, Transform,
-        Block, Cylinder, Import, RemoveFaces, Mold, TypeCount
+        Block, Cylinder, Import, RemoveFaces, Mold, Standard, Gear, TypeCount
     };
     enum Op { Add, Cut, NewBody };
     int id = 0;
@@ -112,6 +112,7 @@ public:
     // Hepsi yolunda ise true. Hatalı adım atlanır, nedeni errors içinde
     bool rebuild();
     std::map<int, QString> errors;
+    std::map<int, QString> infos;                   // adımın sonucu: yan maça açılması, dişli ölçüleri
     std::map<int, QString> notes;                   // hata değil ama bilinmesi gereken (kalıpta ters açı)
 
     // ---- Sonuç ----
@@ -156,6 +157,9 @@ private:
     int m_bodies = 0;
     int m_next = 1;
 };
+
+namespace gear { struct Spec; }
+gear::Spec gearSpec(const ModelFeature &f);
 
 // Metrik cıvata / diş ölçüleri (delik penceresi)
 struct BoltSize {

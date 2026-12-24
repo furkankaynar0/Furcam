@@ -12,9 +12,15 @@
 //  Transform dx, dy, dz, rx, ry, rz, scale (%)
 //  Block     w, d, h, x, y, z, ref 0..8, op            Cylinder dia, h, x, y, z, axis, op
 //  Import    step (sıkıştırılmış, base64)              RemoveFaces faces[]
-//  Mold      z (bölme yüzeyi), shrink (%), mx, my, up, dn (blok payları), out 0 ikisi açık / 1 üst blok / 2 alt blok / 3 kapalı, gap, flip
+//  Mold      z (bölme yüzeyi), shrink (%), mx, my, up, dn (blok payları), out 0 ikisi açık / 1 üst blok / 2 alt blok / 3 kapalı / 4 yan maçalar, gap, flip,
+//            slide (yan maça çıkar), slm (kenar payı), sla (yan yüz açısı), slp (bölme yüzeyine kadar)
+//  Standard  kind (moldparts::Kind), size, d, fit, head, headH, plate, len, seal, play, away, what 0 delik + eleman / 1 yalnız delik / 2 yalnız eleman,
+//            face ya da plane+offset, pts [[x,y]]
+//  Gear      mod, teeth, pa, shift, play, inner, width, bore, key, x, y, z, axis, phase, op
 #include "SolidModel.h"
 #include "DraftCheck.h"
+#include "LatheSpecial.h"
+#include "MoldParts.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -23,6 +29,7 @@
 #include <QJsonDocument>
 #include <QTemporaryDir>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <functional>
 #include <set>
@@ -42,6 +49,7 @@
 #include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepBuilderAPI_MakeSolid.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
+#include <BRepBuilderAPI_Sewing.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepClass_FaceClassifier.hxx>
@@ -67,10 +75,12 @@
 #include <GC_MakeArcOfCircle.hxx>
 #include <GCPnts_QuasiUniformDeflection.hxx>
 #include <GProp_GProps.hxx>
+#include <GeomAPI_Interpolate.hxx>
 #include <Geom_BSplineCurve.hxx>
 #include <Geom_Circle.hxx>
 #include <Geom_Plane.hxx>
 #include <IFSelect_ReturnStatus.hxx>
+#include <IntCurvesFace_ShapeIntersector.hxx>
 #include <Interface_Static.hxx>
 #include <Poly_Triangulation.hxx>
 #include <Precision.hxx>
@@ -80,6 +90,7 @@
 #include <TColStd_Array1OfInteger.hxx>
 #include <TColStd_Array1OfReal.hxx>
 #include <TColgp_Array1OfPnt.hxx>
+#include <TColgp_HArray1OfPnt.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
@@ -90,10 +101,12 @@
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Shape.hxx>
+#include <TopoDS_Shell.hxx>
 #include <TopoDS_Wire.hxx>
 #include <gp_Ax1.hxx>
 #include <gp_Ax2.hxx>
 #include <gp_Circ.hxx>
+#include <gp_Lin.hxx>
 #include <gp_Pln.hxx>
 #include <gp_Trsf.hxx>
 #endif
@@ -143,8 +156,19 @@ ModelFeature ModelFeature::fromJson(const QJsonObject &o) {
 
 QString ModelFeature::typeName(Type t) {
     static const char *n[] = {"Çizim", "Yükselt", "Döndür", "Süpür", "Geçiş", "Delik", "Radüs", "Pah", "Kabuk", "Eğim", "Çoğalt", "Aynala", "Birleştir",
-                              "Taşı / Ölçekle", "Blok", "Silindir", "STEP parça", "Yüzey sil", "Kalıp"};
+                              "Taşı / Ölçekle", "Blok", "Silindir", "STEP parça", "Yüzey sil", "Kalıp", "Kalıp elemanı", "Dişli"};
     return QString::fromUtf8(n[t]);
+}
+
+gear::Spec gearSpec(const ModelFeature &f) {
+    gear::Spec s;
+    s.module = f.num("mod", 2);
+    s.teeth = f.integer("teeth", 24);
+    s.angle = f.num("pa", 20);
+    s.shift = f.num("shift");
+    s.play = f.num("play");
+    s.inner = f.flag("inner");
+    return s;
 }
 
 QJsonObject SketchRegion::toJson() const {
@@ -315,7 +339,7 @@ struct State {
     QByteArray hash;
     Body body;
     std::vector<ToolBody> tools;   // Çoğalt / Aynala bunları yeniden uygular
-    QString error, note;
+    QString error, note, info;
 };
 
 // Adsız kalan yüzeylere sırayla ad verir
@@ -715,11 +739,127 @@ std::vector<TopoDS_Shape> patchesOf(const TopoDS_Shape &s) {
 
 // Parçayı düz bölme yüzeyiyle iki kalıp bloğuna ayırır. Parçanın içinde kalan (bloğun kendi yönüne çıkamayan) boşluk karşı bloğa geçer:
 // alttan açık kutunun içi alt bloktan yükselen maça olur, delikler iç yüzeyde kapanır.
+struct SlideOptions {
+    bool on = false, toParting = true;
+    double margin = 5, angle = 5;
+};
+struct Slide {
+    Body b;
+    int dir = 0;           // 0 X+, 1 X-, 2 Y+, 3 Y-
+    double stroke = 0;     // parçadan kurtulmak için açılması gereken yol
+};
 struct MoldHalves {
     Body up, low;
+    std::vector<Slide> slides;
     double undercut = 0;   // hiçbir yöne çıkmayan yüzey, mm2
 };
-MoldHalves splitMold(const Body &part, double z, double mx, double my, double up, double dn) {
+Vec3 slideDir(int d) { return {d == 0 ? 1.0 : d == 1 ? -1.0 : 0.0, d == 2 ? 1.0 : d == 3 ? -1.0 : 0.0, 0}; }
+
+// Yan maçanın penceresi: parçanın ters açılı yeri ve çekildiği yön
+struct Window {
+    int dir = 0;
+    double t0 = 1e300, t1 = -1e300, z0 = 1e300, z1 = -1e300;   // enine ve yükseklikte
+    double a = 1e300, a1 = -1e300;                             // yönü boyunca en içteki ve en dıştaki nokta
+};
+std::vector<Window> slideWindows(const Mesh &pm, double off, double tail, double gapZ, const SlideOptions &so) {
+    const draft::Result r = draft::analyse(pm, {0, 0, 1}, 0);
+    const QVector3D red = draft::color(draft::Undercut);
+    std::vector<size_t> tri;
+    for (size_t i = 0; i < r.mesh.triangles.size(); ++i)
+        if (r.mesh.colors[i] == red) tri.push_back(i);
+    // Köşesi ortak üçgenler aynı yerdir
+    std::vector<size_t> up(tri.size());
+    for (size_t i = 0; i < up.size(); ++i) up[i] = i;
+    const std::function<size_t(size_t)> root = [&](size_t i) {
+        while (up[i] != i) i = up[i] = up[up[i]];
+        return i;
+    };
+    std::map<std::array<long long, 3>, size_t> at;
+    for (size_t i = 0; i < tri.size(); ++i)
+        for (const QVector3D &p : r.mesh.triangles[tri[i]].v) {
+            const auto k = at.insert({{std::llround(p.x() * 200.0), std::llround(p.y() * 200.0), std::llround(p.z() * 200.0)}, i});
+            if (!k.second) up[root(i)] = root(k.first->second);
+        }
+    std::map<size_t, std::vector<size_t>> groups;
+    for (size_t i = 0; i < tri.size(); ++i) groups[root(i)].push_back(tri[i]);
+    const draft::Columns cx(pm, {1, 0, 0}), cy(pm, {0, 1, 0});
+    const Bounds bb = pm.bounds();
+    std::vector<Window> out;
+    for (const auto &g : groups) {
+        double area = 0, stuck[4] = {};
+        QVector3D lo(1e9f, 1e9f, 1e9f), hi(-1e9f, -1e9f, -1e9f);
+        for (size_t i : g.second) {
+            const Triangle &t = r.mesh.triangles[i];
+            const QVector3D c = (t.v[0] + t.v[1] + t.v[2]) / 3 + t.normal * float(off);
+            const double a = QVector3D::crossProduct(t.v[1] - t.v[0], t.v[2] - t.v[0]).length() / 2;
+            area += a;
+            const Vec3 q{c.x(), c.y(), c.z()};
+            for (int d = 0; d < 4; ++d)
+                if ((d < 2 ? cx : cy).blocked(q, d % 2 ? -1 : 1)) stuck[d] += a;
+            for (const QVector3D &p : t.v)
+                for (int k = 0; k < 3; ++k) lo[k] = std::min(lo[k], p[k]), hi[k] = std::max(hi[k], p[k]);
+        }
+        if (area < 0.5) continue;
+        int best = -1;
+        double way = 0;
+        for (int d = 0; d < 4; ++d) {
+            if (stuck[d] > std::max(0.3, 0.02 * area)) continue;
+            const int k = d / 2;
+            const double w = d % 2 ? hi[k] - bb.min[k] : bb.max[k] - lo[k];
+            if (best < 0 || w < way - 1e-3) best = d, way = w;
+        }
+        if (best < 0) continue;  // içeride kalmış: yandan çıkmaz, notta yazılır
+        const int k = best / 2;
+        Window w;
+        w.dir = best;
+        w.t0 = lo[1 - k] - so.margin, w.t1 = hi[1 - k] + so.margin;
+        w.z0 = lo.z() - so.margin, w.z1 = hi.z() + so.margin;
+        if (so.toParting && lo.z() > gapZ - 1e-3) w.z0 = gapZ;
+        else if (so.toParting && hi.z() < gapZ + 1e-3) w.z1 = gapZ;
+        w.a = (best % 2 ? -hi[k] : lo[k]) - tail, w.a1 = best % 2 ? -lo[k] : hi[k];
+        out.push_back(w);
+    }
+    // Aynı yönde pencereleri birbirine değenler tek maça
+    for (bool again = true; again;) {
+        again = false;
+        for (size_t i = 0; i < out.size() && !again; ++i)
+            for (size_t j = i + 1; j < out.size() && !again; ++j) {
+                Window &a = out[i];
+                const Window &b = out[j];
+                if (a.dir != b.dir || a.t0 > b.t1 || b.t0 > a.t1 || a.z0 > b.z1 || b.z0 > a.z1) continue;
+                a.t0 = std::min(a.t0, b.t0), a.t1 = std::max(a.t1, b.t1), a.z0 = std::min(a.z0, b.z0), a.z1 = std::max(a.z1, b.z1);
+                a.a = std::min(a.a, b.a), a.a1 = std::max(a.a1, b.a1);
+                out.erase(out.begin() + long(j));
+                again = true;
+            }
+    }
+    return out;
+}
+// Dışa doğru genişleyen altı yüzlü: iç yüzü pencerede, dış yüzü bloğun yanında
+TopoDS_Shape slideBox(const Window &w, double end, double angle, double partZ) {
+    const double g = std::tan(angle * M_PI / 180) * (end - w.a);
+    const auto at = [&](double a, double t, double z) {
+        const double s = w.dir % 2 ? -a : a;
+        return w.dir < 2 ? gp_Pnt(s, t, z) : gp_Pnt(t, s, z);
+    };
+    const double g0 = std::abs(w.z0 - partZ) < 1e-6 ? 0 : g, g1 = std::abs(w.z1 - partZ) < 1e-6 ? 0 : g;
+    const gp_Pnt p[8] = {at(w.a, w.t0, w.z0), at(w.a, w.t1, w.z0), at(w.a, w.t1, w.z1), at(w.a, w.t0, w.z1),
+                         at(end, w.t0 - g, w.z0 - g0), at(end, w.t1 + g, w.z0 - g0), at(end, w.t1 + g, w.z1 + g1), at(end, w.t0 - g, w.z1 + g1)};
+    static const int f[6][4] = {{0, 1, 2, 3}, {4, 5, 6, 7}, {0, 1, 5, 4}, {1, 2, 6, 5}, {2, 3, 7, 6}, {3, 0, 4, 7}};
+    BRepBuilderAPI_Sewing sew(1e-5);
+    for (const auto &q : f) {
+        BRepBuilderAPI_MakePolygon mp(p[q[0]], p[q[1]], p[q[2]], p[q[3]], Standard_True);
+        sew.Add(BRepBuilderAPI_MakeFace(mp.Wire(), Standard_True).Face());
+    }
+    sew.Perform();
+    TopExp_Explorer ex(sew.SewedShape(), TopAbs_SHELL);
+    if (!ex.More()) stop("Yan maça oluşturulamadı.");
+    TopoDS_Solid s = BRepBuilderAPI_MakeSolid(TopoDS::Shell(ex.Current())).Solid();
+    if (volumeOf(s) < 0) s.Reverse();
+    return s;
+}
+
+MoldHalves splitMold(const Body &part, double z, double mx, double my, double up, double dn, const SlideOptions &so = {}) {
     Bnd_Box bb;
     bb.SetGap(0);
     BRepBndLib::AddOptimal(part.s, bb, Standard_False, Standard_False);
@@ -735,6 +875,7 @@ MoldHalves splitMold(const Body &part, double z, double mx, double my, double up
     const std::vector<TopoDS_Shape> patches = patchesOf(part.s);
     MoldHalves o;
     std::vector<Body> to[2];   // 0 üst, 1 alt
+    std::vector<size_t> stuck[2];  // iki yöne de çıkmayan parçalar
     // Boşluğun üste / alta çıkamayan yüzeyleri
     struct Way { double up = 0, dn = 0, all = 0, both = 0; bool side = false; double z0 = 1e300, z1 = -1e300; };
     const auto look = [&](const TopoDS_Shape &s) {
@@ -803,12 +944,30 @@ MoldHalves splitMold(const Body &part, double z, double mx, double my, double up
                 if (stage == 0) return place(s, nm, 1);
             }
             o.undercut += k.side ? own : k.both;
+            if (!k.side) stuck[h].push_back(to[h].size());
             to[h].push_back(c);
         };
         std::vector<TopoDS_Shape> v;
         solidsOf(w.s, v);
         for (const auto &s : v) place(s, w.names, 0);
     }
+    // Sıkışan parça kendi bloğuna değmiyorsa (maçanın içine doğru cep) değdiği bloğa geçer, boşta kalmaz
+    for (int h = 0; h < 2; ++h)
+        for (size_t n = stuck[h].size(); n-- > 0;) {
+            const size_t i = stuck[h][n];
+            TopTools_IndexedMapOfShape own;
+            TopExp::MapShapes(to[h][i].s, TopAbs_FACE, own);
+            const auto touches = [&](const std::vector<Body> &v, size_t skip) {
+                for (size_t j = 0; j < v.size(); ++j)
+                    if (j != skip)
+                        for (TopExp_Explorer ex(v[j].s, TopAbs_FACE); ex.More(); ex.Next())
+                            if (own.Contains(ex.Current())) return true;
+                return false;
+            };
+            if (touches(to[h], i) || !touches(to[1 - h], size_t(-1))) continue;
+            to[1 - h].push_back(to[h][i]);
+            to[h].erase(to[h].begin() + long(i));
+        }
     for (int h = 0; h < 2; ++h) {
         std::vector<Body> &v = to[h];
         Body &r = h == 0 ? o.up : o.low;
@@ -825,6 +984,73 @@ MoldHalves splitMold(const Body &part, double z, double mx, double my, double up
         }
         rest.s = c;
         r = boolean(v[0], rest, 0);
+    }
+    if (!so.on || o.up.s.IsNull() || o.low.s.IsNull()) return o;
+    // ---- Yan maçalar: penceredeki kalıp eti, yalnız yana doğru önü açık olan kısmı ----
+    const double side[4] = {x1, -x0, y1, -y0};
+    const double tail = std::max(0.05, off);   // pencere biraz derin: eğimli duvarda deliğin ucu blokta kırıntı bırakmasın
+    int no = 0;
+    for (const Window &w : slideWindows(pm, off, tail, z, so)) {
+        const draft::Columns dc(pm, slideDir(w.dir));
+        Body box;
+        box.s = slideBox(w, side[w.dir], so.angle, z);
+        nameRest(box, QStringLiteral("yan%1").arg(++no));
+        Slide sl;
+        sl.dir = w.dir;
+        sl.stroke = w.a1 - w.a - tail;
+        for (Body *h : {&o.up, &o.low}) {
+            Body in;
+            try {
+                in = boolean(*h, box, 2);
+            } catch (const Err &) { continue; }  // pencere bu bloğa girmiyor
+            TopoDS_Shape pieces = in.s;
+            Names nm = in.names;
+            if (!patches.empty()) {
+                TopTools_ListOfShape args, tools;
+                args.Append(in.s);
+                for (const auto &p : patches) tools.Append(p);
+                BRepAlgoAPI_Splitter sp;
+                sp.SetArguments(args);
+                sp.SetTools(tools);
+                sp.SetFuzzyValue(1e-5);
+                sp.SetRunParallel(Standard_True);
+                sp.Build();
+                if (sp.IsDone() && !sp.HasErrors()) {
+                    pieces = sp.Shape();
+                    nm = Names();
+                    carry(sp, in.names, pieces, nm);
+                }
+            }
+            std::vector<TopoDS_Shape> v;
+            solidsOf(pieces, v);
+            Body take;
+            for (const auto &s : v) {
+                double all = 0, hit = 0;
+                for (const Triangle &t : meshOf(s, defl).triangles) {
+                    const QVector3D c = (t.v[0] + t.v[1] + t.v[2]) / 3 - t.normal * float(off);
+                    const double a = QVector3D::crossProduct(t.v[1] - t.v[0], t.v[2] - t.v[0]).length() / 2;
+                    all += a;
+                    if (dc.blocked({c.x(), c.y(), c.z()}, 1)) hit += a;
+                }
+                if (hit > std::max(0.3, 0.01 * all)) continue;  // önünde parça var: blokta kalır
+                Body k;
+                k.s = s;
+                k.names = nm;
+                take = take.s.IsNull() ? k : boolean(take, k, 0);
+            }
+            if (take.s.IsNull()) continue;
+            *h = boolean(*h, take, 1);
+            sl.b = sl.b.s.IsNull() ? take : boolean(sl.b, take, 0);
+        }
+        if (!sl.b.s.IsNull()) o.slides.push_back(std::move(sl));
+    }
+    if (!o.slides.empty()) {  // kalan ters açı: bloklar kendi yönüne açılabiliyor mu
+        o.undercut = 0;
+        for (int h = 0; h < 2; ++h) {
+            const Way k = look(h == 0 ? o.up.s : o.low.s);
+            const double own = h == 0 ? k.up : k.dn;
+            if (own > std::max(1.0, 0.002 * k.all)) o.undercut += own;
+        }
     }
     return o;
 }
@@ -1591,12 +1817,20 @@ struct SolidModel::Impl {
             t.SetScale(gp_Pnt(0, 0, 0), k);
             const Body part = std::abs(k - 1) > 1e-12 ? moved(in, t, QString()) : in;
             const double z = f.num("z") * k;
-            MoldHalves m = splitMold(part, z, f.num("mx", 30), f.num("my", 30), f.num("up", 30), f.num("dn", 30));
+            SlideOptions so;
+            so.on = f.flag("slide");
+            so.toParting = f.flag("slp", true);
+            so.margin = f.num("slm", 5);
+            so.angle = f.num("sla", 5);
+            if (so.on && (so.margin < 0.5 || so.angle < 0 || so.angle > 30)) stop("Yan maçada kenar payı en az 0,5 mm, yan yüz açısı 0 ile 30 derece arasında olmalı.");
+            MoldHalves m = splitMold(part, z, f.num("mx", 30), f.num("my", 30), f.num("up", 30), f.num("dn", 30), so);
             nameRest(m.up, tag + QStringLiteral("u"));
             nameRest(m.low, tag + QStringLiteral("a"));
-            const int show = f.integer("out");
+            int show = f.integer("out");
             if (m.up.s.IsNull() || m.low.s.IsNull()) stop("Kalıp blokları oluşturulamadı.");
-            if (show == 1 && f.flag("flip")) {  // bölme yüzeyi üste bakar, yüksekliği değişmez
+            if (show == 4 && m.slides.empty()) stop("Bu parçada yandan çıkarılacak ters açılı yer bulunmadı.");
+            const bool flip = f.flag("flip");
+            if (show == 1 && flip) {  // bölme yüzeyi üste bakar, yüksekliği değişmez
                 Bnd_Box b;
                 BRepBndLib::Add(m.up.s, b);
                 double x0, y0, z0, x1, y1, z1;
@@ -1610,8 +1844,173 @@ struct SolidModel::Impl {
                 r.SetTranslation(gp_Vec(0, 0, std::max(0.0, f.num("gap", 60))));
                 m.up = moved(m.up, r, QString());
             }
-            out.body = show == 1 ? m.up : show == 2 ? m.low : apply(m.low, m.up, ModelFeature::NewBody);
-            if (m.undercut > 1) out.note = QStringLiteral("Parçanın %1 mm² yüzeyi kalıptan düz çıkmıyor (ters açı). Yerini Çıkma kontrolü gösterir.").arg(m.undercut, 0, 'f', 0);
+            Body side;
+            QStringList way;
+            double row = 0;
+            int no = 0;
+            for (Slide &q : m.slides) {
+                ++no;
+                nameRest(q.b, tag + QStringLiteral("m%1").arg(no));
+                static const char *dn[] = {"X+", "X-", "Y+", "Y-"};
+                way << QStringLiteral("%1 yönünde %2 mm").arg(QLatin1String(dn[q.dir])).arg(std::ceil(q.stroke + 1.99), 0, 'f', 0);
+                gp_Trsf r;
+                if (show == 0) r.SetTranslation(V(slideDir(q.dir) * (q.stroke + 25)));
+                Body b = moved(q.b, r, QString());
+                if (show == 4 && flip) {  // işlenecek yüzü üste bakar, maçalar yan yana durur
+                    const Vec3 d = slideDir(q.dir);
+                    r = gp_Trsf();
+                    r.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), D(d.cross({0, 0, -1}))), M_PI / 2);
+                    b = moved(b, r, QString());
+                    Bnd_Box bb;
+                    bb.SetGap(0);
+                    BRepBndLib::AddOptimal(b.s, bb, Standard_False, Standard_False);
+                    double x0, y0, z0, x1, y1, z1;
+                    bb.Get(x0, y0, z0, x1, y1, z1);
+                    r = gp_Trsf();
+                    r.SetTranslation(gp_Vec(row - x0, -(y0 + y1) / 2, -z1));
+                    b = moved(b, r, QString());
+                    row += x1 - x0 + 20;
+                }
+                side = side.s.IsNull() ? b : apply(side, b, ModelFeature::NewBody);
+            }
+            if (show == 1) out.body = m.up;
+            else if (show == 2) out.body = m.low;
+            else if (show == 4) out.body = side;
+            else {
+                out.body = apply(m.low, m.up, ModelFeature::NewBody);
+                if (!side.s.IsNull()) out.body = apply(out.body, side, ModelFeature::NewBody);
+            }
+            if (!way.isEmpty()) out.info = QStringLiteral("%1 yan maça. Parçadan kurtulması için açılma: %2.").arg(way.size()).arg(way.join(QStringLiteral(", ")));
+            if (m.undercut > 1)
+                out.note = QStringLiteral("Parçanın %1 mm² yüzeyi kalıptan düz çıkmıyor (ters açı). %2").arg(m.undercut, 0, 'f', 0)
+                               .arg(so.on ? QStringLiteral("Yan maçayla da çıkmayan yer var: eğik itici ya da parçada değişiklik gerekir.") : QStringLiteral("Yan maça çıkar'ı açın. Yerini Çıkma kontrolü gösterir."));
+            break;
+        }
+        case ModelFeature::Standard: {
+            needBody();
+            Frame fr;
+            if (!frameFor(f, in, fr)) stop("Elemanın bağlı olduğu yüzey artık yok. Yüzeyi yeniden seçin.");
+            std::vector<QPointF> pos;
+            for (const auto &v : f.p.value(QStringLiteral("pts")).toArray()) pos.push_back({v.toArray().at(0).toDouble(), v.toArray().at(1).toDouble()});
+            if (pos.empty()) stop("Elemanın yeri seçilmedi.");
+            moldparts::Spec sp;
+            sp.kind = moldparts::Kind(std::clamp(f.integer("kind"), 0, int(moldparts::KindCount) - 1));
+            sp.s.d = f.num("d", 20), sp.s.fit = f.num("fit"), sp.s.head = f.num("head"), sp.s.headH = f.num("headH");
+            sp.plate = f.num("plate", 40), sp.length = f.num("len", 60), sp.seal = f.num("seal", 20), sp.play = f.num("play", 0.5), sp.away = f.num("away");
+            const Vec3 dn = fr.n * -1;
+            const int what = f.integer("what");
+            Body holes, parts;
+            int k = 0;
+            for (QPointF q : pos) {
+                const Vec3 c = fr.at(q);
+                if (sp.kind == moldparts::Ejector) {  // bloğun o yerdeki kalınlığı: pimin ucu kalıp yüzeyinde biter
+                    IntCurvesFace_ShapeIntersector is;
+                    is.Load(in.s, 1e-6);
+                    is.Perform(gp_Lin(P(c + dn * 0.01), D(dn)), 0, diagonal(in.s) + 10);
+                    sp.depth = 0;
+                    for (int j = 1; is.IsDone() && j <= is.NbPnt(); ++j)
+                        if (is.WParameter(j) > 0.05 && (sp.depth == 0 || is.WParameter(j) + 0.01 < sp.depth)) sp.depth = is.WParameter(j) + 0.01;
+                }
+                const moldparts::Shape sh = moldparts::shape(sp);
+                if (!sh.error.isEmpty()) throw Err{sh.error};
+                const auto turn = [&](const std::vector<QPointF> &pr, const QString &nm) {
+                    BRepBuilderAPI_MakePolygon mp;
+                    for (QPointF w : pr) mp.Add(P(c + fr.x * w.x() + dn * w.y()));
+                    mp.Close();
+                    BRepPrimAPI_MakeRevol mk(BRepBuilderAPI_MakeFace(mp.Wire()).Face(), gp_Ax1(P(c), D(fr.n)));
+                    Body b;
+                    b.s = mk.Shape();
+                    orient(b.s);
+                    nameRest(b, tag + nm + QString::number(k));
+                    return b;
+                };
+                const Body h = turn(sh.hole, QStringLiteral("h"));
+                Body e = turn(sh.body, QStringLiteral("e"));
+                if (sh.bore > 0) {
+                    const double r = sh.bore / 2, end = sp.plate + 1;
+                    e = boolean(e, turn({{0, -1}, {r, -1}, {r, end}, {0, end}}, QStringLiteral("b")), 1);
+                }
+                if (sh.hex > 0) {
+                    BRepBuilderAPI_MakePolygon mp;
+                    for (int j = 0; j < 6; ++j) {
+                        const double a = j * M_PI / 3, r = sh.hex / std::sqrt(3.0);
+                        mp.Add(P(c + fr.x * (r * std::cos(a)) + fr.y * (r * std::sin(a)) + dn * (sh.hexTop - 1)));
+                    }
+                    mp.Close();
+                    Body x;
+                    x.s = BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(mp.Wire()).Face(), V(dn * (sh.hexT + 1))).Shape();
+                    orient(x.s);
+                    nameRest(x, tag + QStringLiteral("x%1").arg(k));
+                    e = boolean(e, x, 1);
+                }
+                holes = k == 0 ? h : apply(holes, h, ModelFeature::NewBody);
+                parts = k == 0 ? e : apply(parts, e, ModelFeature::NewBody);
+                out.info = QStringLiteral("%1 %2. Delik %3.").arg(moldparts::kindName(sp.kind), moldparts::standard(sp.kind), sh.fit);
+                ++k;
+            }
+            if (what != 2) {
+                out.tools.push_back({holes, ModelFeature::Cut});
+                out.body = apply(in, holes, ModelFeature::Cut);
+            }
+            if (what != 1) {
+                out.tools.push_back({parts, ModelFeature::NewBody});
+                out.body = apply(out.body, parts, ModelFeature::NewBody);
+            }
+            break;
+        }
+        case ModelFeature::Gear: {
+            const gear::Outline g = gear::outline(gearSpec(f));
+            if (!g.error.isEmpty()) throw Err{g.error};
+            const double w = f.num("width", 20), bore = f.flag("inner") ? 0 : f.num("bore");
+            if (w <= 0) stop("Dişli genişliği sıfırdan büyük olmalı.");
+            const lathe::KeySize key = bore > 0 && f.flag("key") ? lathe::keyForBore(bore) : lathe::KeySize();
+            if (f.flag("key") && bore > 0 && key.width <= 0) stop("Bu delik çapı için standart kama yok (Ø6 ile Ø110 arası).");
+            if (bore / 2 + key.depth > g.root / 2 - 0.5) stop("Delik diş dibine çok yakın. Delik çapını küçültün.");
+            const auto edge = [](const std::vector<QPointF> &p, bool arc) {
+                const auto q = [](QPointF a) { return gp_Pnt(a.x(), a.y(), 0); };
+                if (arc) return BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(q(p[0]), q(p[1]), q(p[2])).Value()).Edge();
+                Handle(TColgp_HArray1OfPnt) a = new TColgp_HArray1OfPnt(1, int(p.size()));
+                for (size_t i = 0; i < p.size(); ++i) a->SetValue(int(i) + 1, q(p[i]));
+                GeomAPI_Interpolate in(a, Standard_False, 1e-7);
+                in.Perform();
+                if (!in.IsDone()) stop("Diş eğrisi oluşturulamadı.");
+                return BRepBuilderAPI_MakeEdge(in.Curve()).Edge();
+            };
+            BRepBuilderAPI_MakeWire mw;
+            for (const gear::Seg &s : g.segs) mw.Add(edge(s.pts, s.arc));
+            if (!mw.IsDone()) stop("Diş çizgisi kapanmadı.");
+            BRepBuilderAPI_MakeFace mf(gp_Pln(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), mw.Wire(), Standard_True);
+            BRepPrimAPI_MakePrism mk(mf.Face(), gp_Vec(0, 0, w));
+            Body b;
+            b.s = mk.Shape();
+            orient(b.s);
+            nameRest(b, tag);
+            if (bore > 0) {
+                Body h;
+                h.s = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, -1), gp_Dir(0, 0, 1)), bore / 2, w + 2).Shape();
+                nameRest(h, tag + QStringLiteral("d"));
+                if (key.width > 0) {
+                    Body x;
+                    x.s = BRepPrimAPI_MakeBox(gp_Pnt(-key.width / 2, 0, -1), key.width, bore / 2 + key.depth, w + 2).Shape();
+                    nameRest(x, tag + QStringLiteral("k"));
+                    h = boolean(h, x, 0);
+                }
+                b = boolean(b, h, 1);
+                out.info = key.width > 0 ? QStringLiteral("Kama kanalı %1 x %2 mm (DIN 6885). ").arg(key.width).arg(key.depth) : QString();
+            }
+            gp_Trsf t, r;
+            t.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), f.num("phase") * M_PI / 180);
+            const int ax = f.integer("axis", 2);
+            if (ax == 0) r.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 1, 0)), M_PI / 2);
+            if (ax == 1) r.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(1, 0, 0)), -M_PI / 2);
+            t = r * t;
+            r = gp_Trsf();
+            r.SetTranslation(gp_Vec(f.num("x"), f.num("y"), f.num("z")));
+            use(moved(b, r * t, QString()));
+            const auto mm = [](double v) { return QString::number(v, 'f', 3); };
+            out.info += QStringLiteral("Bölüm dairesi Ø%1, diş ucu Ø%2, diş dibi Ø%3.").arg(mm(g.pitch), mm(f.flag("inner") ? g.root : g.tip), mm(f.flag("inner") ? g.tip : g.root));
+            if (g.span > 0) out.info += QStringLiteral(" Kontrol: %1 diş üstünden %2 mm.").arg(g.span).arg(mm(g.w));
+            if (g.undercut && !f.flag("inner")) out.info += QStringLiteral(" Diş sayısı az: diş dibi oyuluyor.");
             break;
         }
         case ModelFeature::TypeCount: break;
@@ -1690,6 +2089,7 @@ Bounds SolidModel::exactBounds() const {
 bool SolidModel::rebuild() {
     errors.clear();
     notes.clear();
+    infos.clear();
     const size_t n = upTo >= 0 ? std::min(features.size(), size_t(upTo) + 1) : features.size();
     QByteArray h;
     std::vector<State> old;
@@ -1726,6 +2126,7 @@ bool SolidModel::rebuild() {
         }
         if (!d->st.back().error.isEmpty()) errors[f.id] = d->st.back().error;
         if (!d->st.back().note.isEmpty()) notes[f.id] = d->st.back().note;
+        if (!d->st.back().info.isEmpty()) infos[f.id] = d->st.back().info;
     }
     d->result = n > 0 ? d->st[n - 1].body : Body();
 
@@ -2018,7 +2419,7 @@ bool sketchFromDxf(const QString &path, Sketch &s, QString *error) {
     bool pClosed = false;
     auto flush = [&] {
         for (size_t i = 0; i + 1 < pv.size(); ++i) bulge(pv[i], pv[i + 1], pb[i]);
-        if (pClosed && pv.size() > 2) bulge(pv.back(), pv.front(), pb.back());
+        if (pClosed && (pv.size() > 2 || (pv.size() == 2 && std::abs(pb.back()) > 1e-9))) bulge(pv.back(), pv.front(), pb.back());
         pv.clear();
         pb.clear();
     };

@@ -1,9 +1,11 @@
 // Modelleme bölümü testleri: çizim çözücüsü, düzenleme araçları, katı model işlemleri.
 #include "Sketch.h"
 #include "DraftCheck.h"
+#include "MoldParts.h"
 #include "SolidModel.h"
 #include "TechDraw.h"
 
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QJsonDocument>
@@ -14,6 +16,7 @@
 #include <QGuiApplication>
 #include <cmath>
 #include <cstdio>
+#include <tuple>
 
 static int g_fail = 0;
 #define CHECK(cond)                                                              \
@@ -731,6 +734,190 @@ static void testDraftMold() {
     }
 }
 
+// Yan maça, hazır kalıp elemanları, düz dişli
+static void testMoldParts() {
+    if (!SolidModel::available()) return;
+    using MF = ModelFeature;
+    const double pi = 3.14159265358979;
+    const auto cyl = [](double x, double y, double z, double dia, double h, int op, int axis = 2) {
+        return feat(MF::Cylinder, {{"dia", dia}, {"h", h}, {"x", x}, {"y", y}, {"z", z}, {"axis", axis}, {"op", op}});
+    };
+    // 0: yan duvarda delik, 1: karşılıklı iki delik, 2: yandan kör cep, 3: eğimli duvarda delik + tavanda delik, 4: içeride kalan ters açı
+    for (int c = 0; c < 5; ++c) {
+        SolidModel m;
+        m.add(feat(MF::Block, {{"w", 80}, {"d", 50}, {"h", 25}}));
+        if (c == 3) {
+            CHECK(m.rebuild());
+            std::vector<ModelRef> walls;
+            for (const auto &f : m.faces())
+                if (std::abs(f.normal.z) < 1e-6) walls.push_back(f.ref);
+            MF d = feat(MF::Draft, {{"angle", 3}, {"z", 0}});
+            d.setRefs("faces", walls);
+            m.add(d);
+        }
+        if (c != 2) m.add(feat(MF::Block, {{"w", 70}, {"d", 40}, {"h", 22}, {"op", MF::Cut}}));
+        if (c == 0 || c == 3) m.add(cyl(30, 0, 12, 8, 20, MF::Cut, 0));
+        if (c == 1) m.add(cyl(-50, 0, 12, 8, 100, MF::Cut, 0));
+        if (c == 2) m.add(feat(MF::Block, {{"w", 20}, {"d", 12}, {"h", 8}, {"x", 0}, {"y", -20}, {"z", 8}, {"op", MF::Cut}}));
+        if (c == 3) m.add(cyl(-10, 0, 15, 12, 20, MF::Cut));
+        if (c == 4) m.add(feat(MF::Block, {{"w", 20}, {"d", 3}, {"h", 5}, {"x", 0}, {"y", 21}, {"z", 8}, {"op", MF::Cut}}));
+        CHECK(m.rebuild());
+        show(m);
+        const double part = m.volume();
+        const Bounds b = m.exactBounds();
+        const double box = (b.size().x() + 60) * (b.size().y() + 60) * (b.size().z() + 60);
+        const int id = m.add(feat(MF::Mold, {{"z", 0}, {"mx", 30}, {"my", 30}, {"up", 30}, {"dn", 30}, {"slide", true}, {"out", 0}}));
+        CHECK(m.rebuild());
+        show(m);
+        const int want[] = {1, 2, 1, 1, 0};
+        std::printf("yan maça %d: %d gövde, %s %s\n", c, m.bodyCount(), qPrintable(m.infos.count(id) ? m.infos.at(id) : QString()), qPrintable(m.notes.count(id) ? m.notes.at(id) : QString()));
+        CHECK(m.bodyCount() == 2 + want[c]);
+        CHECK(m.notes.count(id) == (c == 4));
+        NEAR(m.volume() + part, box, box * 2e-5);
+        double sum = 0;
+        for (int out : {1, 2, 4}) {
+            m.find(id)->p[QStringLiteral("out")] = out;
+            m.find(id)->p[QStringLiteral("flip")] = out == 4;
+            if (out == 4 && !want[c]) {
+                CHECK(!m.rebuild());
+                continue;
+            }
+            CHECK(m.rebuild());
+            CHECK(m.bodyCount() == (out == 4 ? want[c] : 1));
+            sum += m.volume();
+            // Hiçbiri kendi yönüne çıkarken takılmaz
+            if (c != 4) CHECK(draft::analyse(m.mesh(), {0, 0, 1}, 1).area[draft::Undercut] < 1);
+        }
+        NEAR(sum + part, box, box * 2e-5);
+    }
+    {   // Elemanlar: delik ve gövde hacimleri
+        SolidModel m;
+        m.add(feat(MF::Block, {{"w", 200}, {"d", 100}, {"h", 60}}));
+        BUILD(m);
+        const double v = m.volume();
+        const QJsonObject top = faceAt(m, {0, 0, 1}, 60).toJson(), low = faceAt(m, {0, 0, -1}, 0).toJson();
+        QJsonArray p2 = pts1(-60, 20);
+        p2.append(QJsonArray{60, 20});
+        const int id = m.add(feat(MF::Standard, {{"kind", 0}, {"face", top}, {"pts", p2}, {"d", 20}, {"fit", 28}, {"head", 32}, {"headH", 6}, {"plate", 40}, {"len", 50}, {"what", 1}}));
+        BUILD(m);
+        const double hole = pi * (16.5 * 16.5 * 6 + 14 * 14 * 34);
+        NEAR(m.volume(), v - 2 * hole, 0.1);
+        CHECK(m.bodyCount() == 1);
+        m.find(id)->p["what"] = 0;
+        BUILD(m);
+        CHECK(m.bodyCount() == 3);
+        NEAR(m.exactBounds().size().z(), 90, 1e-3);   // kolon 60 mm bloktan 30 mm taşar
+        MF &f = *m.find(id);
+        f.p["kind"] = 1;                               // burç
+        f.p["what"] = 2;
+        BUILD(m);
+        NEAR(m.volume(), v + 2 * pi * (16 * 16 * 6 + 14 * 14 * 33 + (14 * 14 + 14 * 13.5 + 13.5 * 13.5) / 3 - 100 * 40), 0.1);
+        f.p = {{"kind", 2}, {"face", low}, {"pts", pts1(10, 5)}, {"d", 6}, {"head", 12}, {"headH", 5}, {"seal", 15}, {"play", 1}, {"what", 1}};  // itici: alttan
+        BUILD(m);
+        NEAR(m.volume(), v - pi * (3.5 * 3.5 * 45 + 9 * 15), 0.1);
+        f.p["what"] = 0;
+        f.p["away"] = 20;
+        BUILD(m);
+        NEAR(m.volume(), v - pi * (3.5 * 3.5 * 45 + 9 * 15) + pi * (36 * 5 + 9 * 80), 0.1);
+        f.p = {{"kind", 3}, {"face", top}, {"pts", pts1(0, 0)}, {"d", 10}, {"head", 16}, {"headH", 10}, {"plate", 30}, {"len", 35}, {"what", 0}};
+        BUILD(m);
+        CHECK(m.bodyCount() == 2);
+        f.p["plate"] = 45;
+        CHECK(!m.rebuild());   // cıvata alt plakaya girmiyor
+        f.p = {{"kind", 4}, {"face", top}, {"pts", pts1(0, 0)}, {"d", 10}, {"len", 30}, {"what", 1}};
+        BUILD(m);
+        NEAR(m.volume(), v - pi * 25 * 31, 0.1);
+        for (int k = 0; k < moldparts::KindCount; ++k)
+            for (const auto &s : moldparts::sizes(moldparts::Kind(k))) {
+                moldparts::Spec sp;
+                sp.kind = moldparts::Kind(k), sp.s = s, sp.plate = std::max(40.0, 1.5 * s.d), sp.length = 100, sp.depth = 50;
+                const auto sh = moldparts::shape(sp);
+                CHECK(sh.error.isEmpty() && sh.hole.size() > 3 && sh.body.size() > 3);
+                // Gövde deliğe sığar
+                for (const auto &q : sh.body) {
+                    if (q.y() < 1e-6 || q.y() > (k == moldparts::Pillar ? sp.plate : 1e9)) continue;
+                    double r = 0;
+                    for (size_t i = 0; i + 1 < sh.hole.size(); ++i) {
+                        const QPointF a = sh.hole[i], b = sh.hole[i + 1];
+                        if (q.y() >= a.y() - 1e-9 && q.y() <= b.y() + 1e-9 && b.y() > a.y()) r = std::max(r, a.x() + (b.x() - a.x()) * (q.y() - a.y()) / (b.y() - a.y()));
+                    }
+                    if (q.x() > r + 1e-6) std::fprintf(stderr, "  %s %s: r %.3f > %.3f, derinlik %.3f\n", qPrintable(moldparts::kindName(sp.kind)), qPrintable(s.name), q.x(), r, q.y()), ++g_fail;
+                }
+            }
+    }
+    // Dişli: kremayerden bağımsız hesapla karşılaştırma, uçlar kapalı, DXF ve katı aynı alan
+    const auto area = [](const std::vector<QPointF> &p) {
+        double a = 0;
+        for (size_t i = 0; i < p.size(); ++i) {
+            const QPointF q = p[(i + 1) % p.size()];
+            a += p[i].x() * q.y() - q.x() * p[i].y();
+        }
+        return a / 2;
+    };
+    for (const auto &[z, mod, x, inner] : std::vector<std::tuple<int, double, double, bool>>{{24, 2, 0, false}, {10, 3, 0, false}, {17, 1, 0, false}, {60, 1.5, 0.2, false}, {12, 2, 0.4, false}, {40, 2, 0, true}, {200, 1, 0, false}, {8, 4, 0.5, false}}) {
+        gear::Spec s;
+        s.teeth = z, s.module = mod, s.shift = x, s.inner = inner;
+        const gear::Outline o = gear::outline(s);
+        if (!o.error.isEmpty()) std::fprintf(stderr, "  dişli z%d: %s\n", z, qPrintable(o.error)), ++g_fail;
+        CHECK(inner || o.undercut == (z * std::pow(std::sin(pi / 9), 2) / 2 < 1 - x));
+        std::vector<QPointF> p;
+        for (const auto &g : o.segs) {
+            const size_t n = g.pts.size();
+            if (!g.arc) p.insert(p.end(), g.pts.begin(), g.pts.end() - 1);
+            else
+                for (int i = 0; i < 24; ++i) {
+                    const QPointF a = g.pts[0], b = g.pts[n - 1];
+                    const double r = std::hypot(a.x(), a.y());
+                    double t = std::atan2(b.y(), b.x()) - std::atan2(a.y(), a.x());
+                    while (t < 0) t += 2 * pi;
+                    const double u = std::atan2(a.y(), a.x()) + t * i / 24;
+                    p.push_back({r * std::cos(u), r * std::sin(u)});
+                }
+        }
+        // Kendini kesmez, yarıçaplar uç ve dip arasında, her nokta saat yönünün tersine ilerler (oyulmada azıcık geri döner)
+        for (const QPointF &q : p) CHECK(std::hypot(q.x(), q.y()) < o.tip / 2 + 1e-6 && std::hypot(q.x(), q.y()) > o.root / 2 - 1e-6);
+        const double A = area(p);
+        CHECK(A > pi * o.root * o.root / 4 && A < pi * o.tip * o.tip / 4);
+        if (o.span) {   // kumpas: k dişi saran iki paralel çizginin arası, evolvente değen yerde
+            double hi = -1e9, lo = 1e9;
+            const double dir = pi * (o.span - 1) / z + pi / 2;   // k dişin ortasına dik
+            for (int k = 0; k < z; ++k)
+                for (int sd = 0; sd < 2; ++sd) {
+                    const auto &fl = o.segs[size_t(k) * (o.segs.size() / size_t(z)) + (sd ? 3 : 1)].pts;
+                    for (const QPointF &q : fl) {
+                        const double u = q.x() * std::cos(dir) + q.y() * std::sin(dir);
+                        if (sd && k == o.span - 1) hi = std::max(hi, u);
+                        if (!sd && k == 0) lo = std::min(lo, u);
+                    }
+                }
+            std::printf("dişli z%d m%.1f x%.1f: %d diş üstü %.4f, ölçülen %.4f\n", z, mod, x, o.span, o.w, hi - lo);
+            NEAR(hi - lo, o.w, 0.004 * mod);
+        }
+        // DXF: aynı kapalı alan
+        const QString f = QDir::tempPath() + QStringLiteral("/furcam-disli.dxf");
+        CHECK(gear::writeDxf(f, o, 0, inner ? 0 : o.root / 3, 0, 0, nullptr));
+        Sketch sk;
+        CHECK(sketchFromDxf(f, sk));
+        SolidModel m;
+        const auto rg = m.regions(sk);
+        CHECK(!rg.empty());
+        if (!rg.empty()) NEAR(rg[0].area, A - (inner ? 0 : pi * o.root * o.root / 36), 3e-4 * A);
+        // Katı
+        QJsonObject q{{"mod", mod}, {"teeth", z}, {"shift", x}, {"width", 10}, {"inner", inner}};
+        if (inner) {
+            q["op"] = MF::Cut;
+            m.add(cyl(0, 0, 0, 120, 10, MF::Add));
+        } else if (o.root > 30) q["bore"] = 20, q["key"] = true;
+        const int id = m.add(feat(MF::Gear, q));
+        BUILD(m);
+        double want = inner ? pi * 3600 * 10 - A * 10 : A * 10;
+        if (!inner && o.root > 30) want -= 10 * (pi * 100 + 6 * 12.8 - (3 * std::sqrt(91.0) + 100 * std::asin(0.3)));  // Ø20, 6 mm kama
+        NEAR(m.volume(), want, 3e-4 * want);
+        CHECK(!m.infos[id].isEmpty());
+    }
+    for (auto bad : {gear::Spec{2, 3}, gear::Spec{0, 20}, gear::Spec{2, 8, 20, 1.2}}) CHECK(!gear::outline(bad).error.isEmpty());
+}
+
 // Teknik resim: görünüş çizgileri, ölçüler, kesit, PDF ve DXF
 static void testDrawing() {
     if (!SolidModel::available()) return;
@@ -844,6 +1031,7 @@ int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
     // "offscreen" Windows'ta sistem yazı tiplerini görmez: programın kendi yazı tipi yüklenir
     if (QFontDatabase::addApplicationFont(QStringLiteral(FURCAM_TEST_FONT)) < 0) std::fprintf(stderr, "yazı tipi yüklenemedi: %s\n", FURCAM_TEST_FONT);
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_V097")) return testMoldParts(), g_fail != 0;
     testExpression();
     testSolver();
     testTangentArm();
@@ -852,6 +1040,7 @@ int main(int argc, char **argv) {
     testSolid();
     testDxf();
     testDraftMold();
+    testMoldParts();
     testDrawing();
     if (g_fail) std::fprintf(stderr, "%d hata\n", g_fail);
     else std::printf("Modelleme testleri tamam\n");
