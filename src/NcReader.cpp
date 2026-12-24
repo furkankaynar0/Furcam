@@ -727,9 +727,16 @@ private:
                 lineTo(Step::Rapid, px, py, cycR, a);
                 if (cycZ > cycR + 1e-6) addEach(Issue::Error, m_line, QStringLiteral("cycz"), QStringLiteral("Delik dibi (Z%1) R düzleminin (%2) üstünde").arg(cycZ).arg(cycR));
                 lineTo(Step::Feed, px, py, cycZ, a);
+                // Kılavuzda F = diş adımı: süre için mm/dk'ya çevrilir
+                const double cycF = feed;
+                if ((cyc == 84 || cyc == 74) && !perRev) {
+                    if (feed > 8) addEach(Issue::Warning, m_line, QStringLiteral("tapF"), QStringLiteral("Kılavuzda F%1 yazılmış: M80'de F diş adımı olmalı (M10 için F1.5)").arg(feed));
+                    else feed *= std::max(1.0, rpm);
+                }
                 const bool slow = cyc == 84 || cyc == 74 || cyc == 85 || cyc == 89;
                 if (slow) lineTo(Step::Feed, px, py, cycR, a);
                 lineTo(Step::Rapid, px, py, g99 || std::isnan(cycInit) ? cycR : cycInit, a);
+                feed = cycF;
             }
             return;
         }

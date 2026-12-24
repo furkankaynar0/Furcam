@@ -38,6 +38,7 @@
 #include "Viewer.h"
 #include "Ribbon.h"
 #include "DwgImport.h"
+#include "DxfNotice.h"
 #include <QStackedWidget>
 
 #include <QAction>
@@ -234,16 +235,18 @@ bool MainWindow::openModel(const QString &path) {
 
 bool MainWindow::openDxf(const QString &pathIn) {
     Drawing2D d;
+    DxfReport rep;
     QString err;
     QString path = pathIn;
     if (pathIn.endsWith(QLatin1String(".dwg"), Qt::CaseInsensitive) && !dwg::toDxf(pathIn, path, &err)) {
         QMessageBox::warning(this, QStringLiteral("DWG açılamadı"), err);
         return false;
     }
-    if (!d.loadDxf(path, &err)) {
+    if (!d.loadDxf(path, &err, 0.01, &rep)) {
         QMessageBox::warning(this, QStringLiteral("DXF açılamadı"), err);
         return false;
     }
+    dxfnotice::show(this, d, rep);
     m_drawing = std::move(d);
     updateSnaps();
     m_stock.manual = false;

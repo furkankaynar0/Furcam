@@ -397,8 +397,8 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
                             if (c.dwell > 0) s += QStringLiteral(" P%1").arg(static_cast<int>(c.dwell * 1000));
                             break;
                         case DrillCycle::Tap: {
-                            // Kılavuz: F = adım (mm/dev değil, M80'de G94 modunda F = S x adım mm/dk); sol el G74
-                            const double f = rpm * tool->pitch * std::clamp(c.tapFeedPct, 1.0, 200.0) / 100.0;
+                            // Kılavuz: F = diş adımı (M10 için F1.5; Furkan 2026-12-24 doğruladı, EdgeCAM postu da böyle); sol el G74
+                            const double f = tool->pitch * std::clamp(c.tapFeedPct, 1.0, 200.0) / 100.0;
                             s = QStringLiteral("%1 %2 X%3 Y%4 Z%5 R%6 F%7")
                                     .arg(g9x, c.tapLeft ? QStringLiteral("G74") : QStringLiteral("G84"), w.num(x), w.num(y), w.num(zBottom), w.num(rPlane), w.num(f));
                             if (c.tapRigid == 1 || (c.tapRigid < 0 && opt.synchronousTap)) s += QStringLiteral(" ,R1");
@@ -421,6 +421,7 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
                     subText += QStringLiteral("N%1 (%2 DELIK KONUMLARI)\n").arg(label).arg(asciiComment(op.name)) + subBody + QStringLiteral("M99\n");
                 }
                 w.line(QStringLiteral("G80"));
+                w.lastF = -1;  // çevrimin F'si (kılavuzda adım) sonraki kesmeye taşınmaz
                 if (c.returnStart && c.holes.size() > 1)
                     w.line(QStringLiteral("G0 X%1 Y%2").arg(w.num(c.holes.front().x() - o.x()), w.num(c.holes.front().y() - o.y())));
                 if (!c.holes.empty()) {

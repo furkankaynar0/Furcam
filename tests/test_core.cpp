@@ -3701,9 +3701,16 @@ static void testDrillEc() {
     {
         const Operation t = make(7, six, [](OpParams &q) { q.tapRigid = 1; q.rpm = 400; });
         const QString g = post(t);
-        CHECK(g.contains(" G84 ") && g.contains(",R1") && g.contains("F600"));
+        CHECK(g.contains(" G84 ") && g.contains(",R1") && g.contains(QRegularExpression("G84 .* F1\\.5 ,R1")));
         const QString gl = post(make(7, six, [](OpParams &q) { q.tapLeft = true; q.tapRigid = 0; q.tapFeedPct = 95; q.rpm = 400; }));
-        CHECK(gl.contains(" G74 ") && !gl.contains(",R1") && gl.contains("F570"));
+        CHECK(gl.contains(" G74 ") && !gl.contains(",R1") && gl.contains("F1.425"));
+        // Çevrimin F'si sonraki işleme kalmaz, okuyucu süreyi devir x adımla hesaplar
+        const nc::Program np = nc::read(g, nc::Dialect::Mill);
+        CHECK(np.count(nc::Issue::Error) == 0);
+        const Operation d0 = make(6, six, [](OpParams &) {});
+        CHECK(d0.path.cycles.size() >= 1);
+        const nc::Program bad = nc::read(QString(g).replace(" F1.5 ", " F600 "), nc::Dialect::Mill);
+        CHECK(bad.count(nc::Issue::Warning) > np.count(nc::Issue::Warning));
     }
     // Sıralama
     auto order = [](const Operation &o) {
@@ -4769,7 +4776,7 @@ static void testTrials(const QString &dir) {
                 CHECK(s.level != nc::Issue::Error);
             }
             if (i.program == trial::Program::Mill) CHECK(!c.contains(QStringLiteral("M3")) || c.contains(QStringLiteral("M30")));
-            if (i.program == trial::Program::Mill && i.id != QStringLiteral("ters-aci")) CHECK(!QString(c).remove(QRegularExpression(QStringLiteral("\\([^)]*\\)"))).contains(QRegularExpression(QStringLiteral("Z(?!0\\n)"))));
+            if (i.program == trial::Program::Mill && i.id != QStringLiteral("ters-aci") && i.id != QStringLiteral("kilavuz-freze")) CHECK(!QString(c).remove(QRegularExpression(QStringLiteral("\\([^)]*\\)"))).contains(QRegularExpression(QStringLiteral("Z(?!0\\n)"))));
             if (i.program == trial::Program::Lathe)
                 for (auto it = QRegularExpression(QStringLiteral("Z([0-9.-]+)")).globalMatch(QString(c).remove(QRegularExpression(QStringLiteral("\\([^)]*\\)")))); it.hasNext();) CHECK(it.next().captured(1).toDouble() >= 30);
         }
@@ -4792,6 +4799,99 @@ static void testTrials(const QString &dir) {
     CHECK(trial::warnings(trial::Program::Mill, QStringLiteral("G0 X0.\nG1 Z-1. F100\nM30")).isEmpty());
     QSettings::setDefaultFormat(format);
     QCoreApplication::setOrganizationName(org);
+}
+
+// v0.92: DXF'te spline, elips, blok, birim ve ters yüz; giriş / çıkışın düz parçası
+static void testV092(const QString &dir) {
+    auto dxf = [&](const QByteArray &units, const QByteArray &blocks, const QByteArray &ents) {
+        const QString p = dir + QStringLiteral("/v092.dxf");
+        QFile f(p);
+        CHECK(f.open(QIODevice::WriteOnly));
+        f.write("0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n9\n$INSUNITS\n70\n" + units + "\n0\nENDSEC\n0\nSECTION\n2\nBLOCKS\n" + blocks + "0\nENDSEC\n0\nSECTION\n2\nENTITIES\n" + ents + "0\nENDSEC\n0\nEOF\n");
+        f.close();
+        return p;
+    };
+    auto g = [](std::initializer_list<std::pair<int, const char *>> l) {
+        QByteArray b;
+        for (const auto &x : l) b += QByteArray::number(x.first) + "\n" + x.second + "\n";
+        return b;
+    };
+    // Yarım çember (rasyonel spline, R10) + iki çizgi: tek kapalı kontur
+    const QByteArray half = g({{0, "SPLINE"}, {70, "8"}, {71, "2"}, {40, "0"}, {40, "0"}, {40, "0"}, {40, "1"}, {40, "1"}, {40, "2"}, {40, "2"}, {40, "2"}, {41, "1"}, {41, "0.7071067811865476"}, {41, "1"},
+                               {41, "0.7071067811865476"}, {41, "1"}, {10, "10"}, {20, "0"}, {10, "10"}, {20, "10"}, {10, "0"}, {20, "10"}, {10, "-10"}, {20, "10"}, {10, "-10"}, {20, "0"}});
+    const QByteArray close = g({{0, "LINE"}, {10, "-10"}, {20, "0"}, {11, "10"}, {21, "0"}});
+    {
+        Drawing2D d;
+        DxfReport r;
+        CHECK(d.loadDxf(dxf("4", "", half + close), nullptr, 0.01, &r));
+        CHECK(d.items.size() == 1 && d.items[0].closed && r.unitName.isEmpty() && r.skipped.isEmpty());
+        CHECK(near(std::abs(d.items[0].signedArea()), 157.08, 0.4));
+        for (const QPointF &q : d.items[0].pts) CHECK(near(q.y(), 0, 1e-6) || near(std::hypot(q.x(), q.y()), 10, 1e-6));
+        // inç: 25,4 kat; geri ölçekleme
+        CHECK(d.loadDxf(dxf("1", "", half + close), nullptr, 0.01, &r));
+        QPointF a, b;
+        d.bounds(a, b);
+        CHECK(near(b.x() - a.x(), 508, 1e-6) && near(r.unit, 25.4) && r.unitName == QStringLiteral("inç"));
+        d.scale(1 / r.unit);
+        d.bounds(a, b);
+        CHECK(near(b.x() - a.x(), 20, 1e-6));
+    }
+    {
+        Drawing2D d;
+        DxfReport r;
+        CHECK(d.loadDxf(dxf("4", "", g({{0, "ELLIPSE"}, {10, "5"}, {20, "5"}, {11, "0"}, {21, "20"}, {40, "0.5"}, {41, "0"}, {42, "6.283185307179586"}}) +
+                                          g({{0, "REGION"}}) + g({{0, "MTEXT"}, {1, "yazi"}})), nullptr, 0.01, &r));
+        CHECK(d.items.size() == 1 && d.items[0].closed && near(std::abs(d.items[0].signedArea()), 628.32, 1.5));
+        CHECK(r.skipped.size() == 1 && r.skipped.first() == 1);
+        // Yalnız geçiş noktası olan spline noktalardan geçer
+        CHECK(d.loadDxf(dxf("4", "", g({{0, "SPLINE"}, {71, "3"}, {11, "0"}, {21, "0"}, {11, "10"}, {21, "5"}, {11, "20"}, {21, "0"}}))));
+        double best = 1e9;
+        for (const QPointF &q : d.items.at(0).pts) best = std::min(best, std::hypot(q.x() - 10, q.y() - 5));
+        CHECK(best < 1e-9 && !d.items[0].closed && d.items[0].pts.size() > 8);
+    }
+    {
+        // Blok: 90 derece dönük, 2 kat, 2 sütun; içinde daire ve başka blok
+        const QByteArray blk = g({{0, "BLOCK"}, {2, "ic"}, {10, "0"}, {20, "0"}, {0, "CIRCLE"}, {10, "1"}, {20, "0"}, {40, "1"}, {0, "ENDBLK"}}) +
+                               g({{0, "BLOCK"}, {2, "Dis"}, {10, "5"}, {20, "0"}, {0, "INSERT"}, {2, "IC"}, {10, "10"}, {20, "0"}, {0, "ENDBLK"}});
+        Drawing2D d;
+        DxfReport r;
+        CHECK(d.loadDxf(dxf("0", blk, g({{0, "INSERT"}, {2, "DIS"}, {10, "100"}, {20, "50"}, {41, "2"}, {42, "2"}, {50, "90"}, {70, "2"}, {44, "30"}})), nullptr, 0.01, &r));
+        CHECK(d.items.size() == 2 && r.skipped.isEmpty());
+        for (const Polyline2D &p : d.items) CHECK(p.isCircle && near(p.diameter, 4) && near(p.center.x(), 100) && (near(p.center.y(), 62) || near(p.center.y(), 92)));
+        // Eni boyu farklı ölçek daireyi elips yapar
+        CHECK(d.loadDxf(dxf("0", blk, g({{0, "INSERT"}, {2, "IC"}, {10, "0"}, {20, "0"}, {41, "3"}, {42, "1"}}))));
+        CHECK(d.items.size() == 1 && !d.items[0].isCircle && near(std::abs(d.items[0].signedArea()), 3 * 3.14159, 0.1));
+        CHECK(!d.loadDxf(dxf("0", "", g({{0, "INSERT"}, {2, "YOK"}, {10, "0"}, {20, "0"}})), nullptr, 0.01, &r) && r.skipped.value(QStringLiteral("blok")) == 1);
+        // Ters yüzden çizilmiş yay X'te aynalanır
+        CHECK(d.loadDxf(dxf("0", "", g({{0, "ARC"}, {10, "10"}, {20, "0"}, {40, "5"}, {50, "0"}, {51, "90"}, {230, "-1"}}))));
+        CHECK(near(d.items.at(0).pts.front().x(), -15) && near(d.items[0].pts.back().y(), 5) && near(d.items[0].pts.back().x(), -10));
+    }
+    // T kanallı parça, 5 mm düz çıkış: kanal ağzındaki köşe kesilmemeli
+    {
+        const Mesh m = makeTestPart(TestPart(6), 0.5);
+        const auto feats = filterFeatures(recognizeFeatures(m), FeatureSearchOptions());
+        ToolLibrary lib = ToolLibrary::defaults();
+        MachiningContext x;
+        x.mesh = &m;
+        x.model = x.stock = m.bounds();
+        x.stock.min -= QVector3D(2, 2, 0);
+        x.stock.max += QVector3D(2, 2, 1);
+        x.tools = &lib;
+        x.features = &feats;
+        Operation o;
+        o.type = OpType::ZConstFinish;
+        o.p = defaultParams(o.type, x);
+        for (const Tool &t : lib.tools)
+            if (t.type == ToolType::BallEndMill && near(t.diameter, 6)) o.p.toolNumber = t.number;
+        o.p.ecLinks = true;
+        o.p.leadType = 1;
+        o.p.leadInLength = o.p.leadOutLength = 5;
+        o.p.leadInRadius = o.p.leadOutRadius = 0;
+        CHECK(computeOperation(o, x));
+        const SimResult r = simulate({&o}, x, 0.25);
+        if (r.maxGouge > 0.05) std::fprintf(stderr, "düz çıkış oyması %.3f\n", r.maxGouge);
+        CHECK(r.maxGouge < 0.05);
+    }
 }
 
 // İş arşivi: klasör adları, yarım kayıt, arama, eski kaydın durması
@@ -8061,6 +8161,7 @@ int main() {
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V083")) { testStepHoles(); testFaz5(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_WIRE")) { testWireEdm(); testWireV059(); testWireTabs(); testWireStep(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_ROUGH")) { testRoughV042(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_V092")) { testV092(tmp.path()); testTrials(tmp.path()); testDrillEc(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V090")) { testTrials(tmp.path()); testPostTemplate(tmp.path()); testArchive(tmp.path()); testZip(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V089")) { testSimV089(); testUndercut(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V088")) { if (qEnvironmentVariable("FURCAM_TEST_V088") != "yuzey") testRestV088(); testFacesV088(); return g_fail ? 1 : 0; }
@@ -8068,6 +8169,7 @@ int main() {
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LATHE")) { testLathe(); testLatheInternalExit(); testLatheFeatures(); testLatheCycles(); testLatheV038(); testLatheHolders(); testLatheCMill(); testLatheZRange(); if (qEnvironmentVariableIsEmpty("FURCAM_TEST_LATHE_ONLY")) testCadImport(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_TOOLS")) { testToolsPerProject(tmp.path()); return g_fail ? 1 : 0; }
     testSafety(tmp.path());
+    testV092(tmp.path());
     testTrials(tmp.path());
     testPostTemplate(tmp.path());
     testArchive(tmp.path());

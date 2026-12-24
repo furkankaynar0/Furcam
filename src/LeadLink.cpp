@@ -114,6 +114,27 @@ struct Out {
     }
 };
 
+// Giriş / çıkışın tamamı modele değmiyor mu: düz parçaların arası da örneklenir (yalnız uçlara bakmak köşeyi kaçırır).
+// cut: kesimin giriş / çıkıştaki noktası; hemen yanındaki örnekler atlanır, takım orada zaten yüzeye değer.
+bool safePath(const std::vector<QVector3D> &v, const QVector3D &cut, bool cutFirst, const Env &e) {
+    if (v.empty()) return true;
+    for (const QVector3D &q : v)
+        if (!e.safe(q)) return false;
+    const double step = std::clamp(e.res, 0.05, 0.25);
+    auto seg = [&](const QVector3D &a, const QVector3D &b) {
+        const double L = double((b - a).length());
+        const int m = static_cast<int>(std::ceil(L / step));
+        for (int k = 1; k < m; ++k) {
+            const QVector3D q = a + (b - a) * float(double(k) / m);
+            if (double((q - cut).length()) > 2 * step && !e.safe(q)) return false;
+        }
+        return true;
+    };
+    for (size_t k = 1; k < v.size(); ++k)
+        if (!seg(v[k - 1], v[k])) return false;
+    return cutFirst ? seg(cut, v.front()) : seg(v.back(), cut);
+}
+
 // Hermite eğrisi: a'dan b'ye, ta / tb teğetleriyle (yumuşak bağlantı)
 std::vector<QVector3D> hermite(const QVector3D &a, const QVector3D &ta, const QVector3D &b, const QVector3D &tb, double res) {
     std::vector<QVector3D> v;
@@ -235,16 +256,8 @@ void build(const std::vector<Cut> &cuts, const OpParams &p, const Env &e, Toolpa
         }
         // Katıyı koru: modeli oyan giriş / çıkış kullanılmaz
         if (e.safe) {
-            for (const QVector3D &q : li)
-                if (!e.safe(q)) {
-                    li.clear();
-                    break;
-                }
-            for (const QVector3D &q : lo)
-                if (!e.safe(q)) {
-                    lo.clear();
-                    break;
-                }
+            if (!safePath(li, c.pts.front(), false, e)) li.clear();
+            if (!safePath(lo, c.pts.back(), true, e)) lo.clear();
         }
         const QVector3D S = li.empty() ? c.pts.front() : li.front();
         const double pa = e.passApproach >= 0 ? std::max(0.05, e.passApproach) : ad;

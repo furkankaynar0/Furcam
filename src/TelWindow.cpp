@@ -11,6 +11,7 @@
 #include "DialogCheck.h"
 #include "CrashGuard.h"
 #include "DwgImport.h"
+#include "DxfNotice.h"
 #include "Mesh.h"
 #include "WireEdm.h"
 #include "NcCheckDialog.h"
@@ -437,12 +438,14 @@ bool TelWindow::openDrawing(const QString &pathIn) {
         return false;
     }
     Drawing2D d;
-    const bool ok = d.loadDxf(path, &err);
+    DxfReport rep;
+    const bool ok = d.loadDxf(path, &err, 0.01, &rep);
     if (dwgFile) QFile::remove(path);
     if (!ok) {
         QMessageBox::warning(this, QStringLiteral("Çizim açılamadı"), err);
         return false;
     }
+    dxfnotice::show(this, d, rep);
     d.name = QFileInfo(pathIn).fileName();
     m_drawing = std::move(d);
     m_path = pathIn;

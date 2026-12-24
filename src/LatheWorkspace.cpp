@@ -7,6 +7,7 @@
 #include "LatheProject.h"
 
 #include "DwgImport.h"
+#include "DxfNotice.h"
 #include "LatheDialogs.h"
 #include "Lathe3D.h"
 #include "MachineModel.h"
@@ -1021,10 +1022,12 @@ bool LatheWorkspace::openDrawing(const QString &path) {
         }
     }
     Drawing2D d;
-    if (!d.loadDxf(dxf, &err)) {
+    DxfReport rep;
+    if (!d.loadDxf(dxf, &err, 0.01, &rep)) {
         QMessageBox::warning(this, QStringLiteral("Çizim açılamadı"), err);
         return false;
     }
+    dxfnotice::show(this, d, rep);
     const bool ok = useDrawing(d, QFileInfo(path).fileName());
     if (!ok)
         QMessageBox::information(this, QStringLiteral("Torna profili"),

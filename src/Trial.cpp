@@ -11,8 +11,8 @@ QString key(const QString &id) { return QStringLiteral("deneme/") + id; }
 QString lines(const QStringList &l) { return l.join(QLatin1Char('\n')) + QLatin1Char('\n'); }
 
 // Freze: takım en üstte kalır, Z'ye hiç inilmez (ters açı denemesi üstten 20 mm iner)
-QString mill(int number, const QString &title, const Machine &m, const QStringList &body, const QStringList &sub = {}) {
-    QStringList l{QStringLiteral("%"), QStringLiteral("O%1 (FURCAM DENEME - %2)").arg(number).arg(title), QStringLiteral("(TABLA BOS, IS MILI DONMEZ)"),
+QString mill(int number, const QString &title, const Machine &m, const QStringList &body, const QStringList &sub = {}, bool turning = false) {
+    QStringList l{QStringLiteral("%"), QStringLiteral("O%1 (FURCAM DENEME - %2)").arg(number).arg(title), turning ? QStringLiteral("(TABLA BOS, IS MILI DONER)") : QStringLiteral("(TABLA BOS, IS MILI DONMEZ)"),
                   QStringLiteral("G21 G49 G80 G90 G40"), QStringLiteral("M5"), QStringLiteral("G28 G91 Z0"), QStringLiteral("G90 G94 G17"), QStringLiteral("G%1").arg(m.wcs)};
     l << body << QStringLiteral("M30");
     if (!sub.isEmpty()) l << QString() << sub;
@@ -101,6 +101,9 @@ const std::vector<Item> &items() {
         {QStringLiteral("dort-eksen"), Program::Mill, QStringLiteral("4. eksen: A dönüşü ve freni"), QStringLiteral("Endeksli dönüş, tabla freni ve X ile birlikte sürekli dönüş. Kodlar NC kod seçeneklerindeki ayarlardan gelir."),
          {QStringLiteral("Döner tablada parça ve ayna ayağı olmasın, A serbestçe dönebilsin."), QStringLiteral("İş sıfırından X artıya 30 mm yol açık olsun."), single},
          {QStringLiteral("A 0'dan 90 dereceye döner ve durur. Fren açıksa duyulur."), QStringLiteral("Sonra X 30 mm giderken A birlikte 180 dereceye döner."), QStringLiteral("Dönüş yönü simülasyondakiyle aynıdır, sonda A 0'a gelir.")}},
+        {QStringLiteral("kilavuz-freze"), Program::Mill, QStringLiteral("Rijit kılavuz: G84 ve ,R1"), QStringLiteral("İş miliyle Z'nin birlikte çalışması ve F'nin diş adımı olarak okunması. S100, adım 1,5 mm. Takım en üstten 30 mm iner, boşta döner."),
+         {top, QStringLiteral("İş milinde kısa bir takım olsun, altında en az 100 mm boşluk olsun."), QStringLiteral("Aynı deneme kılavuz takımıyla parçasız yapılabilir."), single},
+         {QStringLiteral("Takım 10 mm hızlı iner. Sonra 20 mm'yi yaklaşık 8 saniyede iner, durur, ters döner ve aynı hızla kalkar."), QStringLiteral("Z hızla dalarsa ya da neredeyse hiç ilerlemezse F yanlış okunuyordur: durdur ve sorun olarak işaretle."), QStringLiteral("\",R1\" için alarm çıkmaz. Çıkarsa rijit kılavuz tezgahında kapalıdır.")}},
         {QStringLiteral("kilavuz"), Program::Lathe, QStringLiteral("Eksende rijit kılavuz: M29 ve G84"), QStringLiteral("İş miliyle ilerlemenin birlikte çalışması. S100, adım 1 mm."),
          {chuck, zero, QStringLiteral("Seçtiğin istasyonda kısa bir takım olsun, ofseti girilmiş olsun."), single},
          {QStringLiteral("Takım 30 mm ilerler, iş mili durur, ters döner ve aynı hızla geri çıkar."), QStringLiteral("M29 için alarm çıkmaz. Çıkarsa tezgahının rijit kılavuz kodunu Tezgah Ayarı'na yaz.")}},
@@ -170,6 +173,11 @@ QString code(const QString &id, const Machine &m) {
         b << QStringLiteral("G0 A0.") << QStringLiteral("X0.");
         return mill(1904, QStringLiteral("4. EKSEN"), m, b);
     }
+    if (id == QLatin1String("kilavuz-freze"))
+        return mill(1905, QStringLiteral("G84 RIJIT KILAVUZ"), m,
+                    {zero, QStringLiteral("M00 (ALTTA 100 MM BOSLUK OLMALI)"), QStringLiteral("S100 M3"), QStringLiteral("G91 G98 G84 X0. Y0. R-10. Z-20. F1.5 ,R1 (ADIM 1.5)"), QStringLiteral("G80"), QStringLiteral("G90"),
+                     QStringLiteral("M5")},
+                    {}, true);
     const lathe::PostSettings &s = m.lathe;
     auto tap = [](const QString &on) { return on.isEmpty() ? QStringList() : QStringList{on + QStringLiteral(" S100")}; };
     if (id == QLatin1String("kilavuz")) {
@@ -232,6 +240,7 @@ QStringList used(Program p, const QString &nc, const QStringList &extra) {
     if (p == Program::Mill) {
         if (has("\\bG52 [XYZ]|\\bM98 H")) out << QStringLiteral("coklu-g52");
         if (has("\\bG54\\.1 ?P")) out << QStringLiteral("coklu-g541");
+        if (has("\\bG(84|74) X")) out << QStringLiteral("kilavuz-freze");
         if (has("\\bA-?[0-9.]")) out << QStringLiteral("dort-eksen");
     } else if (p == Program::Lathe) {
         if (has("^G84 X")) out << QStringLiteral("kilavuz");
