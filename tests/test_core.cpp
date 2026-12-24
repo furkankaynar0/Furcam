@@ -4699,6 +4699,132 @@ static void testRestV088() {
     }
 }
 
+// Simülasyon: çıkıntı altındaki boşluk ve hassas bölge
+static void testSimV089() {
+    ToolLibrary lib;
+    auto tool = [&](int n, ToolType type, double d, double flute, double neck) {
+        Tool t;
+        t.number = n, t.type = type, t.diameter = d, t.fluteLength = flute, t.smallDiameter = neck, t.shankDiameter = 8, t.stickout = 80;
+        lib.tools.push_back(t);
+    };
+    tool(1, ToolType::FlatEndMill, 12, 40, 0);
+    tool(2, ToolType::TSlot, 20, 6, 8);
+    tool(3, ToolType::BallEndMill, 10, 30, 0);
+    tool(4, ToolType::Lollipop, 16, 16, 5);
+    MachiningContext ctx;
+    ctx.tools = &lib;
+    ctx.stock.min = {0, 0, 0};
+    ctx.stock.max = {60, 50, 30};
+    ctx.stock.valid = true;
+    ctx.model = ctx.stock;
+    auto op = [](int t, std::vector<QVector3D> pts) {
+        Operation o;
+        o.p.toolNumber = t;
+        for (const QVector3D &p : pts) {
+            Move m;
+            m.type = o.path.moves.empty() ? Move::Rapid : Move::Feed;
+            m.p = p;
+            o.path.moves.push_back(m);
+        }
+        return o;
+    };
+    // Ağın yatay yüzlerinden hacim: çatlak, ters yüz ya da çizilmeyen tavan varsa tutmaz
+    auto meshVolume = [](const Mesh &m) {
+        double v = 0;
+        for (const Triangle &t : m.triangles) {
+            const QVector3D n = QVector3D::crossProduct(t.v[1] - t.v[0], t.v[2] - t.v[0]) * 0.5f;
+            v += n.z() * (t.v[0].z() + t.v[1].z() + t.v[2].z()) / 3.0;
+        }
+        return v / 1000;
+    };
+    const double block = 60 * 50 * 30 / 1000.0;
+    const Operation mouth = op(1, {{-20, 25, 10}, {80, 25, 10}});
+    // Boydan boya T kanal
+    const Operation tee = op(2, {{-20, 25, 10}, {80, 25, 10}});
+    const double want = (12 * 20 + 8 * 6) * 60 / 1000.0;
+    for (double res : {0.5, 0.2}) {
+        const SimResult r = simulate({&mouth, &tee}, ctx, res);
+        std::printf("  T kanal %.1f: kalkan %.2f (beklenen %.2f), ağ hacmi %.2f / %.2f, sap %d\n", res, r.removedVolume, want, meshVolume(r.mesh), block - want, r.shankCollisions);
+        CHECK(std::abs(r.removedVolume - want) < want * 0.06 * res / 0.2);
+        CHECK(std::abs(meshVolume(r.mesh) - (block - r.removedVolume)) < want * 0.08 * res / 0.2);
+        CHECK(r.shankCollisions == 0 && r.rapidCollisions == 0);
+        CHECK(std::abs(r.stock.sample(30, 33) - 30) < 0.01);  // çıkıntının üstü duruyor
+    }
+    // Kütüğün içinde biten kanal, sonra çıkıntı frezelenince boşluk açılır
+    const Operation shortTee = op(2, {{-20, 25, 10}, {30, 25, 10}}), shave = op(1, {{-20, 37, 12}, {80, 37, 12}});
+    {
+        const SimResult a = simulate({&mouth, &shortTee}, ctx, 0.2);
+        CHECK(std::abs(meshVolume(a.mesh) - (block - a.removedVolume)) < 0.6);
+        const SimResult b = simulate({&mouth, &shortTee, &shave}, ctx, 0.2);
+        CHECK(std::abs(b.stock.sample(15, 33) - 10) < 0.01 && std::abs(b.stock.sample(50, 33) - 12) < 0.01);
+        CHECK(std::abs(meshVolume(b.mesh) - (block - b.removedVolume)) < 0.6);
+        // Oynatma aynı boşluğu gösterir, geri sarınca kapanır
+        SimPlayback play({&mouth, &shortTee}, ctx, 0.5);
+        play.seek(play.totalLength());
+        const double full = meshVolume(play.stockMesh());
+        CHECK(std::abs(full - (block - a.removedVolume)) < 1.0);
+        play.seek(0);
+        CHECK(std::abs(meshVolume(play.stockMesh()) - block) < 0.01);
+        play.seek(play.totalLength());
+        CHECK(std::abs(meshVolume(play.stockMesh()) - full) < 1e-3);
+    }
+    {   // lolipop: boşluğun kesiti dairedir
+        const Operation lol = op(4, {{-20, 25, 6}, {80, 25, 6}});
+        const SimResult r = simulate({&mouth, &lol}, ctx, 0.2);
+        double area = 12 * 20;
+        for (double y = 0; y < 8; y += 0.001) {
+            const double h = std::sqrt(64 - y * y), lo = 14 - h, hi = 14 + h;
+            area += 2 * 0.001 * (y < 6 ? std::max(0.0, 10 - lo) : hi - lo);
+        }
+        std::printf("  lolipop: %.2f, beklenen %.2f\n", r.removedVolume, area * 0.06);
+        CHECK(std::abs(r.removedVolume - area * 0.06) < 0.5);
+    }
+    // Hassas bölge: küre ucun bıraktığı iz ve eğimli hareket formülle aynı
+    {
+        std::vector<QVector3D> pts;
+        for (int k = 0; k <= 60; ++k) pts.push_back({k % 2 ? 70.f : -10.f, 10 + k * 0.5f, 20}), pts.push_back({k % 2 ? -10.f : 70.f, 10 + k * 0.5f, 20});
+        const Operation rows = op(3, pts);
+        const SimResult r = simulateRegion({&rows}, ctx, QPointF(30, 25), 10);
+        const auto z = std::minmax_element(r.stock.z.begin(), r.stock.z.end());
+        const double cusp = 5 - std::sqrt(25 - 0.0625);
+        std::printf("  küre izi: %.5f, beklenen %.5f, ızgara %.3f\n", *z.second - *z.first, cusp, r.stock.res);
+        CHECK(std::abs(r.stock.res - 0.01) < 1e-9 && std::abs(*z.first - 20) < 1e-4 && std::abs(*z.second - *z.first - cusp) < 2e-4);
+        CHECK(std::abs(meshVolume(r.mesh) - (3.0 - r.removedVolume)) < 0.01);
+        const Operation ramp = op(3, {{-10, 25, 25}, {70, 25, 5}});
+        const SimResult s = simulateRegion({&ramp}, ctx, QPointF(30, 25), 5);
+        const double slope = -20.0 / 80;
+        for (double x : {28.0, 30.0, 32.0}) CHECK(std::abs(s.stock.sample(x, 25) - (25 + (x + 10) * slope + 5 - 5 * std::sqrt(1 + slope * slope))) < 1e-3);
+        // T kanalda bütün parça simülasyonuyla aynı hacim
+        const SimResult t = simulateRegion({&mouth, &tee}, ctx, QPointF(30, 25), 40);
+        std::printf("  bölge T kanal: %.3f / %.3f, ağ %.3f\n", t.removedVolume, want * 40 / 60, meshVolume(t.mesh));
+        CHECK(std::abs(t.removedVolume - want * 40 / 60) < 0.1 && std::abs(meshVolume(t.mesh) - (48 - t.removedVolume)) < 0.15);
+        CHECK(simulateRegion({&ramp}, ctx, QPointF(200, 25), 5).mesh.empty());
+        const SimResult c = simulateRegion({&rows}, ctx, QPointF(30, 25), 10, [](double) { return false; });
+        CHECK(c.cancelled);
+    }
+    // Gerçek parçada: bitirme yolundan sonra dalma yok, kalan bütün parçadakinden fazla değil
+    {
+        const Mesh m = makeTestPart(TestPart::MoldPlate, 1.0);
+        ToolLibrary all = ToolLibrary::defaults();
+        MachiningContext c;
+        c.mesh = &m, c.tools = &all, c.model = m.bounds(), c.stock = c.model;
+        c.stock.max += QVector3D(0, 0, 1);
+        int ball = 0;
+        for (const Tool &t : all.tools)
+            if (t.type == ToolType::BallEndMill && (!ball || t.diameter > all.find(ball)->diameter)) ball = t.number;
+        Operation fin;
+        fin.type = OpType::ParallelFinish;
+        fin.p = defaultParams(fin.type, c);
+        fin.p.toolNumber = ball;
+        CHECK(computeOperation(fin, c));
+        const QVector3D mid = c.model.center();
+        const auto t0 = std::chrono::steady_clock::now();
+        const SimResult r = simulateRegion({&fin}, c, QPointF(mid.x(), mid.y()), 20);
+        std::printf("  kalıp 20 mm: %.2f sn, %zu hareket, dalma %.4f (%d), kalan %.3f\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), fin.path.moves.size(), r.maxGouge, r.gougeCells, r.maxRemaining);
+        CHECK(r.hasModel && r.maxGouge < 0.06);
+    }
+}
+
 // Yüzey seçerek işleme: yol yalnız seçilen yüzeylere değer, korunan yüzeye yaklaşmaz
 static void testFacesV088() {
     ToolLibrary lib = ToolLibrary::defaults();
@@ -7788,11 +7914,13 @@ int main() {
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V083")) { testStepHoles(); testFaz5(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_WIRE")) { testWireEdm(); testWireV059(); testWireTabs(); testWireStep(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_ROUGH")) { testRoughV042(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_V089")) { testSimV089(); testUndercut(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V088")) { if (qEnvironmentVariable("FURCAM_TEST_V088") != "yuzey") testRestV088(); testFacesV088(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_ZRANGE")) { testLatheZRange(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LATHE")) { testLathe(); testLatheInternalExit(); testLatheFeatures(); testLatheCycles(); testLatheV038(); testLatheHolders(); testLatheCMill(); testLatheZRange(); if (qEnvironmentVariableIsEmpty("FURCAM_TEST_LATHE_ONLY")) testCadImport(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_TOOLS")) { testToolsPerProject(tmp.path()); return g_fail ? 1 : 0; }
     testSafety(tmp.path());
+    testSimV089();
     testRestV088();
     testFacesV088();
     testOpMemory(tmp.path());

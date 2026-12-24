@@ -98,6 +98,7 @@ int main(int argc, char *argv[]) {
         if (qEnvironmentVariableIsSet("FURCAM_AUTOPROG")) w.onAutoDrillHoles();
         if (qEnvironmentVariableIsSet("FURCAM_ROTDEMO")) w.rotaryDemo(qEnvironmentVariableIntValue("FURCAM_ROTDEMO"));
         if (qEnvironmentVariableIsSet("FURCAM_UNDERCUT")) w.undercutDemo();
+        if (qEnvironmentVariableIsSet("FURCAM_BACKGROUND")) w.backgroundDemo();
         if (qEnvironmentVariableIsSet("FURCAM_REVISE")) w.reviseDemo();
         if (qEnvironmentVariableIsSet("FURCAM_PATHEDIT")) w.pathEditDemo(qEnvironmentVariableIntValue("FURCAM_PATHEDIT"));
         // FURCAM_MEASURE="x,y,z,dx,dy,dz;...": ölçme aracı bu ışınlarla tıklanmış gibi
@@ -122,7 +123,7 @@ int main(int argc, char *argv[]) {
             if (auto *v = w.findChild<Viewer *>()) v->orbit(o[0].toFloat(), o[1].toFloat());
         if (const QString nc = qEnvironmentVariable("FURCAM_NCCHECK"); !nc.isEmpty()) w.openNcCheck(nc == QLatin1String("1") ? QString() : nc);
         QTimer::singleShot(200, &w, [&w] { openForShot(&w); });
-        QTimer::singleShot(qEnvironmentVariableIsSet("FURCAM_SNAPDEMO") ? 2500 : qEnvironmentVariableIsSet("FURCAM_NCCHECK") ? 7000 : 1500, &w, [&w, file] {
+        QTimer::singleShot(qEnvironmentVariableIsSet("FURCAM_SNAPDEMO") ? 2500 : qEnvironmentVariableIsSet("FURCAM_NCCHECK") ? 7000 : qEnvironmentVariableIsSet("FURCAM_SHOTMS") ? qEnvironmentVariableIntValue("FURCAM_SHOTMS") : 1500, &w, [&w, file] {
             w.grab().save(file);
             QApplication::quit();
         });

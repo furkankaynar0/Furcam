@@ -471,7 +471,15 @@ SimResult simulate(const Job &job, int upToOp = -1, int upToMove = -1);
 struct SimCache;
 std::shared_ptr<SimCache> makeSimCache();
 SimResult simulate(const Job &job, int upToOp, int upToMove, SimCache *cache);
-double cycleMinutes(const Job &job, double rapidMmMin = 24000);
+// Süre tahmininin tezgah değerleri (CycleTime ayarından gelir)
+struct CycleRates {
+    double rapid = 24000;        // mm/dk
+    double toolChangeMin = 0.05;
+    double factor = 1;           // ölçülen sürelerden gelen düzeltme
+};
+CycleRates &cycleRates();
+// rapidMmMin verilirse ham hesap (kesme süresi için): düzeltme uygulanmaz
+double cycleMinutes(const Job &job, double rapidMmMin = -1);
 
 struct PostSettings;
 // Çubuk çekme (Kesme > barPull) programa yazılıyorsa: hangi işlemin hangi hareketinde, hangi yarıçapta ve kaç mm

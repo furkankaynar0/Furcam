@@ -111,6 +111,7 @@ public:
     void setPartLayout(const PartLayout &l);
     void setupDemo();  // ekran görüntüsü
     void undercutDemo();
+    void backgroundDemo();
     void reviseDemo();
     void pathEditDemo(int pass);
 
@@ -185,6 +186,8 @@ private:
     int partsPerCycle() const;                  // bir çevrimde tabladaki parça
     cost::Job costJob();
     void toolLifeDialog();
+    void cycleDialog();         // tezgah hızları, ölçülen süre
+    void applyCycleSettings();  // süre ayarını m_machine'e geçirir
     void costDialog();
     void compareDialog();
     void extrasSelfTest(int &failures);
@@ -216,6 +219,39 @@ private:
     std::vector<int> markedFaces(char kind) const;  // 1 işlenecek, 2 korunacak
     void remapFaces(const Mesh &before, const Mesh &after, std::vector<Operation> &ops) const;
     void faceSelfTest(int &failures);
+    // Arka planda hesap (MainWindowBackground.cpp)
+    // Simülasyonda hassas bölge
+    void simFineAt(const QVector3D &p);
+    void simFineReset();
+    void simFineOff();
+    QToolButton *m_simFineBtn = nullptr;
+    QComboBox *m_simFineSize = nullptr;
+    bool m_simFineShown = false;
+    QVector3D m_simFinePoint;
+    static constexpr quint64 kFailedJob = ~quint64(0);
+    bool backgroundOn() const;
+    void computeIndex(size_t index);  // m_ops[index]: arka planda, sınamada hemen
+    void queueCompute(size_t index);
+    void pumpBackground();
+    void backgroundTick();
+    void finishJob();
+    void cancelBackground();
+    bool finishBackground();  // sıradakiler bitene kadar bekler (simülasyon, NC kodu); iptalde false
+    void stopBackground();
+    int jobIndex(quint64 id) const;
+    quint64 runningJob() const;
+    QByteArray jobKey(const Operation &op) const;
+    void settleJobs(std::vector<Operation> &ops) const;
+    void addPreDrill(const Operation &op);
+    void backgroundSelfTest(int &failures);
+    std::shared_ptr<struct BackgroundJob> m_job;
+    quint64 m_jobCounter = 0;
+    bool m_forceBackground = false;
+    std::atomic<bool> *m_waitFlag = nullptr;
+    class QTimer *m_jobTimer = nullptr;
+    QWidget *m_jobBox = nullptr;
+    QLabel *m_jobLabel = nullptr;
+    class QProgressBar *m_jobBar = nullptr;
     void markStaleRest();  // öncesindeki yollar değişmiş artık kabaları "yeniden hesaplanacak" işaretler
     MachiningContext context() const;
     Bounds modelBounds() const;

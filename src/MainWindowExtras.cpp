@@ -1,4 +1,6 @@
 // Freze: işlem şablonları, saklanan kesme değerleri, tezgah başı kağıdı
+#include "CycleTime.h"
+#include <QLineEdit>
 #include "MainWindow.h"
 #include "NcCompareDialog.h"
 #include "Thumbnail.h"
@@ -358,7 +360,7 @@ cost::Job MainWindow::costJob() {
         const int n = m_setups[size_t(i)].layout.parts();
         j.cycleMin += (ops + (estimateProgramSeconds(list, m_machine) - ops) / n) / 60;
     }
-    j.cycleNote = dirty ? QStringLiteral("⚠ %1 işlem hesaplanmadı, süre eksik.").arg(dirty) : j.cycleMin > 0 ? QStringLiteral("Tahmin. Tezgahta ölçtüyseniz onu yazın.") : QStringLiteral("Hesaplı işlem yok, süreyi yazın.");
+    j.cycleNote = dirty ? QStringLiteral("⚠ %1 işlem hesaplanmadı, süre eksik.").arg(dirty) : j.cycleMin > 0 ? (std::abs(m_machine.timeFactor - 1) > 0.004 ? QStringLiteral("Tahmin, tezgahta ölçülen sürelere göre düzeltildi.") : QStringLiteral("Tahmin. Tezgahta ölçtüyseniz onu yazın.")) : QStringLiteral("Hesaplı işlem yok, süreyi yazın.");
     j.materials = materialNames();
     for (int i = 0; i < j.materials.size(); ++i) j.densities.push_back(cost::millDensity(i));
     j.material = int(m_material);
@@ -381,6 +383,45 @@ cost::Job MainWindow::costJob() {
     j.toolPerPart = std::round(toollife::costPerPart(toolUses()) * 100) / 100;
     if (!m_projectPath.isEmpty()) j.path = QFileInfo(m_projectPath).absolutePath() + QLatin1Char('/');
     return j;
+}
+
+void MainWindow::applyCycleSettings() {
+    const cycle::Settings s = cycle::load(QStringLiteral("freze"));
+    m_machine.rapidXY = s.rapidXY;
+    m_machine.rapidZ = s.rapidZ;
+    m_machine.accel = s.accel;
+    m_machine.toolChangeSec = s.toolChange;
+    m_machine.timeFactor = s.factor();
+}
+
+void MainWindow::cycleDialog() {
+    // Yalnız etkin bağlama: ölçülen süre de tek bağlamanın programıdır
+    auto estimate = [this](const cycle::Settings &s) {
+        MachineLimits m = m_machine;
+        m.rapidXY = s.rapidXY;
+        m.rapidZ = s.rapidZ;
+        m.accel = s.accel;
+        m.toolChangeSec = s.toolChange;
+        m.timeFactor = 1;
+        cycle::Estimate e;
+        std::vector<const Operation *> list;
+        for (const Operation &op : m_ops)
+            if (!op.dirty) list.push_back(&op);
+        const int n = m_setups[size_t(m_setup)].layout.parts();
+        for (const Operation *op : list) e.cut += estimateSeconds(op->path, op->p, m) * n;
+        double one = 0;
+        for (const Operation *op : list) one += estimateSeconds(op->path, op->p, m);
+        e.change = estimateProgramSeconds(list, m) - one;
+        return e;
+    };
+    QString name = m_mesh.empty() ? m_drawing.name : m_mesh.name;
+    if (const QString b = QFileInfo(name).completeBaseName(); !b.isEmpty()) name = b;
+    if (m_setups.size() > 1) name += QStringLiteral(" (%1)").arg(m_setups[size_t(m_setup)].name);
+    cycle::Dialog d(QStringLiteral("freze"), m_ops.empty() ? QString() : name, estimate, this);
+    if (d.exec() != QDialog::Accepted) return;
+    applyCycleSettings();
+    refreshTree();
+    updateInfo();
 }
 
 void MainWindow::costDialog() {
@@ -625,6 +666,22 @@ void MainWindow::extrasSelfTest(int &failures) {
         nd.setText(0, older.join(QLatin1Char('\n')), QStringLiteral("eski.nc"));
         check(!nd.view()->result().same() && nd.view()->result().added >= 1, "NC farkı bulunmadı");
         view(nd, QStringLiteral("nc-karsilastir"));
+        // Tezgah süresi: ölçüm tahmini düzeltir
+        const cycle::Settings keep = cycle::load(QStringLiteral("freze"));
+        const double raw = cuttingMinutes(m_ops[0].path, m_ops[0].p), was = estimateSeconds(m_ops[0].path, m_ops[0].p, m_machine);
+        check(raw > 0 && was > 0, "süre tahmini yok");
+        cycle::Dialog sd(QStringLiteral("freze"), QStringLiteral("Kalıp Plakası"), [](const cycle::Settings &s) { return cycle::Estimate{600, 4 * s.toolChange}; }, this);
+        for (const char *t : {"16:24", "15:24", "abc", "14:54"}) {
+            sd.findChild<QLineEdit *>(QStringLiteral("olculen"))->setText(QString::fromLatin1(t));
+            sd.findChild<QPushButton *>(QStringLiteral("olcumEkle"))->click();
+        }
+        check(sd.settings().list.size() == 1 && std::abs(sd.settings().factor() - 1.45) < 0.001, "aynı programın ölçümü yenilenmedi");
+        view(sd, QStringLiteral("tezgah-suresi"));
+        cycle::save(QStringLiteral("freze"), sd.settings());
+        applyCycleSettings();
+        check(std::abs(estimateSeconds(m_ops[0].path, m_ops[0].p, m_machine) / was - 1.45 / keep.factor()) < 0.01, "ölçüm tahmini düzeltmedi");
+        cycle::save(QStringLiteral("freze"), keep);
+        applyCycleSettings();
     }
     m_ops.clear();
     clearUndo();
@@ -711,6 +768,7 @@ void MainWindow::undercutDemo() {
     t.smallDiameter = 5;
     t.shankDiameter = 12;
     t.stickout = 45;
+    m_tools.tools.erase(std::remove_if(m_tools.tools.begin(), m_tools.tools.end(), [](const Tool &q) { return q.number == 21; }), m_tools.tools.end());
     m_tools.tools.push_back(t);
     m_activeTool = 21;
     Operation o;

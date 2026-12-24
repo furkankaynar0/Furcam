@@ -117,6 +117,8 @@ public:
     std::vector<toollife::Use> toolUses(QString *note = nullptr) const;
     cost::Job costJob(const QString &projectPath) const;
     void toolLifeDialog();
+    void cycleDialog();  // tezgah hızları, ölçülen süre
+    void applyCycleSettings();
     void costDialog(const QString &projectPath);
     void compareDialog();
     QString ncText() const;

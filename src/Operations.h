@@ -455,6 +455,9 @@ struct Operation {
     Toolpath path;
     QStringList warnings;   // Hesaplama uyarıları
     bool dirty = true;
+    // Arka planda hesap (dosyaya yazılmaz): iş numarası, sırada / hesaplanıyor
+    quint64 job = 0;
+    bool queued = false;
 
     QString typeName() const;
 };

@@ -27,6 +27,7 @@ struct MachineLimits {
     double rapidZ = 20000.0;      // Hızlı hareket Z (mm/dk)
     double accel = 1500.0;        // Kesme hareketlerinde etkin ivme (mm/sn²)
     double toolChangeSec = 6.0;   // Takım değişimi (sn)
+    double timeFactor = 1.0;      // tezgahta ölçülen sürelerden gelen düzeltme (CycleTime)
 };
 
 // Blok ham parça: modelin sınır kutusu + her yönde pay

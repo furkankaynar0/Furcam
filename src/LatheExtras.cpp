@@ -1,4 +1,5 @@
 // Torna: işlem şablonları, saklanan kesme değerleri, tezgah başı kağıdı
+#include "CycleTime.h"
 #include "LatheWorkspace.h"
 #include "NcCompareDialog.h"
 #include "ToolLifeDialog.h"
@@ -428,6 +429,28 @@ void LatheWorkspace::toolLifeDialog() {
     d.exec();
 }
 
+void LatheWorkspace::applyCycleSettings() {
+    const cycle::Settings s = cycle::load(QStringLiteral("torna"));
+    lathe::cycleRates() = {s.rapidXY, s.toolChange / 60, s.factor()};
+}
+
+void LatheWorkspace::cycleDialog() {
+    auto estimate = [this](const cycle::Settings &s) {
+        cycle::Estimate e;
+        lathe::Job job = m_job;
+        job.ops.erase(std::remove_if(job.ops.begin(), job.ops.end(), [](const Operation &o) { return o.dirty; }), job.ops.end());
+        const double raw = cycleMinutes(job, s.rapidXY) * 60;  // işlem başına 3 sn ile gelir
+        e.change = double(job.ops.size()) * s.toolChange;
+        e.cut = std::max(0.0, raw - 3.0 * double(job.ops.size()));
+        return e;
+    };
+    cycle::Dialog d(QStringLiteral("torna"), m_job.ops.empty() ? QString() : QFileInfo(partName()).completeBaseName(), estimate, this);
+    if (d.exec() != QDialog::Accepted) return;
+    applyCycleSettings();
+    refreshOps();
+    refreshInfo();
+}
+
 cost::Job LatheWorkspace::costJob(const QString &projectPath) const {
     cost::Job j;
     j.module = QStringLiteral("torna");
@@ -436,7 +459,7 @@ cost::Job LatheWorkspace::costJob(const QString &projectPath) const {
     int dirty = 0;
     for (const Operation &op : m_job.ops) dirty += op.dirty;
     j.cycleMin = m_job.ops.empty() ? 0 : cycleMinutes(m_job);
-    j.cycleNote = dirty ? QStringLiteral("⚠ %1 işlem hesaplanmadı, süre eksik.").arg(dirty) : j.cycleMin > 0 ? QStringLiteral("Tahmin. Tezgahta ölçtüyseniz onu yazın.") : QStringLiteral("Hesaplı işlem yok, süreyi yazın.");
+    j.cycleNote = dirty ? QStringLiteral("⚠ %1 işlem hesaplanmadı, süre eksik.").arg(dirty) : j.cycleMin > 0 ? (std::abs(cycleRates().factor - 1) > 0.004 ? QStringLiteral("Tahmin, tezgahta ölçülen sürelere göre düzeltildi.") : QStringLiteral("Tahmin. Tezgahta ölçtüyseniz onu yazın.")) : QStringLiteral("Hesaplı işlem yok, süreyi yazın.");
     j.materials = latheMaterials();
     for (int i = 0; i < j.materials.size(); ++i) j.densities.push_back(cost::latheDensity(i));
     j.material = m_job.material;

@@ -459,6 +459,7 @@ void MainWindow::buildMenus() {
                                          .arg(m_machine.name)
                                          .arg(m_maxRpm));
         });
+        machMenu->addAction(QStringLiteral("Tezgah süresi…"), this, &MainWindow::cycleDialog);
         QAction *aMach = new QAction(cmdIcon(Cmd::Machine), QStringLiteral("Tezgah Seç"), this);
         aMach->setToolTip(QStringLiteral("Tezgah ve kontrol ünitesi"));
         t->addLarge(aMach, QStringLiteral("Tezgah\nSeç"), machMenu);
@@ -692,6 +693,8 @@ void MainWindow::buildMenus() {
         };
         w->addLarge(shop(QStringLiteral("coins"), QStringLiteral("Süre ve Maliyet"), QStringLiteral("Parça maliyeti, adet fiyatı ve müşteriye teklif PDF'i"), &MainWindow::costDialog),
                     QStringLiteral("Maliyet\nteklif"));
+        w->addLarge(shop(QStringLiteral("clock"), QStringLiteral("Tezgah Süresi"), QStringLiteral("Tezgahın hızları ve ölçülen süreler: tahminler gerçeğe yaklaşır"), &MainWindow::cycleDialog),
+                    QStringLiteral("Tezgah\nsüresi"));
         w->addLarge(shop(QStringLiteral("hourglass"), QStringLiteral("Takım Ömrü"), QStringLiteral("Takımların kaç dakika kestiği, sınırı ve kalan parça sayısı"), &MainWindow::toolLifeDialog),
                     QStringLiteral("Takım\nömrü"));
         RibbonGroup *k = pg->addGroup(QStringLiteral("Kontrol"));
@@ -974,9 +977,10 @@ void MainWindow::refreshTree() {
             it->setData(0, kRoleOp, i);
             it->setData(0, oplist::RoleKind, int(oplist::Op));
             it->setData(0, oplist::RoleTag, QStringLiteral("%1.").arg(i + 1));
-            it->setData(0, oplist::RoleState, int(op.dirty ? oplist::Dirty : op.warnings.isEmpty() ? oplist::Ready : oplist::Warning));
+            it->setData(0, oplist::RoleState, int(op.queued && runningJob() == op.job ? oplist::Busy : op.queued ? oplist::Waiting : op.dirty ? oplist::Dirty : op.warnings.isEmpty() ? oplist::Ready : oplist::Warning));
             QString tip = QStringLiteral("%1 (%2)").arg(op.name, op.typeName());
-            if (op.dirty) tip += QStringLiteral("\nHesaplanmadı: Tümünü hesapla ya da F5");
+            if (op.queued) tip += QStringLiteral("\nArka planda hesaplanıyor, bu sırada çalışmaya devam edebilirsiniz");
+            else if (op.dirty) tip += QStringLiteral("\nHesaplanmadı: Tümünü hesapla ya da F5");
             else if (!op.path.moves.empty()) {
                 const double sec = estimateSeconds(op.path, op.p, m_machine);
                 it->setData(0, oplist::RoleRight, oplist::shortTime(sec));

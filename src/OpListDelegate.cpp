@@ -101,7 +101,7 @@ void OpListDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const Q
         QFont small = opt.font;
         small.setPixelSize(13);
         int right = r.right() - 8;
-        const QString time = state == oplist::Dirty ? QStringLiteral("hesapla") : ix.data(oplist::RoleRight).toString();
+        const QString time = state == oplist::Dirty ? QStringLiteral("hesapla") : state == oplist::Waiting ? QStringLiteral("sırada") : ix.data(oplist::RoleRight).toString();
         p->setFont(small);
         const int w = p->fontMetrics().horizontalAdvance(time);
         p->setPen(c.dim);
@@ -113,7 +113,7 @@ void OpListDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const Q
         }
         f.setPixelSize(14);
         p->setFont(f);
-        p->setPen(state == oplist::Dirty ? c.dim : c.text);
+        p->setPen(state == oplist::Dirty || state == oplist::Waiting ? c.dim : c.text);
         const QRect tr(r.left() + 51, r.top(), right - r.left() - 51, r.height());
         p->drawText(tr, Qt::AlignVCenter, p->fontMetrics().elidedText(tag + QLatin1Char(' ') + text, Qt::ElideRight, tr.width()));
     }
