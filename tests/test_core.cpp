@@ -4772,7 +4772,7 @@ static void testTrials(const QString &dir) {
             const QString c = trial::code(i.id, m);
             if (qEnvironmentVariableIsSet("FURCAM_DUMP")) std::fprintf(stderr, "==== %s\n%s\n", qPrintable(i.id), qPrintable(c));
             CHECK(!c.isEmpty() && i.prepare.size() >= 2 && !i.expect.isEmpty());
-            const bool silent = i.id == QStringLiteral("ters-aci") || i.id == QStringLiteral("tel-bag");  // koddan anlaşılmaz
+            const bool silent = i.id == QStringLiteral("ters-aci") || i.id == QStringLiteral("tel-bag") || i.id == QStringLiteral("tel-agiz");  // koddan anlaşılmaz
             CHECK(silent ? used(i.program, c).filter(i.id).isEmpty() : used(i.program, c).contains(i.id));
             const nc::Program p = nc::read(c, dialect(i.program));
             CHECK(i.program == trial::Program::Mill || p.steps.size() >= 3);  // frezede takım Z'de başlangıca çıkar, yer bilinmez
@@ -4789,7 +4789,7 @@ static void testTrials(const QString &dir) {
     }
     CHECK(trial::code(QStringLiteral("dort-eksen"), m).contains(QStringLiteral("G93\nG1 X30. A180. F10.\nG94")));
     CHECK(trial::code(QStringLiteral("coklu-g541"), m).contains(QStringLiteral("G54.1 P2")) && trial::code(QStringLiteral("coklu-g52"), m).contains(QStringLiteral("\nG56\n")));
-    CHECK(trial::code(QStringLiteral("tel-konik"), m).contains(QStringLiteral(" A1")) && trial::items(trial::Program::Wire).size() == 3);
+    CHECK(trial::code(QStringLiteral("tel-konik"), m).contains(QStringLiteral(" A1")) && trial::items(trial::Program::Wire).size() == 5);
     // Uyarı: denenmedi, sorun var, çalıştı
     const QString nc = QStringLiteral("G0 X0. Y0.\n(M98 H1 YORUM)\nG54.1 P1\nM30");
     const QString id = QStringLiteral("coklu-g541");
@@ -6289,6 +6289,125 @@ static bool insideMesh(const Mesh &m, const QVector3D &p) {
 }
 
 // v0.95 torna: tırtıl, poligon, kama kanalı vurma, konik boru dişi, devir dalgalandırma
+// Tel: ağızlı matris (konik boşluk + dik ağız) ve kaldığı yerden devam
+static void testWireLand() {
+    using namespace wire;
+    Drawing2D d;
+    Polyline2D sq;
+    sq.closed = true;
+    sq.pts = {{0, 0}, {20, 0}, {20, 20}, {0, 20}, {0, 0}};
+    Polyline2D ci;
+    ci.closed = ci.isCircle = true;
+    ci.center = {40, 10};
+    ci.diameter = 10;
+    for (int i = 0; i <= 90; ++i) ci.pts.emplace_back(40 + 5 * std::cos(2 * M_PI * i / 90), 10 + 5 * std::sin(2 * M_PI * i / 90));
+    d.items = {sq, ci};
+    for (Machine mc : {Machine::Sodick, Machine::MitsubishiFx})
+        for (bool bottom : {false, true}) {
+            Settings s = defaults(mc);
+            s.axes = Axes::Step;
+            s.taperAngle = 1;
+            s.landLen = 5;
+            s.landBottom = bottom;
+            s.partHeight = 30;
+            s.tp = 30; s.tn = 0;
+            s.order = 1;
+            s.skims = {Pass{s.condCut, 1232, 4.5, 0.13}};
+            QStringList notes;
+            const std::vector<Cut> cuts = plan(d, s, {}, &notes);
+            CHECK(cuts.size() == 4 && notes.isEmpty());
+            if (cuts.size() != 4) continue;
+            // Ölçü düzleminde boşluk: ağzın bittiği yerde tam ölçü
+            const double zl = bottom ? 5 : 25, zp = mc == Machine::Sodick ? 30 : 0, grow = (zl - zp) * std::tan((bottom ? -1 : 1) * M_PI / 180);
+            CHECK(cuts[0].relief && cuts[1].cont && !cuts[1].relief && near(cuts[0].taper, bottom ? -1 : 1) && near(cuts[1].taper, 0));
+            CHECK(std::hypot(cuts[0].start.x() - cuts[1].start.x(), cuts[0].start.y() - cuts[1].start.y()) < 1e-6);
+            CHECK(near(cutLength({cuts[0]}), 80 + 8 * grow, 0.01) && near(cutLength({cuts[1]}), 80, 1e-6));
+            CHECK(near(cutLength({cuts[2]}), M_PI * (10 + 2 * grow), 0.01));
+            const QString nc = post(cuts, s);
+            CHECK(nc.count(mc == Machine::Sodick ? QStringLiteral(" T91;") : QStringLiteral(" M20 ")) == 2);  // tel kontur başına bir kez takılır
+            CHECK(nc.count(QStringLiteral(" M00")) == 2);
+            CHECK(nc.count(QStringLiteral("G50")) == 2);
+            const Program pr = schedule(cuts, s);
+            CHECK(pr.runs.size() == 6 && pr.runs[0].release && pr.runs[0].stop && !pr.runs[1].release && !pr.runs[1].thread);
+            const nc::Program back = nc::read(nc, nc::Dialect::Wire);
+            CHECK(back.count(nc::Issue::Error) == 0);
+            // 3B: ağız dik, boşluk geniş
+            const Sim sim(d, cuts, s, 30);
+            const double w0 = 20, t = std::tan(M_PI / 180), sq5 = 5 * w0 * w0;
+            double relief = 0;
+            for (int k = 0; k < 2000; ++k) { const double z = 25.0 * (k + 0.5) / 2000, w = w0 + 2 * z * t; relief += w * w * 25.0 / 2000; }
+            const double hole = sim.plateVolume(0) - sim.plateVolume(1);
+            CHECK(std::fabs(hole - (sq5 + relief - M_PI * 30)) < 5);  // başlangıç deliği (Ø2 x 30) önceden boş
+            if (qEnvironmentVariableIsSet("FURCAM_DUMP")) std::fprintf(stderr, "%s\nhole %g want %g\n", qPrintable(nc), hole, sq5 + relief);
+        }
+    {   // Zımbada ve kısa parçada ağız yapılmaz, dik kesilir
+        Settings s;
+        s.axes = Axes::Step; s.kind = CutKind::Punch; s.partHeight = 30;
+        QStringList n;
+        CHECK(plan(d, s, {0}, &n).size() == 1 && n.size() == 1);
+        s.kind = CutKind::Die; s.landLen = 40; n.clear();
+        CHECK(plan(d, s, {0}, &n).size() == 1 && n.size() == 1);
+    }
+    // ---- Kaldığı yerden devam ----
+    for (Machine mc : {Machine::Sodick, Machine::MitsubishiFx}) {
+        Settings s = defaults(mc);
+        s.order = 1;
+        s.skims = {Pass{s.condCut, 1232, 4.5, 0.13}, Pass{s.condCut, 1233, 5, 0.12}};
+        const std::vector<Cut> cuts = plan(d, s);
+        std::vector<NcMark> marks;
+        const QString nc = post(cuts, s, &marks);
+        CHECK(nc == post(cuts, s));
+        const Program pr = schedule(cuts, s);
+        CHECK(pr.runs.size() == 6);
+        // Her pasonun her parçası bir N satırına bağlı
+        for (int r = 0; r < 6; ++r)
+            for (int g = 0; g < int(pr.runs[size_t(r)].segs.size()); ++g)
+                CHECK(std::count_if(marks.begin(), marks.end(), [&](const NcMark &m) { return m.run == r && m.seg == g; }) == 1);
+        // Kare, kaba paso, üçüncü çizgide kalmış
+        int line = 0;
+        for (const NcMark &m : marks) if (m.run == 0 && m.seg == 2) line = m.n;
+        const ResumeAt w = resumeFromLine(marks, pr, line);
+        CHECK(w.run == 0 && near(w.at, pathLength(cuts[0].entry, {cuts[0].segs[0], cuts[0].segs[1]})));
+        const Resume re = resume(cuts, s, w);
+        CHECK(re.backwards && re.program.runs.size() == 6 && re.program.runs[0].custom && re.program.runs[0].thread);
+        CHECK(near(re.left, 80 - w.at) && near(pathLength(re.program.runs[0].on, re.program.runs[0].segs), re.left + 0.5, 1e-6));
+        const QPointF end = re.program.runs[0].segs.back().end;
+        CHECK(near(std::hypot(end.x() - re.brk.x(), end.y() - re.brk.y()), 0.5, 1e-6));  // yarım mm bindirme
+        CHECK(re.program.runs[0].right != cuts[0].rightComp && re.program.runs[1].right == cuts[0].rightComp);
+        CHECK(near(pathLength(re.program.runs[1].on, re.program.runs[1].segs), 80, 1e-6));
+        CHECK(!re.program.runs[0].cutWire && re.program.runs[2].cutWire && !re.program.runs[3].custom);
+        for (int k = 0; k < 3; ++k) CHECK(std::hypot(re.program.runs[size_t(k)].out.x() - 10, re.program.runs[size_t(k)].out.y() - 10) < 10 * std::sqrt(2.0));  // tel boşlukta kalır
+        QString rn = post(re.cuts, s, nullptr, &re.program, QStringLiteral("DEVAM"));
+        CHECK(rn.contains(QStringLiteral("(DEVAM)")) && nc::read(rn, nc::Dialect::Wire).count(nc::Issue::Error) == 0);
+        if (qEnvironmentVariableIsSet("FURCAM_DUMP")) std::fprintf(stderr, "%s\n", qPrintable(rn));
+        // İkinci konturun ince pasosu baştan: kaba paso yazılmaz
+        const Resume r2 = resume(cuts, s, {4, 0});
+        CHECK(!r2.backwards && r2.program.runs.size() == 2 && r2.program.runs[0].pass == 2 && r2.program.runs[0].thread && !r2.program.runs[0].stop);
+        rn = post(r2.cuts, s, nullptr, &r2.program);
+        CHECK(!rn.contains(mc == Machine::Sodick ? QStringLiteral("T84") : QStringLiteral("E1231 ")) && !rn.contains(QStringLiteral("M00")));
+        // Baştan devam eden konturun kodu aynı
+        const Resume r3 = resume(cuts, s, {0, 0});
+        CHECK(r3.program.runs.size() == 6);
+        // Tutma bağı: telin takıldığı pasodan
+        Settings tb = s;
+        tb.tabs = true;
+        const Program night = schedule(cuts, tb);
+        const Resume r4 = resume(cuts, tb, {2, 5});
+        CHECK(r4.program.runs.size() == night.runs.size() && r4.program.day == night.day);
+        const Resume r5 = resume(cuts, tb, {night.day, 0});
+        CHECK(r5.program.day == 0 && r5.program.runs.size() == night.runs.size() - size_t(night.day));
+        CHECK(!post(r5.cuts, tb, nullptr, &r5.program).contains(QStringLiteral("TUTMA BAGLARI")));
+        // Ağızlı matriste boşluk yarım kaldıysa ağız için tel yeniden takılır
+        Settings st = s;
+        st.axes = Axes::Step; st.partHeight = 30; st.tp = 30;
+        const std::vector<Cut> sc = plan(d, st);
+        const Resume r6 = resume(sc, st, {0, 30});
+        CHECK(r6.program.runs.size() == schedule(sc, st).runs.size() && !r6.cuts[1].cont && r6.program.runs[1].thread);
+        rn = post(r6.cuts, st, nullptr, &r6.program);
+        CHECK(rn.count(mc == Machine::Sodick ? QStringLiteral(" T91;") : QStringLiteral(" M20 ")) == 3);
+    }
+}
+
 static void testLatheSpecial() {
     using namespace lathe;
     using lathe::Operation;
@@ -8605,6 +8724,7 @@ int main() {
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V083")) { testStepHoles(); testFaz5(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_WIRE")) { testWireEdm(); testWireV059(); testWireTabs(); testWireStep(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_ROUGH")) { testRoughV042(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_V096")) { testWireLand(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V095")) { testV095(tmp.path()); testLatheSpecial(); testTrials(tmp.path()); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V094")) { testV094(); testTrials(tmp.path()); testDrillEc(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V092")) { testV092(tmp.path()); testTrials(tmp.path()); testDrillEc(); return g_fail ? 1 : 0; }
@@ -8619,6 +8739,7 @@ int main() {
     testV094();
     testV095(tmp.path());
     testLatheSpecial();
+    testWireLand();
     testTrials(tmp.path());
     testPostTemplate(tmp.path());
     testArchive(tmp.path());

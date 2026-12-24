@@ -6,6 +6,7 @@
 #include "TelWindow.h"
 #include "CadImport.h"
 #include "NcCompareDialog.h"
+#include "WireResumeDialog.h"
 #include "WireSimDialog.h"
 #include "Updater.h"
 
@@ -347,6 +348,7 @@ void TelWindow::buildRibbon() {
         k->addLarge(act(Cmd::FeatFlat, QStringLiteral("Dik Kesim"), QStringLiteral("2 eksen, dik kesim"), QString(), [this] { if (m_wire) m_wire->setAxes(0); }), QStringLiteral("Dik\nkesim"));
         k->addCard(card(QStringLiteral("w_konik"), QStringLiteral("Konik"), QStringLiteral("Sabit açı (G51 / G52 A)"), [this] { if (m_wire) m_wire->setAxes(1); }));
         k->addCard(card(QStringLiteral("w_4eks"), QStringLiteral("4 eksen"), QStringLiteral("Üst / alt farklı profil (XYUV, STL)"), [this] { if (m_wire) m_wire->setAxes(2); }));
+        k->addCard(card(QStringLiteral("w_agiz"), QStringLiteral("Ağızlı matris"), QStringLiteral("Kesen ağız düz, altı konik boşluk"), [this] { if (m_wire) m_wire->setAxes(3); }));
         RibbonGroup *n = pg->addGroup(QStringLiteral("Gece ve simülasyon"));
         n->addLarge(act(Cmd::Machine, QStringLiteral("Tutma Bağı"), QStringLiteral("Göbekler küçük bağla tutulur: gece bütün konturlar kesilir, bağlar en sona kalır"), QString(), [this] { if (m_wire) m_wire->setTabs(!m_wire->currentSettings().tabs); }),
                     QStringLiteral("Tutma\nbağı"));
@@ -363,6 +365,12 @@ void TelWindow::buildRibbon() {
         ->addLarge(act(Cmd::Simulate, QStringLiteral("NC Kontrol"), QStringLiteral("Yazılan, elle değiştirilen ya da eski bir NC programını oku, çiz, hatalarını bul"), QString(),
                        [this] { openNcCheck(); }),
                    QStringLiteral("NC\nkontrol"));
+    {
+        auto *a = new QAction(art::line(QStringLiteral("step-forward")), QStringLiteral("Kaldığı Yerden Devam"), this);
+        a->setToolTip(QStringLiteral("Tel koptu ya da elektrik gitti: yalnız kalan kısmın programını hazırla"));
+        connect(a, &QAction::triggered, this, [this] { openResume(); });
+        pg->addGroup(QStringLiteral("Devam"))->addLarge(a, QStringLiteral("Kaldığı yerden\ndevam"));
+    }
     {
         RibbonGroup *g = pg->addGroup(QStringLiteral("Atölye"));
         auto *c = new QAction(art::line(QStringLiteral("git-compare")), QStringLiteral("NC Karşılaştır"), this);
@@ -601,6 +609,17 @@ WireSimDialog *TelWindow::openSim() {
         return nullptr;
     }
     auto *d = new WireSimDialog(m_drawing, m_wire->cuts(), m_wire->currentSettings(), this);
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    d->show();
+    return d;
+}
+
+WireResumeDialog *TelWindow::openResume() {
+    if (!m_wire || m_wire->cuts().empty()) {
+        QMessageBox::information(this, QStringLiteral("Kaldığı Yerden Devam"), QStringLiteral("Önce yarım kalan işin projesini aç ya da kesilecek konturları seç."));
+        return nullptr;
+    }
+    auto *d = new WireResumeDialog(m_wire);
     d->setAttribute(Qt::WA_DeleteOnClose);
     d->show();
     return d;
@@ -1106,6 +1125,43 @@ int TelWindow::selfTest() {
             delete sd;
         }
         m_wire->setTabs(false);
+    }
+    // Ağızlı matris ve kaldığı yerden devam
+    for (int machine : {0, 1}) {
+        const QJsonObject keep = m_wire->state();
+        QJsonObject o = keep;
+        o["machine"] = machine;
+        o["tp"] = 30.0; o["tn"] = 0.0; o["z1"] = 0.0; o["z2"] = 30.0; o["z5"] = 45.0;
+        o["land"] = 6.0; o["taper"] = 1.0; o["landSide"] = 0;
+        m_wire->restoreState(o);
+        const size_t plain = m_wire->cuts().size();
+        m_wire->setAxes(3);
+        check(m_wire->cuts().size() == 2 * plain, QStringLiteral("ağızlı matris: iki kesim olmalı"));
+        for (int k = 0; k < 4; ++k) QCoreApplication::processEvents();
+        if (machine == 0) dialogcheck::shoot(this, QStringLiteral("tel-agiz"));
+        if (WireSimDialog *sd = openSim()) {
+            check(sd->sim().pieces() == int(plain), QStringLiteral("ağızlı matris: düşen parça sayısı"));
+            sd->setTime(sd->total());
+            for (int k = 0; k < 6; ++k) QCoreApplication::processEvents();
+            if (machine == 0) dialogcheck::shoot(sd, QStringLiteral("tel-agiz-sim"));
+            delete sd;
+        }
+        m_wire->setAxes(0);
+        if (WireResumeDialog *rd = openResume()) {
+            int line = 0;  // köşeli ilk konturun kaba pasosunda ortadaki satır
+            const wire::Program pr = wire::schedule(m_wire->cuts(), m_wire->currentSettings());
+            for (const wire::NcMark &m : m_wire->marks())
+                if (m.seg == 4 && !line) line = m.n;
+            check(line > 0 && pr.runs[size_t(wire::resumeFromLine(m_wire->marks(), pr, line).run)].pass == 1, QStringLiteral("N satırından yer"));
+            rd->setLine(line);
+            for (int k = 0; k < 4; ++k) QCoreApplication::processEvents();
+            check(rd->plan().backwards && !rd->code().isEmpty() && rd->code() != m_wire->ncText(), QStringLiteral("devam programı"));
+            check(nc::read(rd->code(), nc::Dialect::Wire).count(nc::Issue::Error) == 0, QStringLiteral("devam programında hata"));
+            if (machine == 0) dialogcheck::shoot(rd, QStringLiteral("tel-devam"));
+            for (const QString &b : dialogcheck::clipped(rd)) check(false, QStringLiteral("kesik: ") + b);
+            delete rd;
+        }
+        m_wire->restoreState(keep);
     }
     {
         cost::Dialog cd(costJob(), this);

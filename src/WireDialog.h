@@ -34,6 +34,10 @@ public:
     // STL'den açılan parça: yükseklik bilgisi; üst profili farklı kontur varsa 4 eksen XYUV seçilir
     void setPartHeight(double h, bool hasUpper);
     void saveNcFile() { saveNc(); }
+    // Onay listesini gösterip kaydeder (devam programı da buradan)
+    bool saveCode(QWidget *parent, const QString &code, const QString &name, QStringList trials);
+    QString programName() const;
+    const std::vector<wire::NcMark> &marks() const { return m_marks; }  // N satırı -> paso
 
     // Çalışma adımı: 0 çizim / unsurlar (yalnız önizleme), 1 kesim (ayarlar + önizleme), 2 NC kod (önizleme + büyük kod alanı)
     void setStage(int stage);
@@ -82,7 +86,8 @@ private:
     QDoubleSpinBox *m_adj, *m_leadR, *m_noCoreDia, *m_noCoreStep;
     QComboBox *m_leadType, *m_order;
     QComboBox *m_axes, *m_uv;
-    QDoubleSpinBox *m_taper;
+    QDoubleSpinBox *m_taper, *m_land;
+    QComboBox *m_landSide;
     QLabel *m_axInfo;
     double m_height = 0;
     QCheckBox *m_noCore;
@@ -106,5 +111,6 @@ private:
     QLabel *m_info;
     QString m_nc;
     std::vector<wire::Cut> m_cuts;
+    std::vector<wire::NcMark> m_marks;
     bool m_loading = false;
 };
