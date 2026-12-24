@@ -49,14 +49,15 @@ std::vector<Tool> loadLatheLibrary() {
     }
     if (v.empty()) v = standardCatalog();
     // kayıtlı depoya sonradan gelen standart takımlar bir kez eklenir (v0.39 parmak frezeler, v0.82 kılavuzlar)
-    if (QSettings().value(QStringLiteral("lathe/libraryRev"), 0).toInt() < 3) {
+    if (const int rev = QSettings().value(QStringLiteral("lathe/libraryRev"), 0).toInt(); rev < 4) {
         for (const Tool &c : standardCatalog()) {
-            if (!c.endMill && !c.tap) continue;
+            const bool fresh = c.kind == ToolKind::Knurl || c.kind == ToolKind::Polygon || c.kind == ToolKind::Broach;  // v0.95
+            if (!fresh && (rev >= 3 || (!c.endMill && !c.tap))) continue;
             bool have = false;
             for (const Tool &t : v) have = have || (t.name == c.name && t.kind == c.kind);
             if (!have) v.push_back(c);
         }
-        QSettings().setValue(QStringLiteral("lathe/libraryRev"), 3);
+        QSettings().setValue(QStringLiteral("lathe/libraryRev"), 4);
         if (!b.isEmpty()) saveLatheLibrary(v);
     }
     return v;
@@ -166,12 +167,17 @@ LatheToolStoreDialog::LatheToolStoreDialog(QWidget *parent, bool selectMode) : Q
         {ToolKind::Parting, QStringLiteral("Kesme")}, {ToolKind::ODThread, QStringLiteral("Dış diş")},
         {ToolKind::IDThread, QStringLiteral("İç diş")}, {ToolKind::Drill, QStringLiteral("Matkap")},
         {ToolKind::CenterDrill, QStringLiteral("Punta")}, {ToolKind::LiveAxial, QStringLiteral("Tahrikli eksenel")},
-        {ToolKind::LiveRadial, QStringLiteral("Tahrikli radyal")}};
+        {ToolKind::LiveRadial, QStringLiteral("Tahrikli radyal")}, {ToolKind::Knurl, QStringLiteral("Tırtıl")},
+        {ToolKind::Polygon, QStringLiteral("Poligon kafası")}, {ToolKind::Broach, QStringLiteral("Kama kanalı kalemi")}};
     for (const auto &k : kinds) {
         Tool sample;
         sample.kind = k.first;
         if (k.first == ToolKind::IDTurn) { sample.shape = 'C'; sample.noseR = 0.4; }
         if (k.first == ToolKind::ODGroove || k.first == ToolKind::IDGroove || k.first == ToolKind::Parting) { sample.width = 3; sample.depthMax = 8; }
+        if (k.first == ToolKind::Knurl) { sample.width = 10; sample.dia = 20; }
+        if (k.first == ToolKind::Polygon) { sample.width = 6; sample.dia = 80; }
+        if (k.first == ToolKind::Broach) { sample.width = 6; sample.dia = 20; sample.depthMax = 4; }
+        if (int(k.first) >= int(ToolKind::Knurl)) sample.deriveHolder();
         auto *b = new QToolButton;
         b->setCheckable(true);  // Freze gibi: hiçbiri basılı değil = hepsi görünür
         b->setFixedHeight(36);

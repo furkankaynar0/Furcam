@@ -117,6 +117,7 @@ private:
     int g = -1;
     bool inc = false, perRev = false, invTime = false, css = false;
     double feed = 0, rpm = 0, vc = 0, cap = 0, m_dwell = 0;
+    bool cLock = false;  // torna: C ekseni frenli (kama kanalı vurma iş mili dönmeden keser)
     bool spindle = false, live = false, lengthOn = false, needLength = false, toolCalled = false;
     int m_comp = 0, plane = 17, tool = 0;
     bool polar = false;
@@ -398,7 +399,7 @@ private:
     void checkCut(Step::Type t) {
         if (t == Step::Rapid || m_d == Dialect::Wire || m_capture) return;
         if (feed <= 0) add(Issue::Error, m_line, QStringLiteral("nof"), QStringLiteral("F yazılmadan ilerleme hareketi"));
-        if (!spindle && !live) add(Issue::Error, m_line, QStringLiteral("nospindle"), QStringLiteral("İş mili dönmeden kesme hareketi (M03 / M04 yok)"));
+        if (!spindle && !live && !(cLock && !perRev)) add(Issue::Error, m_line, QStringLiteral("nospindle"), QStringLiteral("İş mili dönmeden kesme hareketi (M03 / M04 yok)"));
         if (m_d == Dialect::Mill && needLength && !lengthOn) {
             needLength = false;
             addEach(Issue::Error, m_line, QStringLiteral("nog43"), QStringLiteral("T%1 takım boyu telafisi açılmadan kesiyor (G43 H yok)").arg(tool));
@@ -583,6 +584,8 @@ private:
             case 29: if (!live) spindle = true; break;  // rijit kılavuz: iş milini G84 çevrimi döndürür
             case 13: case 14: if (m_d == Dialect::Lathe) live = true; else spindle = true; break;
             case 15: if (m_d == Dialect::Lathe) live = false; break;
+            case 67: cLock = false; break;
+            case 68: cLock = m_d == Dialect::Lathe; break;
             case 2: case 30: m_end = true; break;
             default: break;
             }
@@ -808,6 +811,7 @@ private:
             case 810: case 830: case 840: case 850: case 870: case 880: case 890: drillNew = cyc == 0; cyc = q / 10; break;
             case 900: case 920: case 940: box = q / 10; break;
             case 40: case 100: case 180: case 170: case 210: case 280: case 300: case 530: case 540: case 550: case 560: case 570: case 580: case 590: case 690: break;
+            case 512: case 502: break;  // poligon tornalama aç / kapat: hareketi değiştirmez
             case 200: add(Issue::Error, m_line, QStringLiteral("inch"), QStringLiteral("G20: program inç ölçüsünde")); break;
             default: unknownG(q);
             }
@@ -1011,11 +1015,11 @@ private:
         if (one == 76) {
             const double h = has('P') ? val('P') / 1000 : 0.5, q = has('Q') ? std::max(0.02, val('Q') / 1000) : 0.2;
             const double sg = nr < sr ? 1 : -1;  // dış diş: +, iç diş: -
-            const double top = nr + sg * h;
+            const double top = nr + sg * h, taper = has('R') ? val('R') : 0;  // konik diş: başlangıç ile son arasındaki yarıçap farkı
             const int n = std::clamp(int(std::ceil(h / q * h / q)), 1, 60);
             for (int k = 1; k <= n; ++k) {
                 const double r = top - sg * std::min(h, q * std::sqrt(double(k)));
-                latheTo(Step::Rapid, sx, r, c0);
+                latheTo(Step::Rapid, sx, r + taper, c0);
                 latheTo(Step::Thread, nz, r, c0);
                 latheTo(Step::Rapid, nz, sr, c0);
                 latheTo(Step::Rapid, sx, sr, c0);

@@ -9,6 +9,7 @@
 #include "DwgImport.h"
 #include "DxfNotice.h"
 #include "LatheDialogs.h"
+#include "LatheSketchDialog.h"
 #include "Lathe3D.h"
 #include "MachineModel.h"
 #include "Viewer.h"
@@ -90,7 +91,7 @@ QLabel *infoBox() {
     return l;
 }
 
-bool cAxisOp(OpKind k) { return isCDrill(k) || isCMill(k); }
+bool cAxisOp(OpKind k) { return isCDrill(k) || isCMill(k) || k == OpKind::KeySlot; }
 }
 
 namespace {
@@ -1008,11 +1009,37 @@ bool LatheWorkspace::useDrawing(const Drawing2D &d, const QString &name) {
     m_drawing = d;
     m_sourceRev = ++g_sourceRev;
     m_drawingName = name;
+    m_sketch = QJsonObject();
     m_job.source = 1;
     const bool first = !m_job.profile.valid();
     const bool ok = reextract();
     if (ok && (first || m_job.stock.diameter < 2 * m_job.profile.maxR)) stockFromProfile();
     return ok;
+}
+
+bool LatheWorkspace::useSketch(const QJsonObject &sketch) {
+    lathe::LatheSketch s;
+    s.fromJson(sketch);
+    const Drawing2D d = lathe::sketchDrawing(s);
+    if (d.empty()) return false;
+    const int ref = m_job.setup.datumRef, end = m_job.setup.datumEnd;
+    m_job.setup = ProfileSetup();
+    m_job.setup.datumRef = ref;
+    m_job.setup.datumEnd = end;
+    m_job.setup.drawAxis = 0;  // eksen Y = 0
+    syncStockToUi();
+    const bool ok = useDrawing(d, d.name);
+    m_sketch = sketch;
+    return ok;
+}
+
+void LatheWorkspace::sketchDialog() {
+    lathe::LatheSketch s;
+    if (m_job.source == 1) s.fromJson(m_sketch);
+    lathe::SketchDialog dlg(s, m_job.stock.diameter, this);
+    if (dlg.exec() != QDialog::Accepted) return;
+    if (m_job.source == 1 && dlg.sketch() == s) return;
+    useSketch(dlg.sketch().toJson());
 }
 
 bool LatheWorkspace::openDrawing(const QString &path) {
@@ -1707,6 +1734,18 @@ void LatheWorkspace::postSettingsDialog() {
     f->addRow(QStringLiteral("C ekseni açma kodu"), con);
     f->addRow(QStringLiteral("C ekseni kapama kodu"), coff);
     f->addRow(QStringLiteral("Tahrikli takım yönü"), live);
+    auto pair = [&](const QString &label, QLineEdit *a, QLineEdit *b) {
+        auto *h = new QHBoxLayout;
+        h->addWidget(a);
+        h->addWidget(b);
+        f->addRow(label, h);
+    };
+    pair(QStringLiteral("Rijit kılavuz kodu (eksende / tahrikli)"), tapM, liveTapM);
+    auto *polyOn = new QLineEdit(m_post.polyOnM), *polyOff = new QLineEdit(m_post.polyOffM);
+    auto *waveOn = new QLineEdit(m_post.waveOnM), *waveOff = new QLineEdit(m_post.waveOffM);
+    for (QLineEdit *e : {polyOn, polyOff, waveOn, waveOff}) e->setPlaceholderText(QStringLiteral("boş: yazılmaz"));
+    pair(QStringLiteral("Poligon aç / kapat"), polyOn, polyOff);
+    pair(QStringLiteral("Devir dalgalandırma aç / kapat"), waveOn, waveOff);
     // Çubuk sürücü ve parça tutucu
     auto *bar = new QCheckBox(QStringLiteral("Çubuk sürücü: program sonunda çubuk sür, başa dön"));
     bar->setChecked(m_post.barFeed);
@@ -1765,6 +1804,10 @@ void LatheWorkspace::postSettingsDialog() {
     m_post.liveDir = live->currentIndex() == 1 ? 14 : 13;
     m_post.tapM = tapM->text().trimmed().toUpper();
     m_post.liveTapM = liveTapM->text().trimmed().toUpper();
+    m_post.polyOnM = polyOn->text().trimmed().toUpper();
+    m_post.polyOffM = polyOff->text().trimmed().toUpper();
+    m_post.waveOnM = waveOn->text().trimmed().toUpper();
+    m_post.waveOffM = waveOff->text().trimmed().toUpper();
     m_post.workOffset = 54 + wo->currentIndex();
     m_post.barFeed = bar->isChecked();
     m_post.barStopStation = barSt->value();
@@ -1797,6 +1840,7 @@ QJsonObject LatheWorkspace::toJson() const {
         }
         o["drawing"] = items;
         o["drawingName"] = m_drawingName;
+        if (!m_sketch.isEmpty()) o["sketch"] = m_sketch;
     }
     return o;
 }
@@ -1855,6 +1899,7 @@ void LatheWorkspace::restoreProject(const QJsonObject &o, const Mesh *mesh, cons
         m_drawing.items.push_back(pl);
     }
     m_drawingName = o.value("drawingName").toString();
+    m_sketch = o.value("sketch").toObject();
     m_mesh = mesh ? *mesh : Mesh();
     m_sourceRev = ++g_sourceRev;
     m_modelName = o.value("modelName").toString(m_mesh.name);
@@ -1914,6 +1959,7 @@ LatheWorkspace::UndoState LatheWorkspace::undoState() const {
         src->drawing = m_drawing;
         src->modelName = m_modelName;
         src->drawingName = m_drawingName;
+        src->sketch = m_sketch;
         if (cadSource) std::tie(src->cadData, src->cadSuffix) = cadSource();
         src->rev = m_sourceRev;
         s.source = std::move(src);
@@ -2090,6 +2136,7 @@ void LatheWorkspace::applyUndo(const UndoState &s) {
         m_drawing = s.source->drawing;
         m_modelName = s.source->modelName;
         m_drawingName = s.source->drawingName;
+        m_sketch = s.source->sketch;
         m_sourceRev = s.source->rev;
         if (setCadSource) setCadSource(s.source->cadData, s.source->cadSuffix);
     }
@@ -2171,6 +2218,7 @@ void LatheWorkspace::newProject() {
     m_drawing = Drawing2D();
     m_modelName.clear();
     m_drawingName.clear();
+    m_sketch = QJsonObject();
     m_features.clear();
     m_featuresFound = false;
     m_selFeature = -1;
@@ -2194,7 +2242,11 @@ void LatheWorkspace::newProject() {
     viewsChanged(true);
 }
 
+void LatheWorkspace::simTo(double frac) { m_simSlider->setValue(int(frac * m_simSlider->maximum())); }
+
 void LatheWorkspace::demo(double frac) {
+    // FURCAM_LATHE_SPECIAL=1 tırtıl | 2 poligon | 3 kama kanalı
+    if (const int k = qEnvironmentVariableIntValue("FURCAM_LATHE_SPECIAL"); k > 0) { specialDemo(k, frac); return; }
     m_job.tools = standardTools();  // tanıtım işi hazır takımlarla
     refreshTools();
     // FURCAM_LATHE_CMILL=<step>: C ekseni freze örneği (STEP'ten unsur bul, alın/yan freze)

@@ -2,6 +2,7 @@
 #include "OpMemoryDialogs.h"
 #include "OpMemoryLathe.h"
 #include "LatheDialogs.h"
+#include "LatheSpecial.h"
 #include "OpForm.h"
 #include "OpShell.h"
 #include "Theme.h"
@@ -104,6 +105,9 @@ QIcon latheOpIcon(OpKind k, int size) {
     case OpKind::RoughProfile: pic = "t_kaba"; break;
     case OpKind::ThreadProfile: pic = "t_dis"; break;
     case OpKind::FinishGroove: pic = "t_kanal"; break;
+    case OpKind::Knurl: pic = "t_tirtil"; break;
+    case OpKind::Polygon: pic = "t_poligon"; break;
+    case OpKind::KeySlot: pic = "t_kama"; break;
     default: break;
     }
     if (pic)
@@ -566,6 +570,9 @@ QString helpFor(OpKind k) {
     case OpKind::FaceGrooveFinish: return QStringLiteral("Yan finish kanal: alın kanalının iç duvarı, dibi ve dış duvarı bitirilir.");
     case OpKind::CMillFace: return QStringLiteral("Alından freze: C freni çözülür (M67), G12.1 kutupsal enterpolasyonla eksenel parmak freze alındaki cebi, anahtar ağzını veya altıgeni Z pasolarıyla boşaltır. X çap, C (mm) hayali eksendir; G12.1 içinde G00 yazılmaz, boşta hareketler G01 hızlı ilerlemeyle.");
     case OpKind::CMillSide: return QStringLiteral("Yandan freze: radyal parmak frezeyle kama kanalı / çevre cebi. C bölüntülü yöntemde her pasoda C sabit (fren M68), takım Z boyunca keser; G07.1 yönteminde C, Z ve X birlikte (silindirik enterpolasyon).");
+    case OpKind::Knurl: return QStringLiteral("Tırtıl: teker iki yanda dönerek dişi ezer, talaş kaldırmaz. Alından başlıyorsa tekerin yarısı dışarıda dalar, dipte bekler, sonra boyuna yürür. Çap düz tırtılda adımın yarısı, çaprazda üçte ikisi kadar büyür.");
+    case OpKind::Polygon: return QStringLiteral("Poligon tornalama: parça dönerken poligon kafası aynı yönde iki katı hızla döner (G51.2 P1 Q2). 3 uç altıgen, 2 uç kare çıkarır. Yüzler çok hafif bombelidir, kafa çapı büyüdükçe düzleşir. Bu kod tezgahta denenmedi: önce Tezgah Denemeleri'ndeki boşta programı çalıştırın.");
+    case OpKind::KeySlot: return QStringLiteral("Delik içine kama kanalı: iş mili durur, C ekseni kilitlenir (M68), kalem her vuruşta biraz daha derin gidip gelir. Kanalın arkası açık olmalı ya da boşaltma kanalı bulunmalı. Bu kod tezgahta denenmedi: önce Tezgah Denemeleri'ndeki boşta programı çalıştırın.");
     default: return {};
     }
 }
@@ -918,9 +925,9 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
     auto *B = new Binder;
     OpParams &p = m_work.p;
     const OpKind k = op.kind;
-    const bool live = isCDrill(k) || isCMill(k);
+    const bool live = isCDrill(k) || isCMill(k) || k == OpKind::KeySlot;
     const bool hole = k == OpKind::Drill || k == OpKind::CenterDrill || k == OpKind::Tap || live;
-    const bool fixedRpm = isThreadKind(k) || k == OpKind::Drill || k == OpKind::CenterDrill || k == OpKind::Tap;
+    const bool fixedRpm = isThreadKind(k) || k == OpKind::Drill || k == OpKind::CenterDrill || k == OpKind::Tap || k == OpKind::Knurl || k == OpKind::Polygon;
     const bool faceGroove = k == OpKind::FaceGrooveRough || k == OpKind::FaceGrooveFinish;
     const bool turning = isProfileTurn(k) || k == OpKind::StraightTurn || k == OpKind::Face;
     const Tool *curTool = job.tool(p.station);
@@ -1078,24 +1085,151 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
                  {QStringLiteral("Takımdaki ayar"), QStringLiteral("Sol köşe (ayna tarafı)"), QStringLiteral("Sağ köşe (parça tarafı)")})
             ->setToolTip(QStringLiteral("Kesme katerini Z'de hangi köşesinden sıfırlıyorsanız onu seçin. NC'deki Z ölçüleri buna göre yazılır."));
         break;
-    case OpKind::ThreadOD: case OpKind::ThreadID: case OpKind::ThreadProfile:
-        B->dbl(f, QStringLiteral("Adım (hatve)"), p.pitch, 0.2, 10, 3, QStringLiteral("mm"));
-        B->dbl(f, internal ? QStringLiteral("Diş Çapı (nominal, dip)") : QStringLiteral("Diş Çapı (nominal)"), p.threadDia, 1, 1000, 3, QStringLiteral("mm"));
+    case OpKind::Knurl: {
+        QDoubleSpinBox *pt = B->dbl(f, QStringLiteral("Tırtıl Adımı"), p.pitch, 0.2, 5, 2, QStringLiteral("mm"), QStringLiteral("Tekerin adımı (0,8 / 1,0 / 1,2 ...)"));
+        auto *form = new QComboBox;
+        form->addItems({QStringLiteral("Düz (RAA)"), QStringLiteral("Çapraz (RGE)")});
+        form->setCurrentIndex(p.knurlCross ? 1 : 0);
+        f->addRow(QStringLiteral("Biçim"), form);
+        B->apply.push_back([form, &p] { p.knurlCross = form->currentIndex() == 1; });
+        QDoubleSpinBox *dia = B->dbl(f, QStringLiteral("Tırtıldan Önceki Çap"), p.knurlDia, 1, 1000, 3, QStringLiteral("mm"));
+        auto *after = new QLabel;
+        f->addRow(QStringLiteral("Tırtıldan sonra"), after);
+        auto sync = [pt, form, dia, after] {
+            after->setText(QStringLiteral("yaklaşık Ø%1").arg(dia->value() + pt->value() * (form->currentIndex() == 1 ? 0.67 : 0.5), 0, 'f', 2));
+        };
+        connect(pt, qOverload<double>(&QDoubleSpinBox::valueChanged), this, sync);
+        connect(dia, qOverload<double>(&QDoubleSpinBox::valueChanged), this, sync);
+        connect(form, qOverload<int>(&QComboBox::currentIndexChanged), this, sync);
+        sync();
+        B->dbl(f, QStringLiteral("Başlangıç Z"), p.knurlZ0, -2000, 100, 3, QStringLiteral("mm"));
+        B->dbl(f, QStringLiteral("Bitiş Z"), p.knurlZ1, -2000, 100, 3, QStringLiteral("mm"));
+        B->dbl(f, QStringLiteral("Dalma (0 = adımdan)"), p.knurlDepth, 0, 3, 3, QStringLiteral("mm"), QStringLiteral("Yarıçapta. 0: düz tırtılda adımın 0,25'i, çaprazda 0,33'ü"));
+        B->dbl(f, QStringLiteral("Dipte Bekleme"), p.dwell, 0, 10, 2, QStringLiteral("sn"));
+        B->dbl(f, QStringLiteral("Güvenlik Mesafesi"), p.clearance, 0.5, 50, 2, QStringLiteral("mm"));
+        break;
+    }
+    case OpKind::Polygon: {
+        auto *shape = new QComboBox;
+        for (int n : {4, 6, 8}) shape->addItem(QStringLiteral("%1 köşe").arg(n), n);
+        if (shape->findData(p.polySides) < 0) shape->addItem(QStringLiteral("%1 köşe").arg(p.polySides), p.polySides);
+        shape->setCurrentIndex(shape->findData(p.polySides));
+        f->addRow(QStringLiteral("Köşe Sayısı"), shape);
+        B->apply.push_back([shape, &p] { p.polySides = shape->currentData().toInt(); });
+        QDoubleSpinBox *af = B->dbl(f, QStringLiteral("Anahtar Ağzı"), p.polyAF, 2, 500, 3, QStringLiteral("mm"));
+        QDoubleSpinBox *dia = B->dbl(f, QStringLiteral("Önce Tornalanan Çap (0 = kütük)"), p.polyDia, 0, 1000, 3, QStringLiteral("mm"));
+        auto *info = new QLabel;
+        info->setWordWrap(true);
+        f->addRow(QStringLiteral("Çıkacak yüz"), info);
+        const double stockD = job.stock.diameter;
+        const Job *jp = &job;
+        auto sync = [=] {
+            const int n = shape->currentData().toInt();
+            const double full = af->value() / std::cos(3.14159265358979 / n), d = dia->value() > 0 ? dia->value() : stockD;
+            const Tool *t = jp->tool(m_work.p.station);
+            info->setText(QStringLiteral("Keskin köşe için Ø%1. %2").arg(full, 0, 'f', 2).arg(t ? QStringLiteral("Yüz ortada %1 mm bombeli.").arg(polygonBulge(af->value(), t->dia, n / 2, std::min(d, full)), 0, 'f', 3) : QString()));
+        };
+        connect(af, qOverload<double>(&QDoubleSpinBox::valueChanged), this, sync);
+        connect(dia, qOverload<double>(&QDoubleSpinBox::valueChanged), this, sync);
+        connect(shape, qOverload<int>(&QComboBox::currentIndexChanged), this, sync);
+        sync();
+        B->dbl(f, QStringLiteral("Başlangıç Z"), p.polyZ0, -2000, 100, 3, QStringLiteral("mm"));
+        B->dbl(f, QStringLiteral("Bitiş Z"), p.polyZ1, -2000, 100, 3, QStringLiteral("mm"));
+        B->dbl(f, QStringLiteral("Paso (yarıçapta)"), p.doc, 0.05, 10, 2, QStringLiteral("mm"));
+        B->dbl(f, QStringLiteral("Güvenlik Mesafesi"), p.clearance, 0.5, 50, 2, QStringLiteral("mm"));
+        B->check(f, QStringLiteral("Takım ters dönsün (Q-2)"), p.polyReverse, QStringLiteral("Kafa parçayla aynı yönde dönmeli. Boşta denemede ters dönüyorsa işaretleyin"));
+        break;
+    }
+    case OpKind::KeySlot: {
+        QDoubleSpinBox *bore = B->dbl(f, QStringLiteral("Delik Çapı"), p.keyBore, 4, 500, 3, QStringLiteral("mm"));
+        QDoubleSpinBox *w = B->dbl(f, QStringLiteral("Kanal Genişliği"), p.keyWidth, 1, 60, 3, QStringLiteral("mm"), QStringLiteral("Kalemin genişliği ile aynı olmalı"));
+        QDoubleSpinBox *t2 = B->dbl(f, QStringLiteral("Derinlik (delikten, t2)"), p.keyDepth, 0.1, 40, 3, QStringLiteral("mm"));
+        auto *std6885 = new QPushButton(QStringLiteral("DIN 6885'ten al"));
+        std6885->setToolTip(QStringLiteral("Delik çapına göre standart genişlik ve derinlik"));
+        f->addRow(QString(), std6885);
+        connect(std6885, &QPushButton::clicked, this, [bore, w, t2] {
+            const KeySize s = keyForBore(bore->value());
+            if (s.width > 0) { w->setValue(s.width); t2->setValue(s.depth); }
+        });
+        B->dbl(f, QStringLiteral("Başlangıç Z"), p.keyZ0, -2000, 100, 3, QStringLiteral("mm"));
+        B->dbl(f, QStringLiteral("Bitiş Z"), p.keyZ1, -2000, 100, 3, QStringLiteral("mm"), QStringLiteral("Boydan boya kanalda parçanın arkasını 2 mm geçsin"));
+        B->dbl(f, QStringLiteral("Vuruş Başına Dalma"), p.keyStep, 0.01, 0.5, 3, QStringLiteral("mm"));
+        B->integer(f, QStringLiteral("Boş Vuruş"), p.springPasses, 0, 10);
+        B->integer(f, QStringLiteral("Kanal Sayısı"), p.holeCount, 1, 60);
+        B->dbl(f, QStringLiteral("Başlangıç Açısı (C)"), p.startAngle, -360, 360, 2, QStringLiteral("°"));
+        B->dbl(f, QStringLiteral("Güvenlik Mesafesi"), p.clearance, 0.5, 50, 2, QStringLiteral("mm"));
+        break;
+    }
+    case OpKind::ThreadOD: case OpKind::ThreadID: case OpKind::ThreadProfile: {
+        QComboBox *stdC = nullptr, *sizeC = nullptr;
+        if (k != OpKind::ThreadProfile) {
+            stdC = B->combo(f, QStringLiteral("Standart"), p.threadStd, threadStdNames());
+            sizeC = new QComboBox;
+            sizeC->setMinimumWidth(130);
+            f->addRow(QStringLiteral("Ölçü"), sizeC);
+        }
+        QDoubleSpinBox *pitchS = B->dbl(f, QStringLiteral("Adım (hatve)"), p.pitch, 0.2, 10, 4, QStringLiteral("mm"));
+        QDoubleSpinBox *diaS = B->dbl(f, internal ? QStringLiteral("Diş Çapı (nominal, dip)") : QStringLiteral("Diş Çapı (nominal)"), p.threadDia, 1, 1000, 3, QStringLiteral("mm"));
         if (k == OpKind::ThreadProfile) {
             B->dbl(f, QStringLiteral("Bitişteki Çap (0 = silindirik)"), p.threadDia2, 0, 1000, 3, QStringLiteral("mm"), QStringLiteral("Konik diş: bitiş Z'deki nominal çap"));
             B->integer(f, QStringLiteral("Ağız Sayısı"), p.threadStarts, 1, 8);
             B->check(f, QStringLiteral("Yanaktan dalma"), p.flankInfeed, QStringLiteral("Her pasoda yanak açısı boyunca kayar (tek kenarla keser)"));
         }
         B->dbl(f, QStringLiteral("Başlangıç Z"), p.threadZ0, -2000, 100, 3, QStringLiteral("mm"));
-        B->dbl(f, QStringLiteral("Bitiş Z"), p.threadZ1, -2000, 100, 3, QStringLiteral("mm"));
-        B->dbl(f, QStringLiteral("Diş Yüksekliği (0 = ISO)"), p.threadDepth, 0, 10, 3, QStringLiteral("mm"));
+        QDoubleSpinBox *z1S = B->dbl(f, QStringLiteral("Bitiş Z"), p.threadZ1, -2000, 100, 3, QStringLiteral("mm"));
+        QDoubleSpinBox *taperS = nullptr;
+        if (k != OpKind::ThreadProfile) taperS = B->dbl(f, QStringLiteral("Koniklik (çapta, 1:16 = 0,0625)"), p.threadTaper, 0, 1, 5, QString(), QStringLiteral("0: silindirik. Konik dişte diş çapı başlangıç Z'sindeki çaptır, G76'ya R yazılır"));
+        QDoubleSpinBox *hS = B->dbl(f, QStringLiteral("Diş Yüksekliği (0 = ISO)"), p.threadDepth, 0, 10, 4, QStringLiteral("mm"));
         B->dbl(f, QStringLiteral("İlk Paso"), p.firstCut, 0.02, 2, 3, QStringLiteral("mm"));
         B->dbl(f, QStringLiteral("En Küçük Paso"), p.minCut, 0.005, 1, 3, QStringLiteral("mm"));
         B->dbl(f, QStringLiteral("Bitirme Payı"), p.finishAllow, 0, 0.5, 3, QStringLiteral("mm"));
         B->integer(f, QStringLiteral("Boş Paso Sayısı"), p.springPasses, 0, 5);
         if (k != OpKind::ThreadProfile) B->dbl(f, QStringLiteral("Çıkış Pahı"), p.chamferOut, 0, 9.9, 1, QStringLiteral("x adım"));
-        B->integer(f, QStringLiteral("Uç Açısı"), p.infeedAngle, 0, 80, QStringLiteral("°"));
+        QSpinBox *angS = B->integer(f, QStringLiteral("Uç Açısı"), p.infeedAngle, 0, 80, QStringLiteral("°"));
+        if (stdC) {
+            auto *turnTo = new QLabel;
+            turnTo->setWordWrap(true);
+            f->addRow(internal ? QStringLiteral("Diş öncesi delik") : QStringLiteral("Diş öncesi çap"), turnTo);
+            auto fill = [stdC, sizeC, internal] {
+                const QSignalBlocker b(sizeC);
+                sizeC->clear();
+                for (const ThreadSpec &s : threadTable(ThreadStd(stdC->currentIndex()), internal)) sizeC->addItem(s.size);
+                sizeC->setEnabled(sizeC->count() > 0);
+            };
+            auto note = [=] {
+                const double h = hS->value() > 0 ? hS->value() : (internal ? 0.5413 : 0.6134) * pitchS->value();
+                const double d = internal ? diaS->value() - 2 * h : diaS->value();
+                turnTo->setText(QStringLiteral("Ø%1%2").arg(d, 0, 'f', 2).arg(taperS->value() > 0 ? QStringLiteral(" alında, 1:%1 konik işlenmiş olmalı").arg(1 / taperS->value(), 0, 'g', 4) : QString()));
+            };
+            auto pick = [=, &p] {
+                const auto table = threadTable(ThreadStd(stdC->currentIndex()), internal);
+                const int i = sizeC->currentIndex();
+                if (i < 0 || i >= int(table.size())) return;
+                const ThreadSpec &s = table[size_t(i)];
+                pitchS->setValue(s.pitch); diaS->setValue(s.dia); hS->setValue(s.depth); angS->setValue(s.angle); taperS->setValue(s.taper);
+                if (s.length > 0) z1S->setValue(p.threadZ0 - s.length);
+            };
+            fill();
+            if (const int i = sizeC->findText(p.threadSize); i >= 0) sizeC->setCurrentIndex(i);
+            connect(stdC, qOverload<int>(&QComboBox::currentIndexChanged), this, [=] {
+                const double d = diaS->value();
+                fill();
+                // eldeki çapa en yakın ölçü
+                const auto table = threadTable(ThreadStd(stdC->currentIndex()), internal);
+                int best = -1;
+                for (int i = 0; i < int(table.size()); ++i)
+                    if (best < 0 || std::abs(table[size_t(i)].dia - d) < std::abs(table[size_t(best)].dia - d)) best = i;
+                sizeC->setCurrentIndex(best);
+                pick();
+                if (stdC->currentIndex() == 0) taperS->setValue(0);
+            });
+            connect(sizeC, qOverload<int>(&QComboBox::currentIndexChanged), this, pick);
+            for (QDoubleSpinBox *s : {pitchS, diaS, hS, taperS}) connect(s, qOverload<double>(&QDoubleSpinBox::valueChanged), this, note);
+            note();
+            B->apply.push_back([sizeC, &p] { p.threadSize = sizeC->currentText(); });
+        }
         break;
+    }
     case OpKind::Drill: case OpKind::CenterDrill:
         B->dbl(f, QStringLiteral("Derinlik (alından)"), p.depth, 0.1, 2000, 2, QStringLiteral("mm"));
         B->check(f, QStringLiteral("Derinlik tam çapta (uç konisi eklenir)"), p.fullDiaDepth);
@@ -1246,13 +1380,18 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
                            {QStringLiteral("Telafi (CAM)"), QStringLiteral("Kontrol (G41 / G42)"), QStringLiteral("Kapalı")});
         c->setToolTip(QStringLiteral("Telafi: uç radyusu yolda hesaplanır (ofset R=0, T=0).\nKontrol: parça profili G41/G42 ile yazılır (ofsette R ve T=3 dış / T=2 iç girilmeli).\nKapalı: parça profili telafisiz yazılır."));
     }
-    if (live) {
+    if (k == OpKind::KeySlot) {
+        B->dbl(fl, QStringLiteral("Vuruş Hızı (mm/dk)"), p.liveFeed, 100, 15000, 0);
+    } else if (live) {
         B->integer(fl, QStringLiteral("Tahrikli Devir"), p.liveRpm, 1, 12000, QStringLiteral("dev/dk"));
         if (!isTap(k)) B->dbl(fl, QStringLiteral("İlerleme (mm/dk)"), p.liveFeed, 1, 5000, 1);
     } else if (!isThreadKind(k) && !isTap(k)) {
         B->dbl(fl, QStringLiteral("İlerleme (mm/tur)"), p.feed, 0.005, 2, 3);
     }
     B->check(fl, QStringLiteral("Soğutma (M08)"), p.coolant);
+    if (opHasSpeedWave(k))
+        B->check(fl, QStringLiteral("Devri dalgalandır (M180)"), p.speedWave,
+                 QStringLiteral("Titreşim (tırlama) olan yerde devir sürekli az az değişir, ses kesilir. Oran ve süre tezgahın parametresindedir.\nTezgahta denenmedi: önce Tezgah Denemeleri'ndeki programı çalıştırın."));
     if (!live) {
         // devir tek yerde: G97 sabit devir (G50 / G96 yazılmaz). Eski kayıtlarda kesme hızından hesaplanan devir buraya alınır
         const double refD = rpmRefDia(m_work, job);
@@ -1725,7 +1864,7 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, bool libraryMode, 
     auto *hH = dbl(m_work.headL, 0, 100, 2);
     of1->addRow(QStringLiteral("Kafa Boyu l2"), hH);
     auto *w = dbl(m_work.width, 0.2, 30, 3);
-    of1->addRow(QStringLiteral("Kanal / Kesme Genişliği"), w);
+    of1->addRow(QStringLiteral("Kanal / Kesme / Teker Genişliği"), w);
     auto *dm = dbl(m_work.depthMax, 1, 200, 2);
     of1->addRow(QStringLiteral("En Büyük Derinlik"), dm);
     auto *ref = new QComboBox; ref->addItems({QStringLiteral("Sol köşe (ayna tarafı)"), QStringLiteral("Sağ köşe (alın tarafı)")});
@@ -1740,7 +1879,10 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, bool libraryMode, 
     liveType->setCurrentIndex(m_work.tap ? 2 : m_work.endMill ? 1 : 0);
     of1->addRow(QStringLiteral("Matkap / Tahrikli Uç Tipi"), liveType);
     auto *tapPitch = dbl(m_work.pitch, 0.1, 10, 3);
-    of1->addRow(QStringLiteral("Kılavuz Adımı"), tapPitch);
+    of1->addRow(QStringLiteral("Kılavuz / Tırtıl Adımı"), tapPitch);
+    auto *teeth = new QSpinBox; teeth->setRange(1, 12); teeth->setValue(m_work.teeth);
+    teeth->setToolTip(QStringLiteral("Çıkan köşe sayısı uç sayısının iki katıdır: 3 uç altıgen, 2 uç kare"));
+    of1->addRow(QStringLiteral("Poligon Uç Sayısı"), teeth);
     auto *flute = dbl(m_work.fluteLen, 0.5, 200, 2);
     of1->addRow(QStringLiteral("Kesme Boyu (freze)"), flute);
     auto *pic = new ToolPicture(&m_work);
@@ -1807,7 +1949,7 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, bool libraryMode, 
         m_work.dia = dia->value() * u; m_work.pointAngle = pa->value(); m_work.refLeft = ref->currentIndex() == 0;
         m_work.endMill = liveType->currentIndex() == 1 && m_work.isLive();
         m_work.tap = liveType->currentIndex() == 2 && (m_work.isLive() || m_work.kind == ToolKind::Drill); m_work.pitch = tapPitch->value() * u;
-        m_work.fluteLen = flute->value() * u;
+        m_work.fluteLen = flute->value() * u; m_work.teeth = teeth->value();
         m_work.vc = vc->value(); m_work.feed = fd->value(); m_work.doc = doc->value() * u;
         m_work.orient = std::max(0, og->checkedId()); m_work.orientAngle = oAng->value();
         m_work.handRight = hand->currentIndex() == 1; m_work.flipped = flip->isChecked();
@@ -1826,10 +1968,12 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, bool libraryMode, 
         const bool groove = m_work.kind == ToolKind::ODGroove || m_work.kind == ToolKind::IDGroove || m_work.kind == ToolKind::Parting;
         const bool holeT = m_work.kind == ToolKind::Drill || m_work.kind == ToolKind::CenterDrill || m_work.isLive();
         shape->setEnabled(turn); kap->setEnabled(turn); edge->setEnabled(turn || groove);
-        w->setEnabled(groove); dm->setEnabled(groove); ref->setEnabled(groove);
-        dia->setEnabled(holeT || m_work.kind == ToolKind::IDTurn || m_work.kind == ToolKind::IDThread);
+        const bool knurl = m_work.kind == ToolKind::Knurl, poly = m_work.kind == ToolKind::Polygon, broach = m_work.kind == ToolKind::Broach;
+        w->setEnabled(groove || knurl || poly || broach); dm->setEnabled(groove || broach); ref->setEnabled(groove || knurl || poly);
+        dia->setEnabled(holeT || m_work.kind == ToolKind::IDTurn || m_work.kind == ToolKind::IDThread || knurl || poly || broach);
+        teeth->setEnabled(poly);
         pa->setEnabled((m_work.kind == ToolKind::Drill || m_work.kind == ToolKind::CenterDrill) && !m_work.tap);
-        tapPitch->setEnabled(m_work.tap);
+        tapPitch->setEnabled(m_work.tap || knurl);
         liveType->setEnabled(m_work.isLive() || m_work.kind == ToolKind::Drill); flute->setEnabled(m_work.isLive() && m_work.endMill);
         oAng->setEnabled(m_work.orient == 3);
         epsL->setText(turn ? QStringLiteral("%1°").arg(m_work.insertAngle(), 0, 'f', 0) : QStringLiteral("-"));

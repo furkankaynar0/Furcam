@@ -24,6 +24,8 @@
 #include "MillMachine.h"
 #include "LatheFeatures.h"
 #include "LatheStrategy.h"
+#include "LatheSpecial.h"
+#include "LatheSketch.h"
 #include "LatheProject.h"
 #include "ImageRelief.h"
 #include "Material.h"
@@ -6286,6 +6288,216 @@ static bool insideMesh(const Mesh &m, const QVector3D &p) {
     return n % 2 == 1;
 }
 
+// v0.95 torna: tırtıl, poligon, kama kanalı vurma, konik boru dişi, devir dalgalandırma
+static void testLatheSpecial() {
+    using namespace lathe;
+    using lathe::Operation;
+    Job job;
+    QString err;
+    // Ø30x20 baş, Ø40 gövde, boydan boya Ø20 delik
+    Mesh m = revolve(Poly{{0, 15}, {-20, 15}, {-20, 20}, {-50, 20}}, Poly{{0, 10}, {-50, 10}}, 180);
+    job.setup.axis = 2;
+    CHECK(extractProfile(m, job.setup, job.profile, &err));
+    job.stock.diameter = 40; job.stock.length = 80; job.stock.faceAllow = 0; job.stock.grip = 25;
+    int st = 1;
+    for (const lathe::Tool &c : standardCatalog()) {
+        const bool want = (c.kind == ToolKind::Knurl && c.pitch == 1.0) || (c.kind == ToolKind::Polygon && c.teeth == 3) || (c.kind == ToolKind::Broach && (c.width == 5 || c.width == 6)) ||
+                          (c.kind == ToolKind::ODThread && c.insert == QStringLiteral("16ER AG60")) || (c.kind == ToolKind::IDThread && c.dia == 18) || c.holder.startsWith(QStringLiteral("PCLNR 2525M12"));
+        if (!want) continue;
+        lathe::Tool t = c;
+        t.station = st++;
+        lathe::Tool back;
+        back.fromJson(t.toJson());
+        CHECK(back.kind == t.kind && back.teeth == t.teeth && near(back.pitch, t.kind == ToolKind::Knurl ? 1.0 : back.pitch));
+        CHECK(!t.shape2D().empty() && !t.holder2D().empty());
+        job.tools.push_back(t);
+    }
+    auto run = [&](const Operation &op) { Job j = job; j.ops = {op}; return j; };
+    auto code = [&](const Operation &op, QStringList *w = nullptr) { return postFanuc(run(op), PostSettings(), w); };
+    {   // Profil Çiz: noktalar -> kesit -> torna profili
+        SketchError e;
+        LatheSketch sk;
+        sk.outer = {{40, 0, 0, 5, 1, 1}, {40, -30, 0, 5, 2, 2}, {60, -30}, {60, -80}};
+        sk.inner = {{20, 0, 0, 5, 1, 1}, {20, -80}};
+        LatheSketch back;
+        back.fromJson(sk.toJson());
+        CHECK(back == sk);
+        ProfileSetup su;
+        su.drawAxis = 0;
+        Profile pr;
+        CHECK(extractProfile2D(sketchDrawing(sk, &e), su, pr, &err) && e.ok());
+        CHECK(near(pr.maxR, 30, 0.01) && near(pr.zMin, -80, 0.01) && !pr.inner.empty());
+        CHECK(near(pr.outer.front().y(), 19, 0.01));  // 1 mm pah
+        for (int k = 0; k < 2; ++k) CHECK(extractProfile2D(sketchDrawing(sketchExample(k), &e), su, pr, &err) && e.ok());
+        LatheSketch bad = sk;
+        bad.outer[2].z = 5;                            // geri dönen Z
+        CHECK(sketchDrawing(bad, &e).empty() && !e.ok() && !e.inner);
+        bad = sk;
+        bad.outer[1].size = 200;                       // sığmayan radyus
+        CHECK(sketchDrawing(bad, &e).empty() && !e.ok());
+        bad = sk;
+        bad.inner[0].dia = bad.inner[1].dia = 45;      // delik dıştan büyük
+        CHECK(sketchDrawing(bad, &e).empty() && !e.ok());
+    }
+    auto dump = [](const QString &c) { if (qEnvironmentVariableIsSet("FURCAM_DUMP")) std::fprintf(stderr, "%s\n", qPrintable(c)); };
+    // Tırtıl: Ø40 gövdede önünde omuz yok (Ø30), teker yarım dışarıdan dalar
+    {
+        Operation op = makeOperation(OpKind::Knurl, job);
+        CHECK_NEAR(op.p.knurlDia, 40, 0.01);
+        CHECK(op.p.knurlZ0 < -19.9 && op.p.knurlZ1 < -49.9 && near(op.p.pitch, 1.0));
+        op.p.knurlZ1 = -40;
+        CHECK(compute(op, job, 0) && op.warnings.isEmpty());
+        double rMin = 1e9;
+        for (const lathe::Move &mv : op.moves) rMin = std::min(rMin, mv.r);
+        CHECK_NEAR(rMin, 19.75, 1e-6);
+        CHECK_NEAR(op.moves[2].z, -25, 1e-3);  // teker 10 mm: yarısı omuzdan taşar
+        const QString c = code(op);
+        dump(c);
+        CHECK(c.contains(QStringLiteral("X39.5")) && c.count(QStringLiteral("G04 U1.")) == 2);
+        CHECK(simulate(run(op)).warnings.isEmpty());
+        op.p.knurlCross = true;
+        CHECK(compute(op, job, 0));
+        CHECK_NEAR(op.moves[2].r, 20 - 1.0 / 3, 1e-6);
+        op.p.knurlZ0 = -30; op.p.knurlZ1 = -35;  // gövdenin ortasında, tekerden kısa
+        compute(op, job, 0);
+        CHECK(op.warnings.filter(QStringLiteral("kısa")).size() == 1);
+    }
+    // Poligon: AA 26 altıgen, köşeler Ø30'da
+    {
+        const Poly s = polygonSection(13, 80, 3, 0, 3600);
+        double area = 0, rMin = 1e9, rMax = 0;
+        for (size_t i = 0; i < s.size(); ++i) {
+            const QPointF a = s[i], b = s[(i + 1) % s.size()];
+            area += 0.5 * (a.x() * b.y() - a.y() * b.x());
+            rMin = std::min(rMin, std::hypot(a.x(), a.y())); rMax = std::max(rMax, std::hypot(a.x(), a.y()));
+        }
+        CHECK_NEAR(rMin, 13, 1e-6);
+        // bağımsız denetim: uç yolu parça koordinatında doğrudan
+        const double Rt = 40, a = 13 + Rt;
+        for (int k = 0; k < 3; ++k)
+            for (int i = 0; i < 360; ++i) {
+                const double th = i * 3.14159265358979 / 180, d = 2 * 3.14159265358979 * k / 3;
+                // merkez parça çevresinde -th döner, uç laboratuvarda aynı yönde 2 th + d
+                const double x = a * std::cos(-th) + Rt * std::cos(3.14159265358979 + d + 2 * th - th), y = a * std::sin(-th) + Rt * std::sin(3.14159265358979 + d + 2 * th - th);
+                const double r = std::hypot(x, y);
+                // uç hiçbir yerde kesitin içine girmez: aynı açıda kesit yarıçapı daha küçük ya da eşit
+                double f = std::atan2(y, x);
+                if (f < 0) f += 2 * 3.14159265358979;
+                const QPointF q = s[size_t(std::lround(f / (2 * 3.14159265358979) * 3600)) % 3600];
+                CHECK(r >= std::hypot(q.x(), q.y()) - 0.02);
+            }
+        const double flat = 2 * std::sqrt(3.0) * 13 * 13;
+        CHECK(area < flat && area > flat * 0.98);  // yüzler çok az bombeli: köşeye doğru içe döner
+        CHECK(polygonBulge(26, 80, 3, 40) > 0.01 && polygonBulge(26, 80, 3, 40) < 0.5);
+        CHECK(polygonBulge(26, 160, 3, 40) < polygonBulge(26, 80, 3, 40));
+
+        Operation op = makeOperation(OpKind::Polygon, job);
+        CHECK(op.p.polySides == 6 && near(op.p.polyDia, 30, 0.01) && near(op.p.polyAF, 25));
+        op.p.polyAF = 26; op.p.polyZ1 = -15;
+        CHECK(compute(op, job, 0));
+        const QString c = code(op);
+        dump(c);
+        CHECK(c.contains(QStringLiteral("M61 (POLIGON ACIK)\nG51.2 P1 Q2 ")) && c.contains(QStringLiteral("G50.2\nM62")) && c.contains(QStringLiteral("X26.")));
+        CHECK(trial::used(trial::Program::Lathe, c).contains(QStringLiteral("poligon")));
+        for (const nc::Issue &i : nc::read(c, nc::Dialect::Lathe).issues) { std::fprintf(stderr, "  poligon %d: %s\n", i.line, qPrintable(i.text)); CHECK(i.level != nc::Issue::Error); }
+        // 3 boyutta: Ø30 çubukta 15 mm boyunca altıgen kalır
+        Job j = run(op);
+        MilledStock ms;
+        ms.seek(j, 0, -1);
+        const Region bar{Poly{{-20, 0}, {0, 0}, {0, 15}, {-20, 15}}};
+        const double v = ms.remainingVolume(bar, 360), full = 3.14159265358979 * 225 * 20;
+        double clipped = 0;  // kesit ile Ø30 dairenin ortağı
+        for (size_t i = 0; i < s.size(); ++i) { const double r = std::min(15.0, std::hypot(s[i].x(), s[i].y())); clipped += 0.5 * r * r * 2 * 3.14159265358979 / 3600; }
+        CHECK_NEAR(v, full - (3.14159265358979 * 225 - clipped) * 15, full * 0.003);
+        op.p.polySides = 4;
+        CHECK(!compute(op, job, 0) && op.warnings.value(0).contains(QStringLiteral("2 uç gerekir")));
+    }
+    // Kama kanalı: Ø20 delik, 6x2,8, iki kanal
+    {
+        Operation op = makeOperation(OpKind::KeySlot, job);
+        CHECK(near(op.p.keyBore, 20, 0.01) && near(op.p.keyWidth, 6) && near(op.p.keyDepth, 2.8) && near(op.p.keyZ1, -52, 0.01) && near(job.tool(op.p.station)->width, 6));
+        op.p.holeCount = 2;
+        CHECK(compute(op, job, 0) && op.warnings.isEmpty());
+        const QString c = code(op);
+        dump(c);
+        CHECK(!c.contains(QRegularExpression(QStringLiteral("M0?3\\b|M13"))) && c.contains(QStringLiteral("G00 C180.")) && c.contains(QStringLiteral("X25.6")) && c.contains(QStringLiteral("F4000")));
+        CHECK(trial::used(trial::Program::Lathe, c).contains(QStringLiteral("kama-vurma")));
+        for (const nc::Issue &i : nc::read(c, nc::Dialect::Lathe).issues) { std::fprintf(stderr, "  kama %d: %s\n", i.line, qPrintable(i.text)); CHECK(i.level != nc::Issue::Error); }
+        CHECK_NEAR(op.moves[2].r, std::sqrt(91.0), 0.051);  // ilk vuruş köşelerden 0,05
+        Job j = run(op);
+        MilledStock ms;
+        ms.seek(j, 0, -1);
+        const Region tube{Poly{{-50, 10}, {0, 10}, {0, 20}, {-50, 20}}};
+        const double cut = 3.14159265358979 * (400 - 100) * 50 - ms.remainingVolume(tube, 720);
+        // delik kirişinin üstünde kalan alan: 6 x (12,8 - 10) + yay parçası
+        const double half = std::asin(0.3), seg = 100 * half - 3 * std::sqrt(91.0), one = 6 * (12.8 - std::sqrt(91.0)) - seg;
+        CHECK_NEAR(cut, 2 * one * 50, 0.02 * 2 * one * 50);
+        op.p.keyZ1 = -30;  // arkası kapalı
+        compute(op, job, 0);
+        CHECK(op.warnings.filter(QStringLiteral("boşaltma")).size() == 1);
+        CHECK(near(keyForBore(30).width, 8) && near(keyForBore(30.1).width, 10) && keyForBore(5).width == 0);
+    }
+    // Diş tabloları ve konik G76
+    {
+        for (int s = 1; s < int(ThreadStd::Count); ++s) CHECK(threadTable(ThreadStd(s), false).size() == threadTable(ThreadStd(s), true).size() && threadTable(ThreadStd(s), false).size() >= 9);
+        auto find = [](ThreadStd s, bool in, const char *n) {
+            for (const ThreadSpec &t : threadTable(s, in)) if (t.size == QString::fromLatin1(n)) return t;
+            return ThreadSpec();
+        };
+        const ThreadSpec npt = find(ThreadStd::NPT, false, "NPT 1/2"), r = find(ThreadStd::R, false, "R 1/2"), g = find(ThreadStd::G, false, "G 1/2"), tr = find(ThreadStd::Tr, true, "Tr 20x4");
+        CHECK_NEAR(npt.dia - 2 * npt.depth, 17.813, 0.01);  // ASME K0 = 0.7013 inç
+        CHECK_NEAR(npt.pitch, 1.8143, 1e-3);
+        CHECK_NEAR(r.dia, 20.955 - 8.2 / 16, 1e-6);
+        CHECK_NEAR(g.dia - 2 * g.depth, 18.631, 0.002);     // ISO 228 diş dibi
+        CHECK_NEAR(tr.dia, 20.5, 1e-9);
+        CHECK_NEAR(tr.dia - 2 * tr.depth, 16, 1e-9);
+        Operation op = makeOperation(OpKind::ThreadOD, job);
+        op.p.pitch = r.pitch; op.p.threadDia = r.dia; op.p.threadDepth = r.depth; op.p.infeedAngle = r.angle; op.p.threadTaper = r.taper;
+        op.p.threadZ0 = 0; op.p.threadZ1 = -13.2;
+        CHECK(compute(op, job, 0));
+        const QString c = code(op);
+        dump(c);
+        const auto mm = QRegularExpression(QStringLiteral("G76 X([0-9.]+) Z-13\\.2 R(-[0-9.]+) P")).match(c);
+        CHECK(mm.hasMatch());
+        CHECK_NEAR(mm.captured(1).toDouble(), r.dia - 2 * r.depth + 13.2 / 16, 0.002);
+        CHECK_NEAR(mm.captured(2).toDouble(), -(op.p.threadStartZ() + 13.2) / 32, 0.002);
+        CHECK(c.contains(QStringLiteral("55 Q")) && trial::used(trial::Program::Lathe, c).contains(QStringLiteral("konik-dis")));
+        Operation in = makeOperation(OpKind::ThreadID, job);
+        in.p.threadTaper = 1.0 / 16; in.p.threadDia = 24; in.p.pitch = 1.5; in.p.threadZ0 = 0; in.p.threadZ1 = -15;
+        CHECK(compute(in, job, 0));
+        const QString ci = code(in);
+        dump(ci);
+        CHECK(ci.contains(QRegularExpression(QStringLiteral("G76 X23\\.06\\d* Z-15\\. R0\\.6"))));
+        op.p.threadTaper = 0;
+        compute(op, job, 0);
+        CHECK(!code(op).contains(QRegularExpression(QStringLiteral("G76 X.* R"))));
+        // eski kayıtta alan yoksa silindirik
+        lathe::OpParams q;
+        QJsonObject o = q.toJson();
+        o.remove(QStringLiteral("threadTaper"));
+        lathe::OpParams q2;
+        q2.fromJson(o);
+        CHECK(q2.threadTaper == 0 && !q2.speedWave);
+    }
+    // Devir dalgalandırma: yalnız işaretli işlemde, kesmenin iki ucunda
+    {
+        job.stock.faceAllow = 1;
+        Operation op = makeOperation(OpKind::Face, job);
+        CHECK(compute(op, job, 0) && !code(op).contains(QStringLiteral("M180")));
+        op.p.speedWave = true;
+        const QString c = code(op);
+        CHECK(c.indexOf(QStringLiteral("M180")) > c.indexOf(QStringLiteral("G97 S")) && c.indexOf(QStringLiteral("M181")) > c.lastIndexOf(QStringLiteral("G01")));
+        CHECK(trial::used(trial::Program::Lathe, c).contains(QStringLiteral("devir-dalga")));
+        Operation th = makeOperation(OpKind::ThreadOD, job);
+        th.p.speedWave = true;
+        compute(th, job, 0);
+        CHECK(!code(th).contains(QStringLiteral("M180")));
+        lathe::OpParams r;
+        r.fromJson(op.p.toJson());
+        CHECK(r.speedWave);
+    }
+}
+
 // Tornada kılavuz: eksende G84 (M29), C ekseninde alından G84 / yandan G88, ön delik denetimi
 static void testLatheTap() {
     using namespace lathe;
@@ -8393,7 +8605,7 @@ int main() {
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V083")) { testStepHoles(); testFaz5(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_WIRE")) { testWireEdm(); testWireV059(); testWireTabs(); testWireStep(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_ROUGH")) { testRoughV042(); return g_fail ? 1 : 0; }
-    if (qEnvironmentVariableIsSet("FURCAM_TEST_V095")) { testV095(tmp.path()); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_V095")) { testV095(tmp.path()); testLatheSpecial(); testTrials(tmp.path()); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V094")) { testV094(); testTrials(tmp.path()); testDrillEc(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V092")) { testV092(tmp.path()); testTrials(tmp.path()); testDrillEc(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V090")) { testTrials(tmp.path()); testPostTemplate(tmp.path()); testArchive(tmp.path()); testZip(); return g_fail ? 1 : 0; }
@@ -8406,6 +8618,7 @@ int main() {
     testV092(tmp.path());
     testV094();
     testV095(tmp.path());
+    testLatheSpecial();
     testTrials(tmp.path());
     testPostTemplate(tmp.path());
     testArchive(tmp.path());

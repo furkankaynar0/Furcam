@@ -90,6 +90,10 @@ public:
     bool useModel(const Mesh &mesh);          // 3D model (STEP / STL)
     bool openDrawing(const QString &path);    // DXF / DWG
     bool useDrawing(const Drawing2D &d, const QString &name);
+    bool specialDemo(int kind, double frac);  // 1 tırtıl, 2 poligon, 3 kama kanalı
+    QStringList specialSelfTest();            // boş: sorun yok
+    void sketchDialog();                      // Profil çiz: noktalarla dış profil ve delik
+    bool useSketch(const QJsonObject &sketch);
     void loadTestPart();                      // örnek mil
     void addOperation(lathe::OpKind k, bool showDialog = true);
     void editOperation(int i);
@@ -205,6 +209,7 @@ private:
     void moveOp(int dir);
     void deleteOp();
     void simSeek(int globalMove);
+    void simTo(double frac);                  // kaydırıcıyla birlikte (0..1)
     void closeSim();
     void simUpdate();
     int simTotal() const;
@@ -230,6 +235,7 @@ private:
             Mesh mesh;
             Drawing2D drawing;
             QString modelName, drawingName;
+            QJsonObject sketch;
             QByteArray cadData;
             QString cadSuffix;
             int rev = 0;
@@ -251,6 +257,7 @@ private:
     Mesh m_mesh;              // 3D kaynak (kopya)
     Drawing2D m_drawing;      // 2D kaynak
     QString m_modelName, m_drawingName;
+    QJsonObject m_sketch;     // çizim Profil Çiz ile yapıldıysa noktaları (yeniden düzenlemek için)
     int m_sel = -1;
     int m_activeTool = 0;
     int insertIndexFor(int station) const;

@@ -122,6 +122,19 @@ const std::vector<Item> &items() {
         {QStringLiteral("cubuk"), Program::Lathe, QStringLiteral("Çubuk çekme ve seri döngü"), QStringLiteral("Ayna aç / kapa sırası, bekleme süreleri, WHILE döngüsü ve ekrandaki parça sayacı. Üç tur döner."),
          {chuck, QStringLiteral("Ayna boşken açılıp kapanabiliyor olsun; tezgah izin vermiyorsa çeneye uygun kısa bir parça bağla."), QStringLiteral("Z sıfırını ayna çenelerinden en az 100 mm öne al."), single},
          {QStringLiteral("Her turda ayna döner, durur, açılır, takım Z yönünde 20 mm öne gider, ayna kapanır."), QStringLiteral("Ayna tam durmadan açılmaz. Açılıyorsa bekleme süresini büyüt."), QStringLiteral("Parça sayacı 3'ü gösterir ve program biter.")}},
+        {QStringLiteral("poligon"), Program::Lathe, QStringLiteral("Poligon tornalama: M61 ve G51.2"), QStringLiteral("Poligon kafasının ana mille birlikte, iki katı hızla dönmesi. S100, kafa Ø150'nin içine girmez."),
+         {chuck, zero, QStringLiteral("Seçtiğin istasyonda poligon kafası (ya da ekseni mile paralel bir tahrikli tutucu) olsun."), single},
+         {QStringLiteral("Ayna 100 devirle, kafa 200 devirle döner. Kafaya bir işaret koy: ayna bir tur atarken kafa iki tur atmalı."), QStringLiteral("İkisi önden bakınca aynı yöne döner. Ters dönüyorsa işlem penceresinde \"Takım ters dönsün\" kutusunu işaretle."),
+          QStringLiteral("M61, G51.2 ve M62 için alarm çıkmaz. Çıkarsa bu özellik tezgahında kapalıdır: sorun olarak işaretle.")}},
+        {QStringLiteral("kama-vurma"), Program::Lathe, QStringLiteral("Kama kanalı vurma: kilitli C ile vuruş"), QStringLiteral("İş mili dururken C ekseninin frenlenmesi ve kalemin 4 m/dk ile gidip gelmesi. Z60 ile Z35 arasında beş vuruş."),
+         {chuck, zero, QStringLiteral("Seçtiğin istasyonda bir bara ya da kama kalemi olsun, ofseti girilmiş olsun."), single},
+         {QStringLiteral("C ekseni sıfıra gider ve kilitlenir, ayna elle dönmez."), QStringLiteral("Takım Z'de beş kez gidip gelir, her seferinde X 0,1 mm büyür. İş mili hiç dönmez."), QStringLiteral("İş mili dönmüyor alarmı çıkmaz.")}},
+        {QStringLiteral("devir-dalga"), Program::Lathe, QStringLiteral("Devir dalgalandırma: M180 ve M181"), QStringLiteral("Sabit devirde dönerken devrin sürekli az az değişmesi. S600, takım yerinde durur."),
+         {chuck, QStringLiteral("Çeneler S600 için uygun olsun, kapı kapalı olsun."), single},
+         {QStringLiteral("M180'den sonra ekrandaki gerçek devir 600'ün altında ve üstünde gidip gelir."), QStringLiteral("M181'den sonra 600'de sabit kalır."), QStringLiteral("Devir değişmiyorsa oran parametresi 0 olabilir: sorun olarak işaretle.")}},
+        {QStringLiteral("konik-dis"), Program::Lathe, QStringLiteral("Konik diş: G76 R"), QStringLiteral("Boru dişindeki R değerinin yönü. S200, adım 2 mm, Ø40'ın dışında ve Z40'ın önünde boşta."),
+         {chuck, zero, QStringLiteral("Seçtiğin istasyonda dış diş kateri olsun, ofseti girilmiş olsun."), single},
+         {QStringLiteral("Takım aynaya giderken X büyür (diş aynaya doğru kalınlaşır)."), QStringLiteral("X küçülüyorsa R'nin yönü terstir: sorun olarak işaretle."), QStringLiteral("Takım her pasodan sonra başa döner ve sonda Z80'e çıkar.")}},
         {QStringLiteral("tel-bag"), Program::Wire, QStringLiteral("Tutma bağı ve gece sırası"), QStringLiteral("20 mm arayla iki kare. Önce ikisi de bağa kadar, M00'dan sonra bağlar kesilir."),
          {dry, room, QStringLiteral("Kesim koşulları şu anki ayarlarından gelir.")},
          {QStringLiteral("İki kare de bağ yerine kadar çizilir, program durur."), QStringLiteral("Devam edince yalnız bağ yerleri kesilir, her bağdan sonra göbek için durur.")}},
@@ -217,6 +230,32 @@ QString code(const QString &id, const Machine &m) {
                       QStringLiteral("G00 X100. Z40."), QStringLiteral("M05 (AYNA DURDUR)"), QStringLiteral("G04 X2."), QStringLiteral("%1 (AYNA AC)").arg(s.barOpenM), QStringLiteral("G04 X1.5"),
                       QStringLiteral("G00 Z#102 (CEKME)"), QStringLiteral("%1 (AYNA KAPAT)").arg(s.barCloseM), QStringLiteral("G04 X1.5"), QStringLiteral("IF[#101LT#100]THEN #3901=#101"), QStringLiteral("#101=#101+1"),
                       QStringLiteral("END1")});
+    const QString m3 = s.spindleCCW ? QStringLiteral("M04") : QStringLiteral("M03");
+    if (id == QLatin1String("poligon")) {
+        QStringList b{QStringLiteral("G97 S100 %1").arg(m3), QStringLiteral("G00 X200. Z60.")};
+        if (!s.polyOnM.isEmpty()) b << s.polyOnM;
+        b << QStringLiteral("G51.2 P1 Q2") << QStringLiteral("G04 U20. (KAFA AYNANIN 2 KATI DONMELI)") << QStringLiteral("G01 X160. F1.") << QStringLiteral("Z40. F0.5") << QStringLiteral("G00 X200.") << QStringLiteral("G50.2");
+        if (!s.polyOffM.isEmpty()) b << s.polyOffM;
+        return turn(1916, QStringLiteral("POLIGON G51.2"), m, b << QStringLiteral("G00 Z80."));
+    }
+    if (id == QLatin1String("kama-vurma")) {
+        QStringList b;
+        if (!s.cAxisOn.isEmpty()) b << s.cAxisOn;
+        b << QStringLiteral("G28 H0.") << QStringLiteral("G98") << QStringLiteral("G00 C0.") << QStringLiteral("M68") << QStringLiteral("G00 X40. Z60.");
+        for (int i = 0; i < 5; ++i)
+            b << QStringLiteral("G00 X40.%1").arg(i) << QStringLiteral("G01 Z35. F4000") << QStringLiteral("G00 X39.") << QStringLiteral("Z60.");
+        b << QStringLiteral("Z80.") << QStringLiteral("M67");
+        if (!s.cAxisOff.isEmpty()) b << s.cAxisOff;
+        return turn(1917, QStringLiteral("KAMA KANALI VURMA"), m, b << QStringLiteral("G99"));
+    }
+    if (id == QLatin1String("devir-dalga"))
+        return turn(1918, QStringLiteral("DEVIR DALGALANDIRMA"), m,
+                    {QStringLiteral("G97 S600 %1").arg(m3), QStringLiteral("G00 X150. Z80."), QStringLiteral("Z70."), QStringLiteral("G04 U5."), QStringLiteral("%1 (DALGALANMA ACIK)").arg(s.waveOnM), QStringLiteral("G04 U20."),
+                     QStringLiteral("%1 (DALGALANMA KAPALI)").arg(s.waveOffM), QStringLiteral("G04 U5."), QStringLiteral("G00 Z90."), QStringLiteral("Z100.")});
+    if (id == QLatin1String("konik-dis"))
+        return turn(1919, QStringLiteral("KONIK DIS G76 R"), m,
+                    {QStringLiteral("G97 S200 %1").arg(m3), QStringLiteral("G00 X50. Z60."), QStringLiteral("G76 P020055 Q50 R0.03"), QStringLiteral("G76 X42. Z40. R-0.625 P1000 Q400 F2."), QStringLiteral("G00 X50."),
+                     QStringLiteral("Z80.")});
     if (id.startsWith(QLatin1String("tel-"))) return wireCode(id, m);
     return QString();
 }
@@ -257,6 +296,10 @@ QStringList used(Program p, const QString &nc, const QStringList &extra) {
         if (has("^G12\\.1")) out << QStringLiteral("kutupsal");
         if (has("^G07\\.1")) out << QStringLiteral("silindirik");
         if (has("^WHILE\\[")) out << QStringLiteral("cubuk");
+        if (has("^G51\\.2")) out << QStringLiteral("poligon");
+        if (has("^G76 X.*\\bR-?[0-9.]")) out << QStringLiteral("konik-dis");
+        if (nc.contains(QStringLiteral("(KAMA KANALI: DELIK")) || nc.contains(QStringLiteral("- KAMA KANALI VURMA)"))) out << QStringLiteral("kama-vurma");
+        if (nc.contains(QStringLiteral("DALGALANMA ACIK"))) out << QStringLiteral("devir-dalga");
     } else {
         if (has("\\bG5[12] A")) out << QStringLiteral("tel-konik");
         if (has("\\bU-?[0-9.]")) out << QStringLiteral("tel-4eksen");
