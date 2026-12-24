@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.93.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.94.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -87,7 +87,7 @@ add_library(furcamcore STATIC
   src/Features.cpp
   src/Strategies.cpp
   src/Undercut.cpp
-  src/PathEdit.cpp
+  src/PathEdit.cpp src/HoldingTabs.cpp
   src/Roughing.cpp
   src/PathOptions.cpp
   src/PathTransform.cpp

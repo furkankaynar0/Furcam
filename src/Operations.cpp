@@ -1,4 +1,5 @@
 #include "Operations.h"
+#include "HoldingTabs.h"
 #include "PathEdit.h"
 #include "Strategies.h"
 
@@ -445,6 +446,16 @@ bool computeContour(Operation &op, const MachiningContext &ctx, const Tool &tool
                 }
     }
     if (noCenter > 0) op.warnings << QStringLiteral("%1 yerde malzemeye dik dalış var; takım merkezden kesmiyorsa Yaklaşma tipini rampa / helis yapın.").arg(noCenter);
+    if (p.tabCount > 0 && op.type == OpType::Contour2D) {
+        const double h = std::min(p.tabHeight, p.topZ - p.bottomZ);
+        int missing = 0;
+        for (const Job &j : jobs) {
+            const auto t = tabs::place(j.rings.back(), j.closed, p.tabCount, p.tabWidth, R, R + w + 0.05, p.bottomZ + h);
+            missing += p.tabCount - int(t.size());
+            op.path.tabs.insert(op.path.tabs.end(), t.begin(), t.end());
+        }
+        if (missing > 0) op.warnings << QStringLiteral("Kontur kısa: %1 tutma köprüsü sığmadı.").arg(missing);
+    }
     return !op.path.empty();
 }
 
@@ -651,6 +662,7 @@ bool computeDrilling(Operation &op, const MachiningContext &ctx, const Tool &too
     c.tapLeft = p.tapLeft;
     c.tapRigid = p.tapRigid;
     c.tapFeedPct = p.tapFeedPct;
+    c.tapPeck = p.tapPeck;
     c.rPlane = std::max(2.0, double(ctx.stock.max.z()) + 1.0 - p.topZ);  // R düzlemi ham parçanın üstünde
     int filtered = 0;
     for (int gi : p.geometry) {
@@ -1984,6 +1996,7 @@ static bool computeOperation3(Operation &op, const MachiningContext &ctx) {
         op.p.topZ = before.topZ;
         op.p.bottomZ = before.bottomZ;
     }
+    const std::vector<Toolpath::Tab> tabList = op.path.tabs;
     // Ortak ayarlar: yön, sıra, bölgesel, derinlik sınırları, köşe yumuşatma, son paso, bağlantı / yaklaşma, işlem sonu
     if (ok) {
         if (op.type == OpType::PlungeRough) {
@@ -2000,6 +2013,11 @@ static bool computeOperation3(Operation &op, const MachiningContext &ctx) {
             op.warnings << QStringLiteral("Ayarlardan sonra takım yolu kalmadı.");
             ok = false;
         }
+    }
+    if (ok && !tabList.empty()) {  // giriş / çıkış hareketleri de eklendikten sonra
+        op.path.tabs = tabList;
+        if (const int n = tabs::apply(op.path)) op.path.notes << QStringLiteral("%1 tutma köprüsü: genişlik %2, yükseklik %3 mm").arg(n).arg(op.p.tabWidth).arg(op.p.tabHeight);
+        op.path.tabs.clear();
     }
     // Eklenen giriş / bağlantı hareketleri de korunan yüzeye yaklaşmasın
     if (ok && byFace && !op.p.guardFaces.empty()) ok = clipFaces({});

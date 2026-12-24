@@ -38,7 +38,8 @@ struct DrillCycle {
     bool retractToR = false;  // true: delikler arası R düzleminde (G99), false: başlangıç seviyesine (G98)
     bool tapLeft = false;     // Sol el kılavuz (G74)
     int tapRigid = -1;        // -1 post ayarı, 0 serbest (yüzer pens), 1 rijit (,R1)
-    double tapFeedPct = 100;  // Kılavuz F = devir x adım x yüzde
+    double tapFeedPct = 100;  // Kılavuz F = adım x yüzde
+    double tapPeck = 0;       // Gagalı kılavuz (Q): her seferinde bu kadar girip geri çıkar, 0 = tek seferde
     bool sub = false;         // Delik konumları yerel altprogramda (M98 H)
     bool returnStart = false; // Son delikten sonra ilk deliğin üstüne dön (Başa Dön)
 };
@@ -50,6 +51,9 @@ struct Toolpath {
     QStringList notes;                // G-koda işlem başında yorum olarak yazılan notlar
     std::vector<QVector3D> preDrill;  // Ön delik noktaları (dalış yerleri: X, Y, dip Z)
     std::vector<std::pair<size_t, QString>> codes;  // moves[i]'den önce yazılacak NC satırları (M3/M5, S, soğutma)
+    // Tutma köprüsü: merkez, yön, yarı boy (takım payı dahil), yana erişim ve üst Z. Yola tabs::apply işler
+    struct Tab { QPointF c, dir; double half = 0, reach = 0, top = 0; };
+    std::vector<Tab> tabs;
     float aY = 0, aZ = 0;             // 4. eksen (A) merkezi: A ile dönen hareketlerde yüzey uzunluğu için
     bool empty() const { return moves.empty() && cycles.empty(); }
     // k. hareketin uzunluğu; A değişiyorsa parça üzerindeki (yüzeydeki) uzunluk
@@ -374,7 +378,12 @@ struct OpParams {
     double holeDia = 0;           // Delik çapı (helisel; 0 = çizimdeki daire)
     int tapRigid = -1;            // Kılavuz çevrim tipi: -1 post ayarı, 0 serbest, 1 rijit
     double tapFeedPct = 100;
+    double tapPeck = 0;           // Gagalı kılavuz boyu (Q, mm; 0 = tek seferde)
     bool tapLeft = false;         // Çevrim yönü: sol el (G74)
+    // Tutma köprüsü (2D kontur): parça sac / plakadan tam ayrılmasın diye dipte kesilmeden kalan yerler
+    int tabCount = 0;             // kontur başına adet (0 = yok)
+    double tabWidth = 5;          // kalan genişlik (mm)
+    double tabHeight = 1;         // kesme dibinden yükseklik (mm)
     int rRef = 2;                 // Emniyet mesafesi referansı: 0 unsur (delik ağzı), 1 model üstü, 2 mevcut kütük
     int depthMode = 0;            // Derinlik: 0 tam, 1 şapka (havşa çapına kadar), 2 diş (diş boyu)
     int depthType = 0;            // Derinlik tipi: 0 uç nokta, 1 tam çap (uç boyu kadar derin)

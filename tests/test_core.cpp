@@ -3704,6 +3704,9 @@ static void testDrillEc() {
         CHECK(g.contains(" G84 ") && g.contains(",R1") && g.contains(QRegularExpression("G84 .* F1\\.5 ,R1")));
         const QString gl = post(make(7, six, [](OpParams &q) { q.tapLeft = true; q.tapRigid = 0; q.tapFeedPct = 95; q.rpm = 400; }));
         CHECK(gl.contains(" G74 ") && !gl.contains(",R1") && gl.contains("F1.425"));
+        const QString gp = post(make(7, six, [](OpParams &q) { q.tapPeck = 4.5; q.tapRigid = 1; q.rpm = 400; }));
+        CHECK(gp.contains(QRegularExpression("G84 X10\\. .* Q4\\.5 F1\\.5 ,R1")) && trial::used(trial::Program::Mill, gp).contains(QStringLiteral("kilavuz-gaga")));
+        CHECK(!trial::used(trial::Program::Mill, g).contains(QStringLiteral("kilavuz-gaga")));
         // Çevrimin F'si sonraki işleme kalmaz, okuyucu süreyi devir x adımla hesaplar
         const nc::Program np = nc::read(g, nc::Dialect::Mill);
         CHECK(np.count(nc::Issue::Error) == 0);
@@ -4776,7 +4779,7 @@ static void testTrials(const QString &dir) {
                 CHECK(s.level != nc::Issue::Error);
             }
             if (i.program == trial::Program::Mill) CHECK(!c.contains(QStringLiteral("M3")) || c.contains(QStringLiteral("M30")));
-            if (i.program == trial::Program::Mill && i.id != QStringLiteral("ters-aci") && i.id != QStringLiteral("kilavuz-freze")) CHECK(!QString(c).remove(QRegularExpression(QStringLiteral("\\([^)]*\\)"))).contains(QRegularExpression(QStringLiteral("Z(?!0\\n)"))));
+            if (i.program == trial::Program::Mill && i.id != QStringLiteral("ters-aci") && i.id != QStringLiteral("kilavuz-freze") && i.id != QStringLiteral("kilavuz-gaga")) CHECK(!QString(c).remove(QRegularExpression(QStringLiteral("\\([^)]*\\)"))).contains(QRegularExpression(QStringLiteral("Z(?!0\\n)"))));
             if (i.program == trial::Program::Lathe)
                 for (auto it = QRegularExpression(QStringLiteral("Z([0-9.-]+)")).globalMatch(QString(c).remove(QRegularExpression(QStringLiteral("\\([^)]*\\)")))); it.hasNext();) CHECK(it.next().captured(1).toDouble() >= 30);
         }
@@ -4802,6 +4805,87 @@ static void testTrials(const QString &dir) {
 }
 
 // v0.92: DXF'te spline, elips, blok, birim ve ters yüz; giriş / çıkışın düz parçası
+// v0.94: tutma köprüsü, gagalı kılavuz, işlemden başlatma
+static void testV094() {
+    Drawing2D dr;
+    Polyline2D rect;
+    rect.closed = true;
+    rect.pts = {{0, 0}, {80, 0}, {80, 50}, {0, 50}};
+    dr.items.push_back(rect);
+    Polyline2D circ;
+    circ.closed = circ.isCircle = true;
+    circ.center = {40, 25};
+    circ.diameter = 30;
+    appendArc(circ.pts, circ.center, 15, 0, 2 * M_PI, true, 0.01);
+    circ.pts.pop_back();
+    dr.items.push_back(circ);
+    Bounds model;
+    model.expand({0, 0, 0});
+    model.expand({80, 50, 6});
+    ToolLibrary lib = ToolLibrary::defaults();
+    lib.tools[0].type = ToolType::FlatEndMill;
+    lib.tools[0].diameter = 8;
+    lib.tools[0].cornerRadius = 0;
+    MachiningContext ctx = makeCtx(nullptr, &dr, &lib, model, 0);
+    ctx.stock.min = QVector3D(-15, -15, -0.5f);
+    ctx.stock.max = QVector3D(95, 65, 6);
+    for (int item : {0, 1})
+        for (int approach : {0, 3})
+            for (bool regional : {true, false}) {
+                Operation o;
+                o.type = OpType::Contour2D;
+                o.p = defaultParams(OpType::Contour2D, ctx);
+                o.p.toolNumber = lib.tools[0].number;
+                o.p.geometry = {item};
+                o.p.modelType = 1;
+                o.p.zFromFeatures = false;
+                o.p.side = item ? ContourSide::Inside : ContourSide::Outside;
+                o.p.allowance = 0;
+                o.p.topZ = 6;
+                o.p.bottomZ = -0.5;
+                o.p.stepDown = 2;
+                o.p.approach = approach;
+                o.p.regional = regional;
+                o.p.finalStepPct = item ? 0 : 20;
+                Operation plain = o;
+                CHECK(computeOperation(plain, ctx));
+                o.p.tabCount = 4;
+                o.p.tabWidth = 6;
+                o.p.tabHeight = 1.5;
+                CHECK(computeOperation(o, ctx) && o.path.notes.join(' ').contains(QStringLiteral("4 tutma")));
+                // Kesme bandının ortası boyunca kalan yükseklik: dördünde 1,0'e kadar malzeme, aralarında boş
+                const SimResult r = simulate({&o}, ctx, 0.25, 0.35);
+                const SimResult q = simulate({&plain}, ctx, 0.25, 0.35);
+                CHECK(r.rapidCollisions == q.rapidCollisions && r.gougeCells == q.gougeCells);
+                std::vector<double> hs;
+                const double R = 4;
+                const int N = 2000;
+                for (int k = 0; k < N; ++k) {
+                    const double t = double(k) / N;
+                    QPointF p;
+                    if (item) p = QPointF(40 + (15 - R) * std::cos(2 * M_PI * t), 25 + (15 - R) * std::sin(2 * M_PI * t));
+                    else {
+                        double s = t * 260;
+                        if (s < 80) p = {s, -R};
+                        else if ((s -= 80) < 50) p = {80 + R, s};
+                        else if ((s -= 50) < 80) p = {80 - s, 50 + R};
+                        else p = {-R, 50 - (s - 80)};
+                    }
+                    hs.push_back(r.stock.sample(p.x(), p.y()));
+                }
+                int runs = 0;
+                for (int k = 0; k < N; ++k) {
+                    const bool a = hs[size_t(k)] > 0.9, b = hs[size_t((k + 1) % N)] > 0.9;
+                    runs += !a && b;
+                    CHECK(hs[size_t(k)] < 1.1);
+                }
+                CHECK(runs == 4);
+                // Kalan köprü genişliği (düz kenarda) 6 mm
+                if (!item) CHECK(near(double(std::count_if(hs.begin(), hs.end(), [](double h) { return h > 0.9; })) * 260 / N, 24, 1.5));
+                for (size_t k = 1; k < o.path.moves.size(); ++k) CHECK((o.path.moves[k].p - o.path.moves[k - 1].p).length() > 1e-5f);
+            }
+}
+
 static void testV092(const QString &dir) {
     auto dxf = [&](const QByteArray &units, const QByteArray &blocks, const QByteArray &ents) {
         const QString p = dir + QStringLiteral("/v092.dxf");
@@ -8161,6 +8245,7 @@ int main() {
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V083")) { testStepHoles(); testFaz5(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_WIRE")) { testWireEdm(); testWireV059(); testWireTabs(); testWireStep(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_ROUGH")) { testRoughV042(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_V094")) { testV094(); testTrials(tmp.path()); testDrillEc(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V092")) { testV092(tmp.path()); testTrials(tmp.path()); testDrillEc(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V090")) { testTrials(tmp.path()); testPostTemplate(tmp.path()); testArchive(tmp.path()); testZip(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V089")) { testSimV089(); testUndercut(); return g_fail ? 1 : 0; }
@@ -8170,6 +8255,7 @@ int main() {
     if (qEnvironmentVariableIsSet("FURCAM_TEST_TOOLS")) { testToolsPerProject(tmp.path()); return g_fail ? 1 : 0; }
     testSafety(tmp.path());
     testV092(tmp.path());
+    testV094();
     testTrials(tmp.path());
     testPostTemplate(tmp.path());
     testArchive(tmp.path());

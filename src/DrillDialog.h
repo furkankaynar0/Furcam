@@ -30,7 +30,7 @@ private:
     // Genel
     QButtonGroup *m_model = nullptr, *m_strategy = nullptr;
     QLineEdit *m_comment = nullptr;
-    QDoubleSpinBox *m_holeDia = nullptr, *m_dwell = nullptr, *m_tapPct = nullptr;
+    QDoubleSpinBox *m_holeDia = nullptr, *m_dwell = nullptr, *m_tapPeck = nullptr, *m_tapPct = nullptr;
     QComboBox *m_tapType = nullptr, *m_tapDir = nullptr;
     // Derinlik
     QButtonGroup *m_rRef = nullptr, *m_depthMode = nullptr, *m_depthType = nullptr;

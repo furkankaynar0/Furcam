@@ -57,6 +57,7 @@ public:
     class NcCheckDialog *openNcCheck(const QString &file = QString());  // NC Kontrol: kodu oku, çiz, talaş kaldır
     std::function<struct NcMaterialResult(const nc::Program &, const std::function<bool(double)> &)> ncMaterial() const;
     // Kaydedilecek kodun parçaları: her bağlama ayrı, çoklu parçada yalnız ilk parça (MainWindowSave.cpp)
+    std::vector<ncsave::Part> ncSaveSyntax(const QString &fullCode);  // yalnız satır denetimi
     std::vector<ncsave::Part> ncSaveParts(const QString &fullCode);
     // Modelin yeni hali: işlemler ve bağlamalar kalır (MainWindowRevise.cpp)
     bool reviseModel(const QString &path, bool ask = true);
@@ -113,6 +114,7 @@ public:
     void setPartLayout(const PartLayout &l);
     void setupDemo();  // ekran görüntüsü
     void undercutDemo();
+    void tabDemo(bool dialog);  // tutma köprülü kontur
     void backgroundDemo();
     void reviseDemo();
     void pathEditDemo(int pass);
@@ -168,6 +170,8 @@ private:
     // Planda kullanılan depo takımlarına T verip programa ekler. map: geçici numara -> T. Vazgeçilirse false
     bool assignToolNumbers(const ToolLibrary &planned, const std::vector<int> &numbers, bool ask, std::map<int, int> &map);
     // G kodu üretir (dosyaya yazmadan); işlem yoksa false
+    void saveFromOp(int op);  // programı bu işlemden başlayarak kaydeder (takım kırıldı, iş yarıda kaldı)
+    int m_startOp = -1;       // >= 0: kod etkin bağlamanın bu işleminden başlar
     bool generateGcode(QString &code, QStringList &warnings, const QString &programName, bool allSetups = true);
     void onGcodePreview();
     void onPostSettings();
