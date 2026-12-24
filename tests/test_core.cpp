@@ -4741,7 +4741,13 @@ static void testPostTemplate(const QString &dir) {
 }
 
 // Tezgah denemeleri: programlar hatasız okunur, güvenli bölgede kalır, kullandığı kod tanınır; sonuç uyarıyı kapatır
-static void testTrials() {
+static void testTrials(const QString &dir) {
+    // Sonuçlar QSettings'te: firma adı olmadan Windows'ta hiçbir şey saklanmaz; kayıt defteri yerine geçici ini
+    const QString org = QCoreApplication::organizationName();
+    const QSettings::Format format = QSettings::defaultFormat();
+    QCoreApplication::setOrganizationName(QStringLiteral("FurCamSinama"));
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir + QStringLiteral("/ayar"));
     using namespace trial;
     trial::Machine m;
     m.wire = wire::defaults(wire::Machine::Sodick);
@@ -4782,7 +4788,10 @@ static void testTrials() {
     trial::setResult(id, {State::Works, QDate(2026, 12, 24), QString()});
     CHECK(trial::warnings(trial::Program::Mill, nc).isEmpty());
     trial::setResult(id, keep);
+    CHECK(QFile::exists(QFileInfo(QSettings().fileName()).absoluteFilePath()) && QSettings().fileName().startsWith(dir));
     CHECK(trial::warnings(trial::Program::Mill, QStringLiteral("G0 X0.\nG1 Z-1. F100\nM30")).isEmpty());
+    QSettings::setDefaultFormat(format);
+    QCoreApplication::setOrganizationName(org);
 }
 
 // İş arşivi: klasör adları, yarım kayıt, arama, eski kaydın durması
@@ -8052,14 +8061,14 @@ int main() {
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V083")) { testStepHoles(); testFaz5(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_WIRE")) { testWireEdm(); testWireV059(); testWireTabs(); testWireStep(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_ROUGH")) { testRoughV042(); return g_fail ? 1 : 0; }
-    if (qEnvironmentVariableIsSet("FURCAM_TEST_V090")) { testTrials(); testPostTemplate(tmp.path()); testArchive(tmp.path()); testZip(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_V090")) { testTrials(tmp.path()); testPostTemplate(tmp.path()); testArchive(tmp.path()); testZip(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V089")) { testSimV089(); testUndercut(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V088")) { if (qEnvironmentVariable("FURCAM_TEST_V088") != "yuzey") testRestV088(); testFacesV088(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_ZRANGE")) { testLatheZRange(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LATHE")) { testLathe(); testLatheInternalExit(); testLatheFeatures(); testLatheCycles(); testLatheV038(); testLatheHolders(); testLatheCMill(); testLatheZRange(); if (qEnvironmentVariableIsEmpty("FURCAM_TEST_LATHE_ONLY")) testCadImport(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_TOOLS")) { testToolsPerProject(tmp.path()); return g_fail ? 1 : 0; }
     testSafety(tmp.path());
-    testTrials();
+    testTrials(tmp.path());
     testPostTemplate(tmp.path());
     testArchive(tmp.path());
     testZip();
