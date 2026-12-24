@@ -29,7 +29,7 @@ public:
 
     // Komut şeridinin eylemleri
     QAction *toolAction(ModelView::Tool t) const { return m_toolActs.value(int(t)); }
-    enum Command { CExtrude, CCut, CRevolve, CSweep, CLoft, CHole, CFillet, CChamfer, CShell, CDraft, CPattern, CMirror, CCombine, CBlock, CCylinder, CRemoveFaces, CTransform, CMold, CSketch, CommandCount };
+    enum Command { CExtrude, CCut, CRevolve, CSweep, CLoft, CHole, CFillet, CChamfer, CShell, CDraft, CPattern, CMirror, CCombine, CBlock, CCylinder, CRemoveFaces, CTransform, CMold, CStandard, CGear, CSketch, CommandCount };
     QAction *command(Command c) const { return m_cmdActs.value(int(c)); }
     QAction *checkAction() const { return m_check; }     // Çıkma kontrolü (açık / kapalı)
     QAction *drawingAction() const { return m_drawing; } // Teknik resim
@@ -57,7 +57,7 @@ public:
     bool importFile(const QString &path);
     bool isSketching() const { return m_view->sketchId() != 0; }
     // Tanıtım parçaları (belge görüntüsü ve test)
-    void buildDemo(int stage);                // 1 çizim, 2 yükseltme penceresi açık, 3 bitmiş model, 4 kapak (çıkma kontrolü), 5 kapağın kalıbı, 6 kapağın teknik resmi
+    void buildDemo(int stage);                // 1 çizim, 2 yükseltme penceresi açık, 3 bitmiş model, 4 kapak (çıkma kontrolü), 5 kapağın kalıbı, 6 kapağın teknik resmi, 7 yan maçalı kalıp, 8 kalıp elemanları, 9 dişli
     bool selfTest(QString *why);
 
 signals:
@@ -113,6 +113,10 @@ private:
     void sketchCombo(const char *key, const QString &label);
     void extrudePanel(ModelFeature &f);
     void holePanel(ModelFeature &f);
+    void pointList(const ModelFeature &f, bool sketchCenters);   // deliklerin / elemanların yerleri
+    void standardPanel(ModelFeature &f);
+    void gearPanel(ModelFeature &f);
+    void saveGearDxf();
     void edgePanel(ModelFeature &f);
     void patternPanel(ModelFeature &f);
     void refreshNote();

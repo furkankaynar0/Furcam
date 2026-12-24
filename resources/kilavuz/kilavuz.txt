@@ -215,8 +215,35 @@ Sonraki tahminler, tezgah kağıdı ve maliyet bu ölçümlere göre düzelir. B
 4 **Parçaya aktar** ile işleme bölümüne geçir.
 - STEP parça da açılıp düzenlenebilir.
 - **Çıkma kontrolü** kalıptan çıkmayacak yüzeyleri kırmızı gösterir.
-- **Kalıp ayır** parçadan alt ve üst blok yapar. Bölme yüzeyi düzdür.
+- **Kalıp ayır** parçadan alt ve üst blok yapar. Bölme yüzeyi düzdür. Yandan delik ya da cep varsa **Yan maça çıkar**'ı aç: {kalip-elemani}
+- **Kalıp elemanı** kolon, burç, itici, cıvata ve pim koyar, deliğini açar.
+- **Dişli çark** modül ve diş sayısından düz dişli çizer: {disli}
 - **Teknik resim** ölçülü PDF ve DXF yazar.
+
+@ kalip-elemani | F | Modelleme | Yan maça ve kalıp elemanları | F6 | sürgü yan maça kolon burç itici pim cıvata merkezleme kalıp ters açı
+= Yan maça (sürgü)
+1 Parça açıkken **Kalıp ayır**'a bas, **Yan maça çıkar**'ı aç.
+2 Program ters açılı yeri ve çıkacağı yönü kendisi bulur. Altta sürgünün kaç mm açılması gerektiği yazar.
+3 Üstten **Yan** seçilince yalnız sürgüler kalır. **Yüzü yukarı çevir** ile frezede işlenecek hale gelir.
+- **Kenar payı:** sürgü yüzünün delikten taşması. **Yan yüz açısı:** açılırken sürtmemesi için.
+! Parçanın içinde kalan ters açı yandan çıkmaz. Program uyarır, orada eğik itici ya da parçada değişiklik gerekir.
+= Kalıp elemanları
+1 Blok ya da plaka açıkken **Kalıp elemanı**'na bas, türünü ve ölçüsünü seç.
+2 Oturacağı yüzeye tıkla, yerini X ve Y kutularına yaz. **Simetrik dört köşe yap** dördünü birden dizer.
+3 **Yalnız delik** seçersen gövde çizilmez, frezeye temiz plaka gider.
+- İtici için bloğun alt yüzeyine tıkla. Pimin boyu kalıp yüzeyine kadar kendiliğinden gelir.
+- Kolon ve burç plakanın arka yüzünden, başı gömülü konur.
+! Ölçüler ISO standardındandır. Aldığın markanın kataloğu farklıysa kutulardan düzelt.
+
+@ disli | F | Modelleme | Dişli çark | F6 | dişli modül diş sayısı evolvent kama kanalı tel erozyon dxf iç dişli
+1 **Dişli çark**'a bas, modülü ve diş sayısını yaz.
+2 Genişliği ve delik çapını gir. **Kama kanalı** delik çapına göre DIN 6885'ten gelir.
+3 Telde kesmek için **Tel Erozyon için DXF kaydet**'e bas, dosyayı FurCam Tel'de aç.
+- Altta bölüm dairesi, diş ucu, diş dibi ve **diş üstü ölçüsü** yazar. Kesilen dişliyi diş mikrometresiyle bununla karşılaştır.
+- **Diş boşluğu** dişi inceltir. 0 iken eşiyle boşluksuz çalışır.
+- 17 dişten azında diş dibi oyulur. **Profil kaydırma**'ya 0,3 ile 0,5 arası yaz.
+- **Çıkar** seçilince iç dişli açılır.
+! Yalnız düz dişli çizer, helis dişli yoktur.
 
 @ parca-t | T | Parça | Kütük, model ve tezgah ayarı | T1 | kütük çubuk çap boy alın payı bağlama profil
 - **Model Aç** dönme profilini modelden çıkarır. **Çizim Aç** yarım profil ya da tam kesit çizimi alır.

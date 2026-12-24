@@ -309,6 +309,7 @@ void MainWindow::restoreState(UndoState &s) {
     m_selectedOp = s.selectedOp;
     m_stock = s.stock;
     m_material = s.material;
+    if (m_maxRpm != s.maxRpm) QSettings().setValue(QStringLiteral("machine/maxRpm"), s.maxRpm);
     m_maxRpm = s.maxRpm;
     if (post) setPostUi(s.post);
     if (m_selectedOp >= static_cast<int>(m_ops.size())) m_selectedOp = -1;
