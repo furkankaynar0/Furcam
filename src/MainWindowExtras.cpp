@@ -1,5 +1,6 @@
 // Freze: işlem şablonları, saklanan kesme değerleri, tezgah başı kağıdı
 #include "Guide.h"
+#include "TrialDialog.h"
 #include "BugReport.h"
 #include "CycleTime.h"
 #include <QRegularExpression>
@@ -712,6 +713,23 @@ void MainWindow::extrasSelfTest(int &failures) {
         view(rd, QStringLiteral("hata-bildir"));
         const QByteArray zip = rd.data();
         for (const char *n : {"aciklama.txt", "bilgi.txt", "oturum.log", "ekran.png", "proje.fcam"}) check(zip.contains(n), "hata bildiriminde dosya eksik");
+        // Tezgah denemeleri: işaret saklanır, program görünür
+        {
+            trial::Machine tm;
+            trial::Dialog td(trial::Program::Mill, tm, this);
+            td.select(QStringLiteral("dort-eksen"));
+            td.mark(trial::State::Problem);
+            td.select(QStringLiteral("coklu-g541"));
+            td.mark(trial::State::Works);
+            td.select(QStringLiteral("coklu-g52"));
+            check(td.text().contains(QStringLiteral("M98 H8001")) && trial::result(QStringLiteral("coklu-g541")).state == trial::State::Works, "tezgah denemesi");
+            view(td, QStringLiteral("denemeler-freze"));
+            trial::Dialog ld(trial::Program::Lathe, tm, this), wd(trial::Program::Wire, tm, this);
+            ld.select(QStringLiteral("kutupsal"));
+            view(ld, QStringLiteral("denemeler-torna"));
+            view(wd, QStringLiteral("denemeler-tel"));
+            for (const char *id : {"dort-eksen", "coklu-g541"}) trial::setResult(QString::fromLatin1(id), {});
+        }
         // Kılavuz: konular, resimler, bağlantılar, arama, örnek iş
         const auto &tp = guide::topics();
         check(tp.size() >= 30, "kılavuz konuları okunmadı");

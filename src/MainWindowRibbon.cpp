@@ -737,6 +737,12 @@ void MainWindow::buildMenus() {
             connect(a, &QAction::triggered, this, [this] { compareDialog(); });
             k->addLarge(a, QStringLiteral("NC\nKarşılaştır"));
         }
+        {
+            QAction *a = new QAction(art::line(QStringLiteral("list-checks")), QStringLiteral("Tezgah Denemeleri"), this);
+            a->setToolTip(QStringLiteral("Tezgahta doğrulanmamış kodlar için kısa boşta deneme programları; sonucu işaretlenir"));
+            connect(a, &QAction::triggered, this, [this] { trialDialog(); });
+            k->addLarge(a, QStringLiteral("Tezgah\ndenemeleri"));
+        }
         k->addLarge(act(Cmd::SelectAll, QStringLiteral("Sonuçlar"), QStringLiteral("Kontrol sonuçları: strok, tutucu, işlem uyarıları"),
                         &MainWindow::onCheckResults),
                     QStringLiteral("Sonuçlar\n"));

@@ -1,3 +1,4 @@
+#include "TrialDialog.h"
 #include "Guide.h"
 #include "BugReport.h"
 #include "BackupMenu.h"
@@ -368,6 +369,14 @@ void TelWindow::buildRibbon() {
             d->show();
         });
         g->addLarge(c, QStringLiteral("NC\nkarşılaştır"));
+        {
+            QAction *a = new QAction(art::line(QStringLiteral("list-checks")), QStringLiteral("Tezgah Denemeleri"), this);
+            a->setToolTip(QStringLiteral("Tezgahta doğrulanmamış kodlar için kısa boşta deneme programları; sonucu işaretlenir"));
+            connect(a, &QAction::triggered, this, [this] { trial::Machine t;
+                if (m_wire) t.wire = m_wire->currentSettings();
+                trial::Dialog(trial::Program::Wire, t, this).exec(); });
+            g->addLarge(a, QStringLiteral("Tezgah\ndenemeleri"));
+        }
         auto *m = new QAction(art::line(QStringLiteral("coins")), QStringLiteral("Süre ve Maliyet"), this);
         m->setToolTip(QStringLiteral("Parça maliyeti, adet fiyatı ve müşteriye teklif PDF'i"));
         connect(m, &QAction::triggered, this, [this] {

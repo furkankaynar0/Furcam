@@ -55,7 +55,7 @@ Sağ üstteki **Komut ara** kutusuna adının bir kısmını yaz. Bütün kısay
 - **Mengene / Bağlama:** kendi mengenenin çene ölçülerini gir. Çizim ve çarpışma kontrolü bu ölçülere göre yapılır.
 - **Parçayı Çevir:** aynı projede ikinci bağlamayı açar (G55). Alt yüz ya da yan yüz burada işlenir. Bağlamalar ayrı ayrı ya da arada M00 ile tek programa yazılır.
 - **Çoklu Parça:** tablaya aynı parçadan birkaç tane dizilir. Her takım bütün parçaları işler, sonra değişir.
-! Çoklu parçadaki G52, G54.1 P ve M98 H kodları tezgahta henüz denenmedi. İlk kullanımda havada dene.
+! Çoklu parçadaki G52, G54.1 P ve M98 H kodları tezgahta henüz denenmedi. Önce kısa programla dene: {deneme}
 
 @ yenile | F | Parça | Müşteri modeli değiştirdi | F0 | revizyon yeni model step güncelle değişiklik
 Parçanın yeni hali gelince programı baştan yapma.
@@ -168,6 +168,15 @@ Dosya yazıldıktan sonra diskten okunup denetlenir. USB dolu ya da bozuksa heme
 Tehlikeli bir satırda, örneğin G91 açık kalırsa, **Tamam** kapanır ve sebebi yazar. **FurCam'in satırlarına dön** ilk hale getirir.
 ! Satır değiştirdikten sonra ilk programı havada dene.
 
+@ deneme | FTW | NC Kod | Denenmemiş kodları tezgahta deneme | - | test boşta havada alarm doğrula g52 g54.1 m29 g12.1 konik bağ çalıştı sorun
+[resim] deneme.jpg | Solda denemeler, ortada yapılacaklar, sağda kısa program
+Bazı kodlar (çoklu parça, 4. eksen, rijit kılavuz, C ekseni freze, çubuk çekme, konik tel) tezgahında henüz doğrulanmadı. Her biri için parçasız çalışan kısa bir program var.
+1 **NC Kod > Tezgah denemeleri**'ni aç, denemeyi seç.
+2 **Çalıştırmadan önce** listesini tezgahta tek tek yap.
+3 **Programı kaydet…** ile USB'ye al, tek satır (single block) ile çalıştır.
+4 Gördüğünü listeyle karşılaştır, **Çalıştı** ya da **Sorun var**'ı işaretle. Alarm çıktıysa numarasını nota yaz.
+Çalıştı dediğin kod için artık uyarı çıkmaz. Denenmemiş ya da sorunlu kod kullanan program kaydedilirken uyarılır.
+
 @ sure | FT | NC Kod | Süre, maliyet ve teklif | - | tahmin ölçüm dakika fiyat pdf saat ücreti ivme
 [resim] tezgah-suresi.jpg | Tezgahta ölçülen süreler
 1 **NC Kod > Tezgah süresi**'nde hızlı hareket, ivme ve takım değişimi süresini tezgahına göre gir.
@@ -212,7 +221,7 @@ Sonraki tahminler, tezgah kağıdı ve maliyet bu ölçümlere göre düzelir. B
 - **C ekseni:** alından ve yandan delik, cep, kama kanalı ve kontur. Fren ve tahrikli takım kodları Tezgah Ayarı'ndadır.
 - **Kılavuz:** eksende ve alından G84, yandan G88. İlerleme diş adımından gelir. Rijit kılavuz kodu M29 satırı Tezgah Ayarı'ndan değişir.
 - **Çubuk çekme:** kesme kateri çubuğu çeker, program seri parça için döngüye girer.
-! M29 ile kılavuz, G12.1 / G07.1 ve çubuk çekme bu tezgahta henüz denenmedi. İlkinde takımı parçadan uzakta tutarak dene.
+! M29 ile kılavuz, G12.1 / G07.1 ve çubuk çekme bu tezgahta henüz denenmedi. Önce kısa programla dene: {deneme}
 
 @ sim-t | T | Simülasyon | Talaş ve çarpışma kontrolü | T4 | simüle çarpma dalma ayna punta
 [resim] t-sim.jpg | Tezgah görünümünde kaba tornalama
@@ -244,14 +253,14 @@ Sonraki tahminler, tezgah kağıdı ve maliyet bu ölçümlere göre düzelir. B
 - **Başlangıç deliği:** çizimde tıklayarak yerini ver, sağ tık geri alır.
 - **Koşul tablosu:** malzeme, kalınlık ve tel çapına göre pasolar ve ofsetler.
 - **Konik:** sabit açı. **4 eksen:** alt ve üst profil farklı.
-! Konik ve 4 eksen programı tezgahta henüz denenmedi. İlkinde telsiz ya da havada dene ve üst / alt düzlem yüksekliklerini kontrol et.
+! Konik ve 4 eksen programı tezgahta henüz denenmedi. Üst / alt düzlem yüksekliklerini kontrol et ve önce kısa programla dene: {deneme}
 
 @ gece | W | Kesim | Gece çalıştırma ve tutma bağı | - | göbek bağ m00 gece otomatik
 **Tutma bağı** açıkken göbekler küçük bir bağla durur ve düşmez. Tezgah bütün konturları keser, M00 ile durur, bağlar en sona kalır.
 1 **Tutma bağı**'nı aç, bağ boyunu gir.
 2 İnce pasoların gece kesilmesini istiyorsan alttaki seçeneği aç.
 3 Sabah göbekleri tutarak bağları kestir.
-! Bu sıra tezgahta henüz denenmedi. İlkini başında durarak çalıştır.
+! Bu sıra tezgahta henüz denenmedi. Önce kısa programla dene: {deneme}
 
 @ sim-w | W | Kesim | 3B simülasyon | - | f8 tel göbek düşer
 [resim] w-sim.jpg | Kesilen göbekler ve telin yolu

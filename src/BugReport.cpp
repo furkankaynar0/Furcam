@@ -1,3 +1,4 @@
+#include "Trial.h"
 #include "BugReport.h"
 #include "Art.h"
 #include "CrashGuard.h"
@@ -41,6 +42,9 @@ QByteArray build(const Source &s, const QString &text, bool withProject, bool wi
                      QStringLiteral("Ekran kartı: %1").arg(qApp->property("furcamGpu").toString().isEmpty() ? QStringLiteral("bilinmiyor") : qApp->property("furcamGpu").toString()),
                      QStringLiteral("Tema: %1").arg(currentTheme().name)};
     for (const QScreen *sc : QApplication::screens()) info << QStringLiteral("Ekran: %1 x %2, ölçek %3").arg(sc->size().width()).arg(sc->size().height()).arg(sc->devicePixelRatio());
+    for (const trial::Item &i : trial::items())
+        if (const trial::Result r = trial::result(i.id); r.state != trial::State::Untried)
+            info << QStringLiteral("Tezgah denemesi, %1: %2 (%3) %4").arg(i.title, r.state == trial::State::Works ? QStringLiteral("çalıştı") : QStringLiteral("sorun var"), r.date.toString(QStringLiteral("dd.MM.yyyy")), r.note);
     e.append({QStringLiteral("bilgi.txt"), plain(info.join(QLatin1Char('\n'))) + nl});
     e.append({QStringLiteral("oturum.log"), CrashGuard::sessionLog()});
     const QByteArray crash = s.crash.isEmpty() ? CrashGuard::lastCrash() : s.crash.toUtf8();

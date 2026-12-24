@@ -45,6 +45,7 @@ Kalıp işleme odaklı, Windows için C++ ile yazılmış CAM programı. İki ay
 - **Freze: program başı ve sonu (v0.90):** dişli menüsü > Program başı ve sonu. Program başı, takım değişimi ve program sonu satırları düzenlenir, programdaki hali yanında görünür; tehlikeli satır (G91 açık kalması gibi) kabul edilmez.
 - **Kılavuz (v0.90):** F1. Aranabilir, resimli; bulunulan adımın sayfası açılır, örnek iş tek tıkla açılır. Kısayol listesi Shift+F1 oldu. Konular: `resources/kilavuz/kilavuz.txt`.
 - **Hata bildir (v0.90):** dişli menüsü. Açıklama, ekran görüntüsü, proje ve program kaydı tek zip dosyasında; program hiçbir yere göndermez.
+- **Tezgah denemeleri (v0.91):** üç programda NC Kod > Tezgah denemeleri. Tezgahta doğrulanmamış kodlar (G52 / G54.1 P çoklu parça, ters açı, 4. eksen, M29 kılavuz, G12.1 / G07.1, çubuk çekme, tel tutma bağı, konik, 4 eksen) için parçasız çalışan kısa programlar ve kontrol listesi. "Çalıştı" işaretlenene kadar bu kodu kullanan program kaydedilirken uyarılır.
 - **Ayar yedeği (v0.87):** dişli menüsü > Ayar yedeği. Takım deposu, kesme değerleri, şablonlar ve ayarlar tek dosyada; her gün kendiliğinden yedeklenir, yeni bilgisayara taşınır.
 
 Hedef makine: **Wellon VMC 1160, Mitsubishi M80 kontrol**, takım tutucu **BT40 ER32 pens**.

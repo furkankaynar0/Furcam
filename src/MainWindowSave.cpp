@@ -1,4 +1,5 @@
 // NC kodunu kaydetme: kod önce geri okunup parçayla karşılaştırılır (NcSaveCheck), sonra güvenli yazılır (SafeFile).
+#include "TrialDialog.h"
 #include "Guide.h"
 #include "ProjectGuard.h"
 #include "Ribbon.h"
@@ -126,6 +127,11 @@ void MainWindow::onSaveGcode() {
     }
     if (m_ncView) onGcodePreview();
     refreshTree();
+    QStringList special;  // koddan anlaşılmayan, tezgahta denenmemiş özellikler
+    for (int i = 0; i < int(m_setups.size()); ++i)
+        for (const Operation &o : i == m_setup ? m_ops : m_setups[size_t(i)].ops)
+            if (o.type == OpType::Undercut && !o.path.empty() && (i == m_setup || m_postAllSetups)) special << QStringLiteral("ters-aci");
+    warnings << trial::warnings(trial::Program::Mill, code, special);
     QString checked;
     const ncsave::Answer a = ncsave::confirm(this, ncsave::enabled() ? ncSaveParts(code) : std::vector<ncsave::Part>(), warnings, true, &checked);
     if (a == ncsave::Answer::Open) openNcCheck();
@@ -240,4 +246,14 @@ bool MainWindow::openSampleJob() {
     updateWindowTitle();
     statusBar()->showMessage(QStringLiteral("Örnek iş açıldı: delikli kalıp plakası, %1 işlem. Adımları sırayla gezin.").arg(m_ops.size()), 12000);
     return true;
+}
+
+void MainWindow::trialDialog() {
+    trial::Machine m;
+    m.wcs = m_setups[size_t(m_setup)].wcs;
+    m.aClamp = m_postAClamp;
+    m.aClampCode = m_postAClampOn;
+    m.aUnclampCode = m_postAClampOff;
+    m.inverseTime = m_postInverseTime;
+    trial::Dialog(trial::Program::Mill, m, this).exec();
 }

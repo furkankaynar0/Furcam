@@ -1,4 +1,5 @@
 // Torna modu ekranı
+#include "TrialDialog.h"
 #include "LatheWorkspace.h"
 #include "NcSaveCheck.h"
 #include "SafeFile.h"
@@ -1634,7 +1635,7 @@ bool LatheWorkspace::saveNc(const QString &pathIn) {
         part.dialect = c.dialect;
         part.options = c.options;
         if (!m_job.ops.empty()) part.material = c.material;
-        const ncsave::Answer a = ncsave::confirm(window(), {part}, {}, true, &checked);
+        const ncsave::Answer a = ncsave::confirm(window(), {part}, trial::warnings(trial::Program::Lathe, part.code), true, &checked);
         if (a == ncsave::Answer::Open) openNcCheck();
         if (a != ncsave::Answer::Save) return false;
         QSettings s;
@@ -2929,4 +2930,10 @@ void LatheWorkspace::addOperationForFeature(int fi, OpKind k, bool showDialog) {
     compute(m_job.ops[size_t(at)], m_job, at);
     opsChanged();
     emit message(QStringLiteral("%1 eklendi (%2)").arg(op.title(), f.describe()));
+}
+
+void LatheWorkspace::trialDialog() {
+    trial::Machine m;
+    m.lathe = m_post;
+    trial::Dialog(trial::Program::Lathe, m, window()).exec();
 }

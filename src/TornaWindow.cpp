@@ -508,6 +508,12 @@ void TornaWindow::buildLathePage() {
                 connect(a, &QAction::triggered, this, [this] { m_lathe->compareDialog(); });
                 g->addLarge(a, QStringLiteral("NC\nKarşılaştır"));
             }
+        {
+            QAction *a = new QAction(art::line(QStringLiteral("list-checks")), QStringLiteral("Tezgah Denemeleri"), this);
+            a->setToolTip(QStringLiteral("Tezgahta doğrulanmamış kodlar için kısa boşta deneme programları; sonucu işaretlenir"));
+            connect(a, &QAction::triggered, this, [this] { m_lathe->trialDialog(); });
+            g->addLarge(a, QStringLiteral("Tezgah\ndenemeleri"));
+        }
             RibbonGroup *w = pg->addGroup(QStringLiteral("Atölye"));
             w->addLarge(act(art::line(QStringLiteral("coins")), QStringLiteral("Süre ve Maliyet"), QStringLiteral("Parça maliyeti, adet fiyatı ve müşteriye teklif PDF'i"), [this] { m_lathe->costDialog(m_projectPath); }),
                         QStringLiteral("Maliyet\nteklif"));

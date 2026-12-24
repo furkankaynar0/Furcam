@@ -1,3 +1,4 @@
+#include "TrialDialog.h"
 #include "NcPanel.h"
 #include "WireDialog.h"
 #include "NcSaveCheck.h"
@@ -1109,7 +1110,7 @@ void WireDialog::saveNc() {
     ncsave::Part part;
     part.code = m_nc;
     part.dialect = nc::Dialect::Wire;
-    if (ncsave::confirm(window(), {part}, {}, false) != ncsave::Answer::Save) return;
+    if (ncsave::confirm(window(), {part}, trial::warnings(trial::Program::Wire, m_nc, settings().tabs ? QStringList{QStringLiteral("tel-bag")} : QStringList()), false) != ncsave::Answer::Save) return;
     QSettings q;
     const QString dir = q.value(QStringLiteral("wire/dir")).toString();
     const QString ext = m_machine->currentIndex() == 0 ? QStringLiteral("nc") : QStringLiteral("NC");

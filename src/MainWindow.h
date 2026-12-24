@@ -315,6 +315,7 @@ private:
     void postTemplateDialog();
     archive::Hooks archiveHooks();
     void openGuide();
+    void trialDialog();  // tezgah deneme programları
     bool openSampleJob();  // kılavuz: işlemleri hazır örnek kalıp plakası
     QString postPreview(const PostTemplate &t);
     bool m_postHighSpeed = false;   // G5 P10000 yüksek hız modu
