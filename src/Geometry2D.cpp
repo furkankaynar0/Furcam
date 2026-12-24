@@ -2,6 +2,7 @@
 
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QTextStream>
 #include <algorithm>
 #include <cmath>
@@ -163,15 +164,267 @@ std::vector<Polyline2D> chainSegments(std::vector<Seg> segs, double tol) {
     return result;
 }
 
+// ---- DXF ----
+struct DxfEnt {
+    QString type;
+    std::vector<std::pair<int, QString>> g;
+    std::vector<std::vector<std::pair<int, QString>>> verts;  // POLYLINE köşeleri
+    double num(int code, double def = 0) const {
+        for (const auto &x : g)
+            if (x.first == code) return x.second.toDouble();
+        return def;
+    }
+    QString str(int code) const {
+        for (const auto &x : g)
+            if (x.first == code) return x.second;
+        return {};
+    }
+};
+struct DxfBlock {
+    QPointF base;
+    std::vector<DxfEnt> ents;
+};
+// Yerleştirme (blok, birim, ayna): x' = a x + c y + tx, y' = b x + d y + ty
+struct Affine {
+    double a = 1, b = 0, c = 0, d = 1, tx = 0, ty = 0;
+    QPointF map(QPointF p) const { return {a * p.x() + c * p.y() + tx, b * p.x() + d * p.y() + ty}; }
+    Affine then(const Affine &o) const {  // önce bu, sonra o
+        return {o.a * a + o.c * b, o.b * a + o.d * b, o.a * c + o.c * d, o.b * c + o.d * d, o.a * tx + o.c * ty + o.tx, o.b * tx + o.d * ty + o.ty};
+    }
+    double maxScale() const { return std::max(std::hypot(a, b), std::hypot(c, d)); }
+    bool uniform() const { return std::abs(std::hypot(a, b) - std::hypot(c, d)) < 1e-9 * maxScale() && std::abs(a * c + b * d) < 1e-9 * maxScale() * maxScale(); }
+};
+
+// Eğriyi kiriş toleransına göre böl
+template <class F>
+void refineCurve(std::vector<QPointF> &out, const F &at, double t0, QPointF p0, double t1, QPointF p1, double tol, int depth = 0) {
+    const double tm = (t0 + t1) / 2;
+    const QPointF m = at(tm);
+    auto off = [&](QPointF q) {
+        const double L = dist(p0, p1);
+        return L < 1e-12 ? dist(p0, q) : std::abs((p1.x() - p0.x()) * (q.y() - p0.y()) - (p1.y() - p0.y()) * (q.x() - p0.x())) / L;
+    };
+    // Orta nokta S biçimli eğride kirişe denk gelebilir: çeyreklere de bakılır
+    if (depth < 14 && (depth < 1 || off(m) > tol || off(at((t0 + tm) / 2)) > tol || off(at((tm + t1) / 2)) > tol)) {
+        refineCurve(out, at, t0, p0, tm, m, tol, depth + 1);
+        refineCurve(out, at, tm, m, t1, p1, tol, depth + 1);
+    } else {
+        out.push_back(p1);
+    }
+}
+
+std::vector<QPointF> splinePoints(const DxfEnt &e, double tol) {
+    std::vector<QPointF> cp, fp;
+    std::vector<double> kn, w;
+    const int deg = std::clamp(int(e.num(71, 3)), 1, 15);
+    for (const auto &[code, val] : e.g) {
+        const double v = val.toDouble();
+        if (code == 40) kn.push_back(v);
+        else if (code == 41) w.push_back(v);
+        else if (code == 10) cp.emplace_back(v, 0);
+        else if (code == 20 && !cp.empty()) cp.back().setY(v);
+        else if (code == 11) fp.emplace_back(v, 0);
+        else if (code == 21 && !fp.empty()) fp.back().setY(v);
+    }
+    const size_t D = size_t(deg);
+    std::vector<QPointF> out;
+    if (cp.size() > D && kn.size() == cp.size() + D + 1) {
+        w.resize(cp.size(), 1);
+        for (size_t i = D; i < cp.size(); ++i) {  // düğüm aralığı başına de Boor
+            const double t0 = kn[i], t1 = kn[i + 1];
+            if (t1 - t0 < 1e-12) continue;
+            auto at = [&](double t) {
+                std::vector<QPointF> q(D + 1);
+                std::vector<double> dw(D + 1);
+                for (size_t j = 0; j <= D; ++j) {
+                    dw[j] = w[i - D + j];
+                    q[j] = cp[i - D + j] * dw[j];
+                }
+                for (size_t r = 1; r <= D; ++r)
+                    for (size_t j = D; j >= r; --j) {
+                        const size_t n = i - D + j;
+                        const double den = kn[n + D - r + 1] - kn[n], a = den > 0 ? (t - kn[n]) / den : 0;
+                        q[j] = q[j - 1] * (1 - a) + q[j] * a;
+                        dw[j] = dw[j - 1] * (1 - a) + dw[j] * a;
+                    }
+                return std::abs(dw[D]) > 1e-15 ? q[D] / dw[D] : q[D];
+            };
+            const QPointF a = at(t0), b = at(t1);
+            if (out.empty()) out.push_back(a);
+            refineCurve(out, at, t0, a, t1, b, tol);
+        }
+        return out;
+    }
+    // Yalnız geçiş noktaları varsa: noktalardan geçen yumuşak eğri (Catmull-Rom)
+    if (fp.size() < 3) return fp;
+    out.push_back(fp.front());
+    const size_t n = fp.size();
+    const bool loop = dist(fp.front(), fp.back()) < 1e-6;
+    for (size_t i = 0; i + 1 < n; ++i) {
+        const QPointF p1 = fp[i], p2 = fp[i + 1];
+        const QPointF p0 = i ? fp[i - 1] : loop ? fp[n - 2] : p1 * 2 - p2, p3 = i + 2 < n ? fp[i + 2] : loop ? fp[1] : p2 * 2 - p1;
+        const QPointF m1 = (p2 - p0) / 2, m2 = (p3 - p1) / 2;
+        auto at = [&](double t) {
+            const double t2 = t * t, t3 = t2 * t;
+            return p1 * (2 * t3 - 3 * t2 + 1) + m1 * (t3 - 2 * t2 + t) + p2 * (-2 * t3 + 3 * t2) + m2 * (t3 - t2);
+        };
+        refineCurve(out, at, 0, p1, 1, p2, tol);
+    }
+    return out;
+}
+
+struct DxfBuilder {
+    const QHash<QString, DxfBlock> &blocks;
+    double tol;
+    std::vector<Polyline2D> items;
+    std::vector<Seg> segs;
+    QMap<QString, int> skipped;
+
+    void curve(std::vector<QPointF> pts, bool closed, const Affine &m) {
+        for (QPointF &q : pts) q = m.map(q);
+        if (closed && pts.size() > 2) {
+            if (dist(pts.front(), pts.back()) < 1e-9) pts.pop_back();
+            Polyline2D pl;
+            pl.pts = std::move(pts);
+            pl.closed = true;
+            items.push_back(std::move(pl));
+        } else if (pts.size() >= 2) {
+            segs.push_back({std::move(pts)});
+        }
+    }
+    void add(const std::vector<DxfEnt> &ents, const Affine &world, int depth) {
+        for (const DxfEnt &e : ents) {
+            const QString &t = e.type;
+            const double lt = tol / std::max(1e-12, world.maxScale());
+            // Ters yüzden çizilmiş (kalınlık yönü -Z): daire, yay, çoklu çizgi ve blokta X aynalıdır
+            const bool flip = e.num(230, 1) < -0.5;
+            const Affine m = flip && t != QLatin1String("LINE") && t != QLatin1String("ELLIPSE") && t != QLatin1String("SPLINE") ? Affine{-1, 0, 0, 1, 0, 0}.then(world) : world;
+            if (t == QLatin1String("LINE")) {
+                curve({{e.num(10), e.num(20)}, {e.num(11), e.num(21)}}, false, m);
+            } else if (t == QLatin1String("CIRCLE")) {
+                const QPointF c(e.num(10), e.num(20));
+                const double r = e.num(40);
+                if (r < 1e-9) continue;
+                std::vector<QPointF> pts;
+                if (m.uniform()) {
+                    Polyline2D pl;
+                    pl.center = m.map(c);
+                    const double R = r * m.maxScale();
+                    appendArc(pl.pts, pl.center, R, 0, 2 * kPi, true, tol);
+                    pl.pts.pop_back();
+                    pl.closed = pl.isCircle = true;
+                    pl.diameter = 2 * R;
+                    items.push_back(std::move(pl));
+                } else {
+                    appendArc(pts, c, r, 0, 2 * kPi, true, lt);
+                    curve(std::move(pts), true, m);
+                }
+            } else if (t == QLatin1String("ARC")) {
+                std::vector<QPointF> pts;
+                if (e.num(40) < 1e-9) continue;
+                appendArc(pts, {e.num(10), e.num(20)}, e.num(40), e.num(50) * kPi / 180.0, e.num(51, 360) * kPi / 180.0, true, lt);
+                curve(std::move(pts), false, m);
+            } else if (t == QLatin1String("LWPOLYLINE") || t == QLatin1String("POLYLINE")) {
+                const int flags = int(e.num(70));
+                if (t == QLatin1String("POLYLINE") && (flags & (16 | 64))) {  // 3B ağ
+                    ++skipped[QStringLiteral("3B yüzey")];
+                    continue;
+                }
+                std::vector<QPointF> v;
+                std::vector<double> bulge;
+                if (t == QLatin1String("LWPOLYLINE")) {
+                    for (const auto &[code, val] : e.g) {
+                        if (code == 10) v.emplace_back(val.toDouble(), 0), bulge.push_back(0);
+                        else if (code == 20 && !v.empty()) v.back().setY(val.toDouble());
+                        else if (code == 42 && !bulge.empty()) bulge.back() = val.toDouble();
+                    }
+                } else {
+                    for (const auto &vx : e.verts) {
+                        double x = 0, y = 0, b = 0;
+                        int vf = 0;
+                        for (const auto &[code, val] : vx) {
+                            if (code == 10) x = val.toDouble();
+                            else if (code == 20) y = val.toDouble();
+                            else if (code == 42) b = val.toDouble();
+                            else if (code == 70) vf = val.toInt();
+                        }
+                        if (vf & 16) continue;  // spline kontrol noktası, eğri üstünde değil
+                        v.emplace_back(x, y);
+                        bulge.push_back(b);
+                    }
+                }
+                const bool closed = flags & 1;
+                curve(bulgePolyline(v, bulge, closed, lt), closed, m);
+            } else if (t == QLatin1String("ELLIPSE")) {
+                const QPointF c(e.num(10), e.num(20)), M(e.num(11), e.num(21));
+                const double k = e.num(40, 1) * (flip ? -1 : 1), a = e.num(41);
+                double b = e.num(42, 2 * kPi);
+                while (b <= a + 1e-12) b += 2 * kPi;
+                const QPointF N(-M.y() * k, M.x() * k);
+                auto at = [&](double u) { return c + M * std::cos(u) + N * std::sin(u); };
+                const int n = std::max(1, int(std::ceil((b - a) / (kPi / 2) - 1e-9)));
+                std::vector<QPointF> pts{at(a)};
+                for (int i = 0; i < n; ++i) {
+                    const double u0 = a + (b - a) * i / n, u1 = a + (b - a) * (i + 1) / n;
+                    refineCurve(pts, at, u0, at(u0), u1, at(u1), lt);
+                }
+                const bool full = b - a > 2 * kPi - 1e-6;
+                if (full) pts.pop_back();
+                curve(std::move(pts), full, m);
+            } else if (t == QLatin1String("SPLINE")) {
+                std::vector<QPointF> pts = splinePoints(e, lt);
+                if (pts.size() < 2) {
+                    ++skipped[QStringLiteral("spline")];
+                    continue;
+                }
+                const bool closed = pts.size() > 3 && dist(pts.front(), pts.back()) < std::max(lt, 1e-6);
+                if (closed) pts.pop_back();
+                curve(std::move(pts), closed, m);
+            } else if (t == QLatin1String("INSERT")) {
+                const auto it = blocks.constFind(e.str(2).toUpper());
+                if (it == blocks.constEnd() || depth > 16) {
+                    ++skipped[QStringLiteral("blok")];
+                    continue;
+                }
+                const double sx = e.num(41, 1), sy = e.num(42, 1), rot = e.num(50) * kPi / 180.0, cs = std::cos(rot), sn = std::sin(rot);
+                const int cols = std::clamp(int(e.num(70, 1)), 1, 1000), rows = std::clamp(int(e.num(71, 1)), 1, 1000);
+                for (int r = 0; r < rows; ++r)
+                    for (int q = 0; q < cols; ++q) {
+                        const Affine toBase{1, 0, 0, 1, -it->base.x(), -it->base.y()}, scale{sx, 0, 0, sy, q * e.num(44), r * e.num(45)};
+                        const Affine place{cs, sn, -sn, cs, e.num(10), e.num(20)};
+                        add(it->ents, toBase.then(scale).then(place).then(m), depth + 1);
+                    }
+            } else {
+                static const QMap<QString, QString> shapes{{QStringLiteral("MLINE"), QStringLiteral("çoklu paralel çizgi")}, {QStringLiteral("SOLID"), QStringLiteral("dolgu")},
+                                                           {QStringLiteral("TRACE"), QStringLiteral("dolgu")}, {QStringLiteral("REGION"), QStringLiteral("bölge")},
+                                                           {QStringLiteral("3DSOLID"), QStringLiteral("3B katı")}, {QStringLiteral("BODY"), QStringLiteral("3B katı")},
+                                                           {QStringLiteral("SURFACE"), QStringLiteral("3B yüzey")}, {QStringLiteral("3DFACE"), QStringLiteral("3B yüzey")},
+                                                           {QStringLiteral("MESH"), QStringLiteral("3B yüzey")}, {QStringLiteral("HELIX"), QStringLiteral("helis")}};
+                const auto it = shapes.constFind(t);  // yazı, ölçü, tarama gibi kesilmeyenler sayılmaz
+                if (it != shapes.constEnd()) ++skipped[*it];
+            }
+        }
+    }
+};
+
 }  // namespace
 
-bool Drawing2D::loadDxf(const QString &path, QString *error, double tol) {
+void Drawing2D::scale(double k) {
+    for (Polyline2D &p : items) {
+        for (QPointF &q : p.pts) q *= k;
+        for (QPointF &q : p.upper) q *= k;
+        for (PathSeg2D &g : p.exact) g.end *= k, g.center *= k;
+        p.center *= k;
+        p.diameter *= std::abs(k);
+    }
+}
+
+bool Drawing2D::loadDxf(const QString &path, QString *error, double tol, DxfReport *report) {
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
         if (error) *error = QStringLiteral("DXF dosyası açılamadı: %1").arg(path);
         return false;
     }
-    // Grup kodu / değer çiftleri
     std::vector<std::pair<int, QString>> pairs;
     QTextStream in(&f);
     while (!in.atEnd()) {
@@ -187,132 +440,64 @@ bool Drawing2D::loadDxf(const QString &path, QString *error, double tol) {
         pairs.emplace_back(c, val);
     }
 
-    items.clear();
-    name = QFileInfo(path).completeBaseName();
-    std::vector<Seg> segs;
-
-    bool inEntities = false;
-    size_t i = 0;
-    auto num = [&](size_t k) { return pairs[k].second.toDouble(); };
-    while (i < pairs.size()) {
+    // Bölümler: birim, bloklar, çizim öğeleri
+    DxfReport rep;
+    QHash<QString, DxfBlock> blocks;
+    std::vector<DxfEnt> ents;
+    for (size_t i = 0; i + 1 < pairs.size(); ++i) {
+        if (pairs[i].first == 2 && pairs[i].second == QLatin1String("ENTITIES")) break;
+        if (pairs[i].first != 9 || pairs[i].second != QLatin1String("$INSUNITS")) continue;
+        const int u = pairs[i + 1].second.toInt();
+        const struct { int u; double k; const char *name; } units[] = {{1, 25.4, "inç"}, {2, 304.8, "fit"}, {5, 10, "cm"}, {6, 1000, "metre"}, {14, 100, "dm"}};
+        for (const auto &q : units)
+            if (q.u == u) rep.unit = q.k, rep.unitName = QString::fromUtf8(q.name);
+        break;
+    }
+    enum { None, Blocks, Entities } sec = None;
+    QString block;
+    for (size_t i = 0; i < pairs.size();) {
         const auto &[code, val] = pairs[i];
-        if (code == 2 && val == QLatin1String("ENTITIES")) inEntities = true;
-        if (code == 0 && val == QLatin1String("ENDSEC")) inEntities = false;
-        if (!inEntities || code != 0) {
+        if (code != 0) {
             ++i;
             continue;
         }
+        size_t e = i + 1;
+        while (e < pairs.size() && pairs[e].first != 0) ++e;
         const QString type = val;
-        size_t j = i + 1;
-        // Bu varlığın grup kodlarını topla (bir sonraki 0 koduna kadar)
-        auto collectEnd = [&]() {
-            size_t k = j;
-            while (k < pairs.size() && pairs[k].first != 0) ++k;
-            return k;
-        };
-        if (type == QLatin1String("LINE")) {
-            const size_t e = collectEnd();
-            double x1 = 0, y1 = 0, x2 = 0, y2 = 0;
-            for (size_t k = j; k < e; ++k) {
-                switch (pairs[k].first) {
-                case 10: x1 = num(k); break;
-                case 20: y1 = num(k); break;
-                case 11: x2 = num(k); break;
-                case 21: y2 = num(k); break;
-                }
+        DxfEnt ent;
+        ent.type = type;
+        ent.g.assign(pairs.begin() + long(i) + 1, pairs.begin() + long(e));
+        i = e;
+        if (type == QLatin1String("SECTION")) {
+            const QString n = ent.str(2);
+            sec = n == QLatin1String("ENTITIES") ? Entities : n == QLatin1String("BLOCKS") ? Blocks : None;
+        } else if (type == QLatin1String("ENDSEC")) {
+            sec = None;
+        } else if (sec == Blocks && type == QLatin1String("BLOCK")) {
+            block = ent.str(2).toUpper();
+            blocks[block].base = QPointF(ent.num(10), ent.num(20));
+        } else if (type == QLatin1String("ENDBLK")) {
+            block.clear();
+        } else if (sec == Entities || (sec == Blocks && !block.isEmpty())) {
+            std::vector<DxfEnt> &to = sec == Entities ? ents : blocks[block].ents;
+            if (type == QLatin1String("VERTEX")) {
+                if (!to.empty() && to.back().type == QLatin1String("POLYLINE")) to.back().verts.push_back(std::move(ent.g));
+            } else if (type != QLatin1String("SEQEND")) {
+                to.push_back(std::move(ent));
             }
-            segs.push_back({{QPointF(x1, y1), QPointF(x2, y2)}});
-            i = e;
-        } else if (type == QLatin1String("ARC") || type == QLatin1String("CIRCLE")) {
-            const size_t e = collectEnd();
-            double cx = 0, cy = 0, r = 0, a0 = 0, a1 = 360;
-            for (size_t k = j; k < e; ++k) {
-                switch (pairs[k].first) {
-                case 10: cx = num(k); break;
-                case 20: cy = num(k); break;
-                case 40: r = num(k); break;
-                case 50: a0 = num(k); break;
-                case 51: a1 = num(k); break;
-                }
-            }
-            if (type == QLatin1String("CIRCLE")) {
-                Polyline2D pl;
-                appendArc(pl.pts, {cx, cy}, r, 0, 2 * kPi, true, tol);
-                pl.pts.pop_back();
-                pl.closed = true;
-                pl.isCircle = true;
-                pl.center = {cx, cy};
-                pl.diameter = 2 * r;
-                items.push_back(std::move(pl));
-            } else {
-                Seg s;
-                appendArc(s.pts, {cx, cy}, r, a0 * kPi / 180.0, a1 * kPi / 180.0, true, tol);
-                segs.push_back(std::move(s));
-            }
-            i = e;
-        } else if (type == QLatin1String("LWPOLYLINE")) {
-            const size_t e = collectEnd();
-            std::vector<QPointF> v;
-            std::vector<double> bulge;
-            bool closed = false;
-            for (size_t k = j; k < e; ++k) {
-                switch (pairs[k].first) {
-                case 70: closed = (pairs[k].second.toInt() & 1) != 0; break;
-                case 10: v.emplace_back(num(k), 0); bulge.push_back(0); break;
-                case 20: if (!v.empty()) v.back().setY(num(k)); break;
-                case 42: if (!bulge.empty()) bulge.back() = num(k); break;
-                }
-            }
-            auto pts = bulgePolyline(v, bulge, closed, tol);
-            if (closed) {
-                Polyline2D pl;
-                pl.pts = std::move(pts);
-                pl.closed = true;
-                items.push_back(std::move(pl));
-            } else if (pts.size() >= 2) {
-                segs.push_back({std::move(pts)});
-            }
-            i = e;
-        } else if (type == QLatin1String("POLYLINE")) {
-            size_t e = collectEnd();
-            bool closed = false;
-            for (size_t k = j; k < e; ++k)
-                if (pairs[k].first == 70) closed = (pairs[k].second.toInt() & 1) != 0;
-            std::vector<QPointF> v;
-            std::vector<double> bulge;
-            size_t k = e;
-            while (k < pairs.size() && pairs[k].first == 0 && pairs[k].second == QLatin1String("VERTEX")) {
-                size_t m = k + 1;
-                double x = 0, y = 0, b = 0;
-                while (m < pairs.size() && pairs[m].first != 0) {
-                    if (pairs[m].first == 10) x = num(m);
-                    if (pairs[m].first == 20) y = num(m);
-                    if (pairs[m].first == 42) b = num(m);
-                    ++m;
-                }
-                v.emplace_back(x, y);
-                bulge.push_back(b);
-                k = m;
-            }
-            auto pts = bulgePolyline(v, bulge, closed, tol);
-            if (closed) {
-                Polyline2D pl;
-                pl.pts = std::move(pts);
-                pl.closed = true;
-                items.push_back(std::move(pl));
-            } else if (pts.size() >= 2) {
-                segs.push_back({std::move(pts)});
-            }
-            i = k;
-        } else {
-            i = j;
         }
     }
 
-    auto chained = chainSegments(std::move(segs), std::max(tol, 1e-3));
+    name = QFileInfo(path).completeBaseName();
+    DxfBuilder b{blocks, tol, {}, {}, {}};
+    b.add(ents, Affine{rep.unit, 0, 0, rep.unit, 0, 0}, 0);
+    items = std::move(b.items);
+    auto chained = chainSegments(std::move(b.segs), std::max(tol, 1e-3));
     items.insert(items.end(), chained.begin(), chained.end());
+    rep.skipped = b.skipped;
+    if (report) *report = rep;
     if (items.empty()) {
-        if (error) *error = QStringLiteral("DXF dosyasında desteklenen çizim bulunamadı (LINE, ARC, CIRCLE, POLYLINE).");
+        if (error) *error = QStringLiteral("DXF dosyasında kesilebilecek çizgi bulunamadı (çizgi, yay, daire, elips, spline, çoklu çizgi, blok).");
         return false;
     }
     return true;

@@ -108,7 +108,7 @@ protected:
         p.setFont(f);
         p.drawText(QRectF(tx, foot.top() + 40, tw, 18), Qt::AlignLeft | Qt::AlignVCenter, fm.elidedText(m_machine, Qt::ElideRight, int(tw)));
         p.setPen(pal.color(QPalette::Dark));
-        p.drawText(QRectF(tx, foot.top() + 58, tw, 18), Qt::AlignLeft | Qt::AlignVCenter, fm.elidedText(m_detail, Qt::ElideRight, int(tw)));
+        p.drawText(QRectF(tx, foot.top() + 58, tw, 18), Qt::AlignLeft | Qt::AlignVCenter, fm.elidedText(property("opening").toBool() ? QStringLiteral("Açılıyor...") : m_detail, Qt::ElideRight, int(tw)));
         p.setPen(QPen(hot ? accent : pal.color(QPalette::Mid), hot ? 2 : 1));
         p.setBrush(Qt::NoBrush);
         p.drawPath(card);
@@ -268,6 +268,7 @@ Launcher::Launcher(QWidget *parent) : QWidget(parent) {
         auto *c = new ModeCard(mode, machine, detail);
         connect(c, &QPushButton::clicked, this, [this, mode, args] { launch(mode, args); });
         cards->addWidget(c, 1);
+        m_cards.push_back(c);
     };
     card(Freze, QStringLiteral("Wellon VMC 1160"), QStringLiteral("Mitsubishi M80, 4. eksen"), {QStringLiteral("--yeni")});
     card(Torna, QStringLiteral("SMEC SL2500BM"), QStringLiteral("Fanuc 0i-TF Plus, C ekseni"), {});
@@ -351,6 +352,8 @@ void Launcher::applyStyle() {
 }
 
 void Launcher::refresh() {
+    m_recentKey = recentKey();
+    m_thumbQueue.clear();
     struct R { QString path; int mode; QDateTime t; };
     std::vector<R> all;
     for (int m = 0; m < 3; ++m) {
@@ -502,8 +505,39 @@ bool Launcher::launch(int mode, const QStringList &args) {
         QMessageBox::warning(this, windowTitle(), QStringLiteral("%1 başlatılamadı:\n%2").arg(QLatin1String(kModeNames[std::clamp(mode, 0, 2)]), QDir::toNativeSeparators(exe)));
         return false;
     }
-    close();
+    // Başlangıç ekranı açık kalır. Program birkaç saniyede açılır: kartta yazar ve ikinci tıklama ikinci pencere açmaz
+    if (mode >= 0 && mode < int(m_cards.size())) {
+        QPushButton *c = m_cards[size_t(mode)];
+        c->setProperty("opening", true);
+        c->setEnabled(false);
+        c->update();
+        QTimer::singleShot(3000, c, [c] {
+            c->setProperty("opening", false);
+            c->setEnabled(true);
+            c->update();
+        });
+    }
     return true;
+}
+
+// Programlarda açılan dosyalar, bu ekrana dönülünce listeye gelir
+void Launcher::changeEvent(QEvent *e) {
+    QWidget::changeEvent(e);
+    if (e->type() == QEvent::ActivationChange && isActiveWindow() && m_files && recentKey() != m_recentKey) refresh();
+}
+
+QString Launcher::recentKey() {
+    QStringList k;
+    for (const char *key : kRecentKeys)
+        for (const QString &p : recent::list(QLatin1String(key))) k << p + QString::number(QFileInfo(p).lastModified().toMSecsSinceEpoch());
+    return k.join(QLatin1Char('|'));
+}
+
+void Launcher::bringToFront() {
+    if (isMinimized()) showNormal();
+    else show();
+    raise();
+    activateWindow();
 }
 
 void Launcher::openFile(const QString &path) {

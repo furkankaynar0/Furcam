@@ -239,7 +239,7 @@ Sonraki tahminler, tezgah kağıdı ve maliyet bu ölçümlere göre düzelir. B
 - **Tezgah kağıdı:** resim, takımlar ve süre tek PDF.
 
 @ cizim-w | W | Çizim | Hangi dosyalar açılır | - | dxf dwg step iges stl
-- **DXF / DWG:** kapalı çizgiler kontur olur. DWG için bilgisayarda ODA File Converter kurulu olmalı.
+- **DXF / DWG:** kapalı çizgiler kontur olur. Spline, elips ve bloklar da okunur. Okunamayan çizim varsa açınca yazar. DWG için bilgisayarda ODA File Converter kurulu olmalı.
 - **STEP / IGES:** tel yönü modelden bulunur, yaylar tam ölçüsüyle gelir. Eğik duvarlı kontur 4 eksen olur. Boydan boya geçmeyen cepler alınmaz.
 - **STL:** modelin alt ve üst kesiti alınır.
 
@@ -294,7 +294,7 @@ Takımın serbest boyunu uzat, daha ince tutucu seç ya da derinliği azalt.
 = NC kodu kaydedilmiyor
 Kontrol listesindeki kırmızı satırları düzelt. Dosya yazılamıyorsa USB'nin dolu ya da yazmaya kapalı olmadığına bak.
 = Parça çok küçük ya da çok büyük geldi
-Dosya inç olabilir. **Ölç** ile bir ölçüyü kontrol et.
+DXF inç birimindeyse açarken sorulur ve mm'ye çevrilir. Birimi yazmayan dosyada **Ölç** ile bir ölçüyü kontrol et.
 = Program beklenmedik davrandı
 {hata}
 

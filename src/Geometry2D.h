@@ -1,4 +1,5 @@
 #pragma once
+#include <QMap>
 #include <QPointF>
 #include <QString>
 #include <QStringList>
@@ -29,6 +30,13 @@ struct Polyline2D {
     QString describe() const;   // Listede gösterilecek kısa açıklama
 };
 
+// DXF açılırken kullanıcıya söylenecekler
+struct DxfReport {
+    double unit = 1;               // dosyadaki birimin mm karşılığı (çizim bununla çarpılmış gelir)
+    QString unitName;              // "inç"; mm ya da birimsizde boş
+    QMap<QString, int> skipped;    // okunamayan şekil türü -> adet (yazı ve ölçüler sayılmaz)
+};
+
 struct Drawing2D {
     std::vector<Polyline2D> items;
     QString name;
@@ -36,9 +44,10 @@ struct Drawing2D {
     bool empty() const { return items.empty(); }
     bool bounds(QPointF &mn, QPointF &mx) const;
 
-    // DXF (R12 ve üstü ASCII) okuma: LINE, ARC, CIRCLE, LWPOLYLINE (bulge dahil), POLYLINE.
+    // DXF (R12 ve üstü ASCII) okuma: çizgi, yay, daire, elips, spline, çoklu çizgi ve bloklar; ölçü mm'ye çevrilir.
     // Birbirine değen çizgi/yay uçları zincir haline getirilir.
-    bool loadDxf(const QString &path, QString *error = nullptr, double chordTol = 0.01);
+    bool loadDxf(const QString &path, QString *error = nullptr, double chordTol = 0.01, DxfReport *report = nullptr);
+    void scale(double k);
 };
 
 // Yayı kiriş toleransına göre noktalara böl (açılar radyan, ccw=true saat yönünün tersi)
