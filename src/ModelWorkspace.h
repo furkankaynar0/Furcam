@@ -45,8 +45,8 @@ public:
     // Açık STEP parçasını düzenlemek için: veri yoksa boş döner
     std::function<QByteArray()> currentPart;
 
-    bool canUndo() const { return m_pos > 0; }
-    bool canRedo() const { return m_pos + 1 < int(m_hist.size()); }
+    bool canUndo() const { return m_pos > 0 || (m_edit && !isSketching()); }
+    bool canRedo() const { return m_edit && !isSketching() ? m_panelPos + 1 < int(m_panelHist.size()) : m_pos + 1 < int(m_hist.size()); }
     void undo();
     void redo();
     void deleteKey();
@@ -174,6 +174,11 @@ private:
     bool m_isNew = false, m_choosing = false;  // choosing: çizim düzlemi seçiliyor
     QJsonObject m_before;
     int m_beforePos = 0;
+    std::vector<QJsonObject> m_panelHist;  // açık adım penceresinde değişen değerler (Ctrl+Z önce bunları geri alır)
+    int m_panelPos = 0;
+    qint64 m_panelAt = 0;
+    void notePanel();
+    void stepPanel(int to);
     int m_pending = -1;                  // çizim bitince açılacak komut
     bool m_sameSize = false, m_pickTo = false;
     double m_lastR = 3, m_lastC = 1;

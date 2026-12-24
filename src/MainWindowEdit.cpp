@@ -27,11 +27,19 @@
 #include <QDockWidget>
 #include <QHeaderView>
 #include <QKeySequence>
+#include "ProjectIO.h"
+#include "UndoWatch.h"
+#include <QCryptographicHash>
+#include <QDataStream>
+#include <QDateTime>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPlainTextEdit>
+#include <QSettings>
 #include <QStatusBar>
+#include <set>
 #include <QToolBar>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -44,6 +52,67 @@ constexpr size_t kUndoLimit = 60;
 // ============================================================================================
 // Geri al / yinele
 // ============================================================================================
+struct MainWindow::DocSetups {
+    std::vector<MillSetup> list;
+    QByteArray key;
+};
+
+namespace {
+QByteArray md5(const QByteArray &a) { return QCryptographicHash::hash(a, QCryptographicHash::Md5); }
+}  // namespace
+
+QByteArray MainWindow::PostUi::key() const {
+    QByteArray b;
+    QDataStream s(&b, QIODevice::WriteOnly);
+    s << tolerance << arcs << highSpeed << aClamp << inverseTime << allSetups << shopName << aClampOn << aClampOff;
+    for (const QString &t : tpl.text) s << t;
+    return b;
+}
+
+MainWindow::PostUi MainWindow::postUi() const {
+    PostUi p;
+    p.tolerance = m_postTolerance;
+    p.arcs = m_postArcs;
+    p.highSpeed = m_postHighSpeed;
+    p.aClamp = m_postAClamp;
+    p.inverseTime = m_postInverseTime;
+    p.allSetups = m_postAllSetups;
+    p.shopName = m_shopName;
+    p.aClampOn = m_postAClampOn;
+    p.aClampOff = m_postAClampOff;
+    p.tpl = m_postTpl;
+    return p;
+}
+
+void MainWindow::setPostUi(const PostUi &p) {
+    m_postTolerance = p.tolerance;
+    m_postArcs = p.arcs;
+    m_postHighSpeed = p.highSpeed;
+    m_postAClamp = p.aClamp;
+    m_postInverseTime = p.inverseTime;
+    m_postAllSetups = p.allSetups;
+    m_shopName = p.shopName;
+    m_postAClampOn = p.aClampOn;
+    m_postAClampOff = p.aClampOff;
+    m_postTpl = p.tpl;
+    QSettings st;
+    st.setValue(QStringLiteral("post/allSetups"), m_postAllSetups);
+    st.setValue(QStringLiteral("post/tolerance"), m_postTolerance);
+    st.setValue(QStringLiteral("post/arcs"), m_postArcs);
+    st.setValue(QStringLiteral("post/highSpeed"), m_postHighSpeed);
+    st.setValue(QStringLiteral("post/aClamp"), m_postAClamp);
+    st.setValue(QStringLiteral("post/aClampOn"), m_postAClampOn);
+    st.setValue(QStringLiteral("post/aClampOff"), m_postAClampOff);
+    st.setValue(QStringLiteral("post/inverseTime"), m_postInverseTime);
+    st.setValue(QStringLiteral("post/shopName"), m_shopName);
+    m_postTpl.save(st);
+}
+
+bool MainWindow::UndoState::sameAs(const UndoState &o) const {
+    return part && o.part && setups && o.setups && part->key == o.part->key && setups->key == o.setups->key && opsKey == o.opsKey && toolsKey == o.toolsKey && stockKey == o.stockKey &&
+           material == o.material && maxRpm == o.maxRpm && post.key() == o.post.key();
+}
+
 MainWindow::UndoState MainWindow::snapshot(const QString &label) const {
     UndoState s;
     s.ops = m_ops;
@@ -51,47 +120,219 @@ MainWindow::UndoState MainWindow::snapshot(const QString &label) const {
     s.activeTool = m_activeTool;
     s.selectedOp = m_selectedOp;
     s.label = label;
-    for (const MillSetup &o : m_setups) {
-        s.otherTools.emplace_back();
-        for (const Operation &op : o.ops) s.otherTools.back().emplace_back(op.p.toolNumber, op.p.refToolNumber);
+    s.setup = m_setup;
+    s.stock = m_stock;
+    s.material = m_material;
+    s.maxRpm = m_maxRpm;
+    s.post = postUi();
+    const Mesh none;
+    const Drawing2D noDrawing;
+    const FeatureSearchOptions noOpts;
+    const MachineLimits lim;
+    s.opsKey = projectFingerprint(none, noDrawing, Stock(), lim, noOpts, 0, 0, ToolLibrary(), m_ops, false);
+    s.toolsKey = projectFingerprint(none, noDrawing, Stock(), lim, noOpts, 0, 0, m_tools, {}, false);
+    s.stockKey = projectFingerprint(none, noDrawing, m_stock, lim, noOpts, 0, 0, ToolLibrary(), {}, false);
+    if (m_stock.body) {  // döndürülen kütükte üçgen sayısı aynı kalır
+        const Bounds b = m_stock.body->bounds();
+        for (float v : {b.min.x(), b.min.y(), b.min.z(), b.max.x(), b.max.y(), b.max.z()}) s.stockKey += QByteArray::number(double(v), 'f', 3) + ' ';
+    }
+    QByteArray pk = projectFingerprint(m_mesh, m_drawing, Stock(), lim, m_featOpts, 0, 0, ToolLibrary(), {}, false);
+    for (int i = 0; i < 16; ++i) pk += QByteArray::number(double(m_mesh.surfaceXf.constData()[i]), 'g', 8) + ' ';
+    pk += QByteArray::number(m_cadData.size()) + ' ' + QByteArray::number(qint64(m_features.size())) + ' ' + QByteArray::number(qint64(m_featuresAll.size())) + m_modelerName.toUtf8();
+    pk = md5(pk);
+    const QByteArray sk = setupsFingerprint(false);
+    // Aynı parça ve bağlamalar geçmişte varsa paylaşılır
+    auto share = [&](const UndoState &u) {
+        if (!s.part && u.part && u.part->key == pk) s.part = u.part;
+        if (!s.setups && u.setups && u.setups->key == sk && u.setup == m_setup) s.setups = u.setups;
+    };
+    share(m_base);
+    for (const auto *stack : {&m_undo, &m_redo})
+        for (auto it = stack->rbegin(); it != stack->rend() && !(s.part && s.setups); ++it) share(*it);
+    if (!s.part) {
+        auto p = std::make_shared<DocPart>();
+        p->mesh = m_mesh;
+        p->cadSnaps = m_cadSnaps;
+        p->cadData = m_cadData;
+        p->cadSuffix = m_cadSuffix;
+        p->modelerName = m_modelerName;
+        p->drawing = m_drawing;
+        p->featOpts = m_featOpts;
+        p->featuresAll = m_featuresAll;
+        p->features = m_features;
+        p->key = pk;
+        s.part = std::move(p);
+    }
+    if (!s.setups) {
+        auto p = std::make_shared<DocSetups>();
+        p->list = m_setups;
+        p->key = sk;
+        s.setups = std::move(p);
     }
     return s;
 }
 
+QString MainWindow::changeLabel(const UndoState &a, const UndoState &b) const {
+    if (a.part->key != b.part->key) {
+        if (a.part->mesh.name != b.part->mesh.name) return QStringLiteral("\"%1\" açıldı").arg(b.part->mesh.empty() ? b.part->drawing.name : b.part->mesh.name);
+        if (a.part->drawing.name != b.part->drawing.name) return QStringLiteral("\"%1\" açıldı").arg(b.part->drawing.name);
+        return QStringLiteral("parça");
+    }
+    if (b.setups->list.size() != a.setups->list.size()) return b.setups->list.size() > a.setups->list.size() ? QStringLiteral("bağlama eklendi") : QStringLiteral("bağlama silindi");
+    if (a.opsKey != b.opsKey) {
+        if (b.ops.size() > a.ops.size()) return QStringLiteral("işlem eklendi");
+        if (b.ops.size() < a.ops.size()) return QStringLiteral("işlem silindi");
+        return QStringLiteral("işlem ayarı");
+    }
+    if (a.toolsKey != b.toolsKey) return QStringLiteral("takım");
+    if (a.stockKey != b.stockKey) {
+        const Stock &x = a.stock, &y = b.stock;
+        const bool origin = x.useGrid != y.useGrid || x.gridX != y.gridX || x.gridY != y.gridY || x.gridZ != y.gridZ || x.useCustom != y.useCustom || x.customPoint != y.customPoint || x.refPart != y.refPart;
+        return origin ? QStringLiteral("sıfır noktası") : QStringLiteral("kütük ayarı");
+    }
+    if (a.setups->key != b.setups->key) return QStringLiteral("bağlama ayarı");
+    if (a.material != b.material) return QStringLiteral("malzeme");
+    if (a.maxRpm != b.maxRpm) return QStringLiteral("en yüksek devir");
+    return QStringLiteral("NC kod ayarı");
+}
+
+void MainWindow::rebaseUndo() {
+    m_base = snapshot(QString());
+    m_baseReady = true;
+    m_rebase = false;
+}
+
+void MainWindow::settleUndo() {
+    if (!m_undoWatch) return;
+    m_undoWatch->done();
+    if (!m_baseReady || m_rebase) return rebaseUndo();
+    UndoState now = snapshot(QString());
+    if (!now.sameAs(m_base) && !m_base.blank()) {
+        const QString label = changeLabel(m_base, now);
+        const qint64 t = QDateTime::currentMSecsSinceEpoch();
+        // Kutuda art arda artan değer tek adımdır
+        const bool typed = label == QStringLiteral("kütük ayarı") || label == QStringLiteral("en yüksek devir");
+        const bool merge = typed && !m_undo.empty() && m_undo.back().label == label && t - m_autoUndoAt < 1500;
+        m_autoUndoAt = t;
+        if (!merge) {
+            m_base.label = label;
+            settleJobs(m_base.ops);
+            m_undo.push_back(std::move(m_base));
+            trimUndo();
+        }
+        m_redo.clear();
+    }
+    m_base = std::move(now);
+    updateUndoActions();
+}
+
 void MainWindow::commitUndo(UndoState s) {
+    // Bu değişiklikten önce kaydedilmemiş başka bir değişiklik kaldıysa kendi adımı olur
+    if (m_undoWatch && m_undoWatch->pending() && m_baseReady && !m_rebase && !m_base.blank() && !s.sameAs(m_base)) {
+        m_base.label = changeLabel(m_base, s);
+        settleJobs(m_base.ops);
+        m_undo.push_back(std::move(m_base));
+    }
     settleJobs(s.ops);  // pencere açıkken biten arka plan hesapları
     m_undo.push_back(std::move(s));
-    if (m_undo.size() > kUndoLimit) m_undo.erase(m_undo.begin());
     m_redo.clear();
+    trimUndo();
+    m_rebase = true;
+    if (m_undoWatch) m_undoWatch->touch(0);
     updateUndoActions();
+}
+
+// En çok 60 adım; takım yolları ve modeller çok yer tutuyorsa en eskiler düşer
+void MainWindow::trimUndo() {
+    if (m_undo.size() > kUndoLimit) m_undo.erase(m_undo.begin(), m_undo.end() - std::ptrdiff_t(kUndoLimit));
+    constexpr size_t kMax = size_t(900) << 20;
+    size_t sum = 0;
+    std::set<const void *> seen{m_base.part.get(), m_base.setups.get()};
+    for (size_t i = m_undo.size(); i-- > 0;) {
+        const UndoState &u = m_undo[i];
+        for (const Operation &o : u.ops) sum += o.path.moves.capacity() * sizeof(Move);
+        if (u.part && seen.insert(u.part.get()).second) sum += u.part->mesh.triangles.size() * sizeof(Triangle);
+        if (u.stock.body && seen.insert(u.stock.body.get()).second) sum += u.stock.body->triangles.size() * sizeof(Triangle);
+        if (u.setups && seen.insert(u.setups.get()).second)
+            for (const MillSetup &m : u.setups->list) {
+                sum += m.mesh.triangles.size() * sizeof(Triangle);
+                for (const Operation &o : m.ops) sum += o.path.moves.size() * sizeof(Move);
+            }
+        if (sum > kMax && m_undo.size() - i > 3) {
+            m_undo.erase(m_undo.begin(), m_undo.begin() + std::ptrdiff_t(i) + 1);
+            break;
+        }
+    }
 }
 
 void MainWindow::clearUndo() {
     m_undo.clear();
     m_redo.clear();
+    m_baseReady = false;
+    if (m_undoWatch) m_undoWatch->touch(0);
     updateUndoActions();
 }
 
 void MainWindow::restoreState(UndoState &s) {
+    UndoState cur = snapshot(QString());
     settleJobs(s.ops);
-    std::swap(m_ops, s.ops);
-    if (std::any_of(m_ops.begin(), m_ops.end(), [](const Operation &o) { return o.queued; })) QTimer::singleShot(0, this, &MainWindow::pumpBackground);
-    for (size_t i = 0; i < std::min(m_setups.size(), s.otherTools.size()); ++i)
-        for (size_t k = 0; k < std::min(m_setups[i].ops.size(), s.otherTools[i].size()); ++k) {
-            std::swap(m_setups[i].ops[k].p.toolNumber, s.otherTools[i][k].first);
-            std::swap(m_setups[i].ops[k].p.refToolNumber, s.otherTools[i][k].second);
-        }
-    std::swap(m_tools, s.tools);
-    std::swap(m_activeTool, s.activeTool);
-    std::swap(m_selectedOp, s.selectedOp);
+    const bool part = cur.part->key != s.part->key, setups = cur.setups->key != s.setups->key || cur.setup != s.setup, post = cur.post.key() != s.post.key();
+    const bool doc = part || setups || post || cur.stockKey != s.stockKey || cur.material != s.material || cur.maxRpm != s.maxRpm;
+    if (doc) {
+        if (m_faces.on) endFaceSelect();
+        simClose();
+        m_showingSim = false;
+        m_pickMode = 0;
+    }
+    if (setups) {
+        m_setups = s.setups->list;
+        m_setup = s.setup;
+    }
+    if (part || setups) {
+        const DocPart &p = *s.part;
+        m_mesh = p.mesh;
+        m_cadSnaps = p.cadSnaps;
+        m_cadData = p.cadData;
+        m_cadSuffix = p.cadSuffix;
+        m_modelerName = p.modelerName;
+        m_drawing = p.drawing;
+        m_featOpts = p.featOpts;
+        m_featuresAll = p.featuresAll;
+        m_features = p.features;
+        m_featSel.assign(m_features.size(), 0);
+        m_rotCenterSet = false;
+        m_revMarks.clear();
+    }
+    m_ops = std::move(s.ops);
+    m_tools = std::move(s.tools);
+    m_activeTool = s.activeTool;
+    m_selectedOp = s.selectedOp;
+    m_stock = s.stock;
+    m_material = s.material;
+    m_maxRpm = s.maxRpm;
+    if (post) setPostUi(s.post);
     if (m_selectedOp >= static_cast<int>(m_ops.size())) m_selectedOp = -1;
-    refreshTree();
-    refreshOverlay();
-    updateInfo();
+    if (std::any_of(m_ops.begin(), m_ops.end(), [](const Operation &o) { return o.queued; })) QTimer::singleShot(0, this, &MainWindow::pumpBackground);
+    if (doc) {
+        if (part || setups) updateSnaps();
+        syncSetupUi();
+        if (part && cur.part->mesh.name != s.part->mesh.name) m_viewer->fitAll();
+        updateWindowTitle();
+        if (m_ncView && !m_ncView->toPlainText().isEmpty() && !m_ops.empty() && std::none_of(m_ops.begin(), m_ops.end(), [](const Operation &o) { return o.dirty; })) onGcodePreview();
+    } else {
+        refreshTree();
+        refreshOverlay();
+        updateInfo();
+    }
+    s = std::move(cur);
+    rebaseUndo();
+    if (m_undoWatch) m_undoWatch->done();
 }
 
 void MainWindow::undo() {
     if (modelActive()) return m_modeler->undo();
+    if (m_simRunning || m_cancelFlag) return;
+    if (m_undoWatch && (m_undoWatch->pending() || m_rebase)) settleUndo();
     if (m_undo.empty()) {
         statusBar()->showMessage(QStringLiteral("Geri alınacak bir şey yok."), 3000);
         return;
@@ -108,6 +349,8 @@ void MainWindow::undo() {
 
 void MainWindow::redo() {
     if (modelActive()) return m_modeler->redo();
+    if (m_simRunning || m_cancelFlag) return;
+    if (m_undoWatch && (m_undoWatch->pending() || m_rebase)) settleUndo();
     if (m_redo.empty()) {
         statusBar()->showMessage(QStringLiteral("Yinelenecek bir şey yok."), 3000);
         return;
@@ -120,6 +363,58 @@ void MainWindow::redo() {
     m_undo.push_back(std::move(s));
     updateUndoActions();
     statusBar()->showMessage(QStringLiteral("Yinelendi: %1").arg(label), 5000);
+}
+
+// Kütük, sıfır, parça, bağlama, malzeme, NC ayarı: hepsi kendiliğinden adım olur ve tam geri gelir
+void MainWindow::undoSelfTest(int &failures) {
+    auto check = [&](bool ok, const char *why) {
+        if (ok) return;
+        ++failures;
+        fprintf(stderr, "SELFTEST geri al (tam): %s\n", why);
+    };
+    const UndoState keep = snapshot(QString());
+    clearUndo();
+    settleUndo();
+    settleUndo();
+    check(m_undo.empty(), "değişiklik yokken adım yazıldı");
+    const size_t moves = m_ops.empty() ? 0 : m_ops[0].path.moves.size();
+    const bool dirty = !m_ops.empty() && m_ops[0].dirty;
+    std::vector<std::pair<QString, UndoState>> states;
+    auto step = [&](const char *label, const std::function<void()> &change) {
+        states.emplace_back(QString::fromUtf8(label), snapshot(QString()));
+        m_autoUndoAt = 0;
+        change();
+        settleUndo();
+        settleUndo();
+        check(m_undo.size() == states.size() && m_undo.back().label == QString::fromUtf8(label), qPrintable(QStringLiteral("adım yazılmadı: %1 (%2)").arg(QString::fromUtf8(label), m_undo.empty() ? QString() : m_undo.back().label)));
+    };
+    step("kütük ayarı", [&] { m_offTop->setValue(m_offTop->value() + 2.5); });
+    step("sıfır noktası", [&] { m_gridXY[0]->isChecked() ? m_gridXY[4]->setChecked(true) : m_gridXY[0]->setChecked(true); });
+    step("malzeme", [&] { m_materialCombo->setCurrentIndex((m_materialCombo->currentIndex() + 1) % m_materialCombo->count()); });
+    step("en yüksek devir", [&] { m_maxRpmSpin->setValue(m_maxRpmSpin->value() - 1000); });
+    step("parça", [&] { moveSetup(QVector3D(5, 3, 0), true, true); });
+    step("parça", [&] { rotateSetup(2, 90, true, true); });
+    step("NC kod ayarı", [&] { m_postTolerance += 0.004; });
+    step("bağlama eklendi", [&] { addSetup(0, 180, 55, true, false, false); });
+    activateSetup(0);
+    settleUndo();
+    check(m_undo.size() == states.size(), "sekme değiştirmek adım sayıldı");
+    step("bağlama ayarı", [&] { m_setups[0].wcs = 57; });
+    step("işlem silindi", [&] { m_ops.pop_back(); });
+    const UndoState last = snapshot(QString());
+    for (size_t i = states.size(); i-- > 0;) {
+        undo();
+        const UndoState now = snapshot(QString());
+        check(now.sameAs(states[i].second), qPrintable(QStringLiteral("geri gelmedi: %1").arg(states[i].first)));
+        check(std::abs(m_offTop->value() - m_stock.offsetTop) < 1e-9 && m_maxRpmSpin->value() == m_maxRpm && m_materialCombo->currentIndex() == int(m_material), "kutular eski değeri gösteriyor");
+    }
+    check(m_undo.empty() && m_setups.size() == 1, "başa dönülmedi");
+    check(m_ops.empty() || (m_ops[0].path.moves.size() == moves && m_ops[0].dirty == dirty), "hesaplı yol kayboldu");
+    for (size_t i = 0; i < states.size(); ++i) redo();
+    check(m_redo.empty() && snapshot(QString()).sameAs(last), "yineleme son hale getirmedi");
+    for (size_t i = 0; i < states.size(); ++i) undo();
+    check(snapshot(QString()).sameAs(keep), "ikinci geri al");
+    clearUndo();
 }
 
 void MainWindow::updateUndoActions() {

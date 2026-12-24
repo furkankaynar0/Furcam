@@ -1,3 +1,4 @@
+#include "UndoWatch.h"
 #include "TrialDialog.h"
 #include "Guide.h"
 #include "BugReport.h"
@@ -153,6 +154,8 @@ TelWindow::TelWindow(QWidget *parent) : QMainWindow(parent) {
     resetWire();
     rebuildTree();
     m_guard->markSaved();
+    clearUndo();
+    new UndoWatch(this, [this] { settleUndo(); });
     updateTitle();
     statusBar()->showMessage(QStringLiteral("FurCam Tel Erozyon: Sodick VZ300L / Mitsubishi FX30. Çizim Aç ile DXF / DWG çizimi, STEP ya da STL model açın."), 8000);
 }
@@ -391,6 +394,16 @@ void TelWindow::buildRibbon() {
     QToolBar *qa = m_ribbon->quickAccess();
     qa->addAction(aSavePrj);
     qa->addAction(aSave);
+    auto undoAct = [this, qa](const QString &icon, const QString &text, const QString &key, auto fn) {
+        auto *a = new QAction(art::line(icon), text, this);
+        a->setShortcut(QKeySequence(key));
+        connect(a, &QAction::triggered, this, fn);
+        addAction(a);
+        qa->addAction(a);
+        return a;
+    };
+    m_aUndo = undoAct(QStringLiteral("undo-2"), QStringLiteral("Geri al"), QStringLiteral("Ctrl+Z"), [this] { stepUndo(m_undo, m_redo, QStringLiteral("Geri alındı")); });
+    m_aRedo = undoAct(QStringLiteral("redo-2"), QStringLiteral("Yinele"), QStringLiteral("Ctrl+Y"), [this] { stepUndo(m_redo, m_undo, QStringLiteral("Yinelendi")); });
     auto *gear = new QToolButton;
     gear->setIcon(art::line(QStringLiteral("settings")));
     gear->setToolTip(QStringLiteral("Tema, otomatik kayıt"));
@@ -448,6 +461,7 @@ bool TelWindow::openDrawing(const QString &pathIn) {
     dxfnotice::show(this, d, rep);
     d.name = QFileInfo(pathIn).fileName();
     m_drawing = std::move(d);
+    m_drawingCopy.reset();
     m_path = pathIn;
     m_projectPath.clear();
     recent::add(QStringLiteral("tel/recent"), pathIn);
@@ -489,6 +503,7 @@ bool TelWindow::openModel(const QString &path) {
     d.name = QFileInfo(path).fileName();
     const bool anyUpper = std::any_of(d.items.begin(), d.items.end(), [](const Polyline2D &p) { return !p.upper.empty(); });
     m_drawing = std::move(d);
+    m_drawingCopy.reset();
     m_path = path;
     m_projectPath.clear();
     recent::add(QStringLiteral("tel/recent"), path);
@@ -527,6 +542,7 @@ void TelWindow::loadSample() {
         d.items.push_back(l);
     }
     m_drawing = std::move(d);
+    m_drawingCopy.reset();
     m_path.clear();
     m_projectPath.clear();
     resetWire();
@@ -626,11 +642,13 @@ NcCheckDialog *TelWindow::openNcCheck(const QString &file) {
 
 void TelWindow::newProject() {
     m_drawing = Drawing2D();
+    m_drawingCopy.reset();
     m_path.clear();
     m_projectPath.clear();
     resetWire();
     rebuildTree();
     m_guard->markSaved();
+    clearUndo();
     updateTitle();
 }
 
@@ -680,6 +698,7 @@ bool TelWindow::openProject(const QString &path) {
         return false;
     }
     m_drawing = std::move(p.drawing);
+    m_drawingCopy.reset();
     m_path.clear();
     m_projectPath = path;
     resetWire();
@@ -691,6 +710,7 @@ bool TelWindow::openProject(const QString &path) {
         if (i >= 0 && size_t(i) < on.size()) on[size_t(i)] = true;
     setChecks(on);
     m_guard->markSaved();
+    clearUndo();
     if (!m_recovering) {
         recent::add(QStringLiteral("tel/recent"), path);
         QSettings().setValue(QStringLiteral("tel/projectDir"), QFileInfo(path).absolutePath());
@@ -720,6 +740,86 @@ void TelWindow::resetWire() {
         m_summary->setText(t);
         updateSteps();
     });
+}
+
+// ============================================================================
+// Geri al / yinele: her fare / klavye işinden sonra son hal ile karşılaştırılır (UndoWatch)
+// ============================================================================
+TelWindow::UndoState TelWindow::undoState() {
+    if (!m_drawingCopy) m_drawingCopy = std::make_shared<Drawing2D>(m_drawing);
+    return {m_drawingCopy, m_path, m_projectPath, QString(), m_wire->state()};
+}
+
+void TelWindow::clearUndo() {
+    m_undo.clear();
+    m_redo.clear();
+    m_base = undoState();
+    updateUndoActions();
+}
+
+void TelWindow::settleUndo() {
+    UndoState now = undoState();
+    if (now.drawing == m_base.drawing && now.wire == m_base.wire) return;
+    if (m_base.drawing->empty()) {  // boş sayfa: ilk çizim başlangıçtır
+        m_base = std::move(now);
+        return;
+    }
+    QString label = QStringLiteral("kesim ayarı");
+    auto differs = [&](const char *k) { return now.wire.value(QLatin1String(k)) != m_base.wire.value(QLatin1String(k)); };
+    if (now.drawing != m_base.drawing) label = QStringLiteral("\"%1\" açıldı").arg(m_drawing.name);
+    else if (differs("machine")) label = QStringLiteral("tezgah");
+    else if (differs("kind")) label = QStringLiteral("kesim tipi");
+    else if (differs("starts")) label = QStringLiteral("başlangıç deliği");
+    else if (differs("passes")) label = QStringLiteral("paso ayarı");
+    else if (differs("items")) label = QStringLiteral("kontur seçimi");
+    const qint64 t = QDateTime::currentMSecsSinceEpoch();
+    const bool merge = label == QStringLiteral("kesim ayarı") && !m_undo.empty() && m_undo.back().label == label && t - m_undoAt < 1500;  // art arda artan değer
+    m_undoAt = t;
+    if (!merge) {
+        m_base.label = label;
+        m_undo.push_back(std::move(m_base));
+        if (m_undo.size() > 100) m_undo.erase(m_undo.begin());
+    }
+    m_redo.clear();
+    m_base = std::move(now);
+    updateUndoActions();
+}
+
+void TelWindow::stepUndo(std::vector<UndoState> &from, std::vector<UndoState> &to, const QString &text) {
+    settleUndo();
+    if (from.empty()) {
+        statusBar()->showMessage(QStringLiteral("Yapılacak bir adım yok."), 3000);
+        return;
+    }
+    UndoState s = std::move(from.back()), cur = undoState();
+    from.pop_back();
+    cur.label = s.label;
+    to.push_back(std::move(cur));
+    if (s.drawing != m_drawingCopy) {
+        m_drawing = *s.drawing;
+        m_drawingCopy = s.drawing;
+        m_path = s.path;
+        m_projectPath = s.projectPath;
+        resetWire();
+        rebuildTree();
+    }
+    m_wire->restoreState(s.wire);
+    std::vector<bool> on(m_drawing.items.size(), false);
+    for (int i : m_wire->cutItems())
+        if (i >= 0 && size_t(i) < on.size()) on[size_t(i)] = true;
+    setChecks(on);
+    m_base = undoState();
+    updateTitle();
+    updateUndoActions();
+    statusBar()->showMessage(QStringLiteral("%1: %2").arg(text, s.label), 5000);
+}
+
+void TelWindow::updateUndoActions() {
+    if (!m_aUndo) return;
+    m_aUndo->setEnabled(!m_undo.empty());
+    m_aRedo->setEnabled(!m_redo.empty());
+    m_aUndo->setToolTip(m_undo.empty() ? QStringLiteral("Geri al (Ctrl+Z)") : QStringLiteral("Geri al: %1 (Ctrl+Z)").arg(m_undo.back().label));
+    m_aRedo->setToolTip(m_redo.empty() ? QStringLiteral("Yinele (Ctrl+Y)") : QStringLiteral("Yinele: %1 (Ctrl+Y)").arg(m_redo.back().label));
 }
 
 // ============================================================================
@@ -931,6 +1031,55 @@ int TelWindow::selfTest() {
     }
     m_wire->setAxes(0);
     loadSample();
+    // Geri al / yinele: her ayar, seçim, tezgah ve çizim açma
+    {
+        const QJsonObject keep = m_wire->state();  // ayarlar bilgisayarda saklanır: sınama iz bırakmasın
+        clearUndo();
+        settleUndo();
+        check(m_undo.empty(), QStringLiteral("geri al: değişiklik yokken adım yazıldı"));
+        std::vector<QJsonObject> states;
+        std::vector<QString> ncs;
+        auto step = [&](const char *label, const std::function<void()> &change) {
+            states.push_back(m_wire->state());
+            ncs.push_back(m_wire->ncText());
+            m_undoAt = 0;
+            change();
+            settleUndo();
+            check(m_undo.size() == states.size() && m_undo.back().label == QString::fromUtf8(label), QStringLiteral("geri al: adım yazılmadı: ") + QString::fromUtf8(label));
+        };
+        auto set = [&](const char *k, const QJsonValue &v) {
+            QJsonObject o = m_wire->state();
+            o[QLatin1String(k)] = v;
+            m_wire->restoreState(o);
+        };
+        step("kontur seçimi", [&] { setChecks(std::vector<bool>(m_drawing.items.size(), true)); });
+        step("başlangıç deliği", [&] { set("starts", QJsonArray{QJsonArray{1, 30.0, 40.0}}); });
+        step("kesim ayarı", [&] { set("lead", 9.5 - m_wire->state().value("lead").toDouble()); });
+        step("kesim tipi", [&] { set("kind", 1 - m_wire->state().value("kind").toInt()); });
+        step("tezgah", [&] { set("machine", 1 - m_wire->state().value("machine").toInt()); });
+        step("\"baska.dxf\" açıldı", [&] {
+            Drawing2D d;
+            d.name = QStringLiteral("baska.dxf");
+            d.items.push_back(rectPl(0, 0, 30, 20, 2));
+            m_drawing = std::move(d);
+            m_drawingCopy.reset();
+            resetWire();
+            rebuildTree();
+        });
+        const QJsonObject last = m_wire->state();
+        for (int round = 0; round < 2; ++round) {
+            for (size_t i = states.size(); i-- > 0;) {
+                stepUndo(m_undo, m_redo, QStringLiteral("Geri alındı"));
+                check(m_wire->state() == states[i] && m_wire->ncText() == ncs[i], QStringLiteral("geri al: %1. adım geri gelmedi").arg(i + 1));
+            }
+            check(m_undo.empty() && m_drawing.items.size() == 11, QStringLiteral("geri al: başa dönülmedi"));
+            for (size_t i = 0; i < states.size(); ++i) stepUndo(m_redo, m_undo, QStringLiteral("Yinelendi"));
+            check(m_wire->state() == last && m_drawing.items.size() == 1, QStringLiteral("yinele: son hal gelmedi"));
+        }
+        m_wire->restoreState(keep);
+        loadSample();
+        clearUndo();
+    }
     // NC Kontrol: programın kendi yazdığı kod okununca hareketler çıkmalı, uyarı olmamalı, pencerede kesik yazı kalmamalı
     {
         NcCheckDialog *nd = openNcCheck();

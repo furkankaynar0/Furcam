@@ -1,5 +1,6 @@
 // Bağlamalar: mengene ölçüleri ve parçayı çevirip aynı projede ikinci yüzü işleme (G54, G55 ...).
 // Etkin bağlamanın verileri MainWindow üyelerinde durur; geçişte beklemedekilerle yer değiştirir.
+#include "UndoWatch.h"
 #include "MainWindow.h"
 #include "Art.h"
 #include "DialogCheck.h"
@@ -78,12 +79,14 @@ void MainWindow::swapSetupData(int i) {
 void MainWindow::activateSetup(int i) {
     if (i == m_setup || i < 0 || i >= int(m_setups.size())) return;
     if (m_simRunning || m_cancelFlag) return;
+    if (m_undoWatch && m_undoWatch->pending()) settleUndo();
     simClose();
     m_showingSim = false;
     swapSetupData(i);
     m_rotCenterSet = false;
     m_pickMode = 0;
-    clearUndo();  // geri alma geçmişi bağlamaya özgü
+    m_rebase = true;  // sekme değiştirmek adım değildir; geri alınca değişikliğin yapıldığı bağlama açılır
+    if (m_undoWatch) m_undoWatch->touch(0);
     updateSnaps();
     syncSetupUi();
     m_viewer->setView(Viewer::View::Iso);
@@ -100,7 +103,7 @@ void MainWindow::resetSetups() {
     refreshSetupBar();
 }
 
-QByteArray MainWindow::setupsFingerprint() const {
+QByteArray MainWindow::setupsFingerprint(bool results) const {
     QCryptographicHash h(QCryptographicHash::Md5);
     for (int i = 0; i < int(m_setups.size()); ++i) {
         const MillSetup &s = m_setups[size_t(i)];
@@ -109,7 +112,7 @@ QByteArray MainWindow::setupsFingerprint() const {
         h.addData(QJsonDocument(s.fixture.toJson()).toJson(QJsonDocument::Compact));
         if (s.layout.parts() > 1) h.addData(QJsonDocument(s.layout.toJson()).toJson(QJsonDocument::Compact));
         if (i == m_setup) continue;
-        h.addData(projectFingerprint(s.mesh, s.drawing, s.stock, m_machine, m_featOpts, 0, 0, ToolLibrary(), s.ops));
+        h.addData(projectFingerprint(s.mesh, s.drawing, s.stock, m_machine, m_featOpts, 0, 0, ToolLibrary(), s.ops, results));
     }
     return h.result();
 }
@@ -122,6 +125,7 @@ void MainWindow::addSetup(int axis, double degrees, int wcs, bool topDone, bool 
         left = simulateRemaining();
         if (!left) return;  // iptal ya da hata: bağlama eklenmez
     }
+    UndoState before = snapshot(QStringLiteral("bağlama eklendi"));
     simClose();
     m_showingSim = false;
     MillSetup s;
@@ -184,17 +188,19 @@ void MainWindow::addSetup(int axis, double degrees, int wcs, bool topDone, bool 
         s.stock.setBody(std::move(b), fromSim ? m_setups[size_t(m_setup)].name : from.bodyName, fromSim ? pathsKey(m_ops) : QByteArray());
     }
     m_setups.push_back(std::move(s));
+    commitUndo(std::move(before));
     activateSetup(int(m_setups.size()) - 1);
 }
 
 void MainWindow::removeSetup(int i) {
     if (m_setups.size() < 2 || i < 0 || i >= int(m_setups.size())) return;
+    UndoState before = snapshot(QStringLiteral("\"%1\" silindi").arg(m_setups[size_t(i)].name));
     if (i == m_setup) activateSetup(i > 0 ? i - 1 : 1);
     if (i == m_setup) return;  // hesap sürüyor
     m_setups.erase(m_setups.begin() + i);
     m_revMarks.clear();
     if (m_setup > i) --m_setup;
-    clearUndo();
+    commitUndo(std::move(before));
     refreshSetupBar();
     if (m_ncView && !m_ncView->toPlainText().isEmpty()) onGcodePreview();
 }

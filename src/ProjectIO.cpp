@@ -145,7 +145,7 @@ void opParamsFromJson(const QJsonObject &o, OpParams &p) { paramsFromJson(o, p);
 int opParamsFieldCount() { return kparamsFieldCount; }
 
 QByteArray projectFingerprint(const Mesh &mesh, const Drawing2D &drawing, const Stock &stock, const MachineLimits &machine, const FeatureSearchOptions &feat,
-                              int material, int maxRpm, const ToolLibrary &tools, const std::vector<Operation> &ops) {
+                              int material, int maxRpm, const ToolLibrary &tools, const std::vector<Operation> &ops, bool results) {
     QCryptographicHash h(QCryptographicHash::Md5);
     auto add = [&h](const QJsonObject &o) { h.addData(QJsonDocument(o).toJson(QJsonDocument::Compact)); };
     auto raw = [&h](const void *p, qsizetype n) { h.addData(QByteArray::fromRawData(static_cast<const char *>(p), n)); };
@@ -163,10 +163,12 @@ QByteArray projectFingerprint(const Mesh &mesh, const Drawing2D &drawing, const 
         if (!p.pts.empty()) raw(p.pts.data(), qsizetype(p.pts.size() * sizeof(QPointF)));
     for (const Tool &t : tools.tools) add(t.toJson());
     for (const Operation &op : ops) {
-        const qint64 st[4] = {qint64(op.type), op.dirty, qint64(op.path.moves.size()), qint64(op.path.cycles.size())};
+        const qint64 st[4] = {qint64(op.type), results && op.dirty, results ? qint64(op.path.moves.size()) : 0, results ? qint64(op.path.cycles.size()) : 0};
         raw(st, sizeof st);
         h.addData(op.name.toUtf8());
-        add(paramsToJson(op.p));
+        QJsonObject p = paramsToJson(op.p);
+        if (!results) p.remove(QStringLiteral("restKey"));  // hesaplanınca yazılır
+        add(p);
     }
     return h.result();
 }
