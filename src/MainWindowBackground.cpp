@@ -217,6 +217,7 @@ void MainWindow::finishJob() {
     op.dirty = !j->ok;
     if (!j->ok) op.job = kFailedJob;
     // Geri alma geçmişindeki kopyaları da hesaplanmış sayılır
+    if (j->ok) settleJobs(m_base.ops);
     if (j->ok)
         for (auto *stack : {&m_undo, &m_redo})
             for (UndoState &s : *stack) settleJobs(s.ops);

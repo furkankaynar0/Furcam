@@ -3,7 +3,10 @@
 // Düzen FurCam Freze / Torna gibi: üstte şerit, solda Unsur Ağacı, ortada kesim ayarları + önizleme + NC.
 #include "JobArchiveDialog.h"
 #include "CostDialog.h"
+#include <QJsonObject>
 #include <QMainWindow>
+#include <memory>
+#include <vector>
 #include "Geometry2D.h"
 
 class Ribbon;
@@ -74,4 +77,21 @@ private:
     archive::Hooks archiveHooks();
     void onOpenProject();
     void newProject();
+
+    // Geri al / yinele: çizim, seçim, başlangıç delikleri, pasolar ve bütün kesim ayarları
+    struct UndoState {
+        std::shared_ptr<const Drawing2D> drawing;
+        QString path, projectPath, label;
+        QJsonObject wire;
+    };
+    UndoState undoState();
+    void settleUndo();
+    void clearUndo();
+    void stepUndo(std::vector<UndoState> &from, std::vector<UndoState> &to, const QString &text);
+    void updateUndoActions();
+    std::vector<UndoState> m_undo, m_redo;
+    UndoState m_base;
+    std::shared_ptr<const Drawing2D> m_drawingCopy;  // m_drawing'in paylaşılan kopyası; çizim değişince boşalır
+    qint64 m_undoAt = 0;
+    class QAction *m_aUndo = nullptr, *m_aRedo = nullptr;
 };

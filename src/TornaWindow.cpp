@@ -1,4 +1,5 @@
 // FurCam Torna: ana pencere, şerit ve .tcam proje dosyası
+#include "UndoWatch.h"
 #include "Guide.h"
 #include "BugReport.h"
 #include "SetupSheet.h"
@@ -122,6 +123,12 @@ TornaWindow::TornaWindow(QWidget *parent) : QMainWindow(parent) {
         updateWindowTitle();
     });
     connect(m_lathe, &LatheWorkspace::undoChanged, this, &TornaWindow::updateUndoActions);
+    m_lathe->cadSource = [this] { return std::pair{m_cadData, m_cadSuffix}; };
+    m_lathe->setCadSource = [this](const QByteArray &d, const QString &s) {
+        m_cadData = d;
+        m_cadSuffix = s;
+    };
+    new UndoWatch(this, [this] { m_lathe->settleUndo(); });
     buildGuard();
     buildRibbon();
     updateUndoActions();
@@ -1077,6 +1084,24 @@ int TornaWindow::selfTest() {
         m_lathe->settleUndo();
         m_lathe->undo();
         check(m_lathe->job().setup.frontAtMax && !m_lathe->job().ops[0].dirty, QStringLiteral("ters çevirme geri gelmedi"));
+        // Başka model açmak da geri alınır: parça, STEP verisi, işlemler ve yolları
+        m_lathe->settleUndo();
+        const QString name = m_lathe->partName();
+        const size_t tris = m_lathe->sourceMesh().triangles.size(), nOps = m_lathe->job().ops.size();
+        const QByteArray cad = m_cadData;
+        Mesh other = m_lathe->sourceMesh();
+        other.name = QStringLiteral("baska.stl");
+        other.triangles.resize(other.triangles.size() / 2);
+        m_cadData = "x";
+        m_lathe->useModel(other);
+        m_lathe->settleUndo();
+        check(m_lathe->undoLabel().contains(QStringLiteral("baska.stl")), QStringLiteral("model açma adım olmadı"));
+        m_lathe->undo();
+        check(m_lathe->partName() == name && m_lathe->sourceMesh().triangles.size() == tris && m_cadData == cad && m_lathe->job().ops.size() == nOps && !m_lathe->job().ops[0].dirty,
+              QStringLiteral("önceki parça geri gelmedi"));
+        m_lathe->redo();
+        check(m_lathe->partName() == QStringLiteral("baska.stl") && m_cadData == "x", QStringLiteral("model açma yinelenmedi"));
+        m_lathe->undo();
     }
     // Otomatik kayıt: değişen iş kurtarma dosyasına yazılır, aynı iş olarak açılır
     {

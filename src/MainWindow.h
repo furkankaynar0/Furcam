@@ -298,7 +298,7 @@ private:
     void refreshSetupBar();
     void setupMenu(int i, const QPoint &globalPos);
     void syncSetupUi();            // kütük / sıfır kutuları ve 3B görünüm etkin bağlamaya göre
-    QByteArray setupsFingerprint() const;
+    QByteArray setupsFingerprint(bool results = true) const;
     std::vector<revise::Mark> m_revMarks;  // son yenilemede değişen yerler (3B ekranda renkli)
     std::vector<Feature> m_featuresAll;  // Modeldeki tüm unsurlar (süzülmemiş)
     FeatureSearchOptions m_featOpts;     // Unsur Bul seçenekleri
@@ -424,13 +424,43 @@ private:
 
     // ---- Geri al / yinele (Ctrl+Z / Ctrl+Y): işlemler, takımlar ve seçili takım ----
 public:
+    // İşin tamamı: işlemler ve takımlar yanında parça, kütük, sıfır, bağlamalar, malzeme ve NC ayarları. Büyük ve seyrek
+    // değişen parçalar (model, öbür bağlamalar) adımlar arasında paylaşılır.
+    struct DocPart {
+        Mesh mesh;
+        std::vector<cadimport::CadPoint> cadSnaps;
+        QByteArray cadData;
+        QString cadSuffix, modelerName;
+        Drawing2D drawing;
+        FeatureSearchOptions featOpts;
+        std::vector<Feature> featuresAll, features;
+        QByteArray key;
+        bool empty() const { return mesh.empty() && drawing.empty(); }
+    };
+    struct DocSetups;
+    struct PostUi {
+        double tolerance = 0.01;
+        bool arcs = true, highSpeed = false, aClamp = false, inverseTime = false, allSetups = true;
+        QString shopName, aClampOn, aClampOff;
+        PostTemplate tpl;
+        QByteArray key() const;
+    };
     struct UndoState {
         std::vector<Operation> ops;
-        std::vector<std::vector<std::pair<int, int>>> otherTools;  // öbür bağlamalardaki işlemlerin T ve önceki takım numaraları
         ToolLibrary tools;
         int activeTool = 0;
         int selectedOp = -1;
         QString label;
+        std::shared_ptr<const DocPart> part;
+        std::shared_ptr<const DocSetups> setups;
+        int setup = 0;
+        Stock stock;
+        MaterialGroup material = MaterialGroup::ToolSteelSoft;
+        int maxRpm = 12000;
+        PostUi post;
+        QByteArray opsKey, toolsKey, stockKey;
+        bool sameAs(const UndoState &o) const;  // ayarlar aynı mı (hesap sonucu ve seçim sayılmaz)
+        bool blank() const { return part && part->empty() && ops.empty(); }
     };
     // İşlemi başka program takımına geçirir, devir / ilerlemeyi önerir ve yeniden hesaplar. before: depodan seçimden önceki durum
     void setOpTool(int index, int number, UndoState *before = nullptr);
@@ -459,8 +489,19 @@ public:
     struct KeyInfo { QString group, key, name, desc; };
     const std::vector<KeyInfo> &shortcutList() const { return m_keys; }
 
+    void undoSelfTest(int &failures);
+    void settleUndo();     // son yerleşmiş hale göre değişiklik varsa geçmişe yazar
 private:
     void restoreState(UndoState &s);
+    PostUi postUi() const;
+    void setPostUi(const PostUi &p);  // kalıcı ayara da yazar
+    QString changeLabel(const UndoState &a, const UndoState &b) const;
+    void trimUndo();
+    void rebaseUndo();     // şu anki hal yeni başlangıç: adım yazılmaz (hesap bitti, bağlama değişti)
+    UndoState m_base;      // son yerleşmiş hal
+    bool m_baseReady = false, m_rebase = false;
+    qint64 m_autoUndoAt = 0;
+    class UndoWatch *m_undoWatch = nullptr;
     void updateUndoActions();
     QAction *bindKey(QAction *a, const QString &key, const QString &group);
     void addKeyInfo(const QString &group, const QString &key, const QString &name, const QString &desc);

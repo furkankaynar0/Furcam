@@ -325,7 +325,6 @@ bool MainWindow::applyRevision(Mesh fresh, std::vector<cadimport::CadPoint> pts,
     m_cadSuffix = cadSuffix;
     m_cadSnaps = std::move(pts);  // dosya koordinatında; kaydırma m_mesh.surfaceXf içinde
     m_rotCenterSet = false;
-    clearUndo();  // eski unsur numaralarına dönülmesin
     updateSnaps();
     if (recompute && redo) {
         bool stop = false;

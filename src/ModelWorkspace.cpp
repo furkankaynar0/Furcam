@@ -4,6 +4,7 @@
 #include "TechDrawDialog.h"
 #include "Theme.h"
 
+#include <QDateTime>
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
@@ -671,8 +672,44 @@ void ModelWorkspace::restore(const QJsonObject &doc) {
     refreshCard();
 }
 
+// Adım penceresi açıkken değişen her değer kendi içinde geri alınır; ilk değere dönülünce Ctrl+Z pencereyi kapatır
+void ModelWorkspace::notePanel() {
+    if (!m_edit || isSketching() || m_choosing) return;
+    const QJsonObject now = m_model.toJson();
+    if (!m_panelHist.empty() && m_panelHist[size_t(m_panelPos)] == now) return;
+    if (QApplication::mouseButtons() != Qt::NoButton) return QTimer::singleShot(150, this, &ModelWorkspace::notePanel);  // ok sürükleniyor: bırakınca tek adım
+    const qint64 t = QDateTime::currentMSecsSinceEpoch();
+    if (m_panelPos > 0 && t - m_panelAt < 400) --m_panelPos;  // yazılan rakamlar tek adım
+    m_panelAt = t;
+    m_panelHist.resize(m_panelHist.empty() ? 0 : size_t(m_panelPos + 1));
+    m_panelHist.push_back(now);
+    m_panelPos = int(m_panelHist.size()) - 1;
+    emit changed();
+}
+
+void ModelWorkspace::stepPanel(int to) {
+    m_panelPos = to;
+    m_model.fromJson(m_panelHist[size_t(to)]);
+    rebuild();
+    refreshPick();
+    refreshRegions();
+    buildPanel();
+    updateArrow();
+    refreshTree();
+    emit changed();
+}
+
 void ModelWorkspace::undo() {
-    if (m_edit && !isSketching() && !m_choosing) return cancel();  // açık pencere: önce o iptal olur
+    if (m_edit && !isSketching() && !m_choosing) {
+        if (m_timer->isActive()) {
+            rebuild();
+        }
+        if (m_panelPos > 0 && size_t(m_panelPos) < m_panelHist.size()) {
+            stepPanel(m_panelPos - 1);
+            return emit message(tr8("Son değer geri alındı."));
+        }
+        return cancel();  // değişen değer kalmadı: pencere kapanır
+    }
     if (!canUndo()) return emit message(tr8("Geri alınacak bir şey yok."));
     const QString l = m_labels[size_t(m_pos)];
     --m_pos;
@@ -681,6 +718,10 @@ void ModelWorkspace::undo() {
     emit message(tr8("Geri alındı: %1").arg(l));
 }
 void ModelWorkspace::redo() {
+    if (m_edit && !isSketching() && !m_choosing) {
+        if (m_panelPos + 1 < int(m_panelHist.size())) stepPanel(m_panelPos + 1);
+        return;
+    }
     if (!canRedo()) return emit message(tr8("Yinelenecek bir şey yok."));
     if (m_edit && !isSketching()) return;
     ++m_pos;
@@ -706,6 +747,7 @@ void ModelWorkspace::rebuild(bool fit) {
     refreshCard();
     refreshNote();
     refreshTree();
+    notePanel();
 }
 
 void ModelWorkspace::refreshView() {
@@ -1108,6 +1150,9 @@ void ModelWorkspace::edit(int id, bool isNew) {
     buildPanel();
     updateArrow();
     refreshTree();
+    m_panelHist.clear();
+    m_panelPos = 0;
+    notePanel();
     if (m_view->isVisible()) m_view->setFocus();
 }
 
@@ -1277,6 +1322,8 @@ void ModelWorkspace::closePanel() {
     m_timer->stop();
     if (isSketching()) m_view->endSketch();
     m_edit = 0;
+    m_panelHist.clear();
+    m_panelPos = 0;
     m_isNew = m_choosing = m_pickTo = false;
     m_height = nullptr;
     m_dimEdits.clear();
@@ -2767,6 +2814,26 @@ bool ModelWorkspace::selfTest(QString *why) {
         d.setSection(1);
         if (d.sheet().items.size() < 60 || !d.sheet().notes.isEmpty()) return bad(tr8("teknik resim: %1 çizgi, %2").arg(d.sheet().items.size()).arg(d.sheet().notes.join(QLatin1Char(' '))));
     }
+    // Açık pencerede Ctrl+Z önce son değeri, değer kalmayınca pencereyi geri alır
+    buildDemo(2);
+    if (m_edit && !isSketching()) {
+        const char *key = "h";
+        const QJsonObject p0 = cur()->p;
+        for (int i = 1; i <= 2; ++i) {
+            m_panelAt = 0;
+            setParam(key, 21.0 + i);
+            rebuild();
+        }
+        undo();
+        if (!m_edit || cur()->p.value(QLatin1String(key)).toDouble() != 22) return bad(tr8("pencerede geri al"));
+        redo();
+        if (!m_edit || cur()->p.value(QLatin1String(key)).toDouble() != 23) return bad(tr8("pencerede yinele"));
+        undo();
+        undo();
+        if (!m_edit || cur()->p != p0) return bad(tr8("pencerede ilk değer"));
+        for (int i = 0; i < 3 && m_edit; ++i) undo();
+        if (m_edit) return bad(tr8("pencere kapanmadı"));
+    } else return bad(tr8("yükseltme penceresi açılmadı"));
     buildDemo(3);
     if (!m_model.errors.empty()) return bad(tr8("kol: ") + m_model.errors.begin()->second);
     if (!accept()) return bad(tr8("radüs kabul edilmedi"));

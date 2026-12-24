@@ -37,9 +37,10 @@ struct ProjectData {
 
 bool saveProject(const QString &path, const ProjectData &d, QString *error = nullptr);
 bool loadProject(const QString &path, ProjectData &d, QString *error = nullptr);
-// İşin parmak izi: kaydedilen her şey değişince değişir (takım yollarının yalnız boyu ve "değişti" durumu). d.settings katılmaz
+// İşin parmak izi: kaydedilen her şey değişince değişir (takım yollarının yalnız boyu ve "değişti" durumu). d.settings katılmaz.
+// results false: hesap sonucu sayılmaz, yalnız ayarlar (geri al)
 QByteArray projectFingerprint(const Mesh &mesh, const Drawing2D &drawing, const Stock &stock, const MachineLimits &machine, const FeatureSearchOptions &feat,
-                              int material, int maxRpm, const ToolLibrary &tools, const std::vector<Operation> &ops);
+                              int material, int maxRpm, const ToolLibrary &tools, const std::vector<Operation> &ops, bool results = true);
 
 // Ayar JSON'u (testler ve dışa aktarım için)
 QJsonObject opParamsToJson(const OpParams &p);

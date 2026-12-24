@@ -41,7 +41,12 @@ Hazır bir plakanın üstünde denemek için aşağıdaki **Örnek işi aç** d�
 = Komut bulamıyorsan
 Sağ üstteki **Komut ara** kutusuna adının bir kısmını yaz. Bütün kısayol tuşları dişli menüsündeki **Kısayol tuşları** listesindedir.
 = Yanlış yaptıysan
-**Ctrl+Z** geri alır, **Ctrl+Y** yineler.
+**Ctrl+Z** geri alır, **Ctrl+Y** yineler. Freze, Torna, Tel ve Modelleme'de aynıdır.
+- Her değişiklik geri alınır: işlem, takım, kütük, sıfır, malzeme, bağlama, NC ayarı ve başka model açmak.
+- Üstteki okun üzerinde durunca neyin geri alınacağı yazar.
+- Hesaplanmış takım yolları da geri gelir, yeniden hesaplamak gerekmez.
+- Proje açınca ya da **Yeni** deyince geçmiş sıfırlanır.
+- Modelleme'de adım penceresi açıkken önce son değer geri alınır, değer kalmayınca pencere kapanır.
 
 @ parca | F | Parça | Kütük, sıfır ve malzeme | F1 | kütük ham parça g54 sıfırlama malzeme taşı döndür
 [resim] f-parca.jpg | Parça adımı: solda malzeme, sıfırlama ve kütük ayarları

@@ -167,10 +167,13 @@ public:
     void closeSimulation();
     int featureCount() const { return int(m_features.size()); }
 
-    // Geri al / yinele: işlemler, takımlar, kütük, ayar ve post. Model / çizim açınca geçmiş sıfırlanır
+    // Geri al / yinele: işlemler, takımlar, kütük, ayar ve post. Model / çizim açmak da geri alınır
     void undo();
     void redo();
     void clearUndo();
+    // Pencerenin sakladığı STEP verisi de adımla birlikte gider gelir
+    std::function<std::pair<QByteArray, QString>()> cadSource;
+    std::function<void(const QByteArray &, const QString &)> setCadSource;
     void settleUndo();                        // bekleyen değişikliği hemen geçmişe yazar
     QString undoLabel() const { return m_undo.empty() ? QString() : m_undo.back().label; }
     QString redoLabel() const { return m_redo.empty() ? QString() : m_redo.back().label; }
@@ -222,9 +225,22 @@ private:
         lathe::PostSettings post;
         int sel = -1, activeTool = 0;
         QByteArray key;       // ayarların tamamı (JSON): değişti mi
+        // Açılan model / çizim: adımlar arasında paylaşılır
+        struct Source {
+            Mesh mesh;
+            Drawing2D drawing;
+            QString modelName, drawingName;
+            QByteArray cadData;
+            QString cadSuffix;
+            int rev = 0;
+        };
+        std::shared_ptr<const Source> source;
+        lathe::LatheFeatureOptions featOpt;
+        bool featuresFound = false;
         QString label;
     };
     UndoState undoState() const;
+    int m_sourceRev = 1;      // model / çizim her değiştiğinde artar
     void applyUndo(const UndoState &s);
     std::vector<UndoState> m_undo, m_redo;
     UndoState m_base;         // son yerleşmiş durum

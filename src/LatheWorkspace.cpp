@@ -991,25 +991,27 @@ bool LatheWorkspace::reextract() {
     return ok;
 }
 
+static int g_sourceRev = 1;  // geri alınınca sayı küçülür; yeni model eskisiyle karışmasın diye ayrı sayılır
+
 bool LatheWorkspace::useModel(const Mesh &mesh) {
     m_mesh = mesh;
+    m_sourceRev = ++g_sourceRev;
     m_modelName = mesh.name;
     m_job.source = 0;
     const bool first = !m_job.profile.valid();
     const bool ok = reextract();
     if (ok && (first || m_job.stock.diameter < 2 * m_job.profile.maxR)) stockFromProfile();
-    clearUndo();
     return ok;
 }
 
 bool LatheWorkspace::useDrawing(const Drawing2D &d, const QString &name) {
     m_drawing = d;
+    m_sourceRev = ++g_sourceRev;
     m_drawingName = name;
     m_job.source = 1;
     const bool first = !m_job.profile.valid();
     const bool ok = reextract();
     if (ok && (first || m_job.stock.diameter < 2 * m_job.profile.maxR)) stockFromProfile();
-    clearUndo();
     return ok;
 }
 
@@ -1854,6 +1856,7 @@ void LatheWorkspace::restoreProject(const QJsonObject &o, const Mesh *mesh, cons
     }
     m_drawingName = o.value("drawingName").toString();
     m_mesh = mesh ? *mesh : Mesh();
+    m_sourceRev = ++g_sourceRev;
     m_modelName = o.value("modelName").toString(m_mesh.name);
     if (o.contains("featOpt")) m_featOpt.fromJson(o.value("featOpt").toObject());
     m_featuresFound = o.value("featuresFound").toBool();
@@ -1899,6 +1902,22 @@ LatheWorkspace::UndoState LatheWorkspace::undoState() const {
     s.activeTool = m_activeTool;
     QJsonObject o = m_job.toJson();
     o["post"] = m_post.toJson();
+    o["featOpt"] = m_featOpt.toJson();
+    o["featuresFound"] = m_featuresFound;
+    o["sourceRev"] = m_sourceRev;
+    s.featOpt = m_featOpt;
+    s.featuresFound = m_featuresFound;
+    if (m_base.source && m_base.source->rev == m_sourceRev) s.source = m_base.source;
+    else {
+        auto src = std::make_shared<UndoState::Source>();
+        src->mesh = m_mesh;
+        src->drawing = m_drawing;
+        src->modelName = m_modelName;
+        src->drawingName = m_drawingName;
+        if (cadSource) std::tie(src->cadData, src->cadSuffix) = cadSource();
+        src->rev = m_sourceRev;
+        s.source = std::move(src);
+    }
     s.key = QJsonDocument(o).toJson(QJsonDocument::Compact);
     return s;
 }
@@ -1911,10 +1930,15 @@ void LatheWorkspace::settleUndo() {
         m_base = std::move(now);  // yalnız hesaplandı
         return;
     }
+    if (m_base.source && m_base.source->mesh.empty() && m_base.source->drawing.empty() && m_base.job.ops.empty()) {
+        m_base = std::move(now);  // boş sayfaya açılan ilk parça: başlangıç
+        return;
+    }
     const Job &a = m_base.job, &b = now.job;
     auto opsJson = [](const Job &j) { return j.toJson().value("ops"); };
     QString label;
-    if (b.ops.size() > a.ops.size()) {
+    if (m_base.source->rev != now.source->rev) label = QStringLiteral("\"%1\" açıldı").arg(b.source == 1 ? m_drawingName : m_modelName);
+    else if (b.ops.size() > a.ops.size()) {
         label = QStringLiteral("işlem eklendi");
         if (m_sel >= 0 && m_sel < int(b.ops.size())) label = QStringLiteral("\"%1\" eklendi").arg(b.ops[size_t(m_sel)].title());
     } else if (b.ops.size() < a.ops.size()) {
@@ -1928,6 +1952,8 @@ void LatheWorkspace::settleUndo() {
     else if (a.toJson().value("tools") != b.toJson().value("tools")) label = QStringLiteral("takım");
     else if (a.stock.toJson() != b.stock.toJson()) label = QStringLiteral("kütük ayarı");
     else if (m_base.post.toJson() != m_post.toJson()) label = QStringLiteral("tezgah ayarı");
+    else if (m_base.featuresFound != now.featuresFound || m_base.featOpt.toJson() != now.featOpt.toJson()) label = QStringLiteral("unsur bulma");
+    else if (a.material != b.material) label = QStringLiteral("malzeme");
     else label = QStringLiteral("parça ayarı");
     const qint64 t = QDateTime::currentMSecsSinceEpoch();
     const bool merge = label == QStringLiteral("kütük ayarı") && !m_undo.empty() && m_undo.back().label == label && t - m_undoAt < 1500;
@@ -1936,6 +1962,16 @@ void LatheWorkspace::settleUndo() {
         m_base.label = label;
         m_undo.push_back(std::move(m_base));
         if (m_undo.size() > 60) m_undo.erase(m_undo.begin());
+        // Büyük modeller art arda açılırsa en eski adımlar düşer
+        size_t sum = 0;
+        const UndoState::Source *last = nullptr;
+        for (size_t i = m_undo.size(); i-- > 0;) {
+            if (m_undo[i].source.get() != last) sum += (last = m_undo[i].source.get())->mesh.triangles.size() * sizeof(Triangle);
+            if (sum > size_t(900) << 20 && m_undo.size() - i > 2) {
+                m_undo.erase(m_undo.begin(), m_undo.begin() + std::ptrdiff_t(i) + 1);
+                break;
+            }
+        }
     }
     m_redo.clear();
     m_base = std::move(now);
@@ -2046,7 +2082,25 @@ void LatheWorkspace::clearUndo() {
 void LatheWorkspace::applyUndo(const UndoState &s) {
     m_undoing = true;
     closeSim();
-    const bool setup = m_job.toJson().value("setup") != s.job.toJson().value("setup") || m_job.source != s.job.source;
+    const bool source = s.source && s.source->rev != m_sourceRev;
+    const bool feats = m_featuresFound != s.featuresFound || m_featOpt.toJson() != s.featOpt.toJson();
+    const bool setup = source || feats || m_job.toJson().value("setup") != s.job.toJson().value("setup") || m_job.source != s.job.source;
+    if (source) {
+        m_mesh = s.source->mesh;
+        m_drawing = s.source->drawing;
+        m_modelName = s.source->modelName;
+        m_drawingName = s.source->drawingName;
+        m_sourceRev = s.source->rev;
+        if (setCadSource) setCadSource(s.source->cadData, s.source->cadSuffix);
+    }
+    m_featOpt = s.featOpt;
+    m_featuresFound = s.featuresFound;
+    if (!m_featuresFound) {
+        m_features.clear();
+        m_selFeature = -1;
+        m_view->setHighlight({});
+        refreshFeatures();
+    }
     m_job = s.job;
     m_post = s.post;
     m_sel = s.sel;
@@ -2111,6 +2165,7 @@ void LatheWorkspace::newProject() {
     closeSim();
     m_job = Job();
     m_mesh = Mesh();
+    m_sourceRev = ++g_sourceRev;
     m_meshXf = Mesh();
     m_partWorld = Mesh();
     m_drawing = Drawing2D();

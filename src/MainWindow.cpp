@@ -39,6 +39,7 @@
 #include "Ribbon.h"
 #include "DwgImport.h"
 #include "DxfNotice.h"
+#include "UndoWatch.h"
 #include <QStackedWidget>
 
 #include <QAction>
@@ -130,6 +131,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
 
     loadDepot();
     buildGuard();
+    m_undoWatch = new UndoWatch(this, [this] { settleUndo(); }, [this] { return !m_simRunning && !m_cancelFlag && !modelActive(); });
+    clearUndo();
 
     buildSetupPanel();
     buildMenus();
@@ -207,7 +210,6 @@ bool MainWindow::openModel(const QString &path) {
     resetSetups();
     m_ops.clear();  // eski parçanın işlemleri: unsur numaraları bu modelde başka yerleri gösterirdi
     m_selectedOp = -1;
-    clearUndo();
     m_mesh = std::move(m);
     m_cadSnaps = std::move(cadPts);  // STEP/IGES: gerçek kenar uçları, yay merkezleri (STL'de boş)
     m_cadData.clear();
@@ -1203,6 +1205,7 @@ int MainWindow::selfTest() {
             undo();
             undo();
             if (m_ops.size() != n || m_ops[0].name != first || redoCount() != 2) fail("çoklu geri al");
+            undoSelfTest(failures);
         }
         std::map<QString, QString> seen;
         for (QAction *a : findChildren<QAction *>())
