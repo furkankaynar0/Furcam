@@ -255,7 +255,7 @@ QWidget *MainWindow::buildAyarWidget() {
     // ---- Taşı / Döndür: solda büyük resim, sağda seçenekler, altta eksen düğmeleri ----
     const char *axisNames[3] = {"X", "Y", "Z"};
     auto transformBlock = [&](const QString &title, const QString &help, Cmd icon, QCheckBox *&part, QCheckBox *&stock,
-                              QDoubleSpinBox *&val, bool rotate) {
+                              QCheckBox *&fix, QDoubleSpinBox *&val, bool rotate) {
         auto *head = new QHBoxLayout;
         head->setContentsMargins(10, 4, 10, 0);
         head->addWidget(bold(title));
@@ -268,11 +268,15 @@ QWidget *MainWindow::buildAyarWidget() {
         g->addWidget(new QLabel(QStringLiteral("Taşı")), 0, 1);
         part = new QCheckBox(QStringLiteral("Parça"));
         stock = new QCheckBox(QStringLiteral("Kütük"));
-        auto *fix = new QCheckBox(QStringLiteral("Fikstür"));
-        fix->setEnabled(false);
-        fix->setToolTip(QStringLiteral("Fikstür bu sürümde yok"));
+        fix = new QCheckBox(QStringLiteral("Fikstür"));
+        fix->setToolTip(rotate ? QStringLiteral("Mengeneyi de çevir (yalnız Z ekseninde 90 derece)")
+                               : QStringLiteral("Mengeneyi de kaydır: çene boyunca ya da yukarı aşağı"));
         part->setChecked(true);
         stock->setChecked(true);
+        if (!rotate) {  // mengene normalde kütükle birlikte gider
+            fix->setChecked(true);
+            connect(stock, &QCheckBox::toggled, fix, &QCheckBox::setChecked);
+        }
         g->addWidget(part, 1, 1);
         g->addWidget(stock, 2, 1);
         g->addWidget(fix, 3, 1);
@@ -307,13 +311,14 @@ QWidget *MainWindow::buildAyarWidget() {
                     b->setToolTip(QStringLiteral("%1 ekseni etrafında döndür").arg(name));
                     connect(b, &QPushButton::clicked, this, [this, a, sgn] {
                         rotateSetup(a, sgn * m_rotAngle->value(), m_rotPart->isChecked(), m_rotStock->isChecked());
+                        if (m_rotFix->isChecked()) turnFixture(a == 2 ? m_rotAngle->value() : 0);
                     });
                 } else {
                     b->setToolTip(QStringLiteral("%1 yönünde %2").arg(name, sgn < 0 ? QStringLiteral("eksi") : QStringLiteral("artı")));
                     connect(b, &QPushButton::clicked, this, [this, a, sgn] {
                         QVector3D d;
                         d[a] = float(sgn * m_moveStep->value());
-                        moveSetup(d, m_movePart->isChecked(), m_moveStock->isChecked());
+                        moveSetup(d, m_movePart->isChecked(), m_moveStock->isChecked(), m_moveFix->isChecked());
                     });
                 }
                 axes->addWidget(b, k, a);
@@ -321,9 +326,9 @@ QWidget *MainWindow::buildAyarWidget() {
         al->addLayout(axes);
     };
     transformBlock(QStringLiteral("Taşı"), QStringLiteral("Parçayı ve/veya kütüğü eksenler boyunca kaydırır"), Cmd::Move, m_movePart,
-                   m_moveStock, m_moveStep, false);
+                   m_moveStock, m_moveFix, m_moveStep, false);
     transformBlock(QStringLiteral("Döndür"), QStringLiteral("Parçayı ve/veya kütüğü seçili eksen etrafında döndürür"), Cmd::Rotate, m_rotPart,
-                   m_rotStock, m_rotAngle, true);
+                   m_rotStock, m_rotFix, m_rotAngle, true);
     {
         auto *pickC = roundAction(Cmd::RotCenter, QStringLiteral("Dönme Merkezini Seç"));
         pickC->setToolTip(QStringLiteral("Varsayılan dönme merkezi parçanın ortasıdır"));
@@ -531,7 +536,50 @@ void MainWindow::invalidateAfterTransform(const QMatrix4x4 &moved) {
     onStockChanged();
 }
 
-void MainWindow::moveSetup(const QVector3D &d, bool part, bool stock) {
+bool MainWindow::moveFixture(const QVector3D &d) {
+    const Bounds mb = modelBounds();
+    machine::Fixture &live = m_setups[size_t(m_setup)].fixture;
+    machine::Fixture f = live;
+    if (!mb.valid) return false;
+    const Bounds sb = m_stock.box(mb);
+    if (f.kind == machine::Fixture::Auto && machine::buildMill(sb, f).vise) f.kind = machine::Fixture::Vise;
+    const double along = f.turned ? d.y() : d.x(), across = f.turned ? d.x() : d.y();
+    if (f.kind != machine::Fixture::Vise || std::abs(across) > 1e-9) {
+        statusBar()->showMessage(f.kind != machine::Fixture::Vise ? QStringLiteral("Yalnız mengene kaydırılabilir.")
+                                                                  : QStringLiteral("Çeneler parçaya kapanır: mengene yalnız çene boyunca (%1) ve Z yönünde kayar.").arg(f.turned ? QStringLiteral("Y") : QStringLiteral("X")), 6000);
+        return false;
+    }
+    f.shift += along;
+    if (d.z() != 0) f.grip = std::clamp(f.gripFor(sb) + double(d.z()), 1.0, 300.0);
+    live = f;
+    simClose();
+    onShowModel();
+    updateInfo();
+    const QStringList bad = machine::fixtureIssues(sb, f);
+    statusBar()->showMessage(bad.isEmpty() ? QStringLiteral("Mengene: kaydırma %1 mm, tutma %2 mm").arg(f.shift, 0, 'g', 6).arg(f.gripFor(sb), 0, 'g', 4) : bad.join(' '), 8000);
+    return true;
+}
+
+void MainWindow::turnFixture(double degrees) {
+    machine::Fixture &f = m_setups[size_t(m_setup)].fixture;
+    const Bounds mb = modelBounds();
+    if (!mb.valid) return;
+    if (f.kind == machine::Fixture::Auto && machine::buildMill(m_stock.box(mb), f).vise) f.kind = machine::Fixture::Vise;
+    const double q = std::abs(degrees) / 90;
+    if (f.kind != machine::Fixture::Vise || q < 1 || std::abs(q - std::round(q)) > 1e-6) {
+        statusBar()->showMessage(QStringLiteral("Mengene yalnız Z ekseninde 90 derece ve katlarında çevrilir."), 6000);
+        return;
+    }
+    if (int(std::round(q)) % 2) f.turned = !f.turned;
+    simClose();
+    onShowModel();
+    updateInfo();
+}
+
+void MainWindow::moveSetup(const QVector3D &d, bool part, bool stock, int fixture) {
+    // Mengene kütüğe göre durur: ikisi birlikte giderse aradaki yer değişmez
+    const bool fix = fixture < 0 ? stock : fixture > 0;
+    if (fix != stock && !moveFixture(fix ? d : -d) && !part && !stock) return;
     if (!part && !stock) return;
     const Bounds mb = modelBounds();
     if (!mb.valid) return;

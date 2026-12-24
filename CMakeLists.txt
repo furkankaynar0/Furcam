@@ -87,7 +87,7 @@ add_library(furcamcore STATIC
   src/Features.cpp
   src/Strategies.cpp
   src/Undercut.cpp
-  src/PathEdit.cpp src/HoldingTabs.cpp
+  src/PathEdit.cpp src/HoldingTabs.cpp src/ToolFromModel.cpp
   src/Roughing.cpp
   src/PathOptions.cpp
   src/PathTransform.cpp

@@ -16,6 +16,10 @@
 struct Feature;
 class Mesh;
 // STEP/IGES yüzeyleriyle unsurları kesinleştirir (CadImport.cpp; OpenCASCADE yoksa bir şey yapmaz)
+// Ekseni Z olan silindirik delikler, gerçek yüzeylerden. Silindirik gövdedeki delikler düz yüzeyden bulunamaz
+std::vector<Feature> verticalBores(const Mesh &mesh);
+// Deliklerin ağzını yukarı getiren A açıları (0 hariç), yandan açılan delikler için. Yüzey verisi yoksa 90, 180, 270
+std::vector<double> radialHoleAngles(const Mesh &mesh);
 void refineFeaturesFromSurface(const Mesh &mesh, std::vector<Feature> &features);
 
 struct Feature {
@@ -35,6 +39,10 @@ struct Feature {
     double coneAngle = 0;     // ağızdaki havşa / pah: tam koni açısı (derece), 0: yok
     double innerDiameter = 0; // havşanın altındaki (StepBore'da: basamağın altındaki) deliğin çapı
     double coneBottomZ = 0;   // havşanın bittiği Z
+    // Freze seçeneklerinden gelen tür: Cep + ContourOnly yalnız çevreden kesilir; Ada + EdgeIsland kenara dayanan
+    // çıkıntı, Ada + FreeIsland tepesi düz olmayan çıkıntıdır (son ikisi yalnız istenirse listelenir)
+    enum Variant { Plain, ContourOnly, EdgeIsland, FreeIsland };
+    int variant = Plain;
     QString steps;            // birleştirilmiş delikte basamakların kısa yazısı ("Ø11 havuz 6,5")
 
     QString typeName() const;
@@ -59,7 +67,11 @@ struct FeatureSearchOptions {
     bool mergeCoaxial = true;       // eşmerkezli delikler (havuz, havşa) tek kademeli delik
     bool groupSimilarHoles = true;  // aynı çaplı delikler tek işlemde
     // Freze seçenekleri
-    bool toTopZ = true;          // cepler en yüksek Z seviyesinden başlar
+    bool capPockets = false;     // düz yüzeylerdeki delik ve cep ağızları kapalı sayılır (takım üstünden geçer)
+    bool contourPocket = false;  // boydan boya cepler yalnız çevreden kesilir
+    bool contourIsland = false;  // model kenarına dayanan çıkıntılar
+    bool island3D = false;       // tepesi düz olmayan çıkıntılar
+    bool radialHoles = false;    // yandan açılan delikler (4. eksen, endeksli)
 };
 
 // Eşmerkezli basamakları tek deliğe toplar: en dar delik üstten başlar, havuz / havşa sona StepBore olarak eklenir

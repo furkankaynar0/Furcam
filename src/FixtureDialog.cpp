@@ -206,6 +206,8 @@ FixtureDialog::FixtureDialog(const Fixture &f, const Bounds &stock, QWidget *par
     vf->addRow(QStringLiteral("Sıkma"), m_dir);
     vf->addRow(QStringLiteral("Mengene sayısı"), m_count);
     vf->addRow(QStringLiteral("Mengene arası"), m_space);
+    m_shift = spin(-1000, 1000, QStringLiteral("Mengenenin çene boyunca kütük ortasından kaçıklığı"));
+    vf->addRow(QStringLiteral("Kaydırma"), m_shift);
     left->addWidget(m_viseBox);
     // pabuç
     m_clampBox = new QWidget;
@@ -293,7 +295,7 @@ void FixtureDialog::load(const Fixture &f) {
     refreshNames(f.name);
     m_jawW->setValue(f.jawWidth); m_open->setValue(f.maxOpen); m_jawH->setValue(f.jawHeight); m_jawT->setValue(f.jawThick);
     m_bodyH->setValue(f.bodyHeight); m_bodyL->setValue(f.bodyLength); m_grip->setValue(f.grip); m_dir->setCurrentIndex(f.turned ? 1 : 0);
-    m_count->setValue(f.count); m_space->setValue(f.spacing);
+    m_count->setValue(f.count); m_space->setValue(f.spacing); m_shift->setValue(f.shift);
     m_clH->setValue(f.clampHeight); m_clL->setValue(f.clampLength); m_clW->setValue(f.clampWidth); m_gap->setValue(f.tableGap);
     m_loading = false;
     refresh();
@@ -306,7 +308,7 @@ Fixture FixtureDialog::fixture() const {
     f.name = m_name->currentIndex() > 0 ? m_name->currentText() : QString();
     f.jawWidth = m_jawW->value(); f.maxOpen = m_open->value(); f.jawHeight = m_jawH->value(); f.jawThick = m_jawT->value();
     f.bodyHeight = m_bodyH->value(); f.bodyLength = m_bodyL->value(); f.grip = m_grip->value(); f.turned = m_dir->currentIndex() == 1;
-    f.count = m_count->value(); f.spacing = m_space->value();
+    f.count = m_count->value(); f.spacing = m_space->value(); f.shift = m_shift->value();
     f.clampHeight = m_clH->value(); f.clampLength = m_clL->value(); f.clampWidth = m_clW->value(); f.tableGap = m_gap->value();
     return f;
 }

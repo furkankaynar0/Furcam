@@ -27,6 +27,7 @@ struct Fixture {
     double grip = 0;          // Çenenin tuttuğu derinlik (kütük altından); 0 = otomatik
     bool turned = false;      // true: çeneler X yönünde sıkar (mengene 90° dönük)
     int count = 1;            // Yan yana mengene sayısı
+    double shift = 0;        // Mengenenin çene boyunca kütük ortasından kaçıklığı
     double spacing = 250;     // Mengeneler arası (merkezden merkeze)
     double clampHeight = 30, clampLength = 60, clampWidth = 40;  // Pabuç
     double tableGap = 0;      // Pabuçlu bağlamada parça altı takoz yüksekliği

@@ -3,6 +3,7 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <functional>
+#include "ToolFromModel.h"
 #include "JobArchive.h"
 #include "Trial.h"
 #include <QRegularExpression>
@@ -4806,6 +4807,153 @@ static void testTrials(const QString &dir) {
 
 // v0.92: DXF'te spline, elips, blok, birim ve ters yüz; giriş / çıkışın düz parçası
 // v0.94: tutma köprüsü, gagalı kılavuz, işlemden başlatma
+#define CHECK_NEAR(a, b, tol)                                                                              \
+    do {                                                                                                   \
+        const double va_ = (a), vb_ = (b);                                                                 \
+        if (std::abs(va_ - vb_) > (tol)) printf("  %d: %s = %g, beklenen %g\n", __LINE__, #a, va_, vb_);    \
+        CHECK(std::abs(va_ - vb_) <= (tol));                                                               \
+    } while (0)
+
+// v0.95: Unsur Bul seçenekleri, yandan açılan delikler, takım ölçüsünü çizimden okuma
+static void testV095(const QString &dir) {
+    {   // cep ört + kontür cep: kalıp plakası
+        const Mesh m = makeTestPart(TestPart::MoldPlate);
+        const std::vector<Feature> all = recognizeFeatures(m);
+        FeatureSearchOptions o;
+        const auto plain = filterFeatures(all, o);
+        o.capPockets = true;
+        o.contourPocket = true;
+        const auto capped = filterFeatures(all, o);
+        CHECK(plain.size() == capped.size());
+        double a0 = 0, a1 = 0;
+        for (const Feature &f : plain) if (f.type == Feature::Flat && std::abs(f.topZ - 40) < 0.01) a0 += f.area;
+        for (const Feature &f : capped) if (f.type == Feature::Flat && std::abs(f.topZ - 40) < 0.01) a1 += f.area;
+        CHECK(a0 < 29000);
+        CHECK_NEAR(a1, 200.0 * 150.0, 5);
+        Feature p;  // boydan boya cep: planda cep yerine kontur
+        p.type = Feature::Pocket;
+        p.through = true;
+        p.boundary = {{0, 0}, {60, 0}, {60, 40}, {0, 40}};
+        p.topZ = 20;
+        p.center = {30, 20};
+        p.area = 2400;
+        const auto one = filterFeatures({p}, o);
+        CHECK(one.size() == 1 && one[0].variant == Feature::ContourOnly);
+        ToolLibrary lib = ToolLibrary::defaults();
+        const strat::Plan pl = strat::planFeatures(one, {}, lib, strat::RuleSet::defaults(), 0, 0);
+        CHECK(!pl.ops.empty());
+        for (const auto &q : pl.ops) CHECK(q.type != OpType::Pocket2D);
+    }
+    {   // 3 boyut ada: kubbeli maça; kontür ada: basamak
+        const auto all = recognizeFeatures(makeTestPart(TestPart::Core));
+        FeatureSearchOptions o;
+        const size_t n0 = filterFeatures(all, o).size();
+        o.island3D = true;
+        const auto f3 = filterFeatures(all, o);
+        for (const Feature &f : f3) if (f.type == Feature::Island) printf("  %s\n", qPrintable(f.describe()));
+        CHECK(f3.size() == n0 + 1);
+        Mesh step;  // 60x40x10 taban, kenara dayanan 20x40x20 çıkıntı
+        const auto box = [&](QVector3D a, QVector3D b) {
+            const QVector3D v[8] = {{a.x(), a.y(), a.z()}, {b.x(), a.y(), a.z()}, {b.x(), b.y(), a.z()}, {a.x(), b.y(), a.z()},
+                                    {a.x(), a.y(), b.z()}, {b.x(), a.y(), b.z()}, {b.x(), b.y(), b.z()}, {a.x(), b.y(), b.z()}};
+            const int f[12][3] = {{0, 2, 1}, {0, 3, 2}, {4, 5, 6}, {4, 6, 7}, {0, 1, 5}, {0, 5, 4}, {1, 2, 6}, {1, 6, 5}, {2, 3, 7}, {2, 7, 6}, {3, 0, 4}, {3, 4, 7}};
+            for (const auto &t : f) { Triangle q; for (int k = 0; k < 3; ++k) q.v[k] = v[t[k]]; step.triangles.push_back(q); }
+        };
+        box({20, 0, 0}, {60, 40, 10});
+        box({0, 0, 0}, {20, 40, 20});
+        const auto s = recognizeFeatures(step);
+        FeatureSearchOptions e;
+        const size_t s0 = filterFeatures(s, e).size();
+        e.contourIsland = true;
+        const auto se = filterFeatures(s, e);
+        CHECK(se.size() == s0 + 1);
+        for (const Feature &f : se) if (f.variant == Feature::EdgeIsland) { CHECK_NEAR(f.topZ, 20, 0.01); CHECK_NEAR(f.bottomZ, 10, 0.05); CHECK_NEAR(f.area, 800, 2); }
+    }
+    if (cadimport::available()) {  // Ø50 mil, eksen X: Ø6 radyal delik 10 derin
+        const QString path = dir + "/radyal.step";
+        CHECK(cadimport::makeCAxisTestPart(path));
+        Mesh m;
+        CHECK(cadimport::load(path, m));
+        QMatrix4x4 r;
+        r.rotate(90, 0, 1, 0);
+        m.transform(r);
+        const std::vector<double> ang = radialHoleAngles(m);
+        CHECK(!ang.empty());
+        int found = 0;
+        for (double a : ang)
+            for (const Feature &f : indexedFaceFeatures(m, a, 0, 0))
+                if (f.type == Feature::Hole && std::abs(f.diameter - 6) < 0.05) {
+                    ++found;
+                    printf("  A%g %s merkez %g %g\n", a, qPrintable(f.describe()), f.center.x(), f.center.y());
+                    CHECK_NEAR(f.center.y(), 0, 0.02);
+                    CHECK_NEAR(f.bottomZ, 15, 0.1);
+                    CHECK(!f.through);
+                }
+        CHECK(found == 1);
+    }
+    {   // takım çizimden
+        const auto turned = [](std::vector<QPointF> prof, bool flip) {  // (r, z)
+            Mesh m;
+            const int N = 72;
+            for (size_t i = 0; i + 1 < prof.size(); ++i)
+                for (int k = 0; k < N; ++k) {
+                    const auto P = [&](QPointF q, int j) {
+                        const double t = 2 * 3.14159265358979 * j / N;
+                        return QVector3D(float(3 + q.x() * std::cos(t)), float(-2 + q.x() * std::sin(t)), float(flip ? 80 - q.y() : q.y()));
+                    };
+                    Triangle a, b;
+                    a.v[0] = P(prof[i], k); a.v[1] = P(prof[i], k + 1); a.v[2] = P(prof[i + 1], k + 1);
+                    b.v[0] = P(prof[i], k); b.v[1] = P(prof[i + 1], k + 1); b.v[2] = P(prof[i + 1], k);
+                    m.triangles.push_back(a); m.triangles.push_back(b);
+                }
+            return m;
+        };
+        const auto arc = [](double R, double c) {
+            std::vector<QPointF> v{{0, 0}};
+            for (int k = 0; k <= 24; ++k) { const double t = k * 3.14159265358979 / 48; v.push_back({R - c + c * std::sin(t), c - c * std::cos(t)}); }
+            return v;
+        };
+        toolmodel::Result r;
+        QString e;
+        auto p = arc(5, 1);  // Ø10 R1, 25 kesme, Ø12 sap
+        for (QPointF q : {QPointF(5, 25), QPointF(6, 26), QPointF(6, 80), QPointF(0, 80)}) p.push_back(q);
+        for (bool flip : {false, true}) {
+            CHECK(toolmodel::read(turned(p, flip), r, &e));
+            CHECK_NEAR(r.diameter, 10, 0.02);
+            CHECK_NEAR(r.cornerRadius, 1, 0.06);
+            CHECK_NEAR(r.shankDiameter, 12, 0.02);
+            CHECK_NEAR(r.fluteLength, 25, 0.5);
+        }
+        Tool t;
+        toolmodel::apply(r, t);
+        CHECK(t.type == ToolType::BullNose);
+        p = arc(4, 4);
+        for (QPointF q : {QPointF(4, 80), QPointF(0, 80)}) p.push_back(q);
+        CHECK(toolmodel::read(turned(p, false), r, &e) && r.ball && r.fluteLength == 0);
+        CHECK_NEAR(r.diameter, 8, 0.02);
+        const double h = 3.4 / std::tan(59 * 3.14159265358979 / 180);
+        CHECK(toolmodel::read(turned({{0, 0}, {3.4, h}, {3.4, 80}, {0, 80}}, false), r, &e));
+        CHECK_NEAR(r.pointAngle, 118, 1);
+        CHECK_NEAR(r.diameter, 6.8, 0.02);
+        CHECK(toolmodel::read(turned({{0, 0}, {5, 0}, {5, 80}, {0, 80}}, false), r, &e) && r.cornerRadius == 0 && r.pointAngle == 0);
+    }
+    {   // mengene kaydırma
+        Bounds sb;
+        sb.expand({-100, -40, -30});
+        sb.expand({100, 40, 0});
+        machine::Fixture f;
+        f.kind = machine::Fixture::Vise;
+        const auto jawX = [&] { for (const auto &b : machine::buildMill(sb, f).fixed) if (b.name.contains(QStringLiteral("ene"))) return double(b.b.center().x()); return 1e9; };
+        const double x0 = jawX();
+        f.shift = 30;
+        CHECK_NEAR(jawX() - x0, 30, 0.01);
+        CHECK(machine::fixtureIssues(sb, f).isEmpty());
+        CHECK(machine::Fixture::fromJson(f.toJson()) == f);
+        f.shift = 200;
+        CHECK(!machine::fixtureIssues(sb, f).isEmpty());
+    }
+}
+
 static void testV094() {
     Drawing2D dr;
     Polyline2D rect;
@@ -8245,6 +8393,7 @@ int main() {
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V083")) { testStepHoles(); testFaz5(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_WIRE")) { testWireEdm(); testWireV059(); testWireTabs(); testWireStep(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_ROUGH")) { testRoughV042(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_V095")) { testV095(tmp.path()); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V094")) { testV094(); testTrials(tmp.path()); testDrillEc(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V092")) { testV092(tmp.path()); testTrials(tmp.path()); testDrillEc(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V090")) { testTrials(tmp.path()); testPostTemplate(tmp.path()); testArchive(tmp.path()); testZip(); return g_fail ? 1 : 0; }
@@ -8256,6 +8405,7 @@ int main() {
     testSafety(tmp.path());
     testV092(tmp.path());
     testV094();
+    testV095(tmp.path());
     testTrials(tmp.path());
     testPostTemplate(tmp.path());
     testArchive(tmp.path());

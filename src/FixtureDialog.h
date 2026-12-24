@@ -24,7 +24,7 @@ private:
     void refresh();
     Bounds m_stock;
     QComboBox *m_kind, *m_name, *m_dir;
-    QDoubleSpinBox *m_jawW, *m_jawH, *m_jawT, *m_open, *m_bodyH, *m_bodyL, *m_grip, *m_space, *m_clH, *m_clL, *m_clW, *m_gap;
+    QDoubleSpinBox *m_jawW, *m_jawH, *m_jawT, *m_open, *m_bodyH, *m_bodyL, *m_grip, *m_space, *m_shift, *m_clH, *m_clL, *m_clW, *m_gap;
     QSpinBox *m_count;
     class QCheckBox *m_show;
     QWidget *m_viseBox, *m_clampBox;

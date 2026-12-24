@@ -21,12 +21,11 @@ QLabel *image(const QPixmap &pm) {
 }
 
 // Resim + onay kutusu satırı: neyi bulduğu resimden de anlaşılır
-QCheckBox *addRow(QGridLayout *g, int row, FeatureView v, const QString &text, bool on, const QString &tip, bool enabled = true) {
+QCheckBox *addRow(QGridLayout *g, int row, FeatureView v, const QString &text, bool on, const QString &tip) {
     auto *img = image(featureFound(v, 64, 44));
     auto *cb = new QCheckBox(text);
     cb->setChecked(on);
     cb->setToolTip(tip);
-    cb->setEnabled(enabled);
     g->addWidget(img, row, 0);
     g->addWidget(cb, row, 1);
     return cb;
@@ -112,19 +111,23 @@ MillOptionsDialog::MillOptionsDialog(FeatureSearchOptions &opts, QWidget *parent
     auto *lay = new QVBoxLayout(this);
     lay->addWidget(banner(featurePart(220, 150), featureFound(FeatureView::Pocket, 220, 150)));
     auto *g = new QGridLayout;
-    const QString na = QStringLiteral("Bu sürümde yok (ileride eklenecek).");
-    addRow(g, 0, FeatureView::Pocket, QStringLiteral("Cep ört"), false, na, false);
-    addRow(g, 1, FeatureView::Pocket, QStringLiteral("Kontür cep"), false, na, false);
-    addRow(g, 2, FeatureView::Island, QStringLiteral("Kontür ada"), false, na, false);
-    addRow(g, 3, FeatureView::Island, QStringLiteral("3 boyut ada"), false, na, false);
-    m_topZ = addRow(g, 4, FeatureView::Pocket, QStringLiteral("En yüksek Z seviyesine"), opts.toTopZ,
-                    QStringLiteral("İşaretliyse cepler, cebin çevresindeki en yüksek yüzeyden başlar."));
+    m_cap = addRow(g, 0, FeatureView::Pocket, QStringLiteral("Cep ört"), opts.capPockets,
+                   QStringLiteral("Düz yüzeylerdeki delik ve cep ağızları kapalı sayılır: takım üstlerinden kesintisiz geçer."));
+    m_contourPocket = addRow(g, 1, FeatureView::Pocket, QStringLiteral("Kontür cep"), opts.contourPocket,
+                             QStringLiteral("Boydan boya cepler tümüyle boşaltılmaz, yalnız çevresi kesilir. Ortadaki parça için tutma köprüsü ekleyin."));
+    m_contourIsland = addRow(g, 2, FeatureView::Island, QStringLiteral("Kontür ada"), opts.contourIsland,
+                             QStringLiteral("Modelin kenarına dayanan, çevresinden yüksek düz tepeli çıkıntılar da bulunur."));
+    m_island3D = addRow(g, 3, FeatureView::Island, QStringLiteral("3 boyut ada"), opts.island3D,
+                        QStringLiteral("Tepesi kubbeli ya da eğimli çıkıntılar da bulunur, serbest form gibi işlenir."));
     lay->addLayout(g);
     auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     bb->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Tamam"));
     bb->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("İptal"));
     connect(bb, &QDialogButtonBox::accepted, this, [this] {
-        m_opts.toTopZ = m_topZ->isChecked();
+        m_opts.capPockets = m_cap->isChecked();
+        m_opts.contourPocket = m_contourPocket->isChecked();
+        m_opts.contourIsland = m_contourIsland->isChecked();
+        m_opts.island3D = m_island3D->isChecked();
         accept();
     });
     connect(bb, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -136,10 +139,10 @@ HoleOptionsDialog::HoleOptionsDialog(FeatureSearchOptions &opts, QWidget *parent
     auto *lay = new QVBoxLayout(this);
     lay->addWidget(banner(featurePart(220, 150), featureFound(FeatureView::Holes, 220, 150)));
     auto *g = new QGridLayout;
-    const QString na = QStringLiteral("Bu sürümde yok (3 eksenli işlemede yalnız Z eksenli delikler).");
     m_through = addRow(g, 0, FeatureView::Holes, QStringLiteral("Boydan boya delikler"), opts.throughHoles, QStringLiteral("Parçayı delip geçen delikler"));
     m_blind = addRow(g, 1, FeatureView::Holes, QStringLiteral("Kör delikler"), opts.blindHoles, QStringLiteral("Dibi kapalı delikler"));
-    addRow(g, 2, FeatureView::Holes, QStringLiteral("Radyal delikler"), false, na, false);
+    m_radial = addRow(g, 2, FeatureView::Holes, QStringLiteral("Radyal delikler"), opts.radialHoles,
+                      QStringLiteral("Yandan açılan delikler. Unsur İşle, 4. eksen döner tablayı deliğin açısına çevirip üstten deler."));
     m_coaxial = addRow(g, 3, FeatureView::Holes, QStringLiteral("Eşmerkezli delikleri birleştir"), opts.mergeCoaxial,
                        QStringLiteral("Havuzlu ve havşalı cıvata deliği tek kademeli delik sayılır: matkap, havuz ve havşa birlikte programlanır."));
     m_group = addRow(g, 4, FeatureView::Holes, QStringLiteral("Benzer delikleri grupla"), opts.groupSimilarHoles,
@@ -161,6 +164,7 @@ HoleOptionsDialog::HoleOptionsDialog(FeatureSearchOptions &opts, QWidget *parent
     connect(bb, &QDialogButtonBox::accepted, this, [this] {
         m_opts.throughHoles = m_through->isChecked();
         m_opts.blindHoles = m_blind->isChecked();
+        m_opts.radialHoles = m_radial->isChecked();
         m_opts.groupSimilarHoles = m_group->isChecked();
         m_opts.mergeCoaxial = m_coaxial->isChecked();
         m_opts.maxHoleDiameter = m_maxDia->value();

@@ -1,10 +1,12 @@
 #include "ToolEditDialog.h"
 
+#include "CadImport.h"
 #include "OpForm.h"
 #include "Art.h"
 #include "Theme.h"
 #include <QTimer>
 
+#include "ToolFromModel.h"
 #include "ToolLibraryDialog.h"
 
 #include <QButtonGroup>
@@ -12,6 +14,8 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QEvent>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -236,9 +240,9 @@ void ToolEditDialog::buildGeneral(QWidget *w) {
     m_mount = new QLineEdit;
     m_mount->setMinimumWidth(110);
     m_mount->setToolTip(QStringLiteral("Bağlama tanımı: takımın hangi tutucuya bağlandığı (ör. BT40 ER32)."));
-    m_fromModel = new QCheckBox;
-    m_fromModel->setEnabled(false);
-    m_fromModel->setToolTip(QStringLiteral("Takım geometrisini modelden almak bu sürümde yok."));
+    auto *fromModel = new QPushButton(QStringLiteral("Modelden al…"));
+    fromModel->setToolTip(QStringLiteral("Takımın STEP, IGES ya da STL çiziminden çapı, köşeyi, uç açısını, sapı ve kesme boyunu oku."));
+    connect(fromModel, &QPushButton::clicked, this, &ToolEditDialog::readFromModel);
     m_desc = new QLineEdit;
     m_number = new QSpinBox;
     m_number->setRange(1, 999);
@@ -258,8 +262,7 @@ void ToolEditDialog::buildGeneral(QWidget *w) {
     ++r;
     g->addWidget(rlabel(QStringLiteral("Bağlama Tanımı")), r, 0);
     g->addWidget(m_mount, r, 1);
-    g->addWidget(rlabel(QStringLiteral("Modelden Al")), r, 2);
-    g->addWidget(m_fromModel, r, 3);
+    g->addWidget(fromModel, r, 4);
     ++r;
     g->addWidget(rlabel(QStringLiteral("Açıklama")), r, 0);
     g->addWidget(m_desc, r, 1, 1, 4);
@@ -882,6 +885,24 @@ void ToolEditDialog::findInLibrary() {
     t.offset = cur.offset;
     t.pocket = cur.pocket;
     load(t);
+}
+
+void ToolEditDialog::readFromModel() {
+    const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Takım çizimi"), QString(), QStringLiteral("Takım çizimi (*.step *.stp *.igs *.iges *.stl)"));
+    if (path.isEmpty()) return;
+    Mesh mesh;
+    QString err;
+    toolmodel::Result r;
+    const bool ok = (cadimport::isCadFile(path) ? cadimport::load(path, mesh, 0.01, &err) : mesh.loadStl(path, &err)) && toolmodel::read(mesh, r, &err);
+    if (!ok) {
+        QMessageBox::warning(this, QStringLiteral("Modelden al"), err.isEmpty() ? QStringLiteral("Dosya okunamadı.") : err);
+        return;
+    }
+    Tool t = collect();
+    const QStringList found = toolmodel::apply(r, t);
+    if (t.name.isEmpty()) t.name = QFileInfo(path).completeBaseName();
+    load(t);
+    QMessageBox::information(this, QStringLiteral("Modelden al"), QStringLiteral("Çizimden okunanlar:\n• ") + found.join(QStringLiteral("\n• ")));
 }
 
 void ToolEditDialog::help() {

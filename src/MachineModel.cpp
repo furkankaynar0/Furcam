@@ -82,7 +82,7 @@ double Fixture::gripFor(const Bounds &stock) const { return grip > 0 ? grip : st
 
 QJsonObject Fixture::toJson() const {
     return {{"kind", int(kind)}, {"name", name}, {"jawWidth", jawWidth}, {"jawHeight", jawHeight}, {"jawThick", jawThick}, {"maxOpen", maxOpen},
-            {"bodyHeight", bodyHeight}, {"bodyLength", bodyLength}, {"grip", grip}, {"turned", turned}, {"count", count}, {"spacing", spacing},
+            {"bodyHeight", bodyHeight}, {"bodyLength", bodyLength}, {"grip", grip}, {"turned", turned}, {"count", count}, {"spacing", spacing}, {"shift", shift},
             {"clampHeight", clampHeight}, {"clampLength", clampLength}, {"clampWidth", clampWidth}, {"tableGap", tableGap}, {"hidden", hidden}};
 }
 
@@ -92,7 +92,7 @@ Fixture Fixture::fromJson(const QJsonObject &o) {
     f.kind = Kind(std::clamp(o.value("kind").toInt(0), 0, 3));
     f.name = o.value("name").toString();
     d("jawWidth", f.jawWidth, 10, 1000); d("jawHeight", f.jawHeight, 5, 300); d("jawThick", f.jawThick, 3, 150); d("maxOpen", f.maxOpen, 10, 1200);
-    d("bodyHeight", f.bodyHeight, 10, 400); d("bodyLength", f.bodyLength, 50, 1500); d("grip", f.grip, 0, 300); d("spacing", f.spacing, 20, 1000);
+    d("bodyHeight", f.bodyHeight, 10, 400); d("bodyLength", f.bodyLength, 50, 1500); d("grip", f.grip, 0, 300); d("spacing", f.spacing, 20, 1000); d("shift", f.shift, -1000, 1000);
     d("clampHeight", f.clampHeight, 3, 200); d("clampLength", f.clampLength, 10, 300); d("clampWidth", f.clampWidth, 10, 200); d("tableGap", f.tableGap, 0, 300);
     f.turned = o.value("turned").toBool();
     f.hidden = o.value("hidden").toBool();
@@ -111,6 +111,7 @@ QStringList fixtureIssues(const Bounds &sb, const Fixture &f) {
     if (g < 3) out << QStringLiteral("Tutma derinliği çok az (%1 mm).").arg(n(g));
     if (g >= s.z() - 1e-6) out << QStringLiteral("Çeneler kütüğün üst yüzünü geçiyor (kütük %1 mm).").arg(n(s.z()));
     if (f.count > 1 && (f.count - 1) * f.spacing > along) out << QStringLiteral("Dıştaki mengeneler kütüğün dışında kalıyor: ara %1 mm, kütük %2 mm.").arg(n(f.spacing), n(along));
+    if (std::abs(f.shift) + (f.count - 1) * f.spacing / 2 > along / 2 + f.jawWidth / 2 - 5) out << QStringLiteral("Mengene %1 mm kaydırılmış: çene kütüğü tutmuyor.").arg(n(f.shift));
     return out;
 }
 
@@ -126,7 +127,9 @@ MillMachine buildMill(const Bounds &sbIn, const Fixture &fixture) {
     Fixture fx = fixture;
     if (fx.kind == Fixture::Auto) {
         const Fixture std;
+        const double shift = fx.shift;
         fx = Fixture();
+        fx.shift = shift;
         fx.kind = ss.y() <= std.maxOpen && ss.x() <= 700 ? Fixture::Vise : Fixture::Clamps;
     }
     // Kapalı bağlama: mengene / pabuç yok, parça takoz üstünde durur (boydan boya delikler tablaya değmesin)
@@ -181,7 +184,7 @@ MillMachine buildMill(const Bounds &sbIn, const Fixture &fixture) {
             const double screwR = std::min({15.0, (W - 2 * rail) * 0.28, bodyH * 0.16});
             const QMatrix4x4 world = b.xf;
             for (int v = 0; v < fx.count; ++v) {
-                const double off = (v - (fx.count - 1) / 2.0) * fx.spacing;
+                const double off = fx.shift + (v - (fx.count - 1) / 2.0) * fx.spacing;
                 b.xf = world;
                 b.xf.translate(float(tx), float(ty), 0);
                 if (fx.turned) b.xf.rotate(90, 0, 0, 1);

@@ -1395,6 +1395,43 @@ int MainWindow::selfTest() {
         }
         delete nd;
     }
+        {
+            FeatureSearchOptions o;
+            FeatureFindDialog a(o, this);
+            MillOptionsDialog b(o, this);
+            HoleOptionsDialog c(o, this);
+            int k = 0;
+            for (QDialog *d : std::initializer_list<QDialog *>{&a, &b, &c}) {
+                d->show();
+                for (int q = 0; q < 5; ++q) QCoreApplication::processEvents();
+                dialogcheck::shoot(d, QStringLiteral("unsur-bul-%1").arg(++k));
+                for (const QString &t : dialogcheck::clipped(d)) check(false, QStringLiteral("kesik: ") + t);
+            }
+        }
+        // Yandan delik: 4. eksende delinir, NC'de A açısı var
+        if (cadimport::available()) {
+            check(radialDemo(), QStringLiteral("radyal delik işlemi yok"));
+            QString code;
+            QStringList w;
+            for (Operation &o : m_ops)
+                if (o.p.axis4Mode == 1) check(!o.dirty && !o.path.cycles.empty(), QStringLiteral("%1: %2").arg(o.name, o.warnings.join(' ')));
+            check(generateGcode(code, w, QStringLiteral("RADYAL")) && code.contains(QRegularExpression(QStringLiteral("A(270|-90)"))), QStringLiteral("radyal NC"));
+            m_featOpts = FeatureSearchOptions();
+            loadTestPart(0);
+            // Mengene kaydırma ve çevirme
+            const Bounds sb = m_stock.box(modelBounds());
+            machine::Fixture &f = m_setups[size_t(m_setup)].fixture;
+            f = machine::Fixture();
+            moveSetup(QVector3D(10, 0, 0), false, false, 1);
+            check(f.shift == 10 && (m_stock.box(modelBounds()).min - sb.min).length() < 1e-4, QStringLiteral("mengene kaymadı"));
+            moveSetup(QVector3D(4, 0, 0), true, true, 0);
+            check(std::abs(f.shift - 6) < 1e-6, QStringLiteral("mengene yerinde kalmadı"));
+            moveSetup(QVector3D(0, 5, 0), true, true);
+            check(std::abs(f.shift - 6) < 1e-6, QStringLiteral("birlikte taşımada mengene kaydı"));
+            turnFixture(90);
+            check(f.turned, QStringLiteral("mengene dönmedi"));
+            f = machine::Fixture();
+        }
     }
     step(QStringLiteral("TAMAM, hata %1").arg(failures));
     m_quiet = false;
@@ -1898,7 +1935,10 @@ void MainWindow::onFindFeatures() {
     refreshTree();
     refreshOverlay();
     updateInfo();
+    int side = 0;
+    for (const SideFace &s : sideHoles()) side += int(s.holes.size());
     statusBar()->showMessage(QStringLiteral("%1 unsur bulundu.").arg(m_features.size()) +
+                                 (m_featOpts.radialHoles ? QStringLiteral(" Yandan açılan delik: %1. Unsur İşle bunları 4. eksende deler.").arg(side) : QString()) +
                                  (lost ? QStringLiteral(" %1 işlemin unsuru bu seçeneklerle listede yok.").arg(lost) : QString()), 6000);
 }
 
