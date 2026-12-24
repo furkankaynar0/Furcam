@@ -1,4 +1,5 @@
 #include "Tool.h"
+#include "SafeFile.h"
 
 #include <QFile>
 #include <tuple>
@@ -377,13 +378,10 @@ bool ToolLibrary::load(const QString &path, QString *error) {
 bool ToolLibrary::save(const QString &path, QString *error) const {
     QJsonArray arr;
     for (const auto &t : tools) arr.append(t.toJson());
-    QFile f(path);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        if (error) *error = QStringLiteral("Takım kütüphanesi kaydedilemedi: %1").arg(path);
-        return false;
-    }
-    f.write(QJsonDocument(QJsonObject{{"version", 2}, {"tools", arr}}).toJson());
-    return true;
+    QString why;
+    if (safefile::write(path, QJsonDocument(QJsonObject{{"version", 2}, {"tools", arr}}).toJson(), &why)) return true;
+    if (error) *error = QStringLiteral("Takım kütüphanesi kaydedilemedi.\n%1").arg(why);
+    return false;
 }
 
 const Tool *ToolLibrary::find(int number) const {

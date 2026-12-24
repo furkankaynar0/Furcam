@@ -1,4 +1,6 @@
 #pragma once
+#include "FeatureMatch.h"
+#include "NcSaveCheck.h"
 #include <memory>
 #include "Simulation.h"
 #include "Features.h"
@@ -51,6 +53,13 @@ public:
     bool openDxf(const QString &path);
     bool openProject(const QString &path);   // .fcam (MainWindowProject.cpp)
     class NcCheckDialog *openNcCheck(const QString &file = QString());  // NC Kontrol: kodu oku, çiz, talaş kaldır
+    std::function<struct NcMaterialResult(const nc::Program &, const std::function<bool(double)> &)> ncMaterial() const;
+    // Kaydedilecek kodun parçaları: her bağlama ayrı, çoklu parçada yalnız ilk parça (MainWindowSave.cpp)
+    std::vector<ncsave::Part> ncSaveParts(const QString &fullCode);
+    // Modelin yeni hali: işlemler ve bağlamalar kalır (MainWindowRevise.cpp)
+    bool reviseModel(const QString &path, bool ask = true);
+    void reviseDialog();
+    bool applyRevision(Mesh fresh, std::vector<cadimport::CadPoint> pts, const QByteArray &cadData, const QString &cadSuffix, bool ask);
     bool saveProjectTo(const QString &path);
     void openModeler(int demo = 0);              // Modelleme bölümünü aç; demo 1-3: tanıtım parçası
     class ProjectGuard *guard() const { return m_guard; }  // kaydedilmemiş iş uyarısı ve otomatik kayıt
@@ -101,10 +110,12 @@ public:
     void setPartLayout(const PartLayout &l);
     void setupDemo();  // ekran görüntüsü
     void undercutDemo();
+    void reviseDemo();
     void pathEditDemo(int pass);
 
 private slots:
     void onOpen();
+    void openModelAsk(const QString &path);  // işlem varken açılan model: yeni hali mi, başka parça mı?
     void onOpenProject();
     bool onSaveProject(bool saveAs);  // vazgeçilirse / yazılamazsa false
     void onImportDxf();
@@ -176,6 +187,7 @@ private:
     void costDialog();
     void compareDialog();
     void extrasSelfTest(int &failures);
+    void reviseSelfTest(int &failures);         // modeli yenileme ve kaydetme kontrolü
     void onCheckResults();
     void applyTheme(int index);                 // Theme.h listesindeki tema; seçim kalıcı
     QMenu *makeThemeMenu();
@@ -183,7 +195,7 @@ private:
     void moveSetup(const QVector3D &d, bool part, bool stock);
     void rotateSetup(int axis, double degrees, bool part, bool stock);
     QString originDescription() const;
-    void invalidateAfterTransform();
+    void invalidateAfterTransform(const QMatrix4x4 &moved);  // moved: parçaya uygulanan dönüşüm
     void updateInfo();
     void refreshTree();
     void refreshOverlay();
@@ -237,6 +249,7 @@ private:
     void setupMenu(int i, const QPoint &globalPos);
     void syncSetupUi();            // kütük / sıfır kutuları ve 3B görünüm etkin bağlamaya göre
     QByteArray setupsFingerprint() const;
+    std::vector<revise::Mark> m_revMarks;  // son yenilemede değişen yerler (3B ekranda renkli)
     std::vector<Feature> m_featuresAll;  // Modeldeki tüm unsurlar (süzülmemiş)
     FeatureSearchOptions m_featOpts;     // Unsur Bul seçenekleri
     std::vector<Feature> m_features;   // Modelden bulunan (seçeneklere göre süzülmüş) unsurlar

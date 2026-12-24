@@ -1,4 +1,5 @@
 // FurCam Torna: ana pencere, şerit ve .tcam proje dosyası
+#include "BackupMenu.h"
 #include "DialogCheck.h"
 #include "TornaWindow.h"
 #include "ToolLifeDialog.h"
@@ -228,6 +229,7 @@ void TornaWindow::buildQuickAccess() {
                                           {LatheWorkspace::PanelNc, QStringLiteral("NC Kod")}};
     for (const auto &[panel, name] : ps) panels->addAction(name, this, [this, panel = panel] { raisePanel(panel); });
     gm->addMenu(m_guard->makeMenu(gear));
+    gm->addMenu(backup::makeMenu(this, gear));
     gm->addSeparator();
     gm->addAction(cmdIcon(Cmd::Machine), QStringLiteral("Tezgah / post ayarları…"), this, [this] { m_lathe->postSettingsDialog(); });
     gm->addAction(art::line(QStringLiteral("star")), QStringLiteral("Kesme değerlerim…"), this, [this] { m_lathe->cutListDialog(); });

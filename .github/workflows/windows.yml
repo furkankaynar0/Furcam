@@ -3,6 +3,7 @@ name: Windows derleme ve sürüm
 # Her push'ta Windows'ta derler ve test eder.
 # main dalında CMakeLists.txt'deki sürüm numarası (ör. 0.2.0) ilk kez görüldüğünde
 # v0.2.0 sürümünü otomatik oluşturur ve zip dosyasını Yayınlar (Releases) bölümüne yükler.
+# Arayüz sınamalarından ya da NC özet karşılaştırmasından biri geçmezse sürüm yayınlanmaz.
 # Elle yayınlanan bir sürüm veya gönderilen "v" etiketi de aynı şekilde paketlenir.
 on:
   push:
@@ -126,7 +127,6 @@ jobs:
 
       - name: Arayüz akışı sınaması (FurCam Freze)
         shell: pwsh
-        continue-on-error: true
         run: |
           # Kullanıcı akışını paketlenmiş exe ile çalıştırır (yazılım OpenGL). Çökerse crash.log yazdırılır.
           $env:QT_OPENGL = 'software'
@@ -142,7 +142,6 @@ jobs:
 
       - name: Arayüz akışı sınaması (FurCam Torna, .tcam kaydet / aç)
         shell: pwsh
-        continue-on-error: true
         run: |
           $env:QT_OPENGL = 'software'
           Copy-Item build/FurCamTorna.pdb dist/FurCAM/ -ErrorAction SilentlyContinue
@@ -157,7 +156,6 @@ jobs:
 
       - name: Arayüz akışı sınaması (FurCam Tel Erozyon, unsur ağacı)
         shell: pwsh
-        continue-on-error: true
         run: |
           $env:QT_OPENGL = 'software'
           $p = Start-Process -FilePath dist/FurCAM/FurCamTel.exe -ArgumentList '--selftest' -PassThru
@@ -167,7 +165,6 @@ jobs:
 
       - name: Başlangıç ekranı sınaması (son dosyalar listesi durağan mı)
         shell: pwsh
-        continue-on-error: true
         run: |
           $p = Start-Process -FilePath dist/FurCAM/FurCam.exe -ArgumentList '--selftest' -PassThru -RedirectStandardError launcher-test.txt
           if (-not $p.WaitForExit(60000)) { $p.Kill(); Write-Host 'ZAMAN AŞIMI' }

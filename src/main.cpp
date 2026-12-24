@@ -1,3 +1,4 @@
+#include "BackupMenu.h"
 #include "Theme.h"
 #include "CrashGuard.h"
 #include "MainWindow.h"
@@ -32,6 +33,7 @@ int main(int argc, char *argv[]) {
 
     MainWindow w;
     w.show();
+    backup::startDaily();
 
     const bool selftest = QApplication::arguments().contains(QStringLiteral("--selftest"));
     // Önceki oturum çökmüşse nedenini göster
@@ -95,6 +97,7 @@ int main(int argc, char *argv[]) {
         if (qEnvironmentVariableIsSet("FURCAM_AUTOPROG")) w.onAutoDrillHoles();
         if (qEnvironmentVariableIsSet("FURCAM_ROTDEMO")) w.rotaryDemo(qEnvironmentVariableIntValue("FURCAM_ROTDEMO"));
         if (qEnvironmentVariableIsSet("FURCAM_UNDERCUT")) w.undercutDemo();
+        if (qEnvironmentVariableIsSet("FURCAM_REVISE")) w.reviseDemo();
         if (qEnvironmentVariableIsSet("FURCAM_PATHEDIT")) w.pathEditDemo(qEnvironmentVariableIntValue("FURCAM_PATHEDIT"));
         // FURCAM_MEASURE="x,y,z,dx,dy,dz;...": ölçme aracı bu ışınlarla tıklanmış gibi
         if (const QString ms = qEnvironmentVariable("FURCAM_MEASURE"); !ms.isEmpty())

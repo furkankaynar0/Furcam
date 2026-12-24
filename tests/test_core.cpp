@@ -45,6 +45,10 @@
 #include "ToolLife.h"
 #include "Costing.h"
 #include "NcDiff.h"
+#include "SafeFile.h"
+#include "Backup.h"
+#include "FeatureMatch.h"
+#include <QSettings>
 #include "WireSim.h"
 #include <QPolygonF>
 #include <QLineF>
@@ -7489,6 +7493,112 @@ void testWireStep() {
 #endif
 }
 
+// v0.87: güvenli yazma, ayar yedeği, unsur eşleme
+void testSafety(const QString &dir) {
+    const QString f = dir + QStringLiteral("/güvenli.nc");
+    QString err;
+    CHECK(safefile::write(f, "G0 X1\n", &err) && err.isEmpty());
+    CHECK(safefile::write(f, "G0 X2\n", &err));
+    QFile in(f);
+    CHECK(in.open(QIODevice::ReadOnly) && in.readAll() == "G0 X2\n");
+    CHECK(!safefile::write(dir + QStringLiteral("/yok/a.nc"), "x", &err) && !err.isEmpty());
+
+    const QByteArray old = qgetenv("FURCAM_DATA_DIR");
+    const QString data = dir + QStringLiteral("/veri");
+    QDir().mkpath(data);
+    qputenv("FURCAM_DATA_DIR", data.toUtf8());
+    {
+        QSettings st(dir + QStringLiteral("/ayar.ini"), QSettings::IniFormat);
+        st.setValue(QStringLiteral("post/tolerance"), 0.02);
+        st.setValue(QStringLiteral("main/geometry"), QByteArray("yer"));
+        CHECK(safefile::write(data + QStringLiteral("/takimlar.json"), R"({"tools":[1,2,3]})"));
+        const QByteArray pack = backup::collect(st, QStringLiteral("0.87.0"));
+        backup::Info info;
+        CHECK(backup::inspect(pack, info, &err) && info.files == 1 && info.version == QStringLiteral("0.87.0") && info.settings == 1);
+        CHECK(!backup::inspect("bozuk", info, &err) && !err.isEmpty());
+        CHECK(!backup::inspect(pack.left(pack.size() / 2), info, &err));
+        CHECK(backup::daily(st, QStringLiteral("0.87.0")) && backup::dailyList().size() == 1);
+        st.setValue(QStringLiteral("post/tolerance"), 0.5);
+        st.setValue(QStringLiteral("main/geometry"), QByteArray("başka"));
+        CHECK(safefile::write(data + QStringLiteral("/takimlar.json"), "yarım"));
+        CHECK(backup::latestFile(QStringLiteral("takimlar.json")).contains("tools"));
+        CHECK(backup::restore(pack, st, &err));
+        CHECK(near(st.value(QStringLiteral("post/tolerance")).toDouble(), 0.02) && st.value(QStringLiteral("main/geometry")).toByteArray() == QByteArray("başka"));
+        QFile back(data + QStringLiteral("/takimlar.json"));
+        CHECK(back.open(QIODevice::ReadOnly) && back.readAll().contains("tools"));
+    }
+    if (old.isEmpty()) qunsetenv("FURCAM_DATA_DIR");
+    else qputenv("FURCAM_DATA_DIR", old);
+
+    using revise::Link;
+    const Mesh a = makeTestPart(TestPart::MoldPlate), b = makeRevisedMoldPlate();
+    const FeatureSearchOptions o;
+    const auto fa = filterFeatures(recognizeFeatures(a), o), fb = filterFeatures(recognizeFeatures(b), o);
+    for (const Link &l : revise::match(fa, fa)) CHECK(l.state == Link::Same && l.from == l.to);
+    const auto links = revise::match(fa, fb);
+    const auto find = [&](Feature::Type t, double x, double y) {
+        for (int i = 0; i < int(fa.size()); ++i)
+            if (fa[size_t(i)].type == t && std::hypot(fa[size_t(i)].center.x() - x, fa[size_t(i)].center.y() - y) < 0.5) return i;
+        return -1;
+    };
+    const int corner = find(Feature::Hole, 12, 12), gone = find(Feature::Hole, 12, 138), wide = find(Feature::Hole, 160, 120), left = find(Feature::Hole, 40, 120), pocket = find(Feature::Pocket, 80, 60);
+    CHECK(corner >= 0 && gone >= 0 && wide >= 0 && left >= 0 && pocket >= 0);
+    if (corner < 0 || gone < 0 || wide < 0 || left < 0 || pocket < 0) return;
+    const auto link = [&](int i) { return links[size_t(i)]; };
+    CHECK(link(corner).state == Link::Same && link(left).state == Link::Same && link(gone).state == Link::Gone);
+    CHECK(link(wide).state == Link::Changed && link(wide).what.contains(QStringLiteral("Ø8,5 → Ø10,2")) && link(wide).what.contains(QStringLiteral("kaydı")));
+    CHECK(link(pocket).state == Link::Changed && link(pocket).what.contains(QStringLiteral("derinlik 15 → 18")));
+    CHECK(near(fb[size_t(link(left).to)].center.x(), 40, 0.05) && link(left).to != left);  // sıra numarası kaydı ama doğru delik
+    CHECK(std::count_if(links.begin(), links.end(), [](const Link &l) { return l.state == Link::Added; }) == 1);
+    int lost = 0;
+    CHECK(revise::remap({gone, left}, links, &lost) == std::vector<int>{link(left).to} && lost == 1);
+    CHECK(revise::allLost(revise::remap({gone}, links)) && revise::remap({}, links).empty());
+    // kayan sıfır
+    Mesh c = b;
+    c.translate({30, -12, 5});
+    const QVector3D d = revise::alignShift(fa, a.bounds(), filterFeatures(recognizeFeatures(c), o), c.bounds());
+    CHECK((d - QVector3D(-30, 12, -5)).length() < 0.05f);
+    CHECK(revise::alignShift(fa, a.bounds(), fb, b.bounds()).isNull());
+    // yol geçerliliği
+    const revise::ChangeMap same(a, a), diff(a, b);
+    CHECK(same.valid() && !same.any() && diff.valid() && diff.any());
+    Operation op;
+    op.type = OpType::Drilling;
+    op.dirty = false;
+    DrillCycle cy;
+    cy.holes = {QPointF(40, 120)};
+    op.path.cycles.push_back(cy);
+    op.p.features = {left};
+    CHECK(revise::stillValid(op, links, diff, 8.5));
+    op.p.features = {wide};
+    CHECK(!revise::stillValid(op, links, diff, 8.5));
+    op.p.features = {left};
+    op.path.cycles[0].holes = {QPointF(100, 130)};  // yolu yeni açılan deliğin üstünden geçiyor
+    CHECK(!revise::stillValid(op, links, diff, 8.5));
+    op.p.features.clear();
+    CHECK(!revise::stillValid(op, links, same, 8.5));
+    // unsuru kalmayan endeksli / düz işlem tüm modele yayılmaz
+    const ToolLibrary lib = ToolLibrary::defaults();
+    MachiningContext ctx;
+    ctx.mesh = &b;
+    ctx.model = b.bounds();
+    ctx.stock = ctx.model;
+    ctx.tools = &lib;
+    ctx.features = &fb;
+    for (const bool indexed : {false, true}) {
+        Operation z;
+        z.type = OpType::ZLevelRough;
+        z.p = defaultParams(z.type, ctx);
+        z.p.features = {-1};
+        if (indexed) {
+            ctx.aAxis = true;
+            z.p.axis4Mode = 1;
+            z.p.featAtA = true;
+        }
+        CHECK(!computeOperation(z, ctx) && z.path.empty() && !z.warnings.isEmpty());
+    }
+}
+
 int main() {
     testFastClMapExact();
 #ifndef _WIN32
@@ -7501,6 +7611,7 @@ int main() {
 #endif
     QTemporaryDir tmp;
     if (!tmp.isValid()) return 2;
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_V087")) { testSafety(tmp.path()); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_MEM")) { testOpMemory(tmp.path()); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_A4")) { testAxis4(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_NC")) { testNcReader(); testPocketContourDrill(); testLathe(); testLatheCMill(); testWireEdm(); return g_fail ? 1 : 0; }
@@ -7515,6 +7626,7 @@ int main() {
     if (qEnvironmentVariableIsSet("FURCAM_TEST_ZRANGE")) { testLatheZRange(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LATHE")) { testLathe(); testLatheInternalExit(); testLatheFeatures(); testLatheCycles(); testLatheV038(); testLatheHolders(); testLatheCMill(); testLatheZRange(); if (qEnvironmentVariableIsEmpty("FURCAM_TEST_LATHE_ONLY")) testCadImport(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_TOOLS")) { testToolsPerProject(tmp.path()); return g_fail ? 1 : 0; }
+    testSafety(tmp.path());
     testOpMemory(tmp.path());
     testToolsPerProject(tmp.path());
     testNcReader();

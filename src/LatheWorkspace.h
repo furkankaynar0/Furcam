@@ -172,6 +172,7 @@ public:
     QString undoLabel() const { return m_undo.empty() ? QString() : m_undo.back().label; }
     QString redoLabel() const { return m_redo.empty() ? QString() : m_redo.back().label; }
     class NcCheckDialog *openNcCheck(const QString &file = QString());  // NC Kontrol: kodu oku, çiz, talaş kaldır
+    struct NcCheckSetup ncCheckSetup() const;
     void selectOp(int i);
     void deleteSelected();
 

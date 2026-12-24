@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.86.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.87.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -107,6 +107,9 @@ add_library(furcamcore STATIC
   src/LatheStrategy.h
   src/LatheProject.cpp
   src/OpMemory.cpp
+  src/SafeFile.cpp
+  src/Backup.cpp
+  src/FeatureMatch.cpp
   src/OpMemory.h
   src/OpMemoryMill.h
   src/OpMemoryLathe.h
@@ -206,6 +209,8 @@ add_library(furcamui STATIC
   src/MainWindowSim.cpp
   src/MainWindowProject.cpp
   src/MainWindowModel.cpp
+  src/MainWindowRevise.cpp
+  src/MainWindowSave.cpp
   src/MainWindowRelief.cpp
   src/MainWindowEdit.cpp
   src/MainWindowPanels.cpp
@@ -228,6 +233,8 @@ add_library(furcamui STATIC
   src/NcPanel.cpp
   src/NcPanel.h
   src/NcCheckDialog.cpp
+  src/NcSaveCheck.cpp
+  src/BackupMenu.cpp
   src/NcCompareDialog.cpp
   src/WireSimDialog.cpp
   src/CostDialog.cpp
@@ -326,6 +333,11 @@ if(OpenCASCADE_FOUND)
   target_include_directories(furcam_tests PRIVATE ${OpenCASCADE_INCLUDE_DIR})
 endif()
 add_test(NAME furcam_tests COMMAND furcam_tests)
+# Örnek parçaların NC kodu önceki sürümle aynı mı (tests/data/nc-ozet.txt)
+add_executable(furcam_golden_tests tests/test_golden.cpp)
+target_link_libraries(furcam_golden_tests PRIVATE furcamcore)
+target_compile_definitions(furcam_golden_tests PRIVATE FURCAM_GOLDEN="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/nc-ozet.txt")
+add_test(NAME furcam_golden_tests COMMAND furcam_golden_tests)
 # Modelleme bölümü (çizim çözücüsü, katı model)
 add_executable(furcam_model_tests tests/test_model.cpp)
 target_link_libraries(furcam_model_tests PRIVATE furcamcore)

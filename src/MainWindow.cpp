@@ -148,9 +148,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
 }
 
 QString MainWindow::toolLibraryPath() const {
-    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    QDir().mkpath(dir);
-    return dir + QStringLiteral("/takimlar.json");
+    return opmem::dataFile(QStringLiteral("takimlar.json"));
 }
 
 
@@ -202,6 +200,9 @@ bool MainWindow::openModel(const QString &path) {
         return false;
     }
     resetSetups();
+    m_ops.clear();  // eski parçanın işlemleri: unsur numaraları bu modelde başka yerleri gösterirdi
+    m_selectedOp = -1;
+    clearUndo();
     m_mesh = std::move(m);
     m_cadSnaps = std::move(cadPts);  // STEP/IGES: gerçek kenar uçları, yay merkezleri (STL'de boş)
     m_cadData.clear();
@@ -315,7 +316,7 @@ void MainWindow::onOpen() {
     const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Model aç"), {},
                                                       QStringLiteral("Modeller (*.stl *.STL *.step *.STEP *.stp *.STP *.igs *.IGS *.iges *.IGES);;"
                                                                      "STL (*.stl *.STL);;STEP (*.step *.STEP *.stp *.STP);;IGES (*.igs *.IGS *.iges *.IGES)"));
-    if (!path.isEmpty()) openModel(path);
+    if (!path.isEmpty()) openModelAsk(path);
 }
 
 void MainWindow::onImportDxf() {
@@ -636,6 +637,9 @@ void MainWindow::onAddOperation(OpType type) {
 
 void MainWindow::onEditOperation(int index) {
     if (index < 0 || index >= static_cast<int>(m_ops.size())) return;
+    if (revise::allLost(m_ops[static_cast<size_t>(index)].p.features) && !m_quiet)
+        QMessageBox::information(this, QStringLiteral("Unsur seçin"),
+                                 QStringLiteral("Bu işlemin unsuru modelde artık yok. Açılacak pencerede işlenecek unsuru seçin; seçmezseniz işlem tüm modele uygulanır."));
     UndoState before = snapshot(QStringLiteral("\"%1\" düzenlendi").arg(m_ops[static_cast<size_t>(index)].name));
     std::unique_ptr<OpDialogBase> dlg(createOpDialog(m_ops[static_cast<size_t>(index)], context(), m_material, m_maxRpm, this));
     if (dlg->exec() != QDialog::Accepted) return;
@@ -787,6 +791,10 @@ int MainWindow::selfTest() {
     m_tools = m_depot;  // sınama işlemleri T1, T2, T3 kullanır
     int failures = 0;
     auto step = [&](const QString &what) { CrashGuard::breadcrumb(QStringLiteral("SELFTEST ") + what); };
+    if (qEnvironmentVariable("FURCAM_SELFTEST_ONLY") == QLatin1String("yenile")) {
+        reviseSelfTest(failures);
+        return failures;
+    }
     for (int part : {0, 3, 1}) {
         step(QStringLiteral("parça %1 yükleniyor").arg(part));
         loadTestPart(part);
@@ -1170,6 +1178,8 @@ int MainWindow::selfTest() {
     }
     step(QStringLiteral("şablon, kesme değerleri, kağıt"));
     extrasSelfTest(failures);
+    step(QStringLiteral("model yenileme, kaydetme kontrolü"));
+    reviseSelfTest(failures);
     // Bağlamalar: parçayı çevir, işlem ekle, geç, kaydet / aç, tek programda G54 + M00 + G55
     {
         step(QStringLiteral("bağlamalar"));
@@ -1411,6 +1421,20 @@ void MainWindow::refreshOverlay() {
             for (const auto &isl : f.islands) loop(isl, f.topZ);
         }
     }
+    // Model yenilendiyse değişen yerler: turuncu değişti, yeşil yeni, kırmızı artık yok
+    if (!m_showingSim && layerOn(QStringLiteral("revision")))
+        for (const revise::Mark &k : m_revMarks) {
+            if (k.setup != m_setup) continue;
+            const QVector3D col = k.state == revise::Link::Gone ? QVector3D(0.86f, 0.16f, 0.12f) : k.state == revise::Link::Added ? QVector3D(0.08f, 0.68f, 0.3f) : QVector3D(1.0f, 0.5f, 0.0f);
+            const size_t n = k.boundary.size();
+            for (size_t i = 0; i < n; ++i) {
+                const QPointF a = k.boundary[i], b = k.boundary[(i + 1) % n];
+                for (const double z : {k.topZ + 0.1, k.topZ + 0.6, k.bottomZ + 0.1})
+                    segs.push_back({QVector3D(float(a.x()), float(a.y()), float(z)), QVector3D(float(b.x()), float(b.y()), float(z)), col});
+                if (i % std::max<size_t>(1, n / 12) == 0)
+                    segs.push_back({QVector3D(float(a.x()), float(a.y()), float(k.topZ) + 0.6f), QVector3D(float(a.x()), float(a.y()), float(k.bottomZ)), col});
+            }
+        }
     // Takım yolları: seçili işlem parlak, diğerleri soluk
     for (int k = 0; k < static_cast<int>(m_ops.size()); ++k) {
         const Operation &op = m_ops[static_cast<size_t>(k)];
@@ -1622,34 +1646,6 @@ bool MainWindow::generateGcode(QString &code, QStringList &warnings, const QStri
     return true;
 }
 
-void MainWindow::onSaveGcode() {
-    if (m_ops.empty() && m_setups.size() < 2) {
-        QMessageBox::information(this, QStringLiteral("G-code"), QStringLiteral("Önce İşleme adımından en az bir işlem ekleyin."));
-        return;
-    }
-    const QString base = m_mesh.empty() ? (m_drawing.empty() ? QStringLiteral("program") : m_drawing.name) : m_mesh.name;
-    QString code;
-    QStringList warnings;
-    if (!generateGcode(code, warnings, base)) return;
-    warnings << toollife::warnings(toolUses(), partsPerCycle());
-    if (m_ncView) onGcodePreview();
-    const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("G-code kaydet (Mitsubishi M80)"), base + QStringLiteral(".nc"),
-                                                      QStringLiteral("G-code (*.nc *.tap *.txt)"));
-    if (path.isEmpty()) return;
-    QFile f(path);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
-        QMessageBox::warning(this, QStringLiteral("Hata"), QStringLiteral("Dosya yazılamadı: %1").arg(path));
-        return;
-    }
-    f.write(code.toLatin1());
-    f.close();
-    refreshTree();
-    QString msg = QStringLiteral("G-code kaydedildi:\n%1\n\n%2 satır.").arg(QDir::toNativeSeparators(path)).arg(code.count('\n'));
-    if (!warnings.isEmpty()) msg += QStringLiteral("\n\nUyarılar:\n• ") + warnings.join(QStringLiteral("\n• "));
-    msg += QStringLiteral("\n\nMakinede çalıştırmadan önce simülasyonda ve havada deneyin.");
-    QMessageBox::information(this, QStringLiteral("G-code"), msg);
-}
-
 void MainWindow::runFullSimulation(bool uptoSelected) {
     if (m_simRunning) return;
     if (maybeRotarySim(uptoSelected)) return;
@@ -1802,17 +1798,23 @@ void MainWindow::onFindFeatures() {
     FeatureFindDialog dlg(m_featOpts, this);
     if (dlg.exec() != QDialog::Accepted) return;
     m_featOpts = dlg.options();
+    const std::vector<Feature> old = m_features;
     m_features = filterFeatures(m_featuresAll, m_featOpts);
     m_featSel.assign(m_features.size(), 0);
+    const auto links = revise::match(old, m_features);
+    int lost = 0;
     for (auto &op : m_ops) {
-        if (op.p.featAtA) continue;  // endeksli yüz unsurları kendi açısında bulunur, A0 listesinden bağımsız
-        if (!op.p.features.empty()) op.dirty = true;
-        op.p.features.clear();  // unsur numaraları değişti
+        if (op.p.featAtA || op.p.features.empty()) continue;  // endeksli yüz unsurları kendi açısında bulunur, A0 listesinden bağımsız
+        const std::vector<int> now = revise::remap(op.p.features, links);
+        if (now.size() != op.p.features.size() || revise::allLost(now)) op.dirty = true;
+        if (revise::allLost(now)) ++lost;
+        op.p.features = now;
     }
     refreshTree();
     refreshOverlay();
     updateInfo();
-    statusBar()->showMessage(QStringLiteral("%1 unsur bulundu.").arg(m_features.size()), 6000);
+    statusBar()->showMessage(QStringLiteral("%1 unsur bulundu.").arg(m_features.size()) +
+                                 (lost ? QStringLiteral(" %1 işlemin unsuru bu seçeneklerle listede yok.").arg(lost) : QString()), 6000);
 }
 
 // Strateji menüsü (sağ tık): gruplu, resimli.

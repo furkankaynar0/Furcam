@@ -14,7 +14,8 @@ struct ToolShape {
     // T kanal / lolipop / kırlangıç: kesen kısmın boyu. Bunun üstünde kalan malzeme (çıkıntı) yalnız boyunla kesilir
     double cap = -1, neckR = 0;
     bool passes(double rho, double h, double tipZ) const { return cap > 0 && rho > neckR && h > tipZ + cap + 0.05; }
-    double vTipR = -1, vCot = 0;  // Gravür (V uç): vTipR >= 0 ise koni profili
+    double vTipR = -1, vCot = 0;  // Gravür (V uç), matkap, pah: vTipR >= 0 ise koni profili
+    double tip = 0;               // matkap: koni ucun boyu
     double up(double rho) const {
         if (vTipR >= 0) return rho <= vTipR ? 0.0 : (rho - vTipR) * vCot;
         if (rho <= flat || rc <= 0) return 0;
@@ -31,6 +32,13 @@ ToolShape shapeOf(const Tool &t) {
     if (t.type == ToolType::Engraver) {
         s.vTipR = std::clamp(t.smallDiameter / 2.0, 0.0, s.R);
         s.vCot = 1.0 / std::tan(std::clamp(t.pointAngle, 5.0, 175.0) / 2.0 * 3.14159265358979323846 / 180.0);
+    }
+    // Matkap, punta, havşa ve pah takımının ucu konidir: düz uç sayılırsa her punta ve pah "dalma" görünür
+    if (const bool drill = t.type == ToolType::Drill; drill || t.type == ToolType::CenterDrill || t.type == ToolType::Countersink || t.type == ToolType::Chamfer) {
+        // punta matkabında küçük çap öndeki pilottur, koniyi genişletmez
+        s.vTipR = drill || t.type == ToolType::CenterDrill ? 0.0 : std::clamp(t.smallDiameter / 2.0, 0.0, s.R);
+        s.vCot = 1.0 / std::tan(std::clamp(t.pointAngle, 30.0, 179.0) / 2.0 * 3.14159265358979323846 / 180.0);
+        if (drill) s.tip = s.R * s.vCot;
     }
     s.shankR = t.shankDiameter / 2.0;
     s.flute = t.fluteLength;
@@ -252,6 +260,13 @@ SimResult simulate(const std::vector<const Operation *> &ops, const MachiningCon
         return true;
     };
 
+    // Kör delikte matkabın koni ucu düz dibin altına taşabilir (tam çap derinliği): uç boyu kadarı dalma sayılmaz
+    std::vector<float> tipAllow, was;
+    if (ctx.tools && std::any_of(ops.begin(), ops.end(), [&](const Operation *op) {
+            return op && std::any_of(ctx.tools->tools.begin(), ctx.tools->tools.end(), [op](const Tool &t) { return t.number == op->p.toolNumber && t.type == ToolType::Drill; });
+        }))
+        tipAllow.assign(st.z.size(), 0.0f);
+
     Cutter cutter{st, topZ};
     for (const Operation *op : ops) {
         if (r.cancelled) break;
@@ -267,6 +282,7 @@ SimResult simulate(const std::vector<const Operation *> &ops, const MachiningCon
         const ToolShape ts = shapeOf(*tool);
         int opRapid = 0, opShank = 0, opHolder = 0;
         const auto &mv = op->path.moves;
+        if (!tipAllow.empty()) was = st.z;
         for (size_t k = 1; k < mv.size(); ++k) {
             if ((k & 255) == 0) {
                 doneMoves += 256;
@@ -285,6 +301,8 @@ SimResult simulate(const std::vector<const Operation *> &ops, const MachiningCon
                          .arg(op->name).arg(mv[k].p.x(), 0, 'f', 1).arg(mv[k].p.y(), 0, 'f', 1).arg(mv[k].p.z(), 0, 'f', 1));
         }
         doneMoves = std::min(totalMoves, doneMoves + (mv.size() & 255));
+        for (size_t k = 0; k < tipAllow.size(); ++k)
+            if (st.z[k] != was[k]) tipAllow[k] = float(ts.tip);
         r.rapidCollisions += opRapid;
         r.shankCollisions += opShank;
         r.holderCollisions += opHolder;
@@ -367,6 +385,7 @@ SimResult simulate(const std::vector<const Operation *> &ops, const MachiningCon
                 double dLo = st.at(i, j) - mzLo;
                 // Boydan boya delik / dış boşluk: altta parça yok, matkap ucunun tabandan taşması dalma değildir
                 if (mzLo <= ctx.model.min.z() + 0.02) dLo = std::max(dLo, 0.0);
+                if (!tipAllow.empty() && dLo < 0) dLo = std::min(0.0, dLo + double(tipAllow[static_cast<size_t>(j) * st.nx + i]));
                 dev[static_cast<size_t>(j) * st.nx + i] = static_cast<float>(dLo < -0.03 ? dLo : std::max(d, -0.029));
                 if (dLo < -0.03) {
                     ++r.gougeCells;

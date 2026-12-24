@@ -1,3 +1,4 @@
+#include "BackupMenu.h"
 #include "TelWindow.h"
 #include "CadImport.h"
 #include "NcCompareDialog.h"
@@ -380,6 +381,7 @@ void TelWindow::buildRibbon() {
         });
     tm->addSeparator();
     tm->addMenu(m_guard->makeMenu(tm));
+    tm->addMenu(backup::makeMenu(this, tm));
     tm->addSeparator();
     auto *updater = new Updater(this);
     updater->addTo(tm);

@@ -742,50 +742,14 @@ void MainWindow::refreshMovesList() {
 // ============================================================================================
 // NC Kontrol: yazılan koddan çizim ve talaş kaldırma
 // ============================================================================================
-NcCheckDialog *MainWindow::openNcCheck(const QString &file) {
-    NcCheckSetup s;
-    s.dialect = nc::Dialect::Mill;
-    s.control = QStringLiteral("Mitsubishi M80");
-    s.options.maxRpm = m_maxRpm;
-    s.options.rapid = m_machine.rapidXY;
-    s.options.toolChangeSec = m_machine.toolChangeSec;
-    if (!m_ops.empty())
-        for (const Tool &t : m_tools.tools) s.options.knownTools.push_back(t.number);
-    s.baseName = m_mesh.empty() ? (m_drawing.empty() ? QStringLiteral("program") : m_drawing.name) : m_mesh.name;
-    bool ready = !m_ops.empty();
-    for (const auto &o : m_ops) ready = ready && !o.dirty;
-    if (ready) {
-        QStringList warnings;
-        generateGcode(s.code, warnings, s.baseName, false);  // yalnız etkin bağlama: çizim tek konumda anlamlı
-    }
+// Okunan kodun etkin bağlamada kaldırdığı talaş. Dönen işlev kendi kopyalarını kullanır, arka planda çalışabilir
+std::function<NcMaterialResult(const nc::Program &, const std::function<bool(double)> &)> MainWindow::ncMaterial() const {
     const MachiningContext c = context();
     const bool hasPart = c.model.valid;
-    if (hasPart) s.origin = m_stock.originPoint(c.model);
-    if (c.aAxis) {
-        s.aY = c.aY - double(s.origin.y());
-        s.aZ = c.aZ - double(s.origin.z());
-    }
-    // Pencerenin kendi kopyaları: hesap arka planda sürerken proje değişse de güvenli
     const auto mesh = std::make_shared<Mesh>(m_mesh);
     const auto tools = std::make_shared<ToolLibrary>(m_tools);
-    const QVector3D origin = s.origin;
-    s.scene = [mesh, c, hasPart, origin](Viewer *v) {
-        v->setMesh(*mesh);
-        v->setMeshVisible(true);
-        v->setOrigin(origin);
-        if (hasPart) {
-            v->setStock(c.stock);
-            v->setStockCylinder(c.stockCyl, 2 * c.stockInnerR);
-            v->setStockBody(c.stockBody);
-        }
-        v->setStockVisible(hasPart);
-    };
-    s.toolMesh = [tools](int n) {
-        for (const Tool &t : tools->tools)
-            if (t.number == n) return toolAssemblyMesh(t);
-        return Mesh();
-    };
-    s.material = [mesh, tools, c, hasPart, origin](const nc::Program &p, const std::function<bool(double)> &progress) {
+    const QVector3D origin = hasPart ? m_stock.originPoint(c.model) : QVector3D();
+    return [mesh, tools, c, hasPart, origin](const nc::Program &p, const std::function<bool(double)> &progress) {
         NcMaterialResult r;
         ToolLibrary lib = *tools;
         for (const nc::ToolDef &d : p.toolDefs) {  // dosyanın başındaki takım listesi, projede olmayanlar için
@@ -863,6 +827,52 @@ NcCheckDialog *MainWindow::openNcCheck(const QString &file) {
         if (!skipped.isEmpty()) r.messages << QStringLiteral("%1 ölçüsü bilinmediği için hesaba katılmadı").arg(skipped.join(QStringLiteral(", ")));
         return r;
     };
+}
+
+NcCheckDialog *MainWindow::openNcCheck(const QString &file) {
+    NcCheckSetup s;
+    s.dialect = nc::Dialect::Mill;
+    s.control = QStringLiteral("Mitsubishi M80");
+    s.options.maxRpm = m_maxRpm;
+    s.options.rapid = m_machine.rapidXY;
+    s.options.toolChangeSec = m_machine.toolChangeSec;
+    if (!m_ops.empty())
+        for (const Tool &t : m_tools.tools) s.options.knownTools.push_back(t.number);
+    s.baseName = m_mesh.empty() ? (m_drawing.empty() ? QStringLiteral("program") : m_drawing.name) : m_mesh.name;
+    bool ready = !m_ops.empty();
+    for (const auto &o : m_ops) ready = ready && !o.dirty;
+    if (ready) {
+        QStringList warnings;
+        generateGcode(s.code, warnings, s.baseName, false);  // yalnız etkin bağlama: çizim tek konumda anlamlı
+    }
+    const MachiningContext c = context();
+    const bool hasPart = c.model.valid;
+    if (hasPart) s.origin = m_stock.originPoint(c.model);
+    if (c.aAxis) {
+        s.aY = c.aY - double(s.origin.y());
+        s.aZ = c.aZ - double(s.origin.z());
+    }
+    // Pencerenin kendi kopyaları: hesap arka planda sürerken proje değişse de güvenli
+    const auto mesh = std::make_shared<Mesh>(m_mesh);
+    const auto tools = std::make_shared<ToolLibrary>(m_tools);
+    const QVector3D origin = s.origin;
+    s.scene = [mesh, c, hasPart, origin](Viewer *v) {
+        v->setMesh(*mesh);
+        v->setMeshVisible(true);
+        v->setOrigin(origin);
+        if (hasPart) {
+            v->setStock(c.stock);
+            v->setStockCylinder(c.stockCyl, 2 * c.stockInnerR);
+            v->setStockBody(c.stockBody);
+        }
+        v->setStockVisible(hasPart);
+    };
+    s.toolMesh = [tools](int n) {
+        for (const Tool &t : tools->tools)
+            if (t.number == n) return toolAssemblyMesh(t);
+        return Mesh();
+    };
+    s.material = ncMaterial();
     auto *d = new NcCheckDialog(std::move(s), this);
     d->setAttribute(Qt::WA_DeleteOnClose);
     if (!file.isEmpty()) d->openFile(file);

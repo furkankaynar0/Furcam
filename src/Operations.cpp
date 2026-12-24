@@ -2607,6 +2607,11 @@ static bool computePath(Operation &op, const MachiningContext &ctx) {
             c.features = &faceFeats;
             for (int fi : op.p.features)
                 if (fi >= 0 && fi < int(faceFeats.size())) work.p.features.push_back(fi);
+            if (work.p.features.empty()) {  // boş liste tüm yüzü işlerdi
+                op.warnings = QStringList{QStringLiteral("Seçili unsurlar bu yüzde artık yok; işlemi düzenleyip unsur seçin.")};
+                op.path = Toolpath();
+                return false;
+            }
         }
         // Mutlak Z ayarları (üst / alt Z) A0'daki kütüğe göredir: döndürülmüş kütüğe kaydırılır
         const double dz = double(c.stock.max.z()) - double(ctx.stock.max.z());

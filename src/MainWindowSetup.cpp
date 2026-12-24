@@ -514,16 +514,20 @@ void MainWindow::onStockOffsetEdited() {
     onStockChanged();
 }
 
-void MainWindow::invalidateAfterTransform() {
+void MainWindow::invalidateAfterTransform(const QMatrix4x4 &moved) {
     m_stock.useCustom = false;
     simClose();
     m_showingSim = false;
     m_viewer->setMesh(m_mesh);
+    std::vector<Feature> old = m_features;
+    const bool same = revise::transform(old, moved);  // parça yan yatarsa üstten görünen unsurlar başkadır
     recomputeFeatures();
+    const auto links = revise::match(same ? old : std::vector<Feature>(), m_features);
     for (auto &op : m_ops) {
         op.dirty = true;
-        op.p.features.clear();  // unsur numaraları değişti
+        if (!op.p.featAtA) op.p.features = revise::remap(op.p.features, links);
     }
+    m_revMarks.clear();
     onStockChanged();
 }
 
@@ -555,7 +559,9 @@ void MainWindow::moveSetup(const QVector3D &d, bool part, bool stock) {
         if (!m_stock.body) m_stock.manualBox = shifted(sb);
     }
     if (!m_mesh.empty()) {
-        invalidateAfterTransform();
+        QMatrix4x4 moved;
+        if (part) moved.translate(d);
+        invalidateAfterTransform(moved);
     } else {
         onStockChanged();
     }
@@ -603,7 +609,7 @@ void MainWindow::rotateSetup(int axis, double degrees, bool part, bool stock) {
         m_stock.manual = true;
         if (!m_stock.body) m_stock.manualBox = rotatedBox(sb);
     }
-    if (!m_mesh.empty()) invalidateAfterTransform();
+    if (!m_mesh.empty()) invalidateAfterTransform(part ? m : QMatrix4x4());
     else onStockChanged();
     statusBar()->showMessage(QStringLiteral("Döndürüldü: %1 derece").arg(degrees), 4000);
 }
