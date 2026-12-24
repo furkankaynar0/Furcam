@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.89.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.90.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -50,6 +50,9 @@ add_library(furcamcore STATIC
   src/Material.cpp
   src/Operations.cpp
   src/PostM80.cpp
+  src/PostTemplate.cpp
+  src/JobArchive.cpp
+  src/ZipFile.cpp
   src/NcReader.cpp
   src/PathFit.cpp
   src/Simulation.cpp
@@ -213,6 +216,9 @@ add_library(furcamui STATIC
   src/MainWindowRevise.cpp
   src/MainWindowFaces.cpp
   src/MainWindowBackground.cpp
+  src/PostTemplateDialog.cpp
+  src/JobArchiveDialog.cpp
+  src/BugReport.cpp
   src/FaceBar.cpp
   src/CycleTime.cpp
   src/MainWindowSave.cpp

@@ -158,6 +158,13 @@ void breadcrumb(const QString &msg) {
     appendRaw(g_logPath, line.constData());
 }
 
+static QByteArray readAll(const QString &path) {
+    QFile f(path);
+    return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+}
+QByteArray sessionLog() { return g_logPath[0] ? readAll(QString::fromLocal8Bit(g_logPath)) : QByteArray(); }
+QByteArray lastCrash() { return g_crashPath[0] ? readAll(QString::fromLocal8Bit(g_crashPath) + QStringLiteral(".eski")) : QByteArray(); }
+
 QString pendingReport() {
     if (!g_crashPath[0]) return {};
     const QString path = QString::fromLocal8Bit(g_crashPath);

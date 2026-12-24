@@ -1,8 +1,12 @@
 // NC kodunu kaydetme: kod önce geri okunup parçayla karşılaştırılır (NcSaveCheck), sonra güvenli yazılır (SafeFile).
 #include "MainWindow.h"
 #include "NcCheckDialog.h"
+#include "PostM80.h"
+#include "PostTemplateDialog.h"
+#include <QSettings>
 #include "RotarySim.h"
 #include "SafeFile.h"
+#include "SetupSheet.h"
 
 #include <QDir>
 #include <QFileDialog>
@@ -137,4 +141,78 @@ void MainWindow::onSaveGcode() {
     QMessageBox::information(this, QStringLiteral("G-code"),
                              QStringLiteral("G-code kaydedildi, diskten geri okunup karşılaştırıldı:\n%1\n\n%2 satır. %3\n\nMakinede çalıştırmadan önce simülasyonda ve havada deneyin.")
                                  .arg(QDir::toNativeSeparators(path)).arg(lines).arg(checked));
+}
+
+// Kısaltılmış program: her işlemin ilk birkaç hareketi. İş yoksa iki takımlı örnek
+QString MainWindow::postPreview(const PostTemplate &t) {
+    std::vector<Operation> ops;
+    for (const Operation &o : m_ops) {
+        if (o.path.empty() || ops.size() >= 6) continue;
+        Operation s;
+        s.type = o.type;
+        s.name = o.name;
+        s.p = o.p;
+        s.p.useSubprogram = false;
+        s.path.moves.assign(o.path.moves.begin(), o.path.moves.begin() + std::ptrdiff_t(std::min<size_t>(o.path.moves.size(), 7)));
+        s.path.cycles = o.path.cycles;
+        ops.push_back(std::move(s));
+    }
+    ToolLibrary lib = m_tools;
+    if (ops.empty()) {
+        lib = ToolLibrary::defaults();
+        for (int k = 0; k < 2; ++k) {
+            Operation s;
+            s.type = k ? OpType::Contour2D : OpType::ZLevelRough;
+            s.name = k ? QStringLiteral("Örnek bitirme") : QStringLiteral("Örnek kaba");
+            s.p.toolNumber = lib.tools[size_t(k) % lib.tools.size()].number;
+            for (const QVector3D &p : {QVector3D(0, 0, 50), QVector3D(0, 0, -1), QVector3D(40, 0, -1), QVector3D(40, 30, -1), QVector3D(40, 30, 50)}) {
+                Move m;
+                m.type = p.z() > 0 ? Move::Rapid : Move::Feed;
+                m.p = p;
+                s.path.moves.push_back(m);
+            }
+            ops.push_back(std::move(s));
+        }
+    }
+    std::vector<const Operation *> list;
+    for (const Operation &o : ops) list.push_back(&o);
+    PostOptions po;
+    po.tpl = t;
+    po.wcs = m_setups[size_t(m_setup)].wcs;
+    po.programName = m_mesh.empty() ? QStringLiteral("ORNEK") : m_mesh.name;
+    if (!m_ops.empty()) po.workOrigin = m_stock.originPoint(modelBounds());
+    po.maxRpm = m_maxRpm;
+    po.highSpeed = m_postHighSpeed;
+    po.shopName = m_shopName;
+    po.aClamp = m_postAClamp;
+    po.aClampCode = m_postAClampOn;
+    po.aUnclampCode = m_postAClampOff;
+    po.aAxis = !m_ops.empty() && m_stock.rotaryCenter(modelBounds(), po.aY, po.aZ);
+    QStringList ignored;
+    return postMitsubishiM80(list, lib, po, &ignored);
+}
+
+void MainWindow::postTemplateDialog() {
+    PostTemplateDialog d(m_postTpl, [this](const PostTemplate &t) { return postPreview(t); }, this);
+    if (d.exec() != QDialog::Accepted) return;
+    m_postTpl = d.value();
+    QSettings st;
+    m_postTpl.save(st);
+    if (m_ncView && !m_ncView->toPlainText().isEmpty()) onGcodePreview();
+}
+
+archive::Hooks MainWindow::archiveHooks() {
+    archive::Hooks h;
+    h.program = QStringLiteral("freze");
+    h.suffix = QStringLiteral("fcam");
+    h.guard = m_guard;
+    h.nc = [this](QString *ext) {
+        *ext = QStringLiteral("nc");
+        QString code;
+        QStringList w;
+        const QString base = m_mesh.empty() ? (m_drawing.empty() ? QStringLiteral("program") : m_drawing.name) : m_mesh.name;
+        return generateGcode(code, w, base) ? code : QString();
+    };
+    h.sheet = [this](const QString &path) { return modelBounds().valid && sheet::writePdf(buildSheet(), path); };
+    return h;
 }

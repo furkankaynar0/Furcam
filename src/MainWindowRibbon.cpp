@@ -1,5 +1,7 @@
 // Üst alan (Dosya menüsü; Parça, Unsurlar, İşleme, Simülasyon, NC Kod adımları) ve soldaki paneller:
 // Parça, Unsurlar, İşlemler (takım > işlem listesi), NC Kod (önizleme).
+#include "BugReport.h"
+#include "JobArchiveDialog.h"
 #include "BackupMenu.h"
 #include "ProjectGuard.h"
 #include "Checks.h"
@@ -157,6 +159,7 @@ void MainWindow::buildMenus() {
         m_postArcs = st.value(QStringLiteral("post/arcs"), m_postArcs).toBool();
         m_shopName = st.value(QStringLiteral("post/shopName"), m_shopName).toString();
         m_postAllSetups = st.value(QStringLiteral("post/allSetups"), true).toBool();
+        m_postTpl = PostTemplate::load(st);
         m_postHighSpeed = st.value(QStringLiteral("post/highSpeed"), m_postHighSpeed).toBool();
         m_postAClamp = st.value(QStringLiteral("post/aClamp"), m_postAClamp).toBool();
         m_postAClampOn = st.value(QStringLiteral("post/aClampOn"), m_postAClampOn).toString();
@@ -282,11 +285,16 @@ void MainWindow::buildMenus() {
         gm->addMenu(backup::makeMenu(this, gear));
         gm->addSeparator();
         gm->addAction(cmdIcon(Cmd::SaveGcode), QStringLiteral("NC kod seçenekleri…"), this, &MainWindow::onPostSettings);
+        gm->addAction(art::line(QStringLiteral("list")), QStringLiteral("Program başı ve sonu…"), this, &MainWindow::postTemplateDialog);
         gm->addAction(cmdIcon(Cmd::Setup), QStringLiteral("Strateji Yöneticisi…"), this, &MainWindow::strategyManager);
         gm->addAction(art::line(QStringLiteral("star")), QStringLiteral("Kesme değerlerim…"), this, [this] { cutListDialog(); });
         gm->addAction(cmdIcon(Cmd::Help), QStringLiteral("Kısayol tuşları"), this, [this] {
             m_keysDock->show();
             m_keysDock->raise();
+        });
+        gm->addAction(art::line(QStringLiteral("triangle-alert")), QStringLiteral("Hata bildir…"), this, [this] {
+            const bool any = !m_mesh.empty() || !m_drawing.empty() || !m_ops.empty();
+            bugreport::open(this, QStringLiteral("FurCam Freze"), QStringLiteral("fcam"), any ? m_guard->hooks().writer() : std::function<bool(const QString &)>());
         });
         gm->addSeparator();
         m_updater = new Updater(this);
@@ -384,6 +392,15 @@ void MainWindow::buildMenus() {
         pj->addLarge(aOpenPrj, QStringLiteral("Proje\nAç"));
         pj->addLarge(aSavePrj, QStringLiteral("Projeyi\nKaydet"));
         pj->addLarge(aSavePrjAs, QStringLiteral("Farklı\nKaydet"));
+        RibbonGroup *ar = pg->addGroup(QStringLiteral("Arşiv"));
+        QAction *aArc = new QAction(art::line(QStringLiteral("package-open")), QStringLiteral("İş Arşivi"), this);
+        aArc->setToolTip(QStringLiteral("Müşteri, parça no ve revizyona göre eski işler: ara, aç, önceki kayda dön"));
+        connect(aArc, &QAction::triggered, this, [this] { archive::browse(archiveHooks(), this); });
+        QAction *aArcSave = new QAction(art::line(QStringLiteral("package")), QStringLiteral("Arşive Kaydet"), this);
+        aArcSave->setToolTip(QStringLiteral("Proje, NC kodu ve tezgah kağıdı birlikte arşive yeni kayıt olarak eklenir"));
+        connect(aArcSave, &QAction::triggered, this, [this] { archive::saveCurrent(archiveHooks(), this); });
+        ar->addLarge(aArc, QStringLiteral("İş\nArşivi"));
+        ar->addLarge(aArcSave, QStringLiteral("Arşive\nKaydet"));
         RibbonGroup *g = pg->addGroup(QStringLiteral("Dosya"));
         g->addLarge(aOpen, QStringLiteral("Model\nAç"));
         g->addLarge(aRevise, QStringLiteral("Modeli\nYenile"));
@@ -1293,6 +1310,10 @@ void MainWindow::onPostSettings() {
     auto *shopEdit = new QLineEdit(m_shopName);
     shopEdit->setPlaceholderText(QStringLiteral("Program başlığına yazılır (boş bırakılabilir)"));
     form->addRow(QStringLiteral("Firma adı"), shopEdit);
+    auto *tplBtn = new QPushButton(QStringLiteral("Program başı, takım değişimi ve son satırları…"));
+    tplBtn->setAutoDefault(false);
+    connect(tplBtn, &QPushButton::clicked, this, &MainWindow::postTemplateDialog);
+    form->addRow(QString(), tplBtn);
     auto *allChk = new QCheckBox(QStringLiteral("Bütün bağlamaları tek programa yaz (arada M00)"));
     allChk->setChecked(m_postAllSetups);
     allChk->setToolTip(QStringLiteral("Açık: G54 ve G55 işlemleri art arda, arada takım yukarı çıkar, tabla öne gelir ve M00 ile durur.\n"

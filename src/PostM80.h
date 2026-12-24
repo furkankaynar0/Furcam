@@ -1,5 +1,6 @@
 #pragma once
 #include "Operations.h"
+#include "PostTemplate.h"
 #include "Tool.h"
 
 #include <QString>
@@ -23,6 +24,7 @@ struct PostSetup {
 };
 
 struct PostOptions {
+    PostTemplate tpl;                // program başı / takım değişimi / son satırları
     int programNumber = 1;           // O numarası
     int wcs = 54;                    // İş sıfırı (G54...G59)
     // Birden çok bağlama tek programda: arada takım yukarı, tabla öne, M00 (parça çevrilir). setupOf: ops ile aynı boyda

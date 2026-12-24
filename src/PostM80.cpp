@@ -2,6 +2,7 @@
 #include "PathFit.h"
 
 #include <QDateTime>
+#include <QRegularExpression>
 #include <QTextStream>
 #include <algorithm>
 #include <cmath>
@@ -150,7 +151,24 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
                 }
         }
     }
-    w.line(QStringLiteral("G21 G49 G80 G90 G40"));
+    // Sabit satırlar (PostTemplate): next < 0 sıradaki takım yok
+    auto fixed = [&](const Tool *t, int next) {
+        QHash<QString, QString> v{{QStringLiteral("SIFIR"), QString::number(opt.wcs)}, {QStringLiteral("PROGRAM"), asciiComment(opt.programName)},
+                                  {QStringLiteral("NO"), QStringLiteral("%1").arg(opt.programNumber, 4, 10, QLatin1Char('0'))}};
+        if (t) {
+            v[QStringLiteral("T")] = QString::number(t->number);
+            v[QStringLiteral("TAKIM")] = asciiComment(t->name).isEmpty() ? QStringLiteral("T%1").arg(t->number) : asciiComment(t->name);
+            v[QStringLiteral("CAP")] = w.num(t->diameter);
+            v[QStringLiteral("H")] = QString::number(t->hOffset());
+        }
+        if (next >= 0) v[QStringLiteral("SONRAKI")] = QString::number(next);
+        if (opt.highSpeed) v[QStringLiteral("HIZLI_MOD")] = QStringLiteral("G5 P10000");
+        return v;
+    };
+    auto writeFixed = [&](int block, const QHash<QString, QString> &v) {
+        for (const QString &l : opt.tpl.lines(block, v)) w.line(l);
+    };
+    writeFixed(PostTemplate::Start, fixed(nullptr, -1));
     if (opt.aAxis) {
         w.line(QStringLiteral("(4. EKSEN A - G%1 Y0 Z0 DONER EKSEN MERKEZINDE)").arg(opt.wcs));
         bool anyVar = false;
@@ -248,37 +266,27 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
         if (toolChange) {
             if (currentTool < 0) {
                 // İlk takım değişimi
-                w.line(QStringLiteral("G28 G91 Z0 H0"));
-                w.line(QStringLiteral("G28 X0 Y0"));
+                writeFixed(PostTemplate::First, fixed(tool, -1));
             } else {
                 // Takım değişimine dönüş
                 if (highSpeedOn) {
                     w.line(QStringLiteral("G5 P0"));
                     highSpeedOn = false;
                 }
-                w.line(QStringLiteral("M9"));
-                w.line(QStringLiteral("G28 G91 Z0"));
-                w.line(QStringLiteral("M5"));
+                writeFixed(PostTemplate::Leave, fixed(jobs[idx - 1].second, -1));
                 coolantOn = false;
             }
-            w.line(QStringLiteral("G90 G94"));
-            if (tool->number != spindleTool) w.line(QStringLiteral("T%1 M06 (%2)").arg(tool->number).arg(asciiComment(tool->name)));
-            else w.line(QStringLiteral("(T%1 IS MILINDE)").arg(tool->number));
+            int next = -1;  // sıradaki farklı takım magazinde hazırlanır
+            for (size_t k = idx + 1; opt.toolPrestage && next < 0 && k < jobs.size(); ++k)
+                if (jobs[k].second->number != tool->number) next = jobs[k].second->number;
+            const QStringList change = opt.tpl.lines(PostTemplate::Change, fixed(tool, next));
+            static const QRegularExpression m6(QStringLiteral("M0*6(?![0-9])"));
+            for (const QString &l : change) {
+                if (tool->number == spindleTool && l.contains(m6)) w.line(QStringLiteral("(T%1 IS MILINDE)").arg(tool->number));
+                else w.line(l);
+                highSpeedOn = highSpeedOn || l.startsWith(QStringLiteral("G5 P10000"));
+            }
             spindleTool = tool->number;
-            w.line(QStringLiteral("G%1").arg(opt.wcs));
-            if (opt.toolPrestage) {
-                // Sıradaki farklı takımı magazinde hazırla
-                for (size_t k = idx + 1; k < jobs.size(); ++k)
-                    if (jobs[k].second->number != tool->number) {
-                        w.line(QStringLiteral("T%1").arg(jobs[k].second->number));
-                        break;
-                    }
-            }
-            if (opt.highSpeed) {
-                w.line(QStringLiteral("G5 P10000"));
-                highSpeedOn = true;
-            }
-            w.line(QStringLiteral("G49"));
             currentTool = tool->number;
         }
         const bool hadPos = w.hasPos;
@@ -681,16 +689,12 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
 
     w.line(QString());
     if (highSpeedOn) w.line(QStringLiteral("G5 P0"));
-    w.line(QStringLiteral("M9"));
-    w.line(QStringLiteral("M5"));
-    w.line(QStringLiteral("G28 G91 Z0"));
-    if (opt.aAxis && std::abs(w.aPos) > 1e-9) {
-        w.unclampA();
+    {
+        QHash<QString, QString> v = fixed(nullptr, -1);
         // Sürekli dönüşten sonra A çok turlu olabilir: en kısa yoldan 0'a (dönme ekseni tipi #8213 kısa yol açıksa)
-        w.line(QStringLiteral("G90 G0 A0"));
+        if (opt.aAxis && std::abs(w.aPos) > 1e-9) v[QStringLiteral("A_SIFIR")] = (opt.aClamp && w.aClamped ? opt.aUnclampCode + QLatin1Char('\n') : QString()) + QStringLiteral("G90 G0 A0");
+        writeFixed(PostTemplate::End, v);
     }
-    w.line(QStringLiteral("G28 G91 Y0"));
-    w.line(QStringLiteral("M30"));
     if (!subText.isEmpty()) {
         w.line(QString());
         w.text += subText;

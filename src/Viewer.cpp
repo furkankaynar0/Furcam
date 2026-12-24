@@ -1,5 +1,6 @@
 #include "Viewer.h"
 
+#include <QApplication>
 #include <QMouseEvent>
 #include <QOpenGLContext>
 #include <QOpenGLExtraFunctions>
@@ -603,6 +604,7 @@ void Viewer::fitAll() {
 
 void Viewer::initializeGL() {
     initializeOpenGLFunctions();
+    if (const auto *gpu = reinterpret_cast<const char *>(glGetString(GL_RENDERER))) qApp->setProperty("furcamGpu", QString::fromLatin1(gpu));  // hata bildirimi
     glEnable(GL_DEPTH_TEST);
     glClearColor(0.16f, 0.18f, 0.21f, 1.0f);
 

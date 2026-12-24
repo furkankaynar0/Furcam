@@ -1,5 +1,6 @@
 #pragma once
 // FurCam Torna ana penceresi: şerit (DOSYA, AYAR, UNSURLAR, İŞLEME, NC KOD), solda sekmeli paneller, torna çalışma alanı ve .tcam proje dosyası.
+#include "JobArchiveDialog.h"
 #include <QMainWindow>
 #include <QByteArray>
 #include <QString>
@@ -48,6 +49,7 @@ private:
     void updateSteps();  // üstteki adımların onay işaretleri
     bool maybeSave();                          // kaydedilmemiş değişiklik: sor. false: iptal
     bool onSaveProject(bool saveAs);
+    archive::Hooks archiveHooks();
     std::function<bool(const QString &, QString *)> projectWriter() const;
     void buildGuard();
     void onOpenProject();

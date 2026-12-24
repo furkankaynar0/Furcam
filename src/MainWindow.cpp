@@ -1693,6 +1693,7 @@ bool MainWindow::generateGcode(QString &code, QStringList &warnings, const QStri
     po.arcs = m_postArcs;
     po.shopName = m_shopName;
     po.highSpeed = m_postHighSpeed;
+    po.tpl = m_postTpl;
     po.aClamp = m_postAClamp;
     po.aClampCode = m_postAClampOn;
     po.aUnclampCode = m_postAClampOff;

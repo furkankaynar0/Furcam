@@ -1,5 +1,9 @@
 // Freze: işlem şablonları, saklanan kesme değerleri, tezgah başı kağıdı
+#include "BugReport.h"
 #include "CycleTime.h"
+#include <QSettings>
+#include "ProjectGuard.h"
+#include "PostTemplateDialog.h"
 #include <QLineEdit>
 #include "MainWindow.h"
 #include "NcCompareDialog.h"
@@ -666,6 +670,46 @@ void MainWindow::extrasSelfTest(int &failures) {
         nd.setText(0, older.join(QLatin1Char('\n')), QStringLiteral("eski.nc"));
         check(!nd.view()->result().same() && nd.view()->result().added >= 1, "NC farkı bulunmadı");
         view(nd, QStringLiteral("nc-karsilastir"));
+        // Program başı ve sonu: hatalı satır saklanamaz, düzeltilen satır koda girer
+        PostTemplateDialog pd(m_postTpl, [this](const PostTemplate &t) { return postPreview(t); }, this);
+        pd.select(PostTemplate::Change);
+        pd.setText(QStringLiteral("G91\nT{T} M06"));
+        check(!pd.findChild<QPushButton *>(QStringLiteral("ok"))->isEnabled(), "G91 açık kalan takım değişimi kabul edildi");
+        view(pd, QStringLiteral("program-basi-hata"));
+        pd.setText(QStringLiteral("G90 G94 G17\nT{T} M06 ({TAKIM} D{CAP})\nG{SIFIR}\nT{SONRAKI}\nM51 (HAVA)\nG49"));
+        check(pd.findChild<QPushButton *>(QStringLiteral("ok"))->isEnabled(), "geçerli takım değişimi reddedildi");
+        view(pd, QStringLiteral("program-basi"));
+        const PostTemplate was2 = m_postTpl;
+        m_postTpl = pd.value();
+        check(generateGcode(code, w, QStringLiteral("PARCA")) && code.contains(QStringLiteral("\nM51 (HAVA)\n")), "yeni satır koda girmedi");
+        m_postTpl = was2;
+        // İş arşivi: kaydet, bul, değiştir, eski kaydı geri aç
+        archive::setRoot(tmp.filePath(QStringLiteral("arşiv")));
+        const archive::Hooks hooks = archiveHooks();
+        const QString opName = m_ops[0].name;
+        for (const auto &[customer, part, rev] : {std::tuple{"Örnek Kalıp", "KP-1042", "A"}, {"Deneme Makina", "FL-7 flanş", "2"}, {"Örnek Kalıp", "KP-1042", "A"}}) {
+            archive::SaveDialog ad(hooks, this);
+            ad.fill({QString::fromUtf8(customer), QString::fromUtf8(part), QString::fromUtf8(rev), QString(), QString(), QString()});
+            view(ad, QStringLiteral("arsive-kaydet"));
+            archive::Save s;
+            QString err;
+            check(ad.run(&s, &err), "arşive kaydedilmedi");
+            check(s.files.size() == 2 && !s.picture.isEmpty(), "arşivde NC, kağıt ya da resim yok");
+            if (QString::fromUtf8(part).startsWith(QStringLiteral("FL"))) m_ops[0].name = QStringLiteral("değişti");
+        }
+        {
+            archive::BrowseDialog bd(hooks, this);
+            check(bd.count() == 2, "arşiv listesi");
+            view(bd, QStringLiteral("is-arsivi"));
+            bd.search(QStringLiteral("flanş"));
+            check(bd.count() == 1 && bd.openCurrent() && !m_ops.empty() && m_ops[0].name == opName && m_projectPath.isEmpty(), "arşivden açılan iş");
+        }
+        QSettings().remove(QStringLiteral("arsiv/klasor"));
+        // Hata bildirimi
+        bugreport::Dialog rd({QStringLiteral("FurCam Freze"), QStringLiteral("fcam"), m_guard->hooks().writer(), grab(), QString()}, this);
+        view(rd, QStringLiteral("hata-bildir"));
+        const QByteArray zip = rd.data();
+        for (const char *n : {"aciklama.txt", "bilgi.txt", "oturum.log", "ekran.png", "proje.fcam"}) check(zip.contains(n), "hata bildiriminde dosya eksik");
         // Tezgah süresi: ölçüm tahmini düzeltir
         const cycle::Settings keep = cycle::load(QStringLiteral("freze"));
         const double raw = cuttingMinutes(m_ops[0].path, m_ops[0].p), was = estimateSeconds(m_ops[0].path, m_ops[0].p, m_machine);
