@@ -94,6 +94,7 @@ int main(int argc, char *argv[]) {
         if (qEnvironmentVariableIsSet("FURCAM_AUTOPROG")) w.onAutoDrillHoles();
         if (qEnvironmentVariableIsSet("FURCAM_ROTDEMO")) w.rotaryDemo(qEnvironmentVariableIntValue("FURCAM_ROTDEMO"));
         if (qEnvironmentVariableIsSet("FURCAM_UNDERCUT")) w.undercutDemo();
+        if (qEnvironmentVariableIsSet("FURCAM_TABDEMO")) w.tabDemo(qEnvironmentVariableIntValue("FURCAM_TABDEMO") == 2);
         if (qEnvironmentVariableIsSet("FURCAM_BACKGROUND")) w.backgroundDemo();
         if (qEnvironmentVariableIsSet("FURCAM_REVISE")) w.reviseDemo();
         if (qEnvironmentVariableIsSet("FURCAM_PATHEDIT")) w.pathEditDemo(qEnvironmentVariableIntValue("FURCAM_PATHEDIT"));

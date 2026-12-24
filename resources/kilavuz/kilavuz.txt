@@ -131,6 +131,18 @@ Sonradan değiştirmek için işleme sağ tık > **Yüzeylerini değiştir**.
 - **Yolu düzelt:** seçili işlemde paso silinir, bölünür, kutuyla kırpılır, geçiş yüksekliği ve ilerleme değiştirilir. Yol sonradan değişirse düzeltme uygulanmaz ve uyarır.
 - **Taşı / Döndür / Aynala:** işlem kopyalanarak dizilir, döndürülür ya da aynalanır. Ayar işlemde kalır, her hesapta yeniden uygulanır.
 
+@ kopru | F | İşleme | Parça fırlamasın: tutma köprüsü | - | köprü tab sac plaka kesme parça düşme bağ
+Plakadan parça keserken dipte birkaç yer kesilmeden kalır, parça boşa çıkmaz.
+1 **2D kontur** ekle, **Kesme** bölümünde **Tutma köprüsü** sayısını yaz. 3 ya da 4 çoğu parçaya yeter.
+2 Genişliği ve yüksekliği gir. Yükseklik kesme dibinden ölçülür: plakanın altına 0,2 mm taşarak kesiyorsan 0,2 ekle.
+3 Simülasyonda köprülere bak. Köprüler eşit aralıklı, mümkünse düz kenarda olur.
+İş bitince köprüleri elle kırıp taşla.
+
+@ kilavuz-cekme | F | İşleme | Kılavuz çekme | - | g84 g74 diş adım rijit gaga q kılavuz pafta
+- Delik işleminde kılavuz takımı seçilirse G84 yazılır, F diş adımıdır (M10 için F1.5).
+- **Gaga boyu (Q):** derin ve kör delikte kılavuz parça parça girer, talaş kırılır. Adımın 3 ile 5 katı iyi başlangıçtır.
+! Gagalı kılavuz için tezgahta #8018 parametresi 0'dan büyük olmalı, yoksa tek seferde iner. Önce **NC Kod > Tezgah denemeleri** ile boşta dene.
+
 @ dort-eksen | F | İşleme | 4. eksen döner tabla | - | a ekseni döner silindir indeks
 1 **Parça > Kütük** bölümünde döner tablayı aç, eksen merkezini gir.
 2 İşlemi ekle, sonra **4 Eksen > Seçili işlemi 4. eksene al** ile açısını ver.
@@ -159,6 +171,8 @@ Yalnız orası çok ince ızgarayla yeniden kesilir. Takım izi, ince kalan malz
 2 **NC kaydet**'e bas.
 3 Kaydetmeden önce kod geri okunur ve parçayla karşılaştırılır. Dalma, çarpma ya da eksik derinlik varsa liste gelir. Kırmızı satır varken kaydetme, sebebini düzelt.
 Dosya yazıldıktan sonra diskten okunup denetlenir. USB dolu ya da bozuksa hemen uyarır.
+= İş yarıda kaldıysa
+Takım kırıldıysa ya da iş durduysa **İşleme** adımında kalınan işleme sağ tıkla, **Programı Buradan Başlat…** seç. Takım, devir, soğutma ve boy telafisi baştan yazılmış ayrı bir program kaydedilir. Önceki işlemler o parçada bitmiş olmalı.
 = Diğer düğmeler
 - **NC Kontrol:** eski ya da elle değiştirilmiş bir programı okur, çizer, şüpheli satırları listeler.
 - **NC Karşılaştır:** iki programı yan yana koyar, değişen satırları renklendirir.

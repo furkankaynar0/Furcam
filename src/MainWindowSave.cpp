@@ -47,7 +47,7 @@ bool turns(const std::vector<Operation> &ops) {
 
 }  // namespace
 
-std::vector<ncsave::Part> MainWindow::ncSaveParts(const QString &fullCode) {
+std::vector<ncsave::Part> MainWindow::ncSaveSyntax(const QString &fullCode) {
     nc::Options opt;
     opt.maxRpm = m_maxRpm;
     opt.rapid = m_machine.rapidXY;
@@ -59,7 +59,12 @@ std::vector<ncsave::Part> MainWindow::ncSaveParts(const QString &fullCode) {
     whole.code = fullCode;
     whole.options = opt;
     out.push_back(std::move(whole));
+    return out;
+}
 
+std::vector<ncsave::Part> MainWindow::ncSaveParts(const QString &fullCode) {
+    std::vector<ncsave::Part> out = ncSaveSyntax(fullCode);
+    const nc::Options opt = out.front().options;
     // Talaş ve sınır denetimi bağlama bağlama: her birinin sıfırı ve kütüğü ayrı, çoklu parçada hepsi aynı olduğundan yalnız ilki
     const bool all = m_postAllSetups && m_setups.size() > 1;
     const int active = m_setup;
@@ -115,17 +120,22 @@ void MainWindow::onSaveGcode() {
         QMessageBox::information(this, QStringLiteral("G-code"), QStringLiteral("Önce İşleme adımından en az bir işlem ekleyin."));
         return;
     }
-    const QString base = m_mesh.empty() ? (m_drawing.empty() ? QStringLiteral("program") : m_drawing.name) : m_mesh.name;
+    QString base = m_mesh.empty() ? (m_drawing.empty() ? QStringLiteral("program") : m_drawing.name) : m_mesh.name;
     QString code;
     QStringList warnings;
     if (!generateGcode(code, warnings, base)) return;
+    const bool part = m_startOp >= 0;
+    if (part) {
+        warnings.prepend(QStringLiteral("Program %1. işlemden başlıyor: önceki %2 işlem bu parçada bitmiş olmalı").arg(m_startOp + 1).arg(m_startOp));
+        base = QFileInfo(base).completeBaseName() + QStringLiteral("-islem%1").arg(m_startOp + 1);
+    }
     warnings << toollife::warnings(toolUses(), partsPerCycle());
     for (int i = 0; i < int(m_setups.size()); ++i) {
         if (i != m_setup && !m_postAllSetups) continue;
         for (const Operation &o : i == m_setup ? m_ops : m_setups[size_t(i)].ops)
-            if (o.path.empty()) warnings << QStringLiteral("\"%1\" koda girmedi: %2").arg(o.name.isEmpty() ? o.typeName() : o.name, o.warnings.isEmpty() ? QStringLiteral("takım yolu yok") : o.warnings.first());
+            if (o.path.empty() && !part) warnings << QStringLiteral("\"%1\" koda girmedi: %2").arg(o.name.isEmpty() ? o.typeName() : o.name, o.warnings.isEmpty() ? QStringLiteral("takım yolu yok") : o.warnings.first());
     }
-    if (m_ncView) onGcodePreview();
+    if (m_ncView && !part) onGcodePreview();
     refreshTree();
     QStringList special;  // koddan anlaşılmayan, tezgahta denenmemiş özellikler
     for (int i = 0; i < int(m_setups.size()); ++i)
@@ -133,7 +143,7 @@ void MainWindow::onSaveGcode() {
             if (o.type == OpType::Undercut && !o.path.empty() && (i == m_setup || m_postAllSetups)) special << QStringLiteral("ters-aci");
     warnings << trial::warnings(trial::Program::Mill, code, special);
     QString checked;
-    const ncsave::Answer a = ncsave::confirm(this, ncsave::enabled() ? ncSaveParts(code) : std::vector<ncsave::Part>(), warnings, true, &checked);
+    const ncsave::Answer a = ncsave::confirm(this, ncsave::enabled() ? (part ? ncSaveSyntax(code) : ncSaveParts(code)) : std::vector<ncsave::Part>(), warnings, true, &checked);
     if (a == ncsave::Answer::Open) openNcCheck();
     if (a != ncsave::Answer::Save) return;
     const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("G-code kaydet (Mitsubishi M80)"), base + QStringLiteral(".nc"),
@@ -151,6 +161,13 @@ void MainWindow::onSaveGcode() {
     QMessageBox::information(this, QStringLiteral("G-code"),
                              QStringLiteral("G-code kaydedildi, diskten geri okunup karşılaştırıldı:\n%1\n\n%2 satır. %3\n\nMakinede çalıştırmadan önce simülasyonda ve havada deneyin.")
                                  .arg(QDir::toNativeSeparators(path)).arg(lines).arg(checked));
+}
+
+void MainWindow::saveFromOp(int op) {
+    if (op < 0 || op >= int(m_ops.size())) return;
+    m_startOp = op;
+    onSaveGcode();
+    m_startOp = -1;
 }
 
 // Kısaltılmış program: her işlemin ilk birkaç hareketi. İş yoksa iki takımlı örnek

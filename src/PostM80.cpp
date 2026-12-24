@@ -138,6 +138,7 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
     const QDateTime now = QDateTime::currentDateTime();
     w.line(QStringLiteral("( TARIH: %1 - SAAT: %2 )").arg(now.toString(QStringLiteral("dd.MM.yyyy")), now.toString(QStringLiteral("HH:mm"))));
     if (opt.cycleMinutes >= 0) w.line(QStringLiteral("(CEVRIM SURESI:%1 DAKIKA)").arg(static_cast<int>(std::ceil(opt.cycleMinutes))));
+    if (!opt.startNote.isEmpty()) w.line(QStringLiteral("(*** %1 ***)").arg(asciiComment(opt.startNote)));
     // Kullanılan takım listesi (her takım bir kez)
     {
         std::vector<int> listed;
@@ -401,6 +402,8 @@ QString postMitsubishiM80(const std::vector<const Operation *> &ops, const ToolL
                             const double f = tool->pitch * std::clamp(c.tapFeedPct, 1.0, 200.0) / 100.0;
                             s = QStringLiteral("%1 %2 X%3 Y%4 Z%5 R%6 F%7")
                                     .arg(g9x, c.tapLeft ? QStringLiteral("G74") : QStringLiteral("G84"), w.num(x), w.num(y), w.num(zBottom), w.num(rPlane), w.num(f));
+                            // Gagalı kılavuz: Q her seferinde girilen boy (geri çıkma #8018 G84/G74 n)
+                            if (c.tapPeck > 1e-6) s.replace(QStringLiteral(" F"), QStringLiteral(" Q%1 F").arg(w.num(c.tapPeck)));
                             if (c.tapRigid == 1 || (c.tapRigid < 0 && opt.synchronousTap)) s += QStringLiteral(" ,R1");
                             if (c.dwell > 0) s += QStringLiteral(" P%1").arg(static_cast<int>(c.dwell * 1000));
                             break;

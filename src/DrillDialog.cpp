@@ -62,6 +62,10 @@ DrillDialog::DrillDialog(const Operation &op, const MachiningContext &ctx, Mater
     m_tapPct = num(p.tapFeedPct, 1, 200, 1);
     m_tapPct->setToolTip(QStringLiteral("Kılavuzda F = diş adımı × yüzde (M10 için F1.5). Yüzer pensle %95–98 kullanılabilir."));
     field(g, 0, QStringLiteral("İlerleme Yüzdesi"), m_tapPct);
+    m_tapPeck = num(p.tapPeck, 0, 200, 2, QStringLiteral("Tek seferde"));
+    m_tapPeck->setToolTip(QStringLiteral("Gagalı kılavuz (Q): her seferinde bu kadar girer, talaşı kırmak için geri çıkar. Derin ve kör delikte adımın 3-5 katı. "
+                                         "Geri çıkma boyu tezgahtaki #8018 parametresinden gelir, 0 ise gagalama olmaz."));
+    field(g, 1, QStringLiteral("Gaga Boyu (Q)"), m_tapPeck);
     next(g);
     feedSection(g);
     m_picGen = addTab(QStringLiteral("Genel"), g, 8);
@@ -338,6 +342,7 @@ void DrillDialog::applyParams(OpParams &p) const {
     p.tapRigid = m_tapType->currentIndex();
     p.tapLeft = m_tapDir->currentIndex() == 1;
     p.tapFeedPct = m_tapPct->value();
+    p.tapPeck = m_tapPeck->value();
     // Derinlik
     p.rRef = m_rRef->checkedId();
     p.depthMode = m_depthMode->checkedId();
@@ -411,7 +416,7 @@ QString DrillDialog::helpText(int tab) const {
             "<b>Genel</b><ul>"
             "<li><b>Model tipi</b>: Çizgi (seçili daireler) / Unsur (modeldeki delikler, derinlik unsurdan).</li>"
             "<li><b>Strateji</b>: Del G81/G82 (gagalama varsa G73), Talaşkır G83, Rayba G85/G89, Bara G86, Helisel frezeleme, Derin delik.</li>"
-            "<li>Kılavuz takımında G84 (sol el G74); <b>Çevrim tipi</b> rijit = ,R1; <b>İlerleme yüzdesi</b> F = adım × %.</li>"
+            "<li>Kılavuz takımında G84 (sol el G74); <b>Çevrim tipi</b> rijit = ,R1; <b>İlerleme yüzdesi</b> F = adım × %; <b>Gaga boyu</b> verilirse Q ile parça parça açılır.</li>"
             "<li><b>Bekleme süresi</b>: dipte P. <b>Delik çapı</b>: helisel için.</li></ul>");
     case 1:
         return QStringLiteral(

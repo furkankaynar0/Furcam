@@ -844,6 +844,46 @@ void MainWindow::editPath(int index) {
     refreshOverlay();
 }
 
+// Belge görüntüsü: tutma köprülü 2D kontur (FURCAM_TABDEMO=1, 2: işlem penceresi)
+void MainWindow::tabDemo(bool dialog) {
+    m_quiet = true;
+    m_mesh = Mesh();
+    m_ops.clear();
+    m_tools = ToolLibrary::defaults();
+    Drawing2D d;
+    d.name = QStringLiteral("braket.dxf");
+    Polyline2D p;
+    p.closed = true;
+    p.pts = {{0, 8}, {8, 0}, {112, 0}, {120, 8}, {120, 30}, {70, 40}, {50, 70}, {8, 70}, {0, 62}};
+    d.items.push_back(p);
+    m_drawing = d;
+    m_stock.offsetXY = 15;
+    m_stock.offsetTop = 0;
+    m_stock.offsetBottom = -15;  // yalnız çizim: 20 mm varsayılan kalınlık yerine 5 mm sac
+    Operation o;
+    o.type = OpType::Contour2D;
+    o.name = QStringLiteral("Dış kontur");
+    o.p = defaultParams(OpType::Contour2D, context());
+    for (const Tool &t : m_tools.tools)
+        if (t.type == ToolType::FlatEndMill && std::abs(t.diameter - 10) < 0.01) o.p.toolNumber = t.number;
+    o.p.geometry = {0};
+    o.p.modelType = 1;
+    o.p.zFromFeatures = false;
+    o.p.topZ = 20;
+    o.p.bottomZ = 14.8;
+    o.p.stepDown = 1.5;
+    o.p.tabCount = 4;
+    o.p.tabWidth = 8;
+    o.p.tabHeight = 2;
+    m_ops.push_back(o);
+    computeOp(m_ops[0]);
+    m_selectedOp = 0;
+    refreshTree();
+    refreshOverlay();
+    m_viewer->fitAll();
+    if (dialog) onEditOperation(0);
+}
+
 // Belge görüntüsü: T kanal frezesiyle ters açı işlemi (FURCAM_UNDERCUT), düzeltme penceresi (FURCAM_PATHEDIT=<paso>)
 void MainWindow::undercutDemo() {
     m_quiet = true;

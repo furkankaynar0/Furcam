@@ -73,6 +73,8 @@ private:
     QComboBox *m_tech = nullptr;
     // Stratejiye özel
     QComboBox *m_side = nullptr;
+    QSpinBox *m_tabCount = nullptr;
+    QDoubleSpinBox *m_tabWidth = nullptr, *m_tabHeight = nullptr;
     QComboBox *m_dir = nullptr;
     QDoubleSpinBox *m_chamferW = nullptr, *m_chamferTip = nullptr;
     QDoubleSpinBox *m_slotWidth = nullptr;

@@ -745,6 +745,7 @@ void MainWindow::onTreeContextMenu(const QPoint &pos) {
     menu.addAction(QStringLiteral("Kopyala\tCtrl+D"), this, [this] { duplicateSelectedOp(); });
     menu.addAction(QStringLiteral("Taşı / Döndür / Aynala…"), this, [this] { transformSelectedOp(); });
     menu.addAction(QStringLiteral("Yolu Düzelt…"), this, [this, idx] { editPath(idx); });
+    menu.addAction(QStringLiteral("Programı Buradan Başlat…"), this, [this, idx] { saveFromOp(idx); })->setEnabled(m_ops.size() > 1);
     if (facesel::supports(m_ops[static_cast<size_t>(idx)].type)) menu.addAction(QStringLiteral("Yüzeylerini değiştir…"), this, [this, idx] { startFaceSelect(idx); });
     menu.addAction(QStringLiteral("4. Eksen (A)…"), this, [this] { axis4SelectedOp(); });
     menu.addSeparator();
@@ -1260,6 +1261,20 @@ int MainWindow::selfTest() {
         check(generateGcode(code, w, QStringLiteral("CIFT")), "NC");
         const int a = int(code.indexOf(QStringLiteral("\nG54\n"))), m = int(code.indexOf(QStringLiteral("M00"))), b = int(code.indexOf(QStringLiteral("\nG55\n")));
         check(a > 0 && m > a && b > m && code.indexOf(QStringLiteral("\nG54\n"), m) < 0, "G54 / M00 / G55 sırası");
+        // İşlemden başlatma: önceki işlemler ve bağlamalar yazılmaz, takım baştan alınır
+        activateSetup(0);
+        if (m_ops.size() > 1) {
+            QString from;
+            m_startOp = 1;
+            check(generateGcode(from, w, QStringLiteral("BURADAN")), "işlemden başlatma");
+            m_startOp = -1;
+            check(!from.contains(ncOpHeader(m_ops[0])) && from.contains(ncOpHeader(m_ops[1])) && from.contains(QStringLiteral("2. ISLEMDEN BASLAR")) && from.contains(QStringLiteral("G55")), "başlatılan programın içeriği");
+            const int t = int(from.indexOf(QRegularExpression(QStringLiteral("T%1 M0*6").arg(m_ops[1].p.toolNumber)))), g43 = int(from.indexOf(QStringLiteral("G43 Z"))), h = int(from.indexOf(ncOpHeader(m_ops[1])));
+            check(t > h && g43 > t && from.indexOf(QRegularExpression(QStringLiteral("S\\d+ M[34]"))) < g43, "takım, devir ve boy telafisi baştan yazılmadı");
+            const auto parts = ncSaveSyntax(from);
+            check(parts.size() == 1 && nc::read(from, nc::Dialect::Mill, parts[0].options).count(nc::Issue::Error) == 0, "başlatılan programda hata");
+        }
+        activateSetup(1);
         check(generateGcode(one, w, QStringLiteral("TEK"), false) && !one.contains(QStringLiteral("M00")) && !one.contains(QStringLiteral("\nG54\n")), "tek bağlama NC");
         m_setups[1].fixture.kind = machine::Fixture::Vise;
         m_setups[1].fixture.jawWidth = 123;
@@ -1684,12 +1699,15 @@ bool MainWindow::generateGcode(QString &code, QStringList &warnings, const QStri
             fillCopies(p, i, st.box(mb));
             po.setups.push_back(p);
             for (const Operation &op : cur ? m_ops : s.ops) {
+                // İşlemden başlatma: önceki bağlamalar ve işlemler yazılmaz
+                if (m_startOp >= 0 && (i < m_setup || (cur && &op < &m_ops[size_t(m_startOp)]))) continue;
                 list.push_back(&op);
                 po.setupOf.push_back(i);
             }
         }
     else
-        for (const auto &op : m_ops) list.push_back(&op);
+        for (size_t i = size_t(std::max(0, m_startOp)); i < m_ops.size(); ++i) list.push_back(&m_ops[i]);
+    if (m_startOp >= 0) po.startNote = QStringLiteral("%1. ISLEMDEN BASLAR: %2").arg(m_startOp + 1).arg(m_ops[size_t(m_startOp)].name);
     po.wcs = m_setups[size_t(m_setup)].wcs;
     if (!allSetups) fillCopies(po.single, m_setup, m_stock.box(modelBounds()));
     po.programName = programName;

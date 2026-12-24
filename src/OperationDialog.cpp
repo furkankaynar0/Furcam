@@ -275,6 +275,25 @@ OperationDialog::OperationDialog(const Operation &op, const MachiningContext &ct
         m_side->setCurrentIndex(static_cast<int>(p.side));
         gg.pair(QStringLiteral("Taraf"), m_side);
     }
+    if (t == OpType::Contour2D) {
+        m_tabCount = new QSpinBox;
+        m_tabCount->setRange(0, 50);
+        m_tabCount->setSpecialValueText(QStringLiteral("Yok"));
+        m_tabCount->setValue(p.tabCount);
+        m_tabCount->setToolTip(QStringLiteral("Parça plakadan tam ayrılmasın diye dipte kesilmeden kalan yerler. Her konturda bu kadar, eşit aralıklı."));
+        m_tabWidth = dspin(p.tabWidth, 0.5, 100, mm, 2);
+        m_tabWidth->setToolTip(QStringLiteral("Parçada kalan köprünün genişliği (takım çapı ayrıca hesaba katılır)."));
+        m_tabHeight = dspin(p.tabHeight, 0.05, 50, mm, 2);
+        m_tabHeight->setToolTip(QStringLiteral("Köprünün kesme dibinden yüksekliği. Plakanın altına taşarak kesiyorsan taşma payını da ekle."));
+        gg.pair(QStringLiteral("Tutma köprüsü"), m_tabCount);
+        gg.pair(QStringLiteral("Köprü genişliği"), m_tabWidth, QStringLiteral("Yüksekliği"), m_tabHeight);
+        auto en = [this] {
+            m_tabWidth->setEnabled(m_tabCount->value() > 0);
+            m_tabHeight->setEnabled(m_tabCount->value() > 0);
+        };
+        connect(m_tabCount, qOverload<int>(&QSpinBox::valueChanged), this, en);
+        en();
+    }
     if (t == OpType::Chamfer2D) {
         m_chamferW = dspin(p.chamferWidth, 0.05, 20, mm);
         m_chamferTip = dspin(p.chamferTipClear, 0, 5, mm);
@@ -994,6 +1013,11 @@ Operation OperationDialog::result() const {
     p.exitY = m_exitY->value();
     // Stratejiye özel
     if (m_side) p.side = static_cast<ContourSide>(m_side->currentIndex());
+    if (m_tabCount) {
+        p.tabCount = m_tabCount->value();
+        p.tabWidth = m_tabWidth->value();
+        p.tabHeight = m_tabHeight->value();
+    }
     if (m_chamferW) p.chamferWidth = m_chamferW->value();
     if (m_chamferTip) p.chamferTipClear = m_chamferTip->value();
     if (m_slotWidth) p.slotWidth = m_slotWidth->value();

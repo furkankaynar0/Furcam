@@ -31,6 +31,7 @@ struct PostOptions {
     std::vector<PostSetup> setups;
     PostSetup single;                // tek bağlamada yalnız copies / copyRestore / copyNote / clearZ kullanılır
     std::vector<int> setupOf;
+    QString startNote;               // işlemden başlatılan program: başa yazılan uyarı (boş: tam program)
     QString programName = QStringLiteral("FURCAM");
     QVector3D workOrigin;            // G54 sıfırının model koordinatındaki yeri
     int maxRpm = 12000;              // Makine iş mili devir sınırı

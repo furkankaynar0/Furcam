@@ -1,4 +1,4 @@
-// ---- OpParams (322 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
+// ---- OpParams (326 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
 QJsonObject paramsToJson(const OpParams &v) {
     QJsonObject o;
     o["toolNumber"] = v.toolNumber;
@@ -243,7 +243,11 @@ QJsonObject paramsToJson(const OpParams &v) {
     o["holeDia"] = v.holeDia;
     o["tapRigid"] = v.tapRigid;
     o["tapFeedPct"] = v.tapFeedPct;
+    o["tapPeck"] = v.tapPeck;
     o["tapLeft"] = v.tapLeft;
+    o["tabCount"] = v.tabCount;
+    o["tabWidth"] = v.tabWidth;
+    o["tabHeight"] = v.tabHeight;
     o["rRef"] = v.rRef;
     o["depthMode"] = v.depthMode;
     o["depthType"] = v.depthType;
@@ -568,7 +572,11 @@ void paramsFromJson(const QJsonObject &o, OpParams &v) {
     if (o.contains("holeDia")) v.holeDia = o["holeDia"].toDouble();
     if (o.contains("tapRigid")) v.tapRigid = o["tapRigid"].toInt();
     if (o.contains("tapFeedPct")) v.tapFeedPct = o["tapFeedPct"].toDouble();
+    if (o.contains("tapPeck")) v.tapPeck = o["tapPeck"].toDouble();
     if (o.contains("tapLeft")) v.tapLeft = o["tapLeft"].toBool();
+    if (o.contains("tabCount")) v.tabCount = o["tabCount"].toInt();
+    if (o.contains("tabWidth")) v.tabWidth = o["tabWidth"].toDouble();
+    if (o.contains("tabHeight")) v.tabHeight = o["tabHeight"].toDouble();
     if (o.contains("rRef")) v.rRef = o["rRef"].toInt();
     if (o.contains("depthMode")) v.depthMode = o["depthMode"].toInt();
     if (o.contains("depthType")) v.depthType = o["depthType"].toInt();
@@ -649,7 +657,7 @@ void paramsFromJson(const QJsonObject &o, OpParams &v) {
     if (o.contains("xfKeepOrig")) v.xfKeepOrig = o["xfKeepOrig"].toBool();
     if (o.contains("pathEdits")) v.pathEdits = o["pathEdits"].toString();
 }
-constexpr int kparamsFieldCount = 322;
+constexpr int kparamsFieldCount = 326;
 
 // ---- FeatureSearchOptions (13 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
 QJsonObject featOptsToJson(const FeatureSearchOptions &v) {
@@ -735,7 +743,7 @@ void stockFromJson(const QJsonObject &o, Stock &v) {
 }
 constexpr int kstockFieldCount = 20;
 
-// ---- MachineLimits (8 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
+// ---- MachineLimits (9 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
 QJsonObject machineToJson(const MachineLimits &v) {
     QJsonObject o;
     o["name"] = v.name;
@@ -746,6 +754,7 @@ QJsonObject machineToJson(const MachineLimits &v) {
     o["rapidZ"] = v.rapidZ;
     o["accel"] = v.accel;
     o["toolChangeSec"] = v.toolChangeSec;
+    o["timeFactor"] = v.timeFactor;
     return o;
 }
 void machineFromJson(const QJsonObject &o, MachineLimits &v) {
@@ -757,6 +766,7 @@ void machineFromJson(const QJsonObject &o, MachineLimits &v) {
     if (o.contains("rapidZ")) v.rapidZ = o["rapidZ"].toDouble();
     if (o.contains("accel")) v.accel = o["accel"].toDouble();
     if (o.contains("toolChangeSec")) v.toolChangeSec = o["toolChangeSec"].toDouble();
+    if (o.contains("timeFactor")) v.timeFactor = o["timeFactor"].toDouble();
 }
-constexpr int kmachineFieldCount = 8;
+constexpr int kmachineFieldCount = 9;
 
