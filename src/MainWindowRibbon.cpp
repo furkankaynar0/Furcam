@@ -288,6 +288,9 @@ void MainWindow::buildMenus() {
         gm->addAction(art::line(QStringLiteral("list")), QStringLiteral("Program başı ve sonu…"), this, &MainWindow::postTemplateDialog);
         gm->addAction(cmdIcon(Cmd::Setup), QStringLiteral("Strateji Yöneticisi…"), this, &MainWindow::strategyManager);
         gm->addAction(art::line(QStringLiteral("star")), QStringLiteral("Kesme değerlerim…"), this, [this] { cutListDialog(); });
+        QAction *help = gm->addAction(art::line(QStringLiteral("circle-help")), QStringLiteral("Kılavuz"), this, &MainWindow::openGuide);
+        help->setToolTip(QStringLiteral("Aranabilir, resimli kılavuz: bulunduğun adımın sayfası açılır"));
+        addAction(bindKey(help, QStringLiteral("F1"), QStringLiteral("Yardım")));
         gm->addAction(cmdIcon(Cmd::Help), QStringLiteral("Kısayol tuşları"), this, [this] {
             m_keysDock->show();
             m_keysDock->raise();
@@ -407,7 +410,12 @@ void MainWindow::buildMenus() {
         g->addLarge(aDxf, QStringLiteral("DXF İçe\nAktar"));
         auto *testMenu = new QMenu(this);
         const QStringList names = testPartNames();
-        for (int i = 0; i < names.size(); ++i) testMenu->addAction(cmdIcon(Cmd::TestPart), names[i], this, [this, i] { loadTestPart(i); });
+        for (int i = 0; i < names.size(); ++i) testMenu->addAction(cmdIcon(Cmd::TestPart), names[i], this, [this, i] {
+                if (m_guard && !m_guard->maybeSave()) return;
+                m_projectPath.clear();  // yoksa Kaydet açık projenin üstüne yazar
+                loadTestPart(i);
+                updateWindowTitle();
+            });
         QAction *aTest = new QAction(cmdIcon(Cmd::TestPart), QStringLiteral("Test Parçası"), this);
         aTest->setToolTip(QStringLiteral("Hazır test parçası oluştur"));
         g->addLarge(aTest, QStringLiteral("Test\nParçası"), testMenu);
@@ -500,7 +508,7 @@ void MainWindow::buildMenus() {
                          m_setupDock->raise();
                      }),
                      QStringLiteral("Ayar\nPaneli"));
-        pn->addLarge(act(Cmd::Help, QStringLiteral("Kısayollar"), QStringLiteral("Tüm kısayol tuşlarını açıklamalarıyla göster (F1)"), [this] {
+        pn->addLarge(act(Cmd::Help, QStringLiteral("Kısayollar"), QStringLiteral("Tüm kısayol tuşlarını açıklamalarıyla göster (Shift+F1)"), [this] {
                          m_keysDock->show();
                          m_keysDock->raise();
                      }),

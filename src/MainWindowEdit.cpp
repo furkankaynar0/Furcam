@@ -718,7 +718,7 @@ void MainWindow::buildShortcutPanel() {
     auto *w = new QWidget;
     auto *v = new QVBoxLayout(w);
     v->setContentsMargins(4, 4, 4, 4);
-    auto *hint = new QLabel(QStringLiteral("Programdaki tüm kısayol tuşları. Aramak için yazın. F1 bu sekmeyi açar."));
+    auto *hint = new QLabel(QStringLiteral("Programdaki tüm kısayol tuşları. Aramak için yazın. Shift+F1 bu sekmeyi açar."));
     hint->setWordWrap(true);
     v->addWidget(hint);
     auto *filter = new QLineEdit;
@@ -764,7 +764,7 @@ void MainWindow::buildShortcutPanel() {
         m_keysDock->show();
         m_keysDock->raise();
     });
-    bindKey(aKeys, QStringLiteral("F1"), QStringLiteral("Yardım"));
+    bindKey(aKeys, QStringLiteral("Shift+F1"), QStringLiteral("Yardım"));
 
     fillShortcutPanel(QString());
     m_setupDock->raise();

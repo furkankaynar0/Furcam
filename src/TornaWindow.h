@@ -50,6 +50,7 @@ private:
     bool maybeSave();                          // kaydedilmemiş değişiklik: sor. false: iptal
     bool onSaveProject(bool saveAs);
     archive::Hooks archiveHooks();
+    bool openSampleJob();
     std::function<bool(const QString &, QString *)> projectWriter() const;
     void buildGuard();
     void onOpenProject();

@@ -314,6 +314,8 @@ private:
     PostTemplate m_postTpl;         // program başı / sonu satırları
     void postTemplateDialog();
     archive::Hooks archiveHooks();
+    void openGuide();
+    bool openSampleJob();  // kılavuz: işlemleri hazır örnek kalıp plakası
     QString postPreview(const PostTemplate &t);
     bool m_postHighSpeed = false;   // G5 P10000 yüksek hız modu
     bool m_postAClamp = false;      // 4. eksen freni (M10 / M11)

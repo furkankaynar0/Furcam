@@ -1,6 +1,7 @@
 // Arka planda hesap: takım yolu hesaplanırken pencere kullanılabilir. İşlemler listeye hesaplanmadan eklenir, tek bir
 // iş parçacığı sırayla hesaplar. İş, modelin / takımın / ayarın kendi kopyasıyla çalışır; bittiğinde işlem ya da parça
 // değişmişse sonuç kullanılmaz, işlem yeni haliyle yeniden sıraya girer.
+#include "ProjectGuard.h"
 #include "CrashGuard.h"
 #include "MainWindow.h"
 #include "OpListDelegate.h"
@@ -376,6 +377,9 @@ void MainWindow::backgroundSelfTest(int &failures) {
     check(!m_simFineShown && !m_simFineBtn->isChecked(), "hassas bölge kapanmadı");
     simClose();
     onShowModel();
+    // Kılavuzdaki örnek iş: açık işin dosyasına yazılmaz, kaydedilmiş sayılır
+    m_projectPath = QStringLiteral("/yok/benim.fcam");
+    check(openSampleJob() && m_ops.size() >= 8 && m_projectPath.isEmpty() && !m_guard->isModified(), "örnek iş açılmadı");
     m_ops.clear();
     clearUndo();
     refreshTree();

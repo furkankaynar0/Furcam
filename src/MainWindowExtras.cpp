@@ -1,6 +1,8 @@
 // Freze: işlem şablonları, saklanan kesme değerleri, tezgah başı kağıdı
+#include "Guide.h"
 #include "BugReport.h"
 #include "CycleTime.h"
+#include <QRegularExpression>
 #include <QSettings>
 #include "ProjectGuard.h"
 #include "PostTemplateDialog.h"
@@ -710,6 +712,32 @@ void MainWindow::extrasSelfTest(int &failures) {
         view(rd, QStringLiteral("hata-bildir"));
         const QByteArray zip = rd.data();
         for (const char *n : {"aciklama.txt", "bilgi.txt", "oturum.log", "ekran.png", "proje.fcam"}) check(zip.contains(n), "hata bildiriminde dosya eksik");
+        // Kılavuz: konular, resimler, bağlantılar, arama, örnek iş
+        const auto &tp = guide::topics();
+        check(tp.size() >= 30, "kılavuz konuları okunmadı");
+        for (const guide::Topic &t : tp) {
+            const QString h = guide::html(t);
+            check(!h.contains(QRegularExpression(QStringLiteral("\\{[a-z0-9-]+\\}|\\*\\*"))), "kılavuzda kopuk bağlantı");
+            for (auto it = QRegularExpression(QStringLiteral("src='(.+?)'")).globalMatch(h); it.hasNext();) check(QFile::exists(it.next().captured(1)), "kılavuz resmi yok");
+        }
+        {
+            guide::Dialog gd(QLatin1Char('F'), [] {}, this);
+            for (int p = 0; p <= 6; ++p) gd.showPage(p), check(!gd.current().isEmpty(), "adımın kılavuz sayfası yok");
+            gd.showPage(4);
+            check(gd.current() == QLatin1String("simulasyon"), "simülasyon sayfası");
+            view(gd, QStringLiteral("kilavuz"));
+            gd.search(QStringLiteral("ARTIK"));
+            check(gd.current() == QLatin1String("kaba"), "kılavuz araması");
+            gd.search(QStringLiteral("musteri degisiklik"));
+            check(gd.current() == QLatin1String("yenile"), "aksansız arama");
+            view(gd, QStringLiteral("kilavuz-ara"));
+            gd.search(QStringLiteral("zzz"));
+            check(gd.listed() == 0, "boş arama");
+            check(!gd.showTopic(QStringLiteral("islem-t")), "başka programın konusu");
+            guide::Dialog td(QLatin1Char('T'), [] {}, this), wd(QLatin1Char('W'), [] {}, this);
+            for (int p = 0; p <= 5; ++p) td.showPage(p), check(td.current().endsWith(QLatin1String("-t")), "torna kılavuz sayfası");
+            for (int p = 0; p <= 4; ++p) wd.showPage(p), check(wd.current().endsWith(QLatin1String("-w")), "tel kılavuz sayfası");
+        }
         // Tezgah süresi: ölçüm tahmini düzeltir
         const cycle::Settings keep = cycle::load(QStringLiteral("freze"));
         const double raw = cuttingMinutes(m_ops[0].path, m_ops[0].p), was = estimateSeconds(m_ops[0].path, m_ops[0].p, m_machine);

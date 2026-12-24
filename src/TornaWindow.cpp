@@ -1,4 +1,5 @@
 // FurCam Torna: ana pencere, şerit ve .tcam proje dosyası
+#include "Guide.h"
 #include "BugReport.h"
 #include "SetupSheet.h"
 #include "BackupMenu.h"
@@ -235,6 +236,11 @@ void TornaWindow::buildQuickAccess() {
     gm->addSeparator();
     gm->addAction(cmdIcon(Cmd::Machine), QStringLiteral("Tezgah / post ayarları…"), this, [this] { m_lathe->postSettingsDialog(); });
     gm->addAction(art::line(QStringLiteral("star")), QStringLiteral("Kesme değerlerim…"), this, [this] { m_lathe->cutListDialog(); });
+    QAction *help = gm->addAction(art::line(QStringLiteral("circle-help")), QStringLiteral("Kılavuz"), this, [this] {
+        guide::open(this, QLatin1Char('T'), m_ribbon->currentPage(), [this] { openSampleJob(); });
+    });
+    help->setShortcut(QKeySequence(QStringLiteral("F1")));
+    addAction(help);
     gm->addAction(art::line(QStringLiteral("triangle-alert")), QStringLiteral("Hata bildir…"), this, [this] {
         const bool any = m_lathe->job().profile.valid() || !m_lathe->job().ops.empty();
         bugreport::open(this, QStringLiteral("FurCam Torna"), QStringLiteral("tcam"), any ? m_guard->hooks().writer() : std::function<bool(const QString &)>());
@@ -1190,6 +1196,7 @@ int TornaWindow::selfTest() {
     }
     m_modified = false;
     step(QStringLiteral("TAMAM, hata %1").arg(failures));
+    check(openSampleJob() && m_lathe->job().ops.size() >= 8 && m_projectPath.isEmpty(), QStringLiteral("kılavuzdaki örnek iş açılmadı"));
     return failures;
 }
 
@@ -1206,4 +1213,14 @@ archive::Hooks TornaWindow::archiveHooks() {
     };
     h.sheet = [this](const QString &path) { return m_lathe->job().profile.valid() && sheet::writePdf(m_lathe->buildSheet(), path); };
     return h;
+}
+
+bool TornaWindow::openSampleJob() {
+    if (!maybeSave()) return false;
+    newProject();
+    m_lathe->demo(-1);
+    m_guard->markSaved();
+    updateWindowTitle();
+    statusBar()->showMessage(QStringLiteral("Örnek iş açıldı: kademeli mil, %1 işlem. Adımları sırayla gezin.").arg(m_lathe->job().ops.size()), 12000);
+    return true;
 }

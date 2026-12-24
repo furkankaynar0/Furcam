@@ -1,0 +1,296 @@
+; FurCam kılavuzu. Biçim (src/Guide.cpp okur):
+;   @ kimlik | programlar (F freze, T torna, W tel) | bölüm | başlık | adımlar (F1 = Freze'de 1. sayfa) | arama sözcükleri
+;   "1 " numaralı adım, "- " madde, "! " uyarı, "= " ara başlık, "[resim] dosya | alt yazı", **kalın**, {kimlik} konu bağlantısı
+@ baslangic | F | Başlarken | İlk işini yap | F0 | örnek deneme başlangıç nasıl
+Bir parça açılıştan NC koduna beş adımda gider. Adımlar pencerenin üstünde numaralıdır ve biten adım onay işareti alır.
+[resim] f-isleme.jpg | İşleme adımı: üstte işlem kartları, solda takım takım işlemler, ortada parça ve takım yolları
+1 **Parça:** **Dosya > Model Aç** ile STEP, IGES ya da STL dosyasını aç. Malzemeyi, kütüğü ve sıfır noktasını ayarla. {parca}
+2 **Unsurlar:** delikler, cepler ve düz yüzeyler model açılınca kendiliğinden bulunur. Listeyi gözden geçir. {unsurlar}
+3 **İşleme:** ya **Unsurları otomatik işle** düğmesine bas ya da işlemleri kartlardan tek tek ekle. {islem-ekle}
+4 **Simülasyon:** **Tümünü simüle et** ile talaşı ve çarpışmaları kontrol et. {simulasyon}
+5 **NC Kod:** kodu oluştur, uyarıları oku, dosyaya kaydet. {nc-kod}
+Hazır bir işin üstünde denemek için aşağıdaki **Örnek işi aç** düğmesine bas. Açık işin varsa önce kaydetmen sorulur.
+! Yeni bir programı tezgahta ilk kez çalıştırırken Z sıfırını parçanın üstünde güvenli bir yüksekliğe al ve havada dene.
+
+@ baslangic-t | T | Başlarken | İlk işini yap | T0 | örnek deneme başlangıç nasıl
+[resim] t-isleme.jpg | İşleme adımı: solda taret sırasıyla işlemler, ortada kütük, parça ve takım yolları
+1 **Parça:** **Model Aç** ile STEP, IGES ya da STL dosyasını, **Çizim Aç** ile DXF / DWG profilini aç. **Kütük** düğmesinden çubuk çapını, boyunu, alın payını ve bağlama boyunu gir. {parca-t}
+2 **Unsurlar:** **Unsur Bul** işlenecek yerleri listeler. {unsur-t}
+3 **İşleme:** önce takımı ekle, sonra kartlardan işlem seç. İşlem seçili takımın altına gelir. {islem-t}
+4 **Simülasyon:** talaşı, çarpışmaları ve parçaya dalmayı kontrol et. {sim-t}
+5 **NC Kod:** kodu oluştur ve kaydet. {nc-t}
+Hazır bir milin üstünde denemek için aşağıdaki **Örnek işi aç** düğmesine bas. Açık işin varsa önce kaydetmen sorulur.
+! Yeni programı ilk kez çalıştırırken düşük hızlı ilerlemeyle ve tek satır (single block) ile dene.
+
+@ baslangic-w | W | Başlarken | İlk işini yap | W0 W1 | örnek deneme başlangıç nasıl
+[resim] w-kesim.jpg | Kesim adımı: solda ayarlar, sağda kesilecek konturlar
+1 **Çizim:** **Çizim aç** ile DXF, DWG, STEP, IGES ya da STL dosyasını aç. {cizim-w}
+2 **Unsurlar:** kapalı konturlar matris, delik ve zımba olarak ayrılır. Kesilecekleri işaretle. {unsur-w}
+3 **Kesim:** kesim tipini, giriş uzunluğunu, pasoları ve koşulları ayarla. {kesim-w}
+4 **3B simülasyon** ile telin yolunu ve düşen göbekleri izle. {sim-w}
+5 **NC Kod:** programı kaydet. {nc-w}
+Hazır bir plakanın üstünde denemek için aşağıdaki **Örnek işi aç** düğmesine bas. Açık işin varsa önce kaydetmen sorulur.
+
+@ ekran | F | Başlarken | Ekran ve fare | - | döndür kaydır yakınlaştır görünüm tema kısayol panel
+- **Döndür:** sol tuşu basılı tutup sürükle.
+- **Kaydır:** orta ya da sağ tuşla sürükle.
+- **Yakınlaştır:** tekerlek.
+- **Seç:** unsura tıkla. Ctrl ya da Shift ile birden çok seçilir, boş yere tıklayınca seçim kalkar.
+- **Hazır görünümler:** sağ kenardaki düğmeler: izometrik, üst, ön, sağ, sığdır.
+- **Ölç:** sağ kenardaki cetvel ya da **M** tuşu. İki nokta, iki yüzey arası, delik çapı, radüs, açı ve et kalınlığı ölçülür.
+= Komut bulamıyorsan
+Sağ üstteki **Komut ara** kutusuna adının bir kısmını yaz. Bütün kısayol tuşları dişli menüsündeki **Kısayol tuşları** listesindedir.
+= Yanlış yaptıysan
+**Ctrl+Z** geri alır, **Ctrl+Y** yineler.
+
+@ parca | F | Parça | Kütük, sıfır ve malzeme | F1 | kütük ham parça g54 sıfırlama malzeme taşı döndür
+[resim] f-parca.jpg | Parça adımı: solda malzeme, sıfırlama ve kütük ayarları
+1 **Malzeme:** kesme değerleri malzemeye göre önerilir. Önce bunu seç.
+2 **Kütük Oluştur:** her yandan payı gir. Dörtgen, silindir ya da dosyadan gerçek kütük (döküm, kaba kesilmiş parça) seçilebilir.
+3 **Sıfırlama:** XY için dokuz noktadan birini, Z için üst, orta ya da altı seç. **Kütük** ya da **Parça** referansını işaretle. Başka bir nokta için **Sıfır Noktası Seç** ile modele tıkla.
+4 Parça yan duruyorsa **Döndür** ile çevir.
+! Sıfırı tezgahta nereye alacaksan burada da orayı seç. Sıfır yeri tezgah kağıdında resimle yazılır, bağlarken karşılaştır.
+
+@ baglama | F | Parça | Mengene, ikinci bağlama, çoklu parça | F1 | mengene fikstür pabuç g55 çevir arka yüz dizi
+- **Mengene / Bağlama:** kendi mengenenin çene ölçülerini gir. Çizim ve çarpışma kontrolü bu ölçülere göre yapılır.
+- **Parçayı Çevir:** aynı projede ikinci bağlamayı açar (G55). Alt yüz ya da yan yüz burada işlenir. Bağlamalar ayrı ayrı ya da arada M00 ile tek programa yazılır.
+- **Çoklu Parça:** tablaya aynı parçadan birkaç tane dizilir. Her takım bütün parçaları işler, sonra değişir.
+! Çoklu parçadaki G52, G54.1 P ve M98 H kodları tezgahta henüz denenmedi. İlk kullanımda havada dene.
+
+@ yenile | F | Parça | Müşteri modeli değiştirdi | F0 | revizyon yeni model step güncelle değişiklik
+Parçanın yeni hali gelince programı baştan yapma.
+[resim] yenile.jpg | Eski ve yeni unsurların eşleşmesi
+1 Eski projeyi aç.
+2 **Dosya > Modeli Yenile** ile yeni dosyayı seç.
+3 Eşleşme listesini oku: delik ve cepler yerine ve ölçüsüne göre eşlenir.
+4 Onaylayınca yalnız etkilenen işlemler yeniden hesaplanır.
+Ekranda turuncu yerler değişti, yeşil yerler yeni, kırmızı yerler artık yok. Yeni yerlere işlem eklemeyi unutma.
+
+@ unsurlar | F | Unsurlar | Delik ve cepleri bulma | F2 | unsur delik cep ada kademeli havşa bul
+[resim] f-unsur.jpg | Unsur listesi. Seçilen unsur modelde renklenir
+Model açılınca unsurlar kendiliğinden bulunur. **Unsur Bul** ile neyin aranacağını ve en büyük delik çapını değiştirebilirsin.
+- Unsuru listeden ya da modele tıklayarak seç.
+- Unsur seçiliyken eklenen işlem **yalnız o unsurda** çalışır. Derinlik unsurdan gelir.
+- Aynı eksendeki delik, cıvata başı havuzu ve havşa tek unsur olarak bulunur.
+- Listeden bir unsur eksikse işlem penceresinde sınırı elle de seçebilirsin.
+
+@ islem-ekle | F | İşleme | İşlem ekleme ve düzenleme | F3 | strateji takım ekle kopyala sırala arka plan hesap
+= Otomatik
+**Unsurları otomatik işle** bütün unsurlara sırayla kaba, bitirme, punta ve delik işlemlerini ekler. Sonra beğenmediklerini değiştir.
+= Elle
+1 **Depodan takım ekle** ile takımı seç, T numarasını yaz.
+2 Listede o takımı seç, üstteki kartlardan işleme tıkla.
+3 Pencerede ayarları yap, **Tamam**'a bas.
+İşlem listeye hemen girer, yolu arka planda hesaplanır. Yanında yüzdesi ya da "sırada" yazar. O sırada yeni işlem hazırlayabilirsin.
+= Düzenleme
+- Çift tık ayarları açar. Sağ tık kopyalama, taşıma, dönüştürme ve silme menüsünü açar.
+- **Ctrl+Yukarı / Aşağı** ile sırala.
+- İşlemin yanındaki sarı üçgen uyarı demektir. Üstünde bekleyince sebebi yazar.
+= Derinlikler
+**Başlangıç derinliği** 0 ise kütüğün üstünden başlar. **Kesme derinliği** başlangıçtan aşağı milimetredir; 0 ise model tabanına kadar iner.
+
+@ kaba | F | İşleme | Hangi kaba işlemi seçmeli | - | adaptif z seviye çürüterek trokoidal artık kalan malzeme
+- **Kaba işleme:** çoğu iş için ilk seçenek. Cebi ve dış formu katman katman boşaltır.
+- **Z seviye kaba:** eğimli duvarlı kalıplarda duvarı izler.
+- **Trokoidal kanal:** dar kanalda takımı tam genişlikte yüklemez.
+- **2D cep:** çizimden ya da düz tabanlı cepten.
+- **Artık kaba:** büyük takımın giremediği köşeleri küçük takımla alır.
+[resim] artik-kaba.jpg | Artık kabada kütük tipi: Kalan Malzeme
+Artık kabada **Kütük Tipi > Kalan Malzeme** seçilirse önceki bütün işlemler simüle edilir ve takım yalnız gerçekten malzeme kalan yerlere gider. Önceki bir işlemi değiştirirsen artık kaba da yeniden hesaplanır.
+
+@ bitirme | F | İşleme | Hangi bitirme işlemini seçmeli | - | z seviye paralel sabit aralık taban köşe yüzey son paso finiş
+- **Dik duvar:** Z seviye.
+- **Az eğimli yüzey:** Paralel.
+- **Hem dik hem yatık yüzey:** Sabit aralıklı. İzler her yerde eşit aralıklıdır.
+- **Düz taban:** Taban finiş.
+- **İç köşe:** Köşe temizleme. Küçük küre takımla büyük takımın bıraktığını alır.
+- **T kanal, yan yuva:** Ters açı. T kanal, lolipop ya da kırlangıç frezesi gerekir.
+İz yüksekliğini yan paso belirler. Küre takımda yan pasoyu yarıya indirmek izi yaklaşık dörtte bire indirir, süreyi iki katına çıkarır.
+
+@ yuzey-sec | F | İşleme | Yalnız seçtiğin yüzeyi işle | - | yüzey seç koru tıkla sınır
+[resim] yuzey.jpg | İşlenecek yüzey turkuaz, korunacak yüzey kırmızı
+1 **İşleme > Yüzey seç** düğmesine bas.
+2 İşlenecek yüzeylere tıkla, bunlar turkuaz olur.
+3 Takımın değmemesini istediğin yüzeyleri korunacak olarak işaretle, bunlar kırmızı olur.
+4 Bitirme işlemini seç. Takım korunan yüzeylerden koruma payı kadar uzak durur.
+Sonradan değiştirmek için işleme sağ tık > **Yüzeylerini değiştir**.
+
+@ takimlar | F | İşleme | Takım deposu ve kesme değerleri | - | takım t numarası tutucu pens devir ilerleme yıldız ömür
+- **Takım deposu** (Ctrl+T) bütün takımlarını saklar. Takıma çift tıklayınca ölçüleri, tutucusu ve T numarası açılır.
+- Tutucu ve serbest boyu gerçek ölçüyle gir. Çarpışma uyarısı buna göre hesaplanır.
+- **Kesme değerlerini sakla:** tezgahta iyi giden işleme sağ tıkla ve sakla. Aynı takım, malzeme ve işlem türünde yeni işlem bu değerlerle açılır, yanında yıldız görünür.
+- **NC Kod > Takım ömrü:** takımların kaç dakika kestiğini tutar, sınır dolunca uyarır.
+- **İşlem şablonları:** beğendiğin işlem dizisini ayarlarıyla sakla, benzer parçada uygula.
+
+@ yolu-duzelt | F | İşleme | Takım yolunu elle düzeltme | - | paso sil böl kırp taşı döndür aynala kopya dizi
+- **Yolu düzelt:** seçili işlemde paso silinir, bölünür, kutuyla kırpılır, geçiş yüksekliği ve ilerleme değiştirilir. Yol sonradan değişirse düzeltme uygulanmaz ve uyarır.
+- **Taşı / Döndür / Aynala:** işlem kopyalanarak dizilir, döndürülür ya da aynalanır. Ayar işlemde kalır, her hesapta yeniden uygulanır.
+
+@ dort-eksen | F | İşleme | 4. eksen döner tabla | - | a ekseni döner silindir indeks
+1 **Parça > Kütük** bölümünde döner tablayı aç, eksen merkezini gir.
+2 İşlemi ekle, sonra **4 Eksen > Seçili işlemi 4. eksene al** ile açısını ver.
+3 Simülasyonda tablanın dönüşünü ve çarpışmaları kontrol et.
+! Eksen merkezi tezgahtaki gerçek merkezle aynı olmalı. Önce havada, düşük hızlı ilerlemeyle dene.
+
+@ simulasyon | F | Simülasyon | Talaş ve çarpışma kontrolü | F4 | simüle çarpma tutucu mengene kesit kalan talaş
+[resim] f-sim.jpg | Tezgah görünümü. Sol altta konum, takım ve çarpışma durumu
+1 **Tümünü simüle et**'e bas. Sürmekte olan hesap varsa bitmesi beklenir.
+2 Alttaki çubukta işlem renkleri görünür. Çubuğa tıklayınca o ana gidersin.
+3 Sol alttaki kutu yeşilse o konumda çarpışma yoktur.
+- **Takım:** tezgahı gizler, parçaya yakından bakarsın.
+- **Kesit:** parçayı keserek içini gösterir.
+- **Kalan talaş:** sona gider, kalan malzemeyi mavi, oyulan yeri kırmızı gösterir.
+- **Mengene** düğmesi mengeneyi gizler. Kapalıyken mengene çarpışması kontrol edilmez.
+
+@ hassas | F | Simülasyon | Takım izini ve ince kalan malzemeyi görme | - | hassas bölge iz yüzde birlik ayrıntı küçük
+[resim] hassas.jpg | Hassas bölge: küre takımın bıraktığı izler
+1 Simülasyonda **Hassas bölge**'ye bas.
+2 Parçada bakmak istediğin yere tıkla.
+Yalnız orası çok ince ızgarayla yeniden kesilir. Takım izi, ince kalan malzeme ve küçük dalmalar görünür. Bölgeyi küçültünce ayrıntı artar.
+
+@ nc-kod | F | NC Kod | Kodu oluşturma ve kaydetme | F5 | g kod m80 kaydet usb seçenek yay uyarı kontrol
+[resim] f-nc.jpg | NC kod paneli. Satıra tıklayınca o hareket modelde görünür
+1 **NC Kod Oluştur** ile kod soldaki panele gelir.
+2 **NC kaydet**'e bas.
+3 Kaydetmeden önce kod geri okunur ve parçayla karşılaştırılır. Dalma, çarpma ya da eksik derinlik varsa liste gelir. Kırmızı satır varken kaydetme, sebebini düzelt.
+Dosya yazıldıktan sonra diskten okunup denetlenir. USB dolu ya da bozuksa hemen uyarır.
+= Diğer düğmeler
+- **NC Kontrol:** eski ya da elle değiştirilmiş bir programı okur, çizer, şüpheli satırları listeler.
+- **NC Karşılaştır:** iki programı yan yana koyar, değişen satırları renklendirir.
+- **Tezgah kağıdı:** resim, sıfır yeri, takımlar ve süre tek PDF.
+
+@ program-basi | F | NC Kod | Program başı ve sonu satırları | - | m30 takım değişimi hava soğutma başlık son satır post
+[resim] program-basi.jpg | Solda bölümler, ortada satırların, sağda programdaki hali
+1 Dişli menüsünden **Program başı ve sonu…** seç.
+2 Soldan bölümü seç: program başı, ilk takımdan önce, takım bırakılırken, takım değişimi, program sonu.
+3 Satırları yaz. **{T}** gibi alanlar programda gerçek değerle dolar. Alta tıklayınca satıra eklenir.
+4 Sağda programdaki hali renkli görünür. Uyarıları oku, **Tamam**'a bas.
+Tehlikeli bir satırda, örneğin G91 açık kalırsa, **Tamam** kapanır ve sebebi yazar. **FurCam'in satırlarına dön** ilk hale getirir.
+! Satır değiştirdikten sonra ilk programı havada dene.
+
+@ sure | FT | NC Kod | Süre, maliyet ve teklif | - | tahmin ölçüm dakika fiyat pdf saat ücreti ivme
+[resim] tezgah-suresi.jpg | Tezgahta ölçülen süreler
+1 **NC Kod > Tezgah süresi**'nde hızlı hareket, ivme ve takım değişimi süresini tezgahına göre gir.
+2 Program tezgahta bitince ekrandaki süreyi buraya yaz.
+Sonraki tahminler, tezgah kağıdı ve maliyet bu ölçümlere göre düzelir. Birkaç farklı iş yazarsan tahmin daha güvenilir olur.
+**Maliyet teklif** saat ücreti, malzeme, takım ve adetten birim fiyat çıkarır, müşteri için PDF yazar. Müşteri PDF'inde maliyet ayrıntısı görünmez.
+
+@ modelleme | F | Modelleme | Parça çizme ve değiştirme | F6 | çizim katı yükselt kes delik radüs kalıp teknik resim
+[resim] f-model.jpg | Modelleme bölümü
+1 Üstteki **Modelleme** düğmesine bas.
+2 Düzlemi seçip çiz: çizgi, yay, daire, dikdörtgen, yazı. Ölçüye tıklayınca değiştirebilirsin.
+3 **Yükselt**, **Kes**, **Döndür** ile katı yap. Delik, radüs, pah ve eğim ekle.
+4 **Parçaya aktar** ile işleme bölümüne geçir.
+- STEP parça da açılıp düzenlenebilir.
+- **Çıkma kontrolü** kalıptan çıkmayacak yüzeyleri kırmızı gösterir.
+- **Kalıp ayır** parçadan alt ve üst blok yapar. Bölme yüzeyi düzdür.
+- **Teknik resim** ölçülü PDF ve DXF yazar.
+
+@ parca-t | T | Parça | Kütük, model ve tezgah ayarı | T1 | kütük çubuk çap boy alın payı bağlama profil
+- **Model Aç** dönme profilini modelden çıkarır. **Çizim Aç** yarım profil ya da tam kesit çizimi alır.
+- **Kütük:** çubuk çapı, boyu, alın payı ve bağlama boyu.
+- Sıfır noktası (G54, Z0) parçanın ön yüzündedir.
+- **2D / 3D** kesit ile gölgeli görünüm arasında geçer.
+- **Tezgah Ayarı:** M kodları, C ekseni kodları, kılavuz kodu (M29) ve referansa dönüş burada değişir.
+
+@ unsur-t | T | Unsurlar | Unsur bul ve Unsur işle | T2 | otomatik kaba bitirme kanal diş
+1 **Unsur Bul** profil, alın, kanal, iç çap, eksen deliği ve C ekseni deliklerini listeler.
+2 **Unsur İşle** bunlardan işlemleri takımlarıyla hazırlar.
+3 Gelen listeyi oku, takım numaralarını ver, istemediğini kaldır.
+! Diş ve kılavuz modelden kesin anlaşılmaz, bu yüzden işaretsiz gelir. Gerekiyorsa kendin işaretle ve adımını kontrol et.
+
+@ islem-t | T | İşleme | İşlem ekleme | T3 | dış iç kaba bitirme kanal diş kesme delik kılavuz devir z aralığı
+1 **Depodan takım ekle** ile kateri seç, takım ve ofset numarasını yaz.
+2 Listede takımı seç, karttan işleme tıkla. **Dış**, **İç**, **Delik** ve **C ekseni** ayrı gruplardadır.
+3 Tek devir (G97) ve tek ilerleme gir, **Tamam**'a bas.
+- Yalnız bir Z aralığını işlemek için işlem penceresinde aralığı seç.
+- **Terskesimleri yoksay** açıkken kater inemediği yerlere girmez. Arka taraf işlenmiyorsa buna bak.
+- Art arda aynı takım kullanılırsa programda takım yeniden çağrılmaz.
+- İyi giden kesme değerini işleme sağ tıklayıp saklayabilirsin.
+
+@ c-ekseni | T | İşleme | C ekseni, kılavuz ve çubuk çekme | - | tahrikli takım freze g12.1 g07.1 m29 g84 g88 çubuk sürücü
+- **C ekseni:** alından ve yandan delik, cep, kama kanalı ve kontur. Fren ve tahrikli takım kodları Tezgah Ayarı'ndadır.
+- **Kılavuz:** eksende ve alından G84, yandan G88. İlerleme diş adımından gelir. Rijit kılavuz kodu M29 satırı Tezgah Ayarı'ndan değişir.
+- **Çubuk çekme:** kesme kateri çubuğu çeker, program seri parça için döngüye girer.
+! M29 ile kılavuz, G12.1 / G07.1 ve çubuk çekme bu tezgahta henüz denenmedi. İlkinde takımı parçadan uzakta tutarak dene.
+
+@ sim-t | T | Simülasyon | Talaş ve çarpışma kontrolü | T4 | simüle çarpma dalma ayna punta
+[resim] t-sim.jpg | Tezgah görünümünde kaba tornalama
+1 **Simüle et**'e bas.
+2 Alttaki çubukta işlem işlem ilerle ya da oynat.
+3 Uyarı kutusu çarpışmayı, parçaya dalmayı ve hızlı hareketle talaşa girmeyi yazar.
+**Tezgah** düğmesi tezgahı gizler. **2D Kesit** talaşın kesitini en açık gösteren görünümdür.
+
+@ nc-t | T | NC Kod | Kodu oluşturma ve kaydetme | T5 | fanuc g kod kaydet kontrol karşılaştır
+1 **NC Kod Oluştur** ile Fanuc kodu panele gelir.
+2 **NC Kodu Kaydet**'e bas. Kaydetmeden önce kod geri okunur, şüpheli satır varsa liste gelir.
+- **Seçenekler:** M kodları ve referansa dönüş.
+- **NC Kontrol:** eski bir programı okuyup çizer.
+- **NC Karşılaştır:** iki programı yan yana gösterir.
+- **Tezgah kağıdı:** resim, takımlar ve süre tek PDF.
+
+@ cizim-w | W | Çizim | Hangi dosyalar açılır | - | dxf dwg step iges stl
+- **DXF / DWG:** kapalı çizgiler kontur olur. DWG için bilgisayarda ODA File Converter kurulu olmalı.
+- **STEP / IGES:** tel yönü modelden bulunur, yaylar tam ölçüsüyle gelir. Eğik duvarlı kontur 4 eksen olur. Boydan boya geçmeyen cepler alınmaz.
+- **STL:** modelin alt ve üst kesiti alınır.
+
+@ unsur-w | W | Unsurlar | Kesilecek konturları seçme | W2 | matris zımba delik işaretle ağaç
+- Ağaçta işaretli konturlar kesilir. Seçtiğin kontur çizimde sarı görünür.
+- **Yalnız Matris**, **Yalnız Delik** ve **Yalnız Zımba** tek tıkla seçer.
+- Kontur görünmüyorsa çizimde ucu açık olabilir. Açık çizgi yalnız **Çizgi üstü** kesimde kullanılır.
+
+@ kesim-w | W | Kesim | Kesim tipi, pasolar ve koşullar | W3 | ofset paso koşul sodick mitsubishi giriş başlangıç deliği konik
+- **Dişi / matris:** iç konturlar. **Erkek / zımba:** dış konturlar. **Çizgi üstü:** tel tam çizginin üstünden gider, ofset yok.
+- **Başlangıç deliği:** çizimde tıklayarak yerini ver, sağ tık geri alır.
+- **Koşul tablosu:** malzeme, kalınlık ve tel çapına göre pasolar ve ofsetler.
+- **Konik:** sabit açı. **4 eksen:** alt ve üst profil farklı.
+! Konik ve 4 eksen programı tezgahta henüz denenmedi. İlkinde telsiz ya da havada dene ve üst / alt düzlem yüksekliklerini kontrol et.
+
+@ gece | W | Kesim | Gece çalıştırma ve tutma bağı | - | göbek bağ m00 gece otomatik
+**Tutma bağı** açıkken göbekler küçük bir bağla durur ve düşmez. Tezgah bütün konturları keser, M00 ile durur, bağlar en sona kalır.
+1 **Tutma bağı**'nı aç, bağ boyunu gir.
+2 İnce pasoların gece kesilmesini istiyorsan alttaki seçeneği aç.
+3 Sabah göbekleri tutarak bağları kestir.
+! Bu sıra tezgahta henüz denenmedi. İlkini başında durarak çalıştır.
+
+@ sim-w | W | Kesim | 3B simülasyon | - | f8 tel göbek düşer
+[resim] w-sim.jpg | Kesilen göbekler ve telin yolu
+**F8** ile açılır. Telin yolu, düşen göbek ya da parça ve konik duvar görünür. Göbeğin ne zaman düştüğüne bakarak tezgahın başında olman gereken anı görebilirsin.
+
+@ nc-w | W | NC Kod | Programı kaydetme | W4 | sodick mitsubishi kaydet kontrol maliyet
+1 Kesim adımında tezgahı seç: Sodick VZ300L ya da Mitsubishi FX30.
+2 **NC kodu kaydet**'e bas.
+- **NC Kontrol** yazılan ya da eski programı okuyup çizer.
+- **NC karşılaştır** iki programın farkını gösterir.
+- **Maliyet teklif** birim fiyat ve müşteri PDF'i çıkarır.
+
+@ arsiv | FTW | Dosyalar | İş arşivi | - | eski iş müşteri parça no revizyon ara bul kayıt klasör
+[resim] is-arsivi.jpg | Arşivde işler, kayıtları ve dosyaları
+1 İş bitince **Dosya > Arşive Kaydet**'e bas.
+2 Müşteri, parça no, revizyon ve istersen not yaz.
+Proje, NC kodu ve (Freze ile Torna'da) tezgah kağıdı birlikte saklanır. Aynı işi yeniden kaydedince yeni kayıt eklenir, eskisi durur.
+**Dosya > İş Arşivi** ile ara, kaydı seç, **Bu kaydı aç**'a bas. Bir kopya açılır, arşivdeki dosya değişmez.
+Klasörü **Arşiv klasörü…** ile ağ sürücüsüne ya da yedeklenen bir yere alabilirsin.
+
+@ kaydet | FTW | Dosyalar | Kaydetme ve yedek | - | otomatik kayıt geri yükle elektrik yedek yeni bilgisayar ayar
+- **Ctrl+S** projeyi tek dosyaya kaydeder.
+- Program arada kendiliğinden de kaydeder. Elektrik giderse sonraki açılışta işi geri yüklemeyi sorar. Aralığı dişli menüsünden değiştirebilirsin.
+- Dişli menüsü > **Ayar yedeği:** takım deposu, kesme değerleri, şablonlar ve ayarlar tek dosyada. Her gün kendiliğinden yedeklenir. Yeni bilgisayara bu dosyayla geçersin.
+
+@ sorun | FTW | Sorun çözme | Sık karşılaşılan durumlar | - | hata çalışmıyor boş yol yok uyarı kırmızı yavaş
+= İşlem ekledim ama yol çıkmadı
+Takım seçilen yere sığmıyor olabilir. Daha küçük takım seç ya da payı azalt. İşlemin uyarısında sebep yazar.
+= Tutucu çarpıyor uyarısı
+Takımın serbest boyunu uzat, daha ince tutucu seç ya da derinliği azalt.
+= NC kodu kaydedilmiyor
+Kontrol listesindeki kırmızı satırları düzelt. Dosya yazılamıyorsa USB'nin dolu ya da yazmaya kapalı olmadığına bak.
+= Parça çok küçük ya da çok büyük geldi
+Dosya inç olabilir. **Ölç** ile bir ölçüyü kontrol et.
+= Program beklenmedik davrandı
+{hata}
+
+@ hata | FTW | Sorun çözme | Hata bildirme | - | çöktü kapandı bildir gönder zip rapor
+1 Hata ekrandayken dişli menüsünden **Hata bildir…** seç.
+2 Ne yaptığını ve ne olduğunu bir iki cümleyle yaz.
+3 **Dosyayı hazırla…** ile zip dosyasını kaydet ve gönder.
+Dosyada açıklaman, ekran görüntüsü, açık proje, program kaydı ve bilgisayar bilgisi olur. Müşteri parçasını göndermek istemiyorsan **Açık projeyi koy** seçeneğini kapat. Program kendisi hiçbir yere bir şey göndermez.

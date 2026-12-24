@@ -219,6 +219,7 @@ add_library(furcamui STATIC
   src/PostTemplateDialog.cpp
   src/JobArchiveDialog.cpp
   src/BugReport.cpp
+  src/Guide.cpp
   src/FaceBar.cpp
   src/CycleTime.cpp
   src/MainWindowSave.cpp

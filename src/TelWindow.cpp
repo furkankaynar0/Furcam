@@ -1,3 +1,4 @@
+#include "Guide.h"
 #include "BugReport.h"
 #include "BackupMenu.h"
 #include "TelWindow.h"
@@ -394,6 +395,13 @@ void TelWindow::buildRibbon() {
     tm->addSeparator();
     tm->addMenu(m_guard->makeMenu(tm));
     tm->addMenu(backup::makeMenu(this, tm));
+    QAction *help = tm->addAction(art::line(QStringLiteral("circle-help")), QStringLiteral("Kılavuz"), this, [this] {
+        guide::open(this, QLatin1Char('W'), m_ribbon->currentPage(), [this] {
+            if (m_guard->maybeSave()) loadSample();
+        });
+    });
+    help->setShortcut(QKeySequence(QStringLiteral("F1")));
+    addAction(help);
     tm->addAction(art::line(QStringLiteral("triangle-alert")), QStringLiteral("Hata bildir…"), this, [this] {
         bugreport::open(this, QStringLiteral("FurCam Tel Erozyon"), QStringLiteral("telcam"), !m_drawing.empty() && m_wire ? m_guard->hooks().writer() : std::function<bool(const QString &)>());
     });

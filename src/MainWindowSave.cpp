@@ -1,4 +1,8 @@
 // NC kodunu kaydetme: kod önce geri okunup parçayla karşılaştırılır (NcSaveCheck), sonra güvenli yazılır (SafeFile).
+#include "Guide.h"
+#include "ProjectGuard.h"
+#include "Ribbon.h"
+#include <QStatusBar>
 #include "MainWindow.h"
 #include "NcCheckDialog.h"
 #include "PostM80.h"
@@ -215,4 +219,25 @@ archive::Hooks MainWindow::archiveHooks() {
     };
     h.sheet = [this](const QString &path) { return modelBounds().valid && sheet::writePdf(buildSheet(), path); };
     return h;
+}
+
+void MainWindow::openGuide() {
+    guide::open(this, QLatin1Char('F'), m_ribbon->currentPage(), [this] { openSampleJob(); });
+}
+
+bool MainWindow::openSampleJob() {
+    if (m_simRunning || m_cancelFlag || (m_guard && !m_guard->maybeSave())) return false;
+    stopBackground();
+    m_ops.clear();
+    m_drawing = Drawing2D();
+    m_tools = ToolLibrary();
+    m_activeTool = 0;
+    m_projectPath.clear();
+    loadTestPart(3);
+    addFeatureDemo();
+    showWorkspace();
+    if (m_guard) m_guard->markSaved();
+    updateWindowTitle();
+    statusBar()->showMessage(QStringLiteral("Örnek iş açıldı: delikli kalıp plakası, %1 işlem. Adımları sırayla gezin.").arg(m_ops.size()), 12000);
+    return true;
 }
