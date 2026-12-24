@@ -918,6 +918,106 @@ static void testMoldParts() {
     for (auto bad : {gear::Spec{2, 3}, gear::Spec{0, 20}, gear::Spec{2, 8, 20, 1.2}}) CHECK(!gear::outline(bad).error.isEmpty());
 }
 
+// Dalma erozyon elektrotu: boşluk, uzatma, taban, yeri
+static void testElectrode() {
+    if (!SolidModel::available()) return;
+    using MF = ModelFeature;
+    const auto pocket = [](const SolidModel &m, double z) {
+        std::vector<ModelRef> r;
+        for (size_t i = 0; i < m.faces().size(); ++i) {
+            const ModelFace &k = m.faces()[i];
+            if (k.normal.z > 0.99 && std::abs(k.center.z - z) < 1e-6) {
+                for (int j : m.pocketFaces(int(i))) r.push_back(m.faces()[size_t(j)].ref);
+                break;
+            }
+        }
+        return r;
+    };
+    {   // 40 x 20 x 15 cep: ölçüler elle hesaplanır
+        SolidModel m;
+        m.add(feat(MF::Block, {{"w", 100}, {"d", 60}, {"h", 30}}));
+        m.add(feat(MF::Block, {{"w", 40}, {"d", 20}, {"h", 20}, {"x", 10}, {"y", 5}, {"z", 15}, {"op", MF::Cut}}));
+        BUILD(m);
+        const double v = m.volume();
+        const auto r = pocket(m, 15);
+        CHECK(r.size() == 5);
+        MF e = feat(MF::Electrode, {{"fin", 0.1}, {"rough", 0.3}, {"which", 0}, {"ext", 5}, {"base", true}, {"bm", 5}, {"bh", 12}, {"out", 0}});
+        e.setRefs("faces", r);
+        const int id = m.add(e);
+        BUILD(m);
+        CHECK(m.notes.empty() && m.bodyCount() == 2);
+        const double base = (50 * 30 - 12.5) * 12, el = 39.8 * 19.8 * 19.9 + base;
+        NEAR(m.volume() - v, el, 0.05);
+        m.find(id)->p["out"] = 1;
+        BUILD(m);
+        NEAR(m.volume(), el, 0.05);
+        const Bounds b = m.exactBounds();
+        NEAR(b.min.z(), 0, 1e-4);
+        NEAR(b.max.z(), 12 + 5 + 14.9, 1e-3);
+        NEAR(b.min.x() + b.max.x(), 0, 1e-3);
+        m.find(id)->p["which"] = 2;
+        BUILD(m);
+        CHECK(m.bodyCount() == 2);
+        NEAR(m.volume(), el + 39.4 * 19.4 * 19.7 + base, 0.05);
+        CHECK(m.infos[id].contains(QStringLiteral("X10.00 Y5.00")) && m.infos[id].contains(QStringLiteral("Z15.00")));
+        // Taban üstteki yükseltiye çarpar: uyarı
+        m.find(id)->p["which"] = 0;
+        m.find(id)->off = true;
+        MF up = feat(MF::Block, {{"w", 100}, {"d", 8}, {"h", 12}, {"x", 0}, {"y", 20}, {"z", 30}});
+        up.id = 0;
+        m.add(up, 2);
+        m.find(id)->off = false;
+        BUILD(m);
+        CHECK(m.notes.count(id) == 1);
+    }
+    {   // Radüslü, eğimli cep: boşluk eğri yüzeye de verilir; radüsten büyük boşluk uyarır, elektrot yine çıkar
+        SolidModel m;
+        m.add(feat(MF::Block, {{"w", 100}, {"d", 60}, {"h", 30}}));
+        const int s = rectSketch(m, -20, -10, 40, 20, {{"offset", 30}});
+        m.add(feat(MF::Extrude, {{"sketch", s}, {"h", 15}, {"op", MF::Cut}, {"draft", 3}}));
+        BUILD(m);
+        QJsonArray it;
+        for (const auto &e : m.edges())
+            if (std::abs(e.ref.p.x) < 21 && std::abs(e.ref.p.y) < 11 && e.ref.p.z > 15.5 && e.ref.p.z < 29.5) it.append(QJsonObject{{"edge", e.ref.toJson()}, {"r", 3}});
+        CHECK(it.size() == 4);
+        m.add(feat(MF::Fillet, {{"items", it}}));
+        BUILD(m);
+        m.add(feat(MF::Fillet, {{"items", edgesAt(m, 15, 1)}}));
+        BUILD(m);
+        const double v = m.volume();
+        MF e = feat(MF::Electrode, {{"fin", 0.15}, {"rough", 1.4}, {"which", 0}, {"ext", 5}, {"base", false}, {"out", 0}});
+        e.setRefs("faces", pocket(m, 15));
+        const int id = m.add(e);
+        BUILD(m);
+        for (const auto &n : m.notes) std::fprintf(stderr, "  elektrot: %s\n", qPrintable(n.second));
+        CHECK(m.notes.empty() && m.bodyCount() == 2);
+        const double fin = m.volume() - v;
+        m.find(id)->p["fin"] = 0;
+        BUILD(m);
+        const double full = m.volume() - v;
+        CHECK(full - fin > 380 && full - fin < 500);   // yaklaşık 2900 mm2 x 0,15
+        m.find(id)->p["which"] = 1;
+        m.rebuild();
+        CHECK(m.errors.empty() && m.hasSolid());
+        std::printf("elektrot: tam %.1f, boşluklu %.1f mm3; radüsten büyük boşluk: %s\n", full, fin, m.notes.count(id) ? "uyarı" : "verildi");
+    }
+    {   // Üstü kapalı yer
+        SolidModel m;
+        m.add(feat(MF::Block, {{"w", 100}, {"d", 60}, {"h", 30}}));
+        m.add(feat(MF::Block, {{"w", 40}, {"d", 100}, {"h", 10}, {"z", 10}, {"op", MF::Cut}}));
+        BUILD(m);
+        std::vector<ModelRef> r;
+        for (const auto &f : m.faces())
+            if (f.normal.z > 0.99 && std::abs(f.center.z - 10) < 1e-6) r.push_back(f.ref);
+        for (const auto &f : m.faces())
+            if (std::abs(std::abs(f.center.x) - 20) < 1e-6) r.push_back(f.ref);
+        MF e = feat(MF::Electrode, {});
+        e.setRefs("faces", r);
+        const int id = m.add(e);
+        CHECK(!m.rebuild() && m.errors[id].contains(QStringLiteral("üstü kapalı")));
+    }
+}
+
 // Teknik resim: görünüş çizgileri, ölçüler, kesit, PDF ve DXF
 static void testDrawing() {
     if (!SolidModel::available()) return;
@@ -1031,6 +1131,7 @@ int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
     // "offscreen" Windows'ta sistem yazı tiplerini görmez: programın kendi yazı tipi yüklenir
     if (QFontDatabase::addApplicationFont(QStringLiteral(FURCAM_TEST_FONT)) < 0) std::fprintf(stderr, "yazı tipi yüklenemedi: %s\n", FURCAM_TEST_FONT);
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_V098")) return testElectrode(), g_fail != 0;
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V097")) return testMoldParts(), g_fail != 0;
     testExpression();
     testSolver();
@@ -1041,6 +1142,7 @@ int main(int argc, char **argv) {
     testDxf();
     testDraftMold();
     testMoldParts();
+    testElectrode();
     testDrawing();
     if (g_fail) std::fprintf(stderr, "%d hata\n", g_fail);
     else std::printf("Modelleme testleri tamam\n");

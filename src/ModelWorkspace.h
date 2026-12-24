@@ -29,7 +29,7 @@ public:
 
     // Komut şeridinin eylemleri
     QAction *toolAction(ModelView::Tool t) const { return m_toolActs.value(int(t)); }
-    enum Command { CExtrude, CCut, CRevolve, CSweep, CLoft, CHole, CFillet, CChamfer, CShell, CDraft, CPattern, CMirror, CCombine, CBlock, CCylinder, CRemoveFaces, CTransform, CMold, CStandard, CGear, CSketch, CommandCount };
+    enum Command { CExtrude, CCut, CRevolve, CSweep, CLoft, CHole, CFillet, CChamfer, CShell, CDraft, CPattern, CMirror, CCombine, CBlock, CCylinder, CRemoveFaces, CTransform, CMold, CStandard, CGear, CElectrode, CSketch, CommandCount };
     QAction *command(Command c) const { return m_cmdActs.value(int(c)); }
     QAction *checkAction() const { return m_check; }     // Çıkma kontrolü (açık / kapalı)
     QAction *drawingAction() const { return m_drawing; } // Teknik resim
@@ -57,7 +57,7 @@ public:
     bool importFile(const QString &path);
     bool isSketching() const { return m_view->sketchId() != 0; }
     // Tanıtım parçaları (belge görüntüsü ve test)
-    void buildDemo(int stage);                // 1 çizim, 2 yükseltme penceresi açık, 3 bitmiş model, 4 kapak (çıkma kontrolü), 5 kapağın kalıbı, 6 kapağın teknik resmi, 7 yan maçalı kalıp, 8 kalıp elemanları, 9 dişli
+    void buildDemo(int stage);                // 1 çizim, 2 yükseltme penceresi açık, 3 bitmiş model, 4 kapak (çıkma kontrolü), 5 kapağın kalıbı, 6 kapağın teknik resmi, 7 yan maçalı kalıp, 8 kalıp elemanları, 9 dişli, 10 elektrot
     bool selfTest(QString *why);
 
 signals:
@@ -184,7 +184,7 @@ private:
     void notePanel();
     void stepPanel(int to);
     int m_pending = -1;                  // çizim bitince açılacak komut
-    bool m_sameSize = false, m_pickTo = false;
+    bool m_sameSize = false, m_pickTo = false, m_oneFace = false;
     double m_lastR = 3, m_lastC = 1;
     QTimer *m_timer = nullptr;
     QString m_fileName;

@@ -217,6 +217,7 @@ Sonraki tahminler, tezgah kağıdı ve maliyet bu ölçümlere göre düzelir. B
 - **Çıkma kontrolü** kalıptan çıkmayacak yüzeyleri kırmızı gösterir.
 - **Kalıp ayır** parçadan alt ve üst blok yapar. Bölme yüzeyi düzdür. Yandan delik ya da cep varsa **Yan maça çıkar**'ı aç: {kalip-elemani}
 - **Kalıp elemanı** kolon, burç, itici, cıvata ve pim koyar, deliğini açar.
+- **Elektrot** dalma erozyon için elektrot çıkarır: {elektrot}
 - **Dişli çark** modül ve diş sayısından düz dişli çizer: {disli}
 - **Teknik resim** ölçülü PDF ve DXF yazar.
 
@@ -234,6 +235,17 @@ Sonraki tahminler, tezgah kağıdı ve maliyet bu ölçümlere göre düzelir. B
 - İtici için bloğun alt yüzeyine tıkla. Pimin boyu kalıp yüzeyine kadar kendiliğinden gelir.
 - Kolon ve burç plakanın arka yüzünden, başı gömülü konur.
 ! Ölçüler ISO standardındandır. Aldığın markanın kataloğu farklıysa kutulardan düzelt.
+
+@ elektrot | F | Modelleme | Dalma erozyon elektrotu | F6 | elektrot dalma erozyon grafit bakır kaba finiş boşluk gap kıvılcım
+1 Kalıp bloğunu Modelleme'de aç (kalıp ayırdıysan **Üst** ya da **Alt** seçili olsun).
+2 **Elektrot**'a bas, erozyonla işlenecek cebin içine tıkla. Cebin bütün yüzeyleri birlikte seçilir.
+3 **Kıvılcım boşluğu**'na tezgahında kullandığın değeri yaz. Boşluk tek yöndedir: 0,1 yazınca 20 mm'lik elektrot 19,8 olur.
+4 Üstten **İşlemeye hazır**'ı seç, **Parçaya aktar** ile frezeye geçir. **Finiş + kaba** seçiliyse ikisi yan yana gelir.
+- Altta elektrotun ortası (X, Y) ve tam derinlikte tabanın duracağı Z yazar. Tezgahta bu değerleri kullan. Elektrotun ucu cebin dibinden boşluk kadar yukarıda kalır.
+- **Uzatma** cebin ağzı ile taban arasındaki boydur. Tabanın bir köşesi kesiktir, parçada X- Y- tarafına gelir.
+- Bir girişi tek başına işlemek için **Yalnız tıklanan yüzey**'i açıp tabanını ve duvarlarını seç.
+! Yazılı gelen 0,1 ve 0,25 örnektir. Kendi erozyon tablondaki boşluğu yazmadan elektrot işleme.
+! Boşluk bir şekle verilemezse program uyarır ve elektrotu tam ölçüde çizer. O zaman frezede yüzeye payı eksi boşluk kadar yaz.
 
 @ disli | F | Modelleme | Dişli çark | F6 | dişli modül diş sayısı evolvent kama kanalı tel erozyon dxf iç dişli
 1 **Dişli çark**'a bas, modülü ve diş sayısını yaz.
