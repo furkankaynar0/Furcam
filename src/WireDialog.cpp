@@ -1,5 +1,7 @@
 #include "NcPanel.h"
 #include "WireDialog.h"
+#include "NcSaveCheck.h"
+#include "SafeFile.h"
 #include "Art.h"
 #include "Theme.h"
 #include <QLinearGradient>
@@ -1104,6 +1106,10 @@ void WireDialog::saveNc() {
         QMessageBox::information(this, windowTitle(), QStringLiteral("Kesilecek kapalı kontur seçilmedi."));
         return;
     }
+    ncsave::Part part;
+    part.code = m_nc;
+    part.dialect = nc::Dialect::Wire;
+    if (ncsave::confirm(window(), {part}, {}, false) != ncsave::Answer::Save) return;
     QSettings q;
     const QString dir = q.value(QStringLiteral("wire/dir")).toString();
     const QString ext = m_machine->currentIndex() == 0 ? QStringLiteral("nc") : QStringLiteral("NC");
@@ -1111,9 +1117,9 @@ void WireDialog::saveNc() {
                                                       QStringLiteral("%1/%2.%3").arg(dir, m_name->text().trimmed(), ext),
                                                       QStringLiteral("NC programı (*.nc *.NC);;Tüm dosyalar (*)"));
     if (path.isEmpty()) return;
-    QFile f(path);
-    if (!f.open(QIODevice::WriteOnly) || f.write(m_nc.toLatin1()) < 0) {
-        QMessageBox::warning(this, windowTitle(), QStringLiteral("Dosya yazılamadı: %1").arg(path));
+    QString err;
+    if (!safefile::write(path, m_nc.toLatin1(), &err)) {
+        QMessageBox::warning(this, windowTitle(), err);
         return;
     }
     q.setValue(QStringLiteral("wire/dir"), QFileInfo(path).absolutePath());

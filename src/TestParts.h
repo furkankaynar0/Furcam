@@ -16,3 +16,6 @@ enum class TestPart {
 
 QStringList testPartNames();
 Mesh makeTestPart(TestPart part, double resolution = 1.0);
+// Kalıp plakasının değiştirilmiş hali (model yenileme sınaması): sol arka delik yok, sağ kör delik Ø8,5 yerine Ø10,2 ve
+// 2 mm sağda, cep 15 yerine 18 derin, ortada yeni bir Ø8,5 delik
+Mesh makeRevisedMoldPlate();

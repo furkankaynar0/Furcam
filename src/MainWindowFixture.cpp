@@ -94,6 +94,7 @@ void MainWindow::activateSetup(int i) {
 void MainWindow::resetSetups() {
     m_setups.assign(1, MillSetup());
     m_setup = 0;
+    m_revMarks.clear();
     showCopies();
     refreshSetupBar();
 }
@@ -190,6 +191,7 @@ void MainWindow::removeSetup(int i) {
     if (i == m_setup) activateSetup(i > 0 ? i - 1 : 1);
     if (i == m_setup) return;  // hesap sürüyor
     m_setups.erase(m_setups.begin() + i);
+    m_revMarks.clear();
     if (m_setup > i) --m_setup;
     clearUndo();
     refreshSetupBar();

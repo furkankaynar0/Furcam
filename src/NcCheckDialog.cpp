@@ -1,4 +1,5 @@
 #include "NcCheckDialog.h"
+#include "SafeFile.h"
 #include "Art.h"
 #include "NcPanel.h"
 #include "SimUi.h"
@@ -523,12 +524,12 @@ bool NcCheckDialog::saveAs() {
     QString path = QFileDialog::getSaveFileName(this, QStringLiteral("NC kodunu kaydet"), (dir.isEmpty() ? QString() : dir + QLatin1Char('/')) + base + QStringLiteral(".nc"),
                                                 QStringLiteral("NC kodu (*.nc *.tap *.txt);;Tüm dosyalar (*)"));
     if (path.isEmpty()) return false;
-    QFile f(path);
     QString c = m_code->toPlainText();
     c.replace(QLatin1Char('\n'), QStringLiteral("\r\n"));
     const QByteArray data = c.toLatin1();
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(data) != data.size()) {
-        QMessageBox::warning(this, QStringLiteral("NC Kontrol"), QStringLiteral("Dosya yazılamadı: %1").arg(path));
+    QString err;
+    if (!safefile::write(path, data, &err)) {
+        QMessageBox::warning(this, QStringLiteral("NC Kontrol"), err);
         return false;
     }
     m_saved = m_code->toPlainText();

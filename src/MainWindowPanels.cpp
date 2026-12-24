@@ -205,7 +205,7 @@ void MainWindow::openRecent(const QString &path) {
         if (!m_guard || m_guard->maybeSave()) openProject(path);
     }
     else if (suf == QLatin1String("dxf") || suf == QLatin1String("dwg")) openDxf(path);
-    else openModel(path);
+    else openModelAsk(path);
 }
 
 void MainWindow::showWorkspace() {
@@ -416,6 +416,7 @@ void MainWindow::refreshLayers() {
     if (!m_mesh.empty()) want.push_back({QStringLiteral("model"), QStringLiteral("Parça: %1").arg(m_mesh.name), {}, Cmd::Part});
     if (modelBounds().valid) want.push_back({QStringLiteral("stock"), QStringLiteral("Kütük"), {}, Cmd::Stock});
     if (!m_drawing.empty()) want.push_back({QStringLiteral("drawing"), QStringLiteral("Geometri: %1").arg(m_drawing.name), {}, Cmd::ImportDxf});
+    if (!m_revMarks.empty()) want.push_back({QStringLiteral("revision"), QStringLiteral("Yenilemede değişen yerler"), {}, Cmd::Refresh});
     want.push_back({QStringLiteral("axes"), QStringLiteral("G54 sıfır eksenleri"), {}, Cmd::Origin});
     std::set<int> ftypes;
     for (const Feature &f : m_features) ftypes.insert(int(f.type));

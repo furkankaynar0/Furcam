@@ -1,4 +1,5 @@
 // FurCam Torna: CNC torna CAM programı (proje dosyası .tcam)
+#include "BackupMenu.h"
 #include "Theme.h"
 #include "CrashGuard.h"
 #include "ProjectGuard.h"
@@ -32,6 +33,7 @@ int main(int argc, char *argv[]) {
 
     TornaWindow w;
     w.show();
+    backup::startDaily();
 
     const QStringList args = app.arguments();
     const bool selftest = args.contains(QStringLiteral("--selftest"));

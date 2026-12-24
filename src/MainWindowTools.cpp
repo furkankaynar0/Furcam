@@ -3,10 +3,17 @@
 #include "OpMemoryDialogs.h"
 #include "OpMemoryMill.h"
 #include "MainWindow.h"
+#include "Backup.h"
+#include "SafeFile.h"
 #include "ToolEditDialog.h"
 #include "ToolLibraryDialog.h"
 #include "ToolNumberDialog.h"
 
+#include <QTimer>
+#include <QFileInfo>
+#include <QFile>
+#include <QDir>
+#include <QCoreApplication>
 #include <QMessageBox>
 #include <QSettings>
 #include <QStatusBar>
@@ -32,7 +39,22 @@ void putTool(ToolLibrary &lib, const Tool &t) {
 
 void MainWindow::loadDepot() {
     // Takım deposunu kullanıcı klasöründen yükle, yoksa varsayılanları kullan
-    if (!m_depot.load(toolLibraryPath())) m_depot = ToolLibrary::standard();
+    if (!m_depot.load(toolLibraryPath())) {
+        m_depot = ToolLibrary::standard();
+        if (QFileInfo::exists(toolLibraryPath())) {  // dosya var ama okunamıyor: bozulmuş. Kenara alınır, son sağlam yedek açılır
+            const QString bad = toolLibraryPath() + QStringLiteral(".bozuk");
+            QFile::remove(bad);
+            QFile::rename(toolLibraryPath(), bad);
+            QString day, why;
+            const QByteArray b = backup::latestFile(QStringLiteral("takimlar.json"), &day);
+            const bool back = !b.isEmpty() && safefile::write(toolLibraryPath(), b, &why) && m_depot.load(toolLibraryPath());
+            const QString text = back ? QStringLiteral("Takım deposu dosyası bozulmuştu. %1 tarihli yedek geri yüklendi; o günden sonra eklediğin takımları kontrol et.").arg(day)
+                                      : QStringLiteral("Takım deposu dosyası bozulmuş ve sağlam yedeği yok. Standart depo açıldı.\nBozuk dosya silinmedi: %1").arg(QDir::toNativeSeparators(bad));
+            fprintf(stderr, "Depo: %s\n", qPrintable(text));
+            if (!QCoreApplication::arguments().contains(QStringLiteral("--selftest")) && !QCoreApplication::arguments().contains(QStringLiteral("--shot")))
+                QTimer::singleShot(500, this, [this, text] { QMessageBox::warning(this, QStringLiteral("Takım deposu"), text); });
+        }
+    }
     // Standart takım kataloğu bir kez eklenir (kullanıcının kendi takımları korunur, eksikler sona)
     QSettings st;
     if (st.value(QStringLiteral("tools/standardCatalog"), 0).toInt() >= 1) return;

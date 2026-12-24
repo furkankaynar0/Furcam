@@ -111,19 +111,12 @@ void MainWindow::modelToPart() {
         return;
     m_modelerName = QStringLiteral("Model.step");
     m.name = m_modelerName;
-    if (same) {
-        // Bekleyen bağlamalar da yeni modeli kendi konumunda alır
-        for (int i = 0; i < int(m_setups.size()); ++i) {
-            MillSetup &x = m_setups[size_t(i)];
-            if (i == m_setup || x.mesh.empty()) continue;
-            const QMatrix4x4 xf = x.mesh.surfaceXf;
-            x.mesh = m;
-            x.mesh.transform(xf);
-            x.featsReady = false;
-            for (Operation &o : x.ops) o.dirty = true;
-        }
-    } else resetSetups();
-    if (same) m.transform(m_mesh.surfaceXf);  // Parça adımında çevrildiyse / taşındıysa aynı konumda kalsın
+    if (same) {  // çizimin yeni hali: unsurlar yeniden eşlenir, bekleyen bağlamalar da yeni modeli kendi konumunda alır
+        if (applyRevision(std::move(m), std::move(pts), step, QStringLiteral("step"), ops > 0 && !m_quiet)) m_ribbon->setCurrentPage(kPageSetup);
+        return;
+    }
+    resetSetups();
+    const std::vector<Feature> old = m_features;
     m_mesh = std::move(m);
     m_cadSnaps = std::move(pts);
     m_cadData = step;
@@ -132,11 +125,12 @@ void MainWindow::modelToPart() {
     m_showingSim = false;
     m_viewer->setMesh(m_mesh);
     recomputeFeatures();
-    if (!same) {
-        m_stock.manual = false;
-        m_stock.useCustom = false;
-        m_rotCenterSet = false;
-    }
+    const auto links = revise::match(old, m_features);
+    for (Operation &o : m_ops)
+        if (!o.p.featAtA) o.p.features = revise::remap(o.p.features, links);
+    m_stock.manual = false;
+    m_stock.useCustom = false;
+    m_rotCenterSet = false;
     m_ribbon->setCurrentPage(kPageSetup);
     onStockChanged();
     m_viewer->setView(Viewer::View::Iso);

@@ -1,5 +1,7 @@
 // Torna modu ekranı
 #include "LatheWorkspace.h"
+#include "NcSaveCheck.h"
+#include "SafeFile.h"
 #include "CadImport.h"
 #include "LatheProject.h"
 
@@ -1623,8 +1625,17 @@ QString LatheWorkspace::ncText() const { return m_nc->toPlainText(); }
 
 bool LatheWorkspace::saveNc(const QString &pathIn) {
     if (m_nc->toPlainText().isEmpty() || (m_ncStale && !m_job.ops.empty())) generateNc();  // iş değiştiyse eski kod kaydedilmez
-    QString path = pathIn;
+    QString path = pathIn, checked;
     if (path.isEmpty()) {
+        const NcCheckSetup c = ncCheckSetup();
+        ncsave::Part part;
+        part.code = m_nc->toPlainText();
+        part.dialect = c.dialect;
+        part.options = c.options;
+        if (!m_job.ops.empty()) part.material = c.material;
+        const ncsave::Answer a = ncsave::confirm(window(), {part}, {}, true, &checked);
+        if (a == ncsave::Answer::Open) openNcCheck();
+        if (a != ncsave::Answer::Save) return false;
         QSettings s;
         path = QFileDialog::getSaveFileName(this, QStringLiteral("Torna NC kodunu kaydet"),
                                             s.value(QStringLiteral("lathe/ncDir")).toString() + QStringLiteral("/O%1.nc").arg(m_post.programNumber, 4, 10, QChar('0')),
@@ -1632,13 +1643,15 @@ bool LatheWorkspace::saveNc(const QString &pathIn) {
         if (path.isEmpty()) return false;
         s.setValue(QStringLiteral("lathe/ncDir"), QFileInfo(path).absolutePath());
     }
-    QFile f(path);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        QMessageBox::warning(this, QStringLiteral("Kaydedilemedi"), f.errorString());
+    QString err, code = m_nc->toPlainText();
+#ifdef Q_OS_WIN
+    code.replace(QLatin1Char('\n'), QStringLiteral("\r\n"));
+#endif
+    if (!safefile::write(path, code.toLatin1(), &err)) {  // Fanuc: ASCII
+        QMessageBox::warning(this, QStringLiteral("Kaydedilemedi"), err);
         return false;
     }
-    f.write(m_nc->toPlainText().toLatin1());  // Fanuc: ASCII
-    emit message(QStringLiteral("Torna NC kodu kaydedildi: %1").arg(path));
+    emit message(QStringLiteral("Torna NC kodu kaydedildi: %1. %2").arg(path, checked));
     return true;
 }
 
@@ -1925,7 +1938,7 @@ void LatheWorkspace::settleUndo() {
 }
 
 // NC Kontrol: yazılan / elle değiştirilen / eski torna programı
-NcCheckDialog *LatheWorkspace::openNcCheck(const QString &file) {
+NcCheckSetup LatheWorkspace::ncCheckSetup() const {
     NcCheckSetup s;
     s.dialect = nc::Dialect::Lathe;
     s.control = QStringLiteral("Fanuc 0i-TF Plus");
@@ -1993,6 +2006,11 @@ NcCheckDialog *LatheWorkspace::openNcCheck(const QString &file) {
         if (!skipped.isEmpty()) r.messages << QStringLiteral("%1 bu işin takımlarında olmadığı için hesaba katılmadı").arg(skipped.join(QStringLiteral(", ")));
         return r;
     };
+    return s;
+}
+
+NcCheckDialog *LatheWorkspace::openNcCheck(const QString &file) {
+    NcCheckSetup s = ncCheckSetup();
     auto *d = new NcCheckDialog(std::move(s), this);
     d->setAttribute(Qt::WA_DeleteOnClose);
     if (!file.isEmpty()) d->openFile(file);

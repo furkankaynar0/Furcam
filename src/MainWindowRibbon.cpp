@@ -1,5 +1,6 @@
 // Üst alan (Dosya menüsü; Parça, Unsurlar, İşleme, Simülasyon, NC Kod adımları) ve soldaki paneller:
 // Parça, Unsurlar, İşlemler (takım > işlem listesi), NC Kod (önizleme).
+#include "BackupMenu.h"
 #include "ProjectGuard.h"
 #include "Checks.h"
 #include "MainWindow.h"
@@ -184,6 +185,8 @@ void MainWindow::buildMenus() {
     // ---- Ortak eylemler ----
     QAction *aOpen = act(Cmd::Open, QStringLiteral("Model Aç"), QStringLiteral("Model aç: STL, STEP (.step .stp) veya IGES (.igs .iges)"), &MainWindow::onOpen);
     aOpen->setShortcut(QKeySequence::Open);
+    QAction *aRevise = act(Cmd::Refresh, QStringLiteral("Modeli Yenile"), QStringLiteral("Çizimden parçanın değişmiş hali geldi: işlemler kalır, yalnız değişen yerler yeniden hesaplanır"),
+                           &MainWindow::reviseDialog);
     QAction *aOpenPrj = act(Cmd::Open, QStringLiteral("Proje Aç"), QStringLiteral("Kaydedilmiş FurCam Freze projesini aç (.fcam): model, çizim, işlemler ve takım yolları (Ctrl+Shift+O)"),
                             &MainWindow::onOpenProject);
     aOpenPrj->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+O")));
@@ -275,6 +278,7 @@ void MainWindow::buildMenus() {
         QAction *winSub = gm->addAction(art::line(QStringLiteral("panel-left")), QStringLiteral("Pencereler"));
         winSub->setMenu(makeWindowsMenu());
         gm->addMenu(m_guard->makeMenu(gear));
+        gm->addMenu(backup::makeMenu(this, gear));
         gm->addSeparator();
         gm->addAction(cmdIcon(Cmd::SaveGcode), QStringLiteral("NC kod seçenekleri…"), this, &MainWindow::onPostSettings);
         gm->addAction(cmdIcon(Cmd::Setup), QStringLiteral("Strateji Yöneticisi…"), this, &MainWindow::strategyManager);
@@ -381,6 +385,7 @@ void MainWindow::buildMenus() {
         pj->addLarge(aSavePrjAs, QStringLiteral("Farklı\nKaydet"));
         RibbonGroup *g = pg->addGroup(QStringLiteral("Dosya"));
         g->addLarge(aOpen, QStringLiteral("Model\nAç"));
+        g->addLarge(aRevise, QStringLiteral("Modeli\nYenile"));
         g->addLarge(aDxf, QStringLiteral("DXF İçe\nAktar"));
         auto *testMenu = new QMenu(this);
         const QStringList names = testPartNames();
@@ -1274,6 +1279,10 @@ void MainWindow::onPostSettings() {
     allChk->setToolTip(QStringLiteral("Açık: G54 ve G55 işlemleri art arda, arada takım yukarı çıkar, tabla öne gelir ve M00 ile durur.\n"
                                       "Kapalı: yalnız ekrandaki bağlamanın programı yazılır."));
     form->addRow(QString(), allChk);
+    auto *chkSave = new QCheckBox(QStringLiteral("Kaydetmeden önce kodu denetle (çarpma, dalma, bozuk satır)"));
+    chkSave->setChecked(ncsave::enabled());
+    chkSave->setToolTip(QStringLiteral("Program yazdığı kodu geri okur, talaş kaldırmayı parçayla karşılaştırır.\nSorun bulursa dosyayı kaydetmeden önce sorar."));
+    form->addRow(QString(), chkSave);
     auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
     connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
@@ -1289,6 +1298,7 @@ void MainWindow::onPostSettings() {
     m_postInverseTime = invChk->isChecked();
     m_shopName = shopEdit->text();
     m_postAllSetups = allChk->isChecked();
+    ncsave::setEnabled(chkSave->isChecked());
     QSettings st;
     st.setValue(QStringLiteral("post/allSetups"), m_postAllSetups);
     st.setValue(QStringLiteral("post/tolerance"), m_postTolerance);

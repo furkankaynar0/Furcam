@@ -143,14 +143,19 @@ Loop roundedRectLoop(double cx, double cy, double hw, double hh, double r, int s
     return l;
 }
 
-// 200x150x40 kalıp plakası
-Mesh moldPlate() {
+// 200x150x40 kalıp plakası; revised: makeRevisedMoldPlate
+Mesh moldPlate(bool revised = false) {
     Mesh m;
     const double W = 200, D = 150, H = 40;
     const Loop outer{{0, 0}, {W, 0}, {W, D}, {0, D}};
     std::vector<Loop> through{circleLoop(12, 12, 5.25, 48), circleLoop(W - 12, 12, 5.25, 48), circleLoop(W - 12, D - 12, 5.25, 48),
                               circleLoop(12, D - 12, 5.25, 48)};
-    const std::vector<Loop> blind{circleLoop(40, 120, 4.25, 48), circleLoop(160, 120, 4.25, 48)};  // Ø8.5 x 20 derin
+    std::vector<Loop> blind{circleLoop(40, 120, 4.25, 48), circleLoop(160, 120, 4.25, 48)};  // Ø8.5 x 20 derin
+    const double floor = H - (revised ? 18 : 15);  // cep tabanı
+    if (revised) {
+        through.pop_back();
+        blind = {circleLoop(100, 130, 4.25, 48), circleLoop(40, 120, 4.25, 48), circleLoop(162, 120, 5.1, 48)};
+    }
     const Loop pocket = roundedRectLoop(80, 60, 40, 25, 6);  // 80x50 R6, 15 derin
     const Loop pocketHole = circleLoop(80, 60, 3.3, 48);     // cep tabanında Ø6.6 x 10
     const Loop circPocket = circleLoop(160, 55, 20, 96);     // Ø40 x 8 dairesel cep
@@ -172,9 +177,9 @@ Mesh moldPlate() {
         addWalls(m, l, H - 20, H, true);
         addRegion(m, {l}, H - 20, true);
     }
-    addWalls(m, pocket, H - 15, H, true);
-    addRegion(m, {pocket, pocketHole}, H - 15, true);
-    addWalls(m, pocketHole, H - 25, H - 15, true);
+    addWalls(m, pocket, floor, H, true);
+    addRegion(m, {pocket, pocketHole}, floor, true);
+    addWalls(m, pocketHole, H - 25, floor, true);
     addRegion(m, {pocketHole}, H - 25, true);
     addWalls(m, circPocket, H - 8, H, true);
     addRegion(m, {circPocket}, H - 8, true);
@@ -323,5 +328,11 @@ Mesh makeTestPart(TestPart part, double res) {
         break;
     }
     }
+    return m;
+}
+
+Mesh makeRevisedMoldPlate() {
+    Mesh m = moldPlate(true);
+    m.name = QStringLiteral("test_kalip_plakasi_rev_b");
     return m;
 }
