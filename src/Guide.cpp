@@ -1,5 +1,6 @@
 #include "Guide.h"
 #include "Art.h"
+#include "TextFold.h"
 #include "Theme.h"
 
 #include <QFile>
@@ -7,7 +8,6 @@
 #include <QImage>
 #include <QLabel>
 #include <QLineEdit>
-#include <QLocale>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScreen>
@@ -20,16 +20,6 @@
 
 namespace guide {
 namespace {
-
-// Türkçe büyük / küçük harf ve aksan farkı aramayı bozmasın: "isleme" de "İşleme"yi bulur
-QString fold(const QString &s) {
-    static const QLocale tr(QLocale::Turkish);
-    QString r = tr.toLower(s);
-    const QString from = QStringLiteral("çğıöşü"), to = QStringLiteral("cgiosu");
-    for (QChar &c : r)
-        if (const qsizetype i = from.indexOf(c); i >= 0) c = to[i];
-    return r;
-}
 
 const Topic *topicOf(const QString &id) {
     for (const Topic &t : topics())
@@ -83,9 +73,9 @@ const std::vector<Topic> &topics() {
 }
 
 int score(const Topic &t, const QString &query) {
-    const QString title = fold(t.title), keys = fold(t.keywords + QLatin1Char(' ') + t.group), body = fold(t.lines.join(QLatin1Char(' ')));
+    const QString title = searchKey(t.title), keys = searchKey(t.keywords + QLatin1Char(' ') + t.group), body = searchKey(t.lines.join(QLatin1Char(' ')));
     int sum = 1;
-    for (const QString &w : fold(query).split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+    for (const QString &w : searchKey(query).split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
         const int s = title.contains(w) ? 8 : keys.contains(w) ? 4 : body.contains(w) ? 1 : 0;
         if (!s) return 0;
         sum += s;

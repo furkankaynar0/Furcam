@@ -1,3 +1,4 @@
+#include "TextFold.h"
 #include "OpForm.h"
 #include "Art.h"
 #include "OpDialogBase.h"
@@ -494,12 +495,11 @@ QWidget *OpForm::page(Parts parts, bool mainPage) {
 }
 
 QString sentenceCase(const QString &s) {
-    static const QLocale tr(QLocale::Turkish, QLocale::Turkey);
     QStringList words = s.simplified().split(QLatin1Char(' '));
     for (int i = 1; i < words.size(); ++i) {
         const QString &w = words[i];
         if (w.isEmpty() || !w[0].isLetter() || w == tr.toUpper(w)) continue;
-        words[i] = tr.toLower(w.left(1)) + w.mid(1);
+        words[i] = lowerTr(w.left(1)) + w.mid(1);
     }
     return words.join(QLatin1Char(' '));
 }

@@ -1,5 +1,6 @@
 #include "JobArchive.h"
 #include "SafeFile.h"
+#include "TextFold.h"
 
 #include <QDir>
 #include <QDirIterator>
@@ -17,7 +18,7 @@
 namespace archive {
 namespace {
 const QString kFile = QStringLiteral("is.json");
-QString key(const QString &s) { return QLocale(QLocale::Turkish).toLower(s.simplified()); }
+QString key(const QString &s) { return searchKey(s); }
 QString orText(const QString &s, const QString &other) { return s.trimmed().isEmpty() ? other : s.trimmed(); }
 }  // namespace
 
