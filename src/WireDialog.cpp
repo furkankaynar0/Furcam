@@ -281,7 +281,7 @@ WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(pare
     m_machine->addItems({QStringLiteral("Sodick VZ300L"), QStringLiteral("Mitsubishi FX30")});
     m_name = new QLineEdit;
     m_kind = new QComboBox;
-    m_kind->addItems({QStringLiteral("Dişi: matris / delik (iç kontur, ofsetli)"), QStringLiteral("Erkek: zımba (dış kontur, ofsetli)"),
+    m_kind->addItems({QStringLiteral("Dişi: matris, delik (iç, ofsetli)"), QStringLiteral("Erkek: zımba (dış kontur, ofsetli)"),
                       QStringLiteral("Çizgi üstü: tel merkezi çizgiden (ofsetsiz)")});
     m_kind->setToolTip(QStringLiteral("Çizgi üstü: tele ofset verilmez (G40), tel merkezi tam çizginin üstünden gider; açık çizgiler de kesilir."));
     m_dir = new QComboBox;
@@ -369,6 +369,11 @@ WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(pare
     genScroll->setWidgetResizable(true);
     genScroll->setFrameShape(QFrame::NoFrame);
     genScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    for (QComboBox *c : genScroll->findChildren<QComboBox *>()) {  // uzun seçenek paneli genişletip sağını kesmesin
+        c->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        c->setMinimumContentsLength(12);
+        c->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    }
     tabs->addTab(genScroll, QStringLiteral("Genel"));
 
     // ================= Koşullar =================
