@@ -27,6 +27,7 @@
 #include "WireEdm.h"
 #include "CadImport.h"
 #include <QElapsedTimer>
+#include "SurfaceSelect.h"
 #include "StrategyRules.h"
 #include "PathFit.h"
 #include "PostM80.h"
@@ -4637,6 +4638,170 @@ static void testRoughV042() {
     CHECK(a.z == b.z && a.z == c2.z && a.z == ref.z);
 }
 
+// Artık kaba, önceki BÜTÜN işlemlerden gerçekten kalan malzemeyi işler
+static void testRestV088() {
+    ToolLibrary lib = ToolLibrary::defaults();
+    Tool six = *lib.find(2);  // D10 düz -> D6 düz
+    six.number = 77;
+    six.diameter = 6;
+    lib.tools.push_back(six);
+    const int big = 1, mid = 2, small = 77;  // D16 R0.8, D10, D6
+    for (TestPart kind : {TestPart::SlopedPocket, TestPart::MoldPlate}) {
+        const Mesh m = makeTestPart(kind, 1.0);
+        MachiningContext c;
+        c.mesh = &m;
+        c.tools = &lib;
+        c.model = m.bounds();
+        Stock st;
+        st.offsetXY = 2;
+        st.offsetTop = 1;
+        c.stock = st.box(c.model);
+        auto make = [&](OpType t, int tool, int source) {
+            Operation op;
+            op.type = t;
+            op.p = defaultParams(t, c);
+            op.p.toolNumber = tool;
+            op.p.refToolNumber = big;
+            op.p.restSource = source;
+            op.p.stepDown = 1;
+            op.p.stepOverPct = 40;
+            op.p.allowance = op.p.refAllowance = 0.3;
+            op.p.resolution = 0.3;
+            return op;
+        };
+        Operation none = make(OpType::RestRough, small, 1);
+        CHECK(!computeOperation(none, c) && !none.warnings.isEmpty());  // önce işlem yok: yol çıkmaz, nedeni yazılır
+        Operation a = make(OpType::ZLevelRough, big, 0);
+        CHECK(computeOperation(a, c));
+        c.before = std::make_shared<const std::vector<Operation>>(std::vector<Operation>{a});
+        Operation b = make(OpType::RestRough, mid, 1);
+        CHECK(computeOperation(b, c));
+        c.before = std::make_shared<const std::vector<Operation>>(std::vector<Operation>{a, b});
+        Operation real = make(OpType::RestRough, small, 1), guess = make(OpType::RestRough, small, 0), full = make(OpType::ZLevelRough, small, 0);
+        QElapsedTimer t;
+        t.start();
+        CHECK(computeOperation(real, c));
+        const qint64 ms = t.elapsed();
+        CHECK(computeOperation(guess, c));
+        CHECK(computeOperation(full, c));
+        const SimResult sr = simulate({&a, &b, &real}, c, 0.3), sf = simulate({&a, &b, &full}, c, 0.3), sb = simulate({&a, &b}, c, 0.3);
+        std::printf("  kalan malzeme: kesme boyu gerçek %.0f, tahmin %.0f, tüm %.0f mm; hacim %.3f -> %.3f / %.3f cm3; %lld ms\n", real.path.feedLength(), guess.path.feedLength(),
+                    full.path.feedLength(), sb.removedVolume, sr.removedVolume, sf.removedVolume, ms);
+        CHECK(sr.gougeCells == 0 && sr.rapidCollisions == 0);
+        CHECK(real.path.feedLength() < 0.6 * full.path.feedLength());
+        CHECK(sf.removedVolume - sr.removedVolume < 0.12 * (sf.removedVolume - sb.removedVolume) + 0.02);  // tam kabanın alabildiğinin neredeyse hepsi
+        // Aynı takımla bir daha: alınacak bir şey kalmamıştır
+        c.before = std::make_shared<const std::vector<Operation>>(std::vector<Operation>{a, b, real});
+        Operation again = make(OpType::RestRough, small, 1);
+        const bool more = computeOperation(again, c);
+        std::printf("    tekrar: %.0f mm\n", more ? again.path.feedLength() : 0.0);
+        CHECK(!more || again.path.feedLength() < 0.1 * real.path.feedLength());
+    }
+}
+
+// Yüzey seçerek işleme: yol yalnız seçilen yüzeylere değer, korunan yüzeye yaklaşmaz
+static void testFacesV088() {
+    ToolLibrary lib = ToolLibrary::defaults();
+    int ball = 0, flat = 2;
+    for (const Tool &t : lib.tools)
+        if (t.type == ToolType::BallEndMill && (!ball || t.diameter > lib.find(ball)->diameter)) ball = t.number;
+    CHECK(ball > 0);
+    const Mesh m = makeTestPart(TestPart::MoldPlate, 1.0);
+    const std::vector<int> ids = facesel::faceIds(m);
+    const std::vector<facesel::Face> faces = facesel::describe(m, ids);
+    std::printf("  yüzey: %zu üçgen, %zu yüzey\n", m.triangles.size(), faces.size());
+    CHECK(faces.size() > 8 && faces.size() < 200);
+    // Cebin tabanı: yukarı bakan, üstten aşağıda en büyük yüzey
+    int floor = -1, top = -1;
+    for (size_t k = 0; k < faces.size(); ++k) {
+        if (faces[k].normal.z() < 0.99f) continue;
+        const bool up = faces[k].center.z() > m.bounds().max.z() - 0.01f;
+        int &best = up ? top : floor;
+        if (best < 0 || faces[k].area > faces[size_t(best)].area) best = int(k);
+    }
+    CHECK(floor >= 0 && top >= 0);
+    // Tabana bitişik cep duvarları
+    std::vector<int> walls;
+    for (size_t k = 0; k < faces.size(); ++k)
+        if (std::abs(faces[k].normal.z()) < 0.01f && std::abs(faces[k].box.min.z() - faces[size_t(floor)].center.z()) < 0.01f &&
+            faces[k].center.x() > faces[size_t(floor)].box.min.x() - 1 && faces[k].center.x() < faces[size_t(floor)].box.max.x() + 1 &&
+            faces[k].center.y() > faces[size_t(floor)].box.min.y() - 1 && faces[k].center.y() < faces[size_t(floor)].box.max.y() + 1)
+            walls.push_back(int(k));
+    CHECK(!walls.empty());
+    MachiningContext c;
+    c.mesh = &m;
+    c.tools = &lib;
+    c.model = m.bounds();
+    Stock st;
+    st.offsetXY = 2;
+    st.offsetTop = 1;
+    c.stock = st.box(c.model);
+    auto run = [&](OpType t, int tool, std::vector<int> f, std::vector<int> g, bool ec = false) {
+        Operation op;
+        op.type = t;
+        op.p = defaultParams(t, c);
+        op.p.toolNumber = tool;
+        op.p.allowance = 0;
+        op.p.resolution = 0.2;
+        op.p.stepOverPct = 10;
+        op.p.stepDown = 1;
+        op.p.ecLinks = ec;
+        op.p.faces = std::move(f);
+        op.p.guardFaces = std::move(g);
+        const bool ok = computeOperation(op, c);
+        if (!ok) std::printf("    %s: %s\n", qPrintable(op.typeName()), qPrintable(op.warnings.join(" / ")));
+        CHECK(ok);
+        return op;
+    };
+    auto cutBox = [](const Operation &op) {
+        Bounds b;
+        for (size_t k = 1; k < op.path.moves.size(); ++k)
+            if (op.path.moves[k].type != Move::Rapid) b.expand(op.path.moves[k].p);
+        return b;
+    };
+    const Bounds &fb = faces[size_t(floor)].box;
+    const float R = float(lib.find(ball)->diameter / 2);
+    for (bool ec : {false, true}) {
+        const Operation all = run(OpType::ParallelFinish, ball, {}, {}, ec), part = run(OpType::ParallelFinish, ball, {floor}, {}, ec);
+        const Bounds b = cutBox(part);
+        std::printf("  paralel (pencere %d): tüm model %.0f mm, cep tabanı %.0f mm, hızlı %.0f mm\n", int(ec), all.path.feedLength(), part.path.feedLength(), part.path.rapidLength());
+        CHECK(part.path.feedLength() < 0.6 * all.path.feedLength() && part.path.feedLength() > 100);
+        CHECK(b.min.x() > fb.min.x() - 0.5f && b.max.x() < fb.max.x() + 0.5f && b.min.y() > fb.min.y() - 0.5f && b.max.y() < fb.max.y() + 0.5f);
+        CHECK(simulate({&part}, c, 0.4).gougeCells == 0);
+        // Taban, seçimli yolda da baştan başa işlenir
+        double got = 0;
+        for (size_t k = 1; k < part.path.moves.size(); ++k)
+            if (part.path.moves[k].type != Move::Rapid) got = std::max(got, double(part.path.moves[k].p.x()));
+        CHECK(got > fb.max.x() - R - 1.5f);
+    }
+    // Dik duvar: Z seviye yalnız cep duvarlarını döner
+    const Operation wall = run(OpType::ZConstFinish, flat, walls, {});
+    const Bounds wb = cutBox(wall);
+    std::printf("  Z seviye duvar: %zu yüzey, %.0f mm\n", walls.size(), wall.path.feedLength());
+    CHECK(wb.min.x() > fb.min.x() - 1 && wb.max.x() < fb.max.x() + 1 && wb.min.y() > fb.min.y() - 1 && wb.max.y() < fb.max.y() + 1);
+    CHECK(wb.min.z() < fb.center().z() + 1.1f);
+    // Korunan duvar: taban işlenirken takım duvarlara 1 mm'den fazla yaklaşmaz
+    Operation keep;
+    keep.type = OpType::ParallelFinish;
+    keep.p = run(OpType::ParallelFinish, ball, {floor}, {}).p;
+    keep.p.guardFaces = walls;
+    keep.p.guardClear = 1.0;
+    CHECK(computeOperation(keep, c));
+    const Bounds kb = cutBox(keep);
+    CHECK(kb.min.x() > fb.min.x() + R + 0.95f && kb.max.x() < fb.max.x() - R - 0.95f && kb.min.y() > fb.min.y() + R + 0.95f && kb.max.y() < fb.max.y() - R - 0.95f);
+    // Kaybolan yüzey: yol tüm modele yayılmaz
+    Operation lost = keep;
+    lost.p.faces = {-1};
+    CHECK(!computeOperation(lost, c) && lost.path.moves.empty());
+    // Yeni modelde yüzey numarası değişse de aynı yüzey bulunur
+    const Mesh m2 = makeRevisedMoldPlate();
+    const auto faces2 = facesel::describe(m2, facesel::faceIds(m2));
+    const std::vector<int> now = facesel::remap({floor}, faces, faces2);
+    CHECK(now.size() == 1 && now[0] >= 0 && (faces2[size_t(now[0])].center - faces[size_t(floor)].center).length() < 3.5f);
+    CHECK(facesel::remap({}, faces, faces2).empty());
+    CHECK(facesel::remap({int(faces.size()) + 5}, faces, faces2) == std::vector<int>{-1});
+}
+
 static void testProjectFile() {
     // Proje dosyası: kaydet / aç sonrası ayarlar, takım yolları ve G-kod birebir aynı
     const Mesh m = makeTestPart(TestPart::HemisphereCavity, 1.0);
@@ -7623,10 +7788,13 @@ int main() {
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V083")) { testStepHoles(); testFaz5(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_WIRE")) { testWireEdm(); testWireV059(); testWireTabs(); testWireStep(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_ROUGH")) { testRoughV042(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_V088")) { if (qEnvironmentVariable("FURCAM_TEST_V088") != "yuzey") testRestV088(); testFacesV088(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_ZRANGE")) { testLatheZRange(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LATHE")) { testLathe(); testLatheInternalExit(); testLatheFeatures(); testLatheCycles(); testLatheV038(); testLatheHolders(); testLatheCMill(); testLatheZRange(); if (qEnvironmentVariableIsEmpty("FURCAM_TEST_LATHE_ONLY")) testCadImport(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_TOOLS")) { testToolsPerProject(tmp.path()); return g_fail ? 1 : 0; }
     testSafety(tmp.path());
+    testRestV088();
+    testFacesV088();
     testOpMemory(tmp.path());
     testToolsPerProject(tmp.path());
     testNcReader();

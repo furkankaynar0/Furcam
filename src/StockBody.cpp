@@ -167,9 +167,10 @@ std::shared_ptr<Mesh> remainingStock(const std::vector<const Operation *> &ops, 
     return body;
 }
 
-QByteArray pathsKey(const std::vector<Operation> &ops) {
+QByteArray pathsKey(const std::vector<Operation> &ops, size_t count) {
     QCryptographicHash h(QCryptographicHash::Md5);
-    for (const Operation &op : ops) {
+    for (size_t n = 0; n < std::min(count, ops.size()); ++n) {
+        const Operation &op = ops[n];
         const qint32 head[2] = {op.p.toolNumber, qint32(op.path.moves.size())};
         h.addData(QByteArray::fromRawData(reinterpret_cast<const char *>(head), sizeof head));
         for (const Move &m : op.path.moves) {

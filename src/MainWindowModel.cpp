@@ -117,6 +117,7 @@ void MainWindow::modelToPart() {
     }
     resetSetups();
     const std::vector<Feature> old = m_features;
+    remapFaces(m_mesh, m, m_ops);
     m_mesh = std::move(m);
     m_cadSnaps = std::move(pts);
     m_cadData = step;

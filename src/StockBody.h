@@ -23,4 +23,5 @@ std::vector<float> stockBodyTops(const Mesh &body, double x0, double y0, double 
 std::shared_ptr<Mesh> remainingStock(const std::vector<const Operation *> &ops, const MachiningContext &ctx, const std::function<bool(double)> &progress = {});
 
 // Takım yollarının parmak izi: kütük hangi yollardan geldiyse onları tanır (sonradan değişti mi?)
-QByteArray pathsKey(const std::vector<Operation> &ops);
+// count: yalnız ilk bu kadar işlem
+QByteArray pathsKey(const std::vector<Operation> &ops, size_t count = size_t(-1));

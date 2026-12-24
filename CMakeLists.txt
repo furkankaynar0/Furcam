@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.87.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.88.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -110,6 +110,7 @@ add_library(furcamcore STATIC
   src/SafeFile.cpp
   src/Backup.cpp
   src/FeatureMatch.cpp
+  src/SurfaceSelect.cpp
   src/OpMemory.h
   src/OpMemoryMill.h
   src/OpMemoryLathe.h
@@ -210,6 +211,8 @@ add_library(furcamui STATIC
   src/MainWindowProject.cpp
   src/MainWindowModel.cpp
   src/MainWindowRevise.cpp
+  src/MainWindowFaces.cpp
+  src/FaceBar.cpp
   src/MainWindowSave.cpp
   src/MainWindowRelief.cpp
   src/MainWindowEdit.cpp

@@ -63,7 +63,7 @@ RoughDialog::RoughDialog(const Operation &op, const MachiningContext &ctx, Mater
     m_inter->setToolTip(QStringLiteral("Ana seviyeler arasındaki basamaklarda kalan malzeme ara seviyelerde alınır (Derinlik > Ara Dilimleme)."));
     next(g);
     m_selRough = check(g, 0, QStringLiteral("Kaba İşlemeyi Seç"), op.type == OpType::RestRough);
-    m_selRough->setToolTip(QStringLiteral("Önceki kaba işlemin takımının bıraktığı malzeme işlenir (Kütük Tipi = Önceki Takım)."));
+    m_selRough->setToolTip(QStringLiteral("Yalnız önceki işlemlerden kalan malzeme işlenir (Kütük Tipi = Kalan Malzeme ya da Önceki Takım)."));
     m_stepOver = num(p.stepOverPct, 1, 100, 1);
     m_stepOver->setToolTip(QStringLiteral("Yan paso, takım çapının yüzdesi. Dalgaformunda kavrama genişliği."));
     field(g, 1, QStringLiteral("Yana Kayma %"), m_stepOver);
@@ -87,8 +87,10 @@ RoughDialog::RoughDialog(const Operation &op, const MachiningContext &ctx, Mater
     field(g, 0, QStringLiteral("Açıklama"), m_comment);
     next(g);
     section(g, QStringLiteral("Kütük"));
-    m_stockType = combo({QStringLiteral("Yok"), QStringLiteral("Önceki Takım")}, op.type == OpType::RestRough ? 1 : 0);
-    m_stockType->setToolTip(QStringLiteral("Yok: ham parçanın tamamı. Önceki Takım: önceki (büyük) takımın bıraktığı malzeme (artık kaba)."));
+    m_stockType = combo({QStringLiteral("Yok"), QStringLiteral("Önceki Takım"), QStringLiteral("Kalan Malzeme")},
+                        op.type != OpType::RestRough ? 0 : p.restSource == 1 ? 2 : 1);
+    m_stockType->setToolTip(QStringLiteral("Yok: ham parçanın tamamı.\nÖnceki Takım: seçilen takımın giremediği yerler hesapla bulunur (artık kaba).\n"
+                                           "Kalan Malzeme: bu işlemden önceki bütün işlemler simüle edilir, yalnız gerçekten kalan malzeme işlenir."));
     field(g, 0, QStringLiteral("Kütük Tipi"), m_stockType);
     m_stockOffset = num(p.stockOffset, 0, 100, 2);
     m_stockOffset->setToolTip(QStringLiteral("Ham parçayı üstte ve yanlarda bu kadar büyüt."));
@@ -104,18 +106,23 @@ RoughDialog::RoughDialog(const Operation &op, const MachiningContext &ctx, Mater
     m_refAllow = num(p.refAllowance, 0, 20, 3);
     m_refAllow->setToolTip(QStringLiteral("Önceki takımın bıraktığı pay."));
     field(g, 1, QStringLiteral("Önceki Pay"), m_refAllow);
+    m_restMin = num(p.restMin, 0.05, 20, 2);
+    m_restMin->setToolTip(QStringLiteral("Kütük tipi Kalan Malzeme: bundan ince kalan malzeme için takım gönderilmez."));
+    field(g, 0, QStringLiteral("En Az Kalan"), m_restMin);
     next(g);
     feedSection(g);
     m_picGen = addTab(QStringLiteral("Genel"), g, 6);
     // Bağlı alanlar: Kaba işlemeyi seç = kütük tipi Önceki Takım; dalgaformu artık işlemede kullanılmaz
-    connect(m_selRough, &QCheckBox::toggled, this, [this](bool on) { m_stockType->setCurrentIndex(on ? 1 : 0); });
+    restState();
+    connect(m_selRough, &QCheckBox::toggled, this, [this](bool on) { m_stockType->setCurrentIndex(on ? 2 : 0); });
     connect(m_stockType, &QComboBox::currentIndexChanged, this, [this](int i) {
         const QSignalBlocker b(m_selRough);
-        m_selRough->setChecked(i == 1);
-        if (i == 1 && m_strategy->currentIndex() == 2) m_strategy->setCurrentIndex(0);
+        m_selRough->setChecked(i > 0);
+        restState();
+        if (i > 0 && m_strategy->currentIndex() == 2) m_strategy->setCurrentIndex(0);
     });
     connect(m_strategy, &QComboBox::currentIndexChanged, this, [this](int i) {
-        if (i == 2 && m_stockType->currentIndex() == 1) m_stockType->setCurrentIndex(0);
+        if (i == 2 && m_stockType->currentIndex() > 0) m_stockType->setCurrentIndex(0);
     });
 
     // =================== DERİNLİK ===================
@@ -498,6 +505,12 @@ void RoughDialog::refresh() {
     m_picApp->setPixmap(oppic::approach(m_appType->currentIndex(), 230, 165));
 }
 
+void RoughDialog::restState() {
+    m_refTool->setEnabled(m_stockType->currentIndex() == 1);
+    m_refAllow->setEnabled(m_stockType->currentIndex() == 1);
+    m_restMin->setEnabled(m_stockType->currentIndex() == 2);
+}
+
 void RoughDialog::fillRefTools(int selectNumber) {
     const QSignalBlocker b(m_refTool);
     m_refTool->clear();
@@ -510,7 +523,7 @@ Operation RoughDialog::result() const {
     Operation op = EcDialog::result();
     const QString oldName = m_op.typeName();
     if (m_strategy->currentIndex() == 2) op.type = OpType::AdaptiveRough;
-    else op.type = m_stockType->currentIndex() == 1 ? OpType::RestRough : OpType::ZLevelRough;
+    else op.type = m_stockType->currentIndex() > 0 ? OpType::RestRough : OpType::ZLevelRough;
     if (op.type != m_op.type && (op.name.isEmpty() || op.name == oldName || op.name.startsWith(oldName))) {
         op.name = op.name.isEmpty() || op.name == oldName ? op.typeName() : op.typeName() + op.name.mid(oldName.size());
     }
@@ -556,6 +569,8 @@ void RoughDialog::applyParams(OpParams &p) const {
     p.findUndercut = m_undercut->isChecked();
     if (m_refTool->count() > 0) p.refToolNumber = m_refTool->currentData().toInt();
     p.refAllowance = m_refAllow->value();
+    if (m_stockType->currentIndex() > 0) p.restSource = m_stockType->currentIndex() == 2 ? 1 : 0;
+    p.restMin = m_restMin->value();
     // Derinlik
     p.endRetract = m_end->currentIndex() == 1 ? 2 : m_end->currentIndex() == 2 ? 1 : 0;
     p.useSubprogram = m_sub->isChecked();

@@ -10,6 +10,8 @@
 #include "PathOptions.h"
 #include "Facing.h"
 #include "RoughExtras.h"
+#include "Simulation.h"
+#include "SurfaceSelect.h"
 
 #include <clipper2/clipper.h>
 
@@ -1528,6 +1530,24 @@ static bool computeOperation3(Operation &op, const MachiningContext &ctx) {
         c2.model.min -= QVector3D(m, m, 0);
         c2.model.max += QVector3D(m, m, 0);
     }
+    // Yüzey seçimi: tarama yalnız seçili yüzeylerin çevresinde yapılır, sonra yol yüzeylere göre süzülür
+    const bool byFace = facesel::supports(op.type) && ctx.mesh && !ctx.mesh->empty() && (!op.p.faces.empty() || !op.p.guardFaces.empty());
+    std::vector<int> faceOf;
+    if (byFace) {
+        faceOf = facesel::faceIds(*ctx.mesh);
+        if (!op.p.faces.empty()) {
+            const Bounds fb = facesel::bounds(*ctx.mesh, faceOf, op.p.faces);
+            if (!fb.valid) {
+                op.warnings << QStringLiteral("Seçilen yüzeyler modelde yok. İşleme sağ tıklayıp \"Yüzeylerini değiştir\" ile yeniden seçin.");
+                return false;
+            }
+            const float m = float(tool->diameter / 2.0 + std::max(0.0, op.p.effXY()) + 1.0);
+            for (int k = 0; k < 2; ++k) {
+                c2.model.min[k] = std::max(c2.model.min[k], fb.min[k] - m);
+                c2.model.max[k] = std::min(c2.model.max[k], fb.max[k] + m);
+            }
+        }
+    }
     Drawing2D featDrawing;
     Operation work = op;  // 2D işlemlerde geometri indeksleri geçici çizime göre değiştirilir
     const bool is2D = op.type == OpType::Contour2D || op.type == OpType::Pocket2D || op.type == OpType::Drilling ||
@@ -1835,6 +1855,34 @@ static bool computeOperation3(Operation &op, const MachiningContext &ctx) {
         }
         break;
     case OpType::RestRough: {
+        if (op.p.restSource == 1) {
+            // Kütük: önceki bütün işlemlerin simülasyonundan kalan malzeme
+            std::vector<const Operation *> prev;
+            int rotary = 0;
+            if (ctx.before)
+                for (const Operation &o : *ctx.before) {
+                    if (o.path.empty()) continue;
+                    if (std::any_of(o.path.moves.begin(), o.path.moves.end(), [](const Move &m) { return m.a != 0.f; })) ++rotary;
+                    else prev.push_back(&o);
+                }
+            if (prev.empty()) {
+                op.warnings << QStringLiteral("Bu işlemden önce hesaplanmış işlem yok; kalan malzeme bilinemiyor. Önce kaba işlemi ekleyin ya da Kütük Tipi'ni Önceki Takım yapın.");
+                break;
+            }
+            if (rotary) op.warnings << QStringLiteral("%1 adet 4. eksen işlemi kalan malzeme hesabına katılmadı.").arg(rotary);
+            const double area = double(ctx.stock.size().x()) * double(ctx.stock.size().y());
+            const double sres = std::clamp(std::max(op.p.resolution, std::sqrt(area / 1.5e6)), 0.1, 2.0);
+            auto prog = ctx.progress;
+            SimResult r = simulate(prev, ctx, sres, 0.35, prog ? SimProgress([&](double f) { return prog(0.4 * f); }) : SimProgress());
+            if (r.cancelled) {
+                op.warnings << QStringLiteral("Hesap iptal edildi.");
+                break;
+            }
+            c2.rest = std::make_shared<const HeightMap>(std::move(r.stock));
+            if (prog) c2.progress = [prog](double f) { return prog(0.4 + 0.6 * f); };
+            ok = computeZLevelRough(op, c2, *tool);
+            break;
+        }
         const Tool *ref = findTool(c2, op.p.refToolNumber);
         if (!ref) {
             op.warnings << QStringLiteral("Önceki takım T%1 programda yok.").arg(op.p.refToolNumber);
@@ -1910,6 +1958,23 @@ static bool computeOperation3(Operation &op, const MachiningContext &ctx) {
         break;
     }
     }
+    const double faceAllow = op.type == OpType::SpringPass ? 0.0 : op.p.allowance;
+    auto clipFaces = [&](const std::vector<int> &faces) {
+        const auto r = facesel::clip(op.path, *ctx.mesh, faceOf, faces, op.p.guardFaces, op.p.guardClear, *tool, faceAllow, op.p.resolution, ctx.stock.max.z() + op.p.safeZ, ctx.progress);
+        if (r.cancelled) {
+            op.path = Toolpath{};
+            op.warnings << QStringLiteral("Hesap iptal edildi.");
+            return false;
+        }
+        if (op.path.moves.empty()) {
+            op.warnings << QStringLiteral("Seçilen yüzeylerde bu takım ve stratejiyle yol çıkmadı.");
+            return false;
+        }
+        return true;
+    };
+    if (byFace && std::any_of(op.p.guardFaces.begin(), op.p.guardFaces.end(), [&](int f) { return std::find(faceOf.begin(), faceOf.end(), f) == faceOf.end(); }))
+        op.warnings << QStringLiteral("Korunan yüzey modelde bulunamadı; işlemin yüzeylerini yeniden seçin.");
+    if (ok && byFace) ok = clipFaces(op.p.faces);
     // Motor için değiştirilen parametreleri geri al (kullanıcı ayarı korunur)
     op.p.allowance = before.allowance;
     op.p.safeZ = before.safeZ;
@@ -1936,6 +2001,8 @@ static bool computeOperation3(Operation &op, const MachiningContext &ctx) {
             ok = false;
         }
     }
+    // Eklenen giriş / bağlantı hareketleri de korunan yüzeye yaklaşmasın
+    if (ok && byFace && !op.p.guardFaces.empty()) ok = clipFaces({});
     if (ok && cappedCount > 0) op.path.notes << QStringLiteral("Yüzeydeki %1 delik kapatıldı").arg(cappedCount);
     // Takım yolunu dönüştür: taşı / döndür / aynala (kopyalarla)
     if (ok && op.p.xfMode != 0) pathxf::apply(op, ctx.stock.max.z() + std::max(1.0, op.p.safeZ));

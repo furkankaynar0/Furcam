@@ -321,8 +321,47 @@ bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &
         if (ref->diameter <= tool.diameter + 1e-6) op.warnings << QStringLiteral("Artık işlemede takım, önceki takımdan küçük olmalı.");
         clRef = computeClMap(hm, *ref, p.refAllowance);
     }
+    // Gerçek kalan malzeme: takımın kalan yüzeye değeceği uç yükseklikleri. Takım restMin kadar inceltilir; böylece
+    // bundan ince kalan malzeme (yan duvarda pay farkı, basamak izi) için yol çıkmaz.
+    const bool real = !ref && ctx.rest;
+    const bool rested = ref || real;
+    HeightMap restTop, restCl, restWeak;
+    double restThin = 0;
+    if (real) {
+        restThin = std::min(std::max(p.restMin, 1.2 * std::max(res, ctx.rest->res)), 0.45 * D);
+        restTop = hm;
+        restTop.src.reset();
+        restTop.cellTri.clear();
+        const HeightMap &rs = *ctx.rest;
+        for (int j = 0; j < ny; ++j)
+            for (int i = 0; i < nx; ++i) {
+                const int ri = static_cast<int>(std::lround((cl.xAt(i) - rs.x0) / rs.res)), rj = static_cast<int>(std::lround((cl.yAt(j) - rs.y0) / rs.res));
+                restTop.at(i, j) = rs.inside(ri, rj) ? rs.at(ri, rj) : static_cast<float>(rs.floorZ);
+            }
+        restTop.buildIndex();
+        auto thinCl = [&](double w) {
+            Tool thin = tool;
+            thin.diameter = D - 2 * w;
+            thin.cornerRadius = std::clamp(tool.cornerRadius - w, 0.0, thin.diameter / 2.0);
+            return computeClMap(restTop, thin, 0);
+        };
+        restCl = thinCl(restThin);
+        restWeak = thinCl(0.05);
+    }
     const int dil = std::max(1, static_cast<int>(std::ceil(0.3 * R / res)));
     auto buildRestMask = [&](double z) {
+        if (real) {
+            std::vector<unsigned char> m(N);
+            for (size_t q = 0; q < N; ++q) m[q] = cl.z[q] <= z + 1e-4 && restCl.z[q] > z + restThin ? 1 : 0;
+            // Kalın artığın çevresinde (yarıçap kadar) incelen kenarları da temizlenir; tek başına ince artığa gidilmez
+            const std::vector<float> d2 = distanceTransformSq(m, nx, ny);
+            const double lim = (R / res) * (R / res);
+            for (size_t q = 0; q < N; ++q) m[q] = m[q] || (d2[q] <= lim && restWeak.z[q] > z + 0.05) ? 1 : 0;
+            // İnce şeritte paso çıkabilsin diye bölge biraz genişler (takımın giremediği yer cut maskesinde zaten elenir)
+            const std::vector<float> g2 = distanceTransformSq(m, nx, ny);
+            for (size_t q = 0; q < N; ++q) m[q] = g2[q] <= float(dil * dil) ? 1 : 0;
+            return m;
+        }
         std::vector<unsigned char> a(N, 0), b(N, 0);
         for (int j = 0; j < ny; ++j)
             for (int i = 0; i < nx; ++i) a[static_cast<size_t>(j) * nx + i] = clRef.at(i, j) > z + 0.05 ? 1 : 0;
@@ -419,6 +458,8 @@ bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &
             for (int i = 0; i < nx; ++i)
                 stockTop[static_cast<size_t>(j) * nx + i] = static_cast<float>(std::min(top, std::max<double>(clRef.at(i, j) + mg, hm.at(i, j))));
     }
+    if (real)
+        for (size_t q = 0; q < N; ++q) stockTop[q] = std::max(hm.z[q], std::min(static_cast<float>(top), restTop.z[q]));
     // Ham parça dışı havadır (yalnız model varsa model): havada pasolar elenir, havadan girişte rampa gerekmez
     for (int j = 0; j < ny; ++j)
         for (int i = 0; i < nx; ++i) {
@@ -725,6 +766,64 @@ bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &
         }
     };
 
+    // Pasoların yalnız mask içindeki parçaları; aradaki kısa boşluk (takım çapı kadar) atlanmaz, kesmeden geçilir
+    auto keepOnMask = [&](const std::vector<Pass> &in, const std::vector<unsigned char> &mask, std::vector<Pass> &out) {
+        auto onMask = [&](QPointF q) {
+            int i, j;
+            cellOf(q, i, j);
+            return cl.inside(i, j) && mask[static_cast<size_t>(j) * nx + i] != 0;
+        };
+        for (const Pass &ps : in) {
+            std::vector<QPointF> d;  // sık noktalı yol
+            std::vector<char> keep;
+            const size_t n = ps.pts.size();
+            for (size_t k = 0; k + (ps.closed ? 0 : 1) < n; ++k) {
+                const QPointF a = ps.pts[k], c = ps.pts[(k + 1) % n];
+                const int m = std::max(1, static_cast<int>(std::ceil(hyp(a, c) / res)));
+                for (int s = 0; s < m; ++s) d.push_back(a + (c - a) * (double(s) / m));
+            }
+            if (!ps.closed) d.push_back(ps.pts.back());
+            const size_t dn = d.size();
+            keep.resize(dn);
+            size_t first = dn;  // kapalı halkada başlangıç: içeri ilk girilen nokta
+            for (size_t k = 0; k < dn; ++k) keep[k] = onMask(d[k]) ? 1 : 0;
+            if (std::all_of(keep.begin(), keep.end(), [](char c) { return c != 0; })) {
+                out.push_back(ps);
+                continue;
+            }
+            if (ps.closed) {
+                for (size_t k = 0; k < dn && first == dn; ++k)
+                    if (keep[k] && !keep[(k + dn - 1) % dn]) first = k;
+                if (first == dn) continue;
+                std::rotate(d.begin(), d.begin() + static_cast<std::ptrdiff_t>(first), d.end());
+                std::rotate(keep.begin(), keep.begin() + static_cast<std::ptrdiff_t>(first), keep.end());
+            }
+            const size_t gapMax = static_cast<size_t>(std::ceil(D / res));
+            for (size_t k = 0; k < dn;) {
+                if (!keep[k]) {
+                    ++k;
+                    continue;
+                }
+                size_t last = k;
+                for (size_t q = k + 1; q < dn && q - last <= gapMax; ++q)
+                    if (keep[q]) last = q;
+                Pass part;
+                part.ring = ps.ring;
+                for (size_t q = k; q <= last; ++q) {
+                    const size_t c = part.pts.size();
+                    // Aynı doğrultudaki ara noktalar atılır
+                    if (c >= 2) {
+                        const QPointF u = part.pts[c - 1] - part.pts[c - 2], v = d[q] - part.pts[c - 1];
+                        if (std::abs(u.x() * v.y() - u.y() * v.x()) < 1e-6 * std::max(1.0, std::hypot(u.x(), u.y())) && u.x() * v.x() + u.y() * v.y() > 0) part.pts.pop_back();
+                    }
+                    part.pts.push_back(d[q]);
+                }
+                if (part.pts.size() >= 2) out.push_back(std::move(part));
+                k = last + 1;
+            }
+        }
+    };
+
     // ---- Tüm seviyeleri üret ----
     std::vector<Level> lv;
     std::vector<int> labels, prevLabels;
@@ -736,17 +835,34 @@ bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &
             return false;
         }
         std::vector<unsigned char> rest;
-        if (ref) rest = buildRestMask(z);
+        if (rested) rest = buildRestMask(z);
         std::vector<unsigned char> cut(N, 0);
         for (int j = 0; j < ny; ++j)
             for (int i = 0; i < nx; ++i) {
                 const size_t id = static_cast<size_t>(j) * nx + i;
-                cut[id] = reachable(i, j, z) && (regionMask.empty() || regionMask[id]) && (!ref || rest[id]);
+                cut[id] = reachable(i, j, z) && (regionMask.empty() || regionMask[id]) && (!rested || rest[id]);
             }
         rough::applyIslandOffset(cut, nx, ny, res, p.islandOffset);
         Level L;
         L.z = z;
-        genPasses(cut, L.passes);
+        if (real) {
+            // Pasolar normal kabadaki gibi parçanın formundan üretilir (duvar pasosu dahil), sonra yalnız malzemenin
+            // kaldığı yerlerdeki parçaları alınır
+            std::vector<unsigned char> all(N, 0);
+            for (int j = 0; j < ny; ++j)
+                for (int i = 0; i < nx; ++i) {
+                    const size_t id = static_cast<size_t>(j) * nx + i;
+                    all[id] = reachable(i, j, z) && (regionMask.empty() || regionMask[id]);
+                }
+            rough::applyIslandOffset(all, nx, ny, res, p.islandOffset);
+            if (std::any_of(cut.begin(), cut.end(), [](unsigned char c) { return c != 0; })) {
+                std::vector<Pass> whole;
+                genPasses(all, whole);
+                keepOnMask(whole, cut, L.passes);
+            }
+        } else {
+            genPasses(cut, L.passes);
+        }
         L.ncomp = rough::labelComponents(cut, nx, ny, labels);
         L.parent.assign(static_cast<size_t>(L.ncomp), -1);
         std::vector<char> seen(static_cast<size_t>(L.ncomp), 0);
@@ -1097,6 +1213,7 @@ bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &
         op.warnings << QStringLiteral("%1 yerde malzemeye dik dalış var; takımın merkezden kestiğinden emin olun (Yaklaşma > Takım merkezi işler).")
                            .arg(plungeNoCenter);
     if (op.path.empty())
-        op.warnings << (ref ? QStringLiteral("Önceki takımın bıraktığı artık malzeme bulunamadı.") : QStringLiteral("Kaldırılacak malzeme bulunamadı."));
+        op.warnings << (real  ? QStringLiteral("Önceki işlemlerden bu takımın alabileceği malzeme kalmamış.")
+                        : ref ? QStringLiteral("Önceki takımın bıraktığı artık malzeme bulunamadı.") : QStringLiteral("Kaldırılacak malzeme bulunamadı."));
     return !op.path.empty();
 }

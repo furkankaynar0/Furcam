@@ -63,6 +63,7 @@ int main(int argc, char *argv[]) {
         // Unsur tanıtımı: kalıp plakası, cebe adaptif kaba + deliklere otomatik delik programı
         w.loadTestPart(3);
         w.addFeatureDemo();
+        if (qEnvironmentVariableIsSet("FURCAM_FACES")) w.faceDemo(true);
     } else if (args.size() >= 3 && args[1] == QLatin1String("--demo-model")) {
         // Modelleme tanıtımı: 1 çizim, 2 yükseltme, 3 bitmiş parça, 0 boş sayfa
         if (const QStringList wh = qEnvironmentVariable("FURCAM_WIN").split(QLatin1Char('x')); wh.size() == 2) w.resize(wh[0].toInt(), wh[1].toInt());

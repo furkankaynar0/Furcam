@@ -24,6 +24,7 @@ protected:
 
 private:
     void fillRefTools(int selectNumber);
+    void restState();  // kütük tipine uymayan alanlar kapanır
     QPushButton *editButton(const QString &tip);
     void editIsland();
     void editInterSlice();
@@ -39,7 +40,7 @@ private:
     QButtonGroup *m_model = nullptr;
     QComboBox *m_strategy = nullptr, *m_cutDir = nullptr, *m_stockType = nullptr, *m_refTool = nullptr;
     QDoubleSpinBox *m_ofs = nullptr, *m_xyOfs = nullptr, *m_zOfs = nullptr, *m_tol = nullptr, *m_finalStep = nullptr;
-    QDoubleSpinBox *m_stepOver = nullptr, *m_angle = nullptr, *m_stockOffset = nullptr, *m_refAllow = nullptr;
+    QDoubleSpinBox *m_stepOver = nullptr, *m_angle = nullptr, *m_stockOffset = nullptr, *m_refAllow = nullptr, *m_restMin = nullptr;
     QCheckBox *m_selRough = nullptr, *m_inter = nullptr, *m_undercut = nullptr;
     QLineEdit *m_comment = nullptr;
     QPushButton *m_islandBtn = nullptr;

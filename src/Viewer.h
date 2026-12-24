@@ -70,6 +70,11 @@ public:
     int partCount() const { return int(m_parts.size()); }
     // Ağı değiştirir ama kamera / ızgara sınırlarını korur (oynatma sırasında)
     void replaceMesh(const Mesh &mesh);
+    static constexpr QVector3D kMeshColor{0.75f, 0.775f, 0.80f};
+    void setFaceColors(std::vector<QVector3D> colors);  // üçgen başına renk (yüzey seçimi); boş: modelin kendi rengi
+    // Ekran noktasındaki en yakın üçgen
+    bool pick(const QPoint &screen, QVector3D &hit, int *triangle = nullptr) const;
+    int pickedTriangle() const { return m_pickedTri; }  // son pointPicked'in üçgeni
     // Nesne yakalama: fare yakın bir yakalama noktasına gelince işaret gösterilir, tıklama o noktayı verir
     void setSnapPoints(std::vector<SnapPoint> pts);
     void setSnapEnabled(bool on);
@@ -136,7 +141,6 @@ protected:  // modelleme görünümü (ModelView) kamerayı ve seçimi kullanır
     QMatrix4x4 projMatrix() const;
     float eyeDistance() const;
     Bounds sceneBounds() const;
-    bool pick(const QPoint &screen, QVector3D &hit) const;
 
     Mesh m_mesh;
     std::vector<SnapPoint> m_snaps;
@@ -218,6 +222,7 @@ protected:  // modelleme görünümü (ModelView) kamerayı ve seçimi kullanır
     QVector3D m_target{0, 0, 0};
     QPoint m_lastPos;
     QPoint m_pressPos;
+    int m_pickedTri = -1;
     bool m_dragged = false;
 
     std::unique_ptr<QOpenGLShaderProgram> m_meshProg;
