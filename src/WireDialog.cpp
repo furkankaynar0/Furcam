@@ -596,7 +596,7 @@ WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(pare
     sf->addRow(m_corner);
     sf->addRow(QStringLiteral("G104 X değeri"), m_cornerX);
     m_dualFormat = new QComboBox;
-    m_dualFormat->addItems({QStringLiteral("G141 / G142, iki yol \" : \" ile"), QStringLiteral("G74, X Y U V (EdgeCAM)")});
+    m_dualFormat->addItems({QStringLiteral("G141 / G142, iki yol \" : \" ile"), QStringLiteral("G74, X Y U V")});
     m_dualFormat->setToolTip(QStringLiteral("Üstü altı farklı kesimde programın yazılışı. İlki Sodick'in kendi programının (IntelliQvic) çıktısı gibidir."));
     sf->addRow(QStringLiteral("4 eksen yazılışı"), m_dualFormat);
     cl->addWidget(m_sodick);
