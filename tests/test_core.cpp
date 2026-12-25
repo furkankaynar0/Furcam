@@ -4771,7 +4771,7 @@ static void testTrials(const QString &dir) {
             const QString c = trial::code(i.id, m);
             if (qEnvironmentVariableIsSet("FURCAM_DUMP")) std::fprintf(stderr, "==== %s\n%s\n", qPrintable(i.id), qPrintable(c));
             CHECK(!c.isEmpty() && i.prepare.size() >= 2 && !i.expect.isEmpty());
-            const bool silent = i.id == QStringLiteral("ters-aci") || i.id == QStringLiteral("tel-bag") || i.id == QStringLiteral("tel-agiz");  // koddan anlaşılmaz
+            const bool silent = i.id == QStringLiteral("ters-aci") || i.id == QStringLiteral("tel-bag") || i.id == QStringLiteral("tel-sira") || i.id == QStringLiteral("tel-agiz");  // koddan anlaşılmaz
             CHECK(silent ? used(i.program, c).filter(i.id).isEmpty() : used(i.program, c).contains(i.id));
             const nc::Program p = nc::read(c, dialect(i.program));
             CHECK(i.program == trial::Program::Mill || p.steps.size() >= 3);  // frezede takım Z'de başlangıca çıkar, yer bilinmez
@@ -4788,7 +4788,7 @@ static void testTrials(const QString &dir) {
     }
     CHECK(trial::code(QStringLiteral("dort-eksen"), m).contains(QStringLiteral("G93\nG1 X30. A180. F10.\nG94")));
     CHECK(trial::code(QStringLiteral("coklu-g541"), m).contains(QStringLiteral("G54.1 P2")) && trial::code(QStringLiteral("coklu-g52"), m).contains(QStringLiteral("\nG56\n")));
-    CHECK(trial::code(QStringLiteral("tel-konik"), m).contains(QStringLiteral(" A1")) && trial::items(trial::Program::Wire).size() == 5);
+    CHECK(trial::code(QStringLiteral("tel-konik-a"), m).contains(QStringLiteral(" A1")) && trial::items(trial::Program::Wire).size() == 6);
     // Uyarı: denenmedi, sorun var, çalıştı
     const QString nc = QStringLiteral("G0 X0. Y0.\n(M98 H1 YORUM)\nG54.1 P1\nM30");
     const QString id = QStringLiteral("coklu-g541");

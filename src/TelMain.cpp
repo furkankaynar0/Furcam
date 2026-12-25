@@ -49,6 +49,7 @@ int main(int argc, char *argv[]) {
         if (shot + 3 < args.size()) w.selectFeatureGroup(args[shot + 3].toInt());
         if (qEnvironmentVariableIsSet("FURCAM_TABS")) w.wire()->setTabs(true);
         if (qEnvironmentVariableIsSet("FURCAM_TAPER")) w.wire()->setAxes(std::max(1, qEnvironmentVariableIntValue("FURCAM_TAPER")));  // 3: ağızlı matris
+        if (const int demo = qEnvironmentVariableIntValue("FURCAM_TELDEMO"); demo > 0) w.contourDemo(demo);  // 1 konturlar, 2 paso sırası, 3 kontur ayarı, 4 delikler
         if (const QString nc = qEnvironmentVariable("FURCAM_NCCHECK"); !nc.isEmpty()) w.openNcCheck(nc == QLatin1String("1") ? QString() : nc);
         if (const double at = qEnvironmentVariable("FURCAM_WIRESIM").toDouble(); at > 0)  // simülasyon penceresi, süresinin bu oranında
             if (WireSimDialog *d = w.openSim()) {

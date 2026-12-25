@@ -27,6 +27,7 @@
 #include <QToolButton>
 #include "Theme.h"
 #include "Viewer.h"
+#include "WireContour.h"
 #include "WireDialog.h"
 
 #include <QAction>
@@ -43,11 +44,13 @@
 #include <QFileInfo>
 #include <QHeaderView>
 #include <QLabel>
+#include <QListWidget>
 #include <QMessageBox>
 #include <QProcess>
 #include <QSettings>
 #include <QStatusBar>
 #include <QToolBar>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <cmath>
@@ -346,9 +349,26 @@ void TelWindow::buildRibbon() {
                         [this] { if (m_wire) m_wire->setKind(2); }));
         RibbonGroup *k = pg->addGroup(QStringLiteral("Açılı kesim"));
         k->addLarge(act(Cmd::FeatFlat, QStringLiteral("Dik Kesim"), QStringLiteral("2 eksen, dik kesim"), QString(), [this] { if (m_wire) m_wire->setAxes(0); }), QStringLiteral("Dik\nkesim"));
-        k->addCard(card(QStringLiteral("w_konik"), QStringLiteral("Konik"), QStringLiteral("Sabit açı (G51 / G52 A)"), [this] { if (m_wire) m_wire->setAxes(1); }));
+        k->addCard(card(QStringLiteral("w_konik"), QStringLiteral("Konik"), QStringLiteral("Sabit açı, duvar konik"), [this] { if (m_wire) m_wire->setAxes(1); }));
         k->addCard(card(QStringLiteral("w_4eks"), QStringLiteral("4 eksen"), QStringLiteral("Üst / alt farklı profil (XYUV, STL)"), [this] { if (m_wire) m_wire->setAxes(2); }));
         k->addCard(card(QStringLiteral("w_agiz"), QStringLiteral("Ağızlı matris"), QStringLiteral("Kesen ağız düz, altı konik boşluk"), [this] { if (m_wire) m_wire->setAxes(3); }));
+        auto lineAct = [this](const QString &icon, const QString &text, const QString &tip, auto fn) {
+            auto *a = new QAction(art::line(icon), text, this);
+            a->setToolTip(tip);
+            a->setStatusTip(tip);
+            connect(a, &QAction::triggered, this, fn);
+            return a;
+        };
+        RibbonGroup *o = pg->addGroup(QStringLiteral("Kontur ve sıra"));
+        o->addLarge(lineAct(QStringLiteral("sliders-horizontal"), QStringLiteral("Kontur Ayarı"), QStringLiteral("Seçilen konturun kendi kesim tipi, pasoları, koşulu, girişi ve bağı"), [this] {
+                        if (!m_wire) return;
+                        m_wire->showContours();
+                        m_wire->editContours();
+                    }), QStringLiteral("Kontur\nayarı"));
+        o->addLarge(lineAct(QStringLiteral("circle-dot"), QStringLiteral("Başlangıç Delikleri"), QStringLiteral("Tel deliklerinin yeri ve çapı; çizimden tanıma, DXF / Excel listesi"), [this] { if (m_wire) m_wire->editHoles(); }),
+                    QStringLiteral("Başlangıç\ndelikleri"));
+        o->addLarge(lineAct(QStringLiteral("list-ordered"), QStringLiteral("Paso Sırası"), QStringLiteral("Kaba, göbek ayırma ve ince pasoların sırası, zaman çizelgesi"), [this] { if (m_wire) m_wire->showOrder(); }),
+                    QStringLiteral("Paso\nsırası"));
         RibbonGroup *n = pg->addGroup(QStringLiteral("Gece ve simülasyon"));
         n->addLarge(act(Cmd::Machine, QStringLiteral("Tutma Bağı"), QStringLiteral("Göbekler küçük bağla tutulur: gece bütün konturlar kesilir, bağlar en sona kalır"), QString(), [this] { if (m_wire) m_wire->setTabs(!m_wire->currentSettings().tabs); }),
                     QStringLiteral("Tutma\nbağı"));
@@ -631,7 +651,7 @@ cost::Job TelWindow::costJob() const {
     j.accent = QColor(0x2B, 0x6C, 0xD9);
     j.part = QFileInfo(m_drawing.name).completeBaseName();
     j.cycleMin = std::max(0.0, m_minutes);
-    j.cycleNote = m_minutes > 0 ? QStringLiteral("Yalnız ilk kesim. Tezgah süresini yazın.") : QStringLiteral("Tahmin yok, tezgahtaki süreyi yazın.");
+    j.cycleNote = m_minutes > 0 ? QStringLiteral("Tahmin. Tezgah süresini yazın.") : QStringLiteral("Tahmin yok, tezgahtaki süreyi yazın.");
     j.materials = QStringList{QStringLiteral("Takım çeliği (1.2379, 1.2344)"), QStringLiteral("Yapı çeliği"), QStringLiteral("Paslanmaz"), QStringLiteral("Alüminyum"), QStringLiteral("Bakır"), QStringLiteral("Karbür (sert metal)")};
     j.densities = {7.7, 7.85, 7.9, 2.8, 8.9, 14.9};
     QPointF a, b;
@@ -755,7 +775,7 @@ void TelWindow::resetWire() {
     connect(m_wire, &WireDialog::rebuilt, this, [this](int n, double len, double min) {
         m_minutes = min;
         QString t = QStringLiteral("%1 kontur kesilecek, %2 mm").arg(n).arg(len, 0, 'f', 1);
-        if (min >= 0) t += QStringLiteral(", ~%1 dk").arg(min, 0, 'f', 1);
+        if (min >= 0) t += QStringLiteral(", ~%1").arg(wireui::minutesText(min));
         m_summary->setText(t);
         updateSteps();
     });
@@ -788,6 +808,8 @@ void TelWindow::settleUndo() {
     if (now.drawing != m_base.drawing) label = QStringLiteral("\"%1\" açıldı").arg(m_drawing.name);
     else if (differs("machine")) label = QStringLiteral("tezgah");
     else if (differs("kind")) label = QStringLiteral("kesim tipi");
+    else if (differs("sequence") || differs("manual") || differs("phaseOrder")) label = QStringLiteral("paso sırası");
+    else if (differs("own")) label = QStringLiteral("kontur ayarı");
     else if (differs("starts")) label = QStringLiteral("başlangıç deliği");
     else if (differs("passes")) label = QStringLiteral("paso ayarı");
     else if (differs("items")) label = QStringLiteral("kontur seçimi");
@@ -1004,6 +1026,17 @@ void TelWindow::selectFeatureGroup(int group) {
         }
 }
 
+void TelWindow::contourDemo(int page) {
+    m_ribbon->setCurrentPage(PageCut);
+    m_wire->orderPreset(0);
+    m_wire->setOwn({3}, [](wire::ContourSettings &c) { c.axes = wire::Axes::Taper; });
+    m_wire->setOwn({8, 9}, [](wire::ContourSettings &c) { c.noCore = true; });
+    if (page == 2) m_wire->showOrder();
+    else m_wire->showContours();
+    if (page == 3) QTimer::singleShot(300, m_wire, [this] { m_wire->editContours({1}); });
+    if (page == 4) QTimer::singleShot(300, m_wire, [this] { m_wire->editHoles(); });
+}
+
 int TelWindow::selfTest() {
     loadSample();
     int fails = 0;
@@ -1075,6 +1108,8 @@ int TelWindow::selfTest() {
         step("başlangıç deliği", [&] { set("starts", QJsonArray{QJsonArray{1, 30.0, 40.0}}); });
         step("kesim ayarı", [&] { set("lead", 9.5 - m_wire->state().value("lead").toDouble()); });
         step("kesim tipi", [&] { set("kind", 1 - m_wire->state().value("kind").toInt()); });
+        step("kontur ayarı", [&] { m_wire->setOwn({1, 4}, [](wire::ContourSettings &c) { c.leadLen = 4.5; c.cw = !c.cw; }); });
+        step("paso sırası", [&] { m_wire->orderPreset(m_wire->state().value("sequence").toInt() == 0 ? 0 : 1); });
         step("tezgah", [&] { set("machine", 1 - m_wire->state().value("machine").toInt()); });
         step("\"baska.dxf\" açıldı", [&] {
             Drawing2D d;
@@ -1125,6 +1160,50 @@ int TelWindow::selfTest() {
             delete sd;
         }
         m_wire->setTabs(false);
+    }
+    // Kontura özel ayar, paso sırası ve delik pencereleri
+    for (int machine : {0, 1}) {
+        const QJsonObject keep = m_wire->state();
+        QJsonObject o = keep;
+        o["machine"] = machine;
+        o["passes"] = QJsonArray{QJsonObject{{"cond", "014 014 2215 000 282 +040.0 8.0 0105 0 000 0000 025 160 130 050 0000 00"}, {"e", 1231}, {"f", 2.5}, {"off", 0.198}},
+                                 QJsonObject{{"cond", "002 014 2215 000 282 +040.0 8.0 0105 0 000 0000 025 160 130 050 0000 00"}, {"e", 1232}, {"f", 4.5}, {"off", 0.143}},
+                                 QJsonObject{{"cond", "001 014 2215 000 282 +040.0 8.0 0105 0 000 0000 025 160 130 050 0000 00"}, {"e", 1233}, {"f", 5.5}, {"off", 0.131}}};
+        m_wire->restoreState(o);
+        const QString plain = m_wire->ncText();
+        for (int page : {1, 2}) {
+            contourDemo(page);
+            for (int k = 0; k < 5; ++k) QCoreApplication::processEvents();
+            for (const QString &b : dialogcheck::clipped(this)) check(false, QStringLiteral("kesik: ") + b);
+            dialogcheck::shoot(this, QStringLiteral("tel-kontur-%1-%2").arg(machine).arg(page));
+        }
+        const wire::Settings s = m_wire->currentSettings();
+        check(s.own.size() == 3 && s.sequence == wire::Sequence::Phases && m_wire->ncText() != plain, QStringLiteral("kontura özel ayar programa geçmedi"));
+        check(nc::read(m_wire->ncText(), nc::Dialect::Wire).count(nc::Issue::Error) == 0, QStringLiteral("paso sırası programında hata"));
+        for (QListWidget *l : m_wire->findChildren<QListWidget *>()) {  // sürüklenen satır: ilk aşamada son kontur başa
+            if (!l->dragEnabled() || l->count() != 9) continue;
+            const int last = wire::schedule(m_wire->cuts(), s).runs.front().cut;
+            l->model()->moveRow({}, l->count() - 1, {}, 0);
+            for (int k = 0; k < 3; ++k) QCoreApplication::processEvents();
+            const wire::Program pr = wire::schedule(m_wire->cuts(), m_wire->currentSettings());
+            check(m_wire->currentSettings().phaseOrder[0].size() == 9 && pr.runs.front().cut != last && m_wire->cuts()[size_t(pr.runs.front().cut)].item == m_wire->currentSettings().phaseOrder[0].front(),
+                  QStringLiteral("sürüklenen paso sırası programa geçmedi"));
+            break;
+        }
+        for (int item : {1, 3, 8, 10}) {  // köşeli, konik, daire, açık çizgi
+            wireui::ContourDialog cd(m_drawing, {item}, s, {}, QString(), true, this);
+            check(wire::contourToJson(cd.value()) == wire::contourToJson(wire::settingsFor(s, item)) || item == 10, QStringLiteral("kontur penceresi ayarı değiştirdi: %1").arg(item));
+            cd.show();
+            for (int k = 0; k < 4; ++k) QCoreApplication::processEvents();
+            if (machine == 1) dialogcheck::shoot(&cd, QStringLiteral("tel-ayar-%1").arg(item));
+            for (const QString &b : dialogcheck::clipped(&cd)) check(false, QStringLiteral("kesik: ") + b);
+        }
+        wireui::HolesDialog hd(m_drawing, m_wire->cuts(), {}, 2, this);
+        hd.show();
+        for (int k = 0; k < 4; ++k) QCoreApplication::processEvents();
+        if (machine == 1) dialogcheck::shoot(&hd, QStringLiteral("tel-delikler"));
+        for (const QString &b : dialogcheck::clipped(&hd)) check(false, QStringLiteral("kesik: ") + b);
+        m_wire->restoreState(keep);
     }
     // Ağızlı matris ve kaldığı yerden devam
     for (int machine : {0, 1}) {

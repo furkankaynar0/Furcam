@@ -4,6 +4,9 @@
 #include "Geometry2D.h"
 #include "WireEdm.h"
 #include <QJsonObject>
+#include <array>
+#include <functional>
+#include <map>
 
 class QComboBox;
 class QLineEdit;
@@ -16,6 +19,11 @@ class QGroupBox;
 class QTableWidget;
 class QTabWidget;
 class WirePreview;
+namespace wireui {
+class ContourTree;
+class OrderPanel;
+class Timeline;
+}  // namespace wireui
 
 // Tel erozyon penceresi: DXF konturlarından Sodick VZ300L / Mitsubishi FX30 programı.
 class WireDialog : public QDialog {
@@ -44,6 +52,13 @@ public:
     void setKind(int kind);    // dişi, erkek, çizgi üstü
     void setAxes(int mode);    // 2 eksen, sabit açı, 4 eksen
     void showConditions();     // Koşullar sekmesi
+    void showOrder();          // Paso sırası sekmesi
+    void showContours();       // Konturlar sekmesi
+    void editContours(std::vector<int> items = {});  // kontura özel ayar penceresi (boşsa listede seçilenler)
+    void editHoles();          // başlangıç delikleri listesi
+    // Hazır sıralar: 0 gece / gündüz (kabalar bağlı, göbek ayırma, inceler), 1 kontur kontur, 2 en yakın (elle sırayı siler)
+    void orderPreset(int preset);
+    void setOwn(const std::vector<int> &items, const std::function<void(wire::ContourSettings &)> &change);
 
     // Proje dosyası: bütün kesim ayarları, pasolar, seçilen konturlar ve başlangıç delikleri
     QJsonObject state() const;
@@ -76,6 +91,9 @@ private:
     void setPasses(const wire::Settings &s);
     void updatePassColumns();
     void pickStart(QPointF w, bool clear);
+    void previewClick(QPointF w, bool right, bool twice);
+    int contourAt(QPointF w) const;  // seçili konturlardan noktaya en yakını, -1 yok
+    bool cardsToSelection(const std::function<void(wire::ContourSettings &)> &change);
 
     const Drawing2D &m_drawing;
     QComboBox *m_machine, *m_kind, *m_dir;
@@ -93,6 +111,20 @@ private:
     QCheckBox *m_noCore;
     QCheckBox *m_tabs2, *m_tabSkims;   // tutma bağı
     QDoubleSpinBox *m_tabLen;
+    QCheckBox *m_alt, *m_taperFlip;
+    QComboBox *m_dualFormat, *m_taperFormat;
+    // Kontura özel ayarlar ve paso sırası
+    std::map<int, wire::ContourSettings> m_own;
+    std::vector<int> m_manual;
+    std::array<std::vector<int>, 3> m_phaseOrder;
+    wire::Sequence m_sequence = wire::Sequence::ByContour;
+    double m_holeDia = 2.0;
+    wireui::ContourTree *m_tree;
+    wireui::OrderPanel *m_orderPanel;
+    wireui::Timeline *m_timeline;
+    QWidget *m_contourPage, *m_orderPage, *m_condPage;
+    class QPushButton *m_preset[3];
+    int m_stage = 0;
     std::map<int, QPointF> m_starts;  // elle seçilen başlangıç delikleri
     QGroupBox *m_sodick, *m_fx;
     QTableWidget *m_passes;
