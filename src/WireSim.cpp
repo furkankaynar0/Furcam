@@ -102,6 +102,39 @@ Mesh meshOf(const Manifold &m) {
 double dist(QVector3D a, QVector3D b) { return double((a - b).length()); }
 }  // namespace
 
+PartShapes partShapes(const Drawing2D &d, double height) {
+    PartShapes out;
+    out.items.resize(d.items.size());
+    std::vector<std::pair<Ring, Manifold>> all;
+    for (size_t i = 0; i < d.items.size(); ++i) {
+        const Polyline2D &p = d.items[i];
+        if (!(p.closed || p.isCircle) || p.pts.size() < 3) continue;
+        Ring v = clean(p.pts);
+        if (v.size() < 3) continue;
+        if (areaOf(v) < 0) std::reverse(v.begin(), v.end());
+        Manifold m = solid(v, {}, 0, height);
+        if (!p.upper.empty()) {  // üst profil ayrı: iki kesitin dış zarfı yeterince iyi bir görüntüdür
+            Ring u = clean(p.upper);
+            std::vector<manifold::vec3> pts;
+            for (const QPointF &q : v) pts.push_back({q.x(), q.y(), 0});
+            for (const QPointF &q : u) pts.push_back({q.x(), q.y(), height});
+            if (const Manifold h = Manifold::Hull(pts); h.Volume() > 0) m = h;
+        }
+        out.items[i] = meshOf(m);
+        all.emplace_back(std::move(v), std::move(m));
+    }
+    std::stable_sort(all.begin(), all.end(), [](const auto &a, const auto &b) { return areaOf(a.first) > areaOf(b.first); });
+    Manifold plate;
+    for (size_t i = 0; i < all.size(); ++i) {
+        int depth = 0;
+        for (size_t j = 0; j < i; ++j) depth += contains(all[j].first, all[i].first.front());
+        if (depth % 2) plate -= all[i].second.Scale({1, 1, (height + 0.02) / height}).Translate({0, 0, -0.01});
+        else plate += all[i].second;
+    }
+    out.plate = meshOf(plate);
+    return out;
+}
+
 struct Sim::Impl {
     Manifold stock;
     std::vector<Manifold> holes;  // her düşen parçanın plakada bıraktığı boşluk

@@ -20,6 +20,7 @@ struct Polyline2D {
     double diameter = 0;
     // Tel erozyon 4 eksen: üst yüzeydeki profil (STL'den, alttakinden farklıysa). Boş: dik duvar
     std::vector<QPointF> upper;
+    int upperShift = 0;  // üst profilin girişi kaç kenar ileride (elle eşleme)
     // Tam ölçülü kontur (STEP'ten): pts.front()'tan başlayan çizgi ve yaylar. Boş: yalnız pts
     std::vector<PathSeg2D> exact;
     QString layer;  // Katman / grup adı (ön delik çizgileri gibi programın eklediği çizimler için)

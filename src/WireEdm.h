@@ -73,6 +73,14 @@ struct ContourSettings {
 // Kontur kontur, ya da işe göre: önce bütün kabalar, sonra göbek ayırma, sonra bütün ince pasolar
 enum class Sequence { ByContour = 0, Phases = 1 };
 
+// Parçayı tutan pabuç (üstte) ya da altlık (altta); ölçüler parça yüzünden, yer çizim sıfırından
+struct Clamp {
+    QPointF at;               // ortası
+    double w = 40, d = 25;    // X ve Y boyu
+    double h = 20;            // parça yüzünden çıkıntısı
+    bool below = false;
+};
+
 struct Settings : ContourSettings {
     Machine machine = Machine::Sodick;
     QString programName = QStringLiteral("FURCAM");
@@ -101,6 +109,9 @@ struct Settings : ContourSettings {
     int taperFormat = 0;
     bool taperFlip = false;   // Mitsubishi A'nın işareti ters (denemede tel öbür yana yatarsa)
     double partHeight = 0;    // 4 eksen: alt ve üst profil arası (STL'den), bilgi ve TN için
+    std::vector<Clamp> clamps;  // bağlama
+    double headDia = 50;      // kılavuz kafasının çapı (ölçülüp girilir)
+    double headGap = 0.1;     // kafa ile parça arası
     std::map<int, ContourSettings> own;  // kendi ayarı olan konturlar (çizim elemanı -> ayar)
 };
 Settings settingsFor(const Settings &s, int item);

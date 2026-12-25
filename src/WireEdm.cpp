@@ -142,8 +142,7 @@ std::vector<QPointF> startNear(std::vector<QPointF> up, QPointF e, bool cw);
 
 // Alt (entry'den başlayan, aynı yönde) ve üst halkayı eşle: köşeler iki taraftan da korunur,
 // üst parametre hep ileri gider (tel bükülmez).
-void syncRings(const std::vector<QPointF> &lowerClosed, std::vector<QPointF> up, bool cw, std::vector<QPointF> &outL, std::vector<QPointF> &outU) {
-    const std::vector<QPointF> uc = startNear(std::move(up), lowerClosed.front(), cw);
+void syncRings(const std::vector<QPointF> &lowerClosed, const std::vector<QPointF> &uc, std::vector<QPointF> &outL, std::vector<QPointF> &outU) {
     const Ring L(lowerClosed), U(uc);
     if (L.len <= 0 || U.len <= 0) return;
     std::vector<std::pair<double, double>> pairs;  // (sL, sU)
@@ -289,10 +288,22 @@ std::vector<QPointF> startNear(std::vector<QPointF> up, QPointF e, bool cw) {
 
 // Alt ve üst profil aynı sırada aynı tür parçalardan (doğru, yay) oluşuyorsa parça parça eşlenir: düz yüz düz, konik
 // köşe konik kalır. Uymuyorsa noktalar en yakın karşılıklarıyla eşlenir.
-void pairProfiles(Cut &c, const std::vector<QPointF> &lowerClosed, const std::vector<QPointF> &upper, bool cw, double tol) {
-    const std::vector<QPointF> up = startNear(upper, lowerClosed.front(), cw);
+void pairProfiles(Cut &c, const std::vector<QPointF> &lowerClosed, const std::vector<QPointF> &upper, bool cw, double tol, int shift) {
+    std::vector<QPointF> up = startNear(upper, lowerClosed.front(), cw);
     const std::vector<Seg> a = fitSegs(lowerClosed.front(), std::vector<QPointF>(lowerClosed.begin() + 1, lowerClosed.end()), tol);
     std::vector<Seg> b = fitSegs(up.front(), std::vector<QPointF>(up.begin() + 1, up.end()), tol);
+    if (shift && b.size() > 2 && !a.empty()) {
+        // Giriş, üst şeklin sonraki düz kenarlarından birine alınır; kenardaki oranı alttaki girişle aynı kalır
+        std::vector<QPointF> at;  // düz kenarlardaki yeni girişler; ilki şimdiki
+        at.push_back(up.front());
+        const double before = dist(a.size() > 1 ? a[a.size() - 2].end : a.back().end, lowerClosed.front()), after = dist(lowerClosed.front(), a.front().end);
+        const double t = !a.front().arc && !a.back().arc && before + after > 1e-9 ? before / (before + after) : 0.5;
+        for (size_t i = 1; i + 1 < b.size(); ++i)
+            if (!b[i].arc) at.push_back(b[i - 1].end + (b[i].end - b[i - 1].end) * t);
+        const int n = int(at.size());
+        up = startNear(upper, at[size_t(((shift % n) + n) % n)], cw);
+        b = fitSegs(up.front(), std::vector<QPointF>(up.begin() + 1, up.end()), tol);
+    }
     bool same = !a.empty() && a.size() == b.size();
     for (size_t i = 0; same && i < a.size(); ++i) same = a[i].arc == b[i].arc && (!a[i].arc || a[i].cw == b[i].cw);
     if (same) {
@@ -324,7 +335,7 @@ void pairProfiles(Cut &c, const std::vector<QPointF> &lowerClosed, const std::ve
         }
         return;
     }
-    syncRings(lowerClosed, upper, cw, c.lower, c.upper);
+    syncRings(lowerClosed, up, c.lower, c.upper);
     if (c.xyuv()) c.dual = fitDual(c.lower, c.upper, 0.012);
 }
 
@@ -524,7 +535,7 @@ static std::vector<Cut> planBase(const Drawing2D &d, const Settings &s0, const s
             // 4 eksen: alt ve üst profil eşlenik noktalarla, doğru parçaları
             std::vector<QPointF> lc{best};
             lc.insert(lc.end(), pts.begin(), pts.end());
-            pairProfiles(c, lc, pl.upper, s.cw, s.tolerance);
+            pairProfiles(c, lc, pl.upper, s.cw, s.tolerance, pl.upperShift);
             if (c.xyuv()) {
                 for (size_t k = 1; k < c.lower.size(); ++k) c.segs.push_back(Seg{false, true, c.lower[k], {}});
                 cuts.push_back(std::move(c));
@@ -1606,6 +1617,7 @@ QJsonObject drawingToJson(const Drawing2D &d) {
             o["dia"] = p.diameter;
         }
         if (!p.upper.empty()) o["upper"] = ptsJson(p.upper);
+        if (p.upperShift) o["upperShift"] = p.upperShift;
         if (!p.exact.empty()) {
             QJsonArray e;
             for (const PathSeg2D &s : p.exact)
@@ -1633,6 +1645,7 @@ Drawing2D drawingFromJson(const QJsonObject &o) {
             p.diameter = it.value("dia").toDouble();
         }
         p.upper = ptsFrom(it.value("upper"));
+        p.upperShift = it.value("upperShift").toInt();
         const QJsonArray e = it.value("exact").toArray();
         for (int i = 0; i + 4 < e.size(); i += 5)
             p.exact.push_back({e[i].toInt() > 1, e[i].toInt() == 2, QPointF(e[i + 1].toDouble(), e[i + 2].toDouble()), QPointF(e[i + 3].toDouble(), e[i + 4].toDouble())});

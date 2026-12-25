@@ -1,0 +1,451 @@
+#include "WirePick.h"
+#include "Theme.h"
+#include "Viewer.h"
+#include "WireContour.h"
+#include "WireSim.h"
+
+#include <QComboBox>
+#include <QDialogButtonBox>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QFormLayout>
+#include <QInputDialog>
+#include <QJsonDocument>
+#include <QLabel>
+#include <QListWidget>
+#include <QMessageBox>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPushButton>
+#include <QSettings>
+#include <QSpinBox>
+#include <QVBoxLayout>
+#include <algorithm>
+#include <cmath>
+
+namespace wireui {
+namespace {
+bool isClosed(const Polyline2D &p) { return (p.closed || p.isCircle) && p.pts.size() >= 3; }
+bool insidePoly(const std::vector<QPointF> &v, QPointF p) {
+    bool in = false;
+    for (size_t i = 0, j = v.size() - 1; i < v.size(); j = i++)
+        if ((v[i].y() > p.y()) != (v[j].y() > p.y()) && p.x() < (v[j].x() - v[i].x()) * (p.y() - v[i].y()) / (v[j].y() - v[i].y()) + v[i].x()) in = !in;
+    return in;
+}
+// İki kapalı kontur üst üste mi (aynı şekil iki kez çizilmiş)
+bool same(const Polyline2D &a, const Polyline2D &b) {
+    QPointF a0, a1, b0, b1;
+    a.bounds(a0, a1);
+    b.bounds(b0, b1);
+    const auto near = [](QPointF p, QPointF q) { return std::hypot(p.x() - q.x(), p.y() - q.y()) < 0.01; };
+    return near(a0, b0) && near(a1, b1) && std::fabs(std::fabs(a.signedArea()) - std::fabs(b.signedArea())) < 0.05;
+}
+QVector3D rgb(const QColor &c) { return {float(c.redF()), float(c.greenF()), float(c.blueF())}; }
+QPointF middle(const std::vector<QPointF> &v) {
+    QPointF a(1e18, 1e18), b(-1e18, -1e18);
+    for (const QPointF &p : v) a = {std::min(a.x(), p.x()), std::min(a.y(), p.y())}, b = {std::max(b.x(), p.x()), std::max(b.y(), p.y())};
+    return (a + b) / 2;
+}
+}  // namespace
+
+AutoFeatures findFeatures(const Drawing2D &d) {
+    AutoFeatures f;
+    const size_t n = d.items.size();
+    std::vector<int> depth(n, -1), kids(n, 0);
+    std::vector<bool> twin(n, false);
+    for (size_t i = 0; i < n; ++i) {
+        if (!isClosed(d.items[i])) continue;
+        for (size_t j = 0; j < i && !twin[i]; ++j) twin[i] = depth[j] >= 0 && !twin[j] && same(d.items[i], d.items[j]);
+        depth[i] = 0;
+    }
+    for (size_t i = 0; i < n; ++i) {
+        if (depth[i] < 0 || twin[i]) continue;
+        for (size_t j = 0; j < n; ++j) {
+            if (j == i || depth[j] < 0 || twin[j]) continue;
+            if (std::fabs(d.items[j].signedArea()) > std::fabs(d.items[i].signedArea()) && insidePoly(d.items[j].pts, d.items[i].pts.front())) ++depth[i], ++kids[j];
+        }
+    }
+    // İç içe: tek sıra matris (boşluk), çift sıra parça. Boşluğun içindeki küçük daire tel deliğidir
+    std::vector<int> cavities;
+    for (size_t i = 0; i < n; ++i)
+        if (depth[i] >= 0 && !twin[i] && depth[i] % 2 == 1) cavities.push_back(int(i));
+    f.starts = findStartHoles(d, cavities, &f.dia);
+    const auto isStart = [&](const Polyline2D &p) {
+        return p.isCircle && std::any_of(f.starts.begin(), f.starts.end(), [&](const auto &q) { return std::hypot(q.second.x() - p.center.x(), q.second.y() - p.center.y()) < 1e-3; });
+    };
+    for (size_t i = 0; i < n; ++i) {
+        if (depth[i] < 0 || twin[i]) continue;
+        const Polyline2D &p = d.items[i];
+        if (depth[i] % 2 == 1) f.die.push_back(int(i));
+        else if (depth[i] > 0) { if (!isStart(p)) f.punch.push_back(int(i)); }
+        else if (kids[i]) f.border.push_back(int(i));
+        else if (p.isCircle) f.die.push_back(int(i));  // plakası çizilmemiş delik
+        else f.punch.push_back(int(i));
+    }
+    return f;
+}
+
+QString AutoFeatures::text() const {
+    QStringList t;
+    if (!die.empty()) t << QStringLiteral("%1 matris / delik").arg(die.size());
+    if (!punch.empty()) t << QStringLiteral("%1 dış kontur").arg(punch.size());
+    if (!starts.empty()) t << QStringLiteral("%1 başlangıç deliği").arg(starts.size());
+    QString s = t.isEmpty() ? QStringLiteral("Kapalı kontur bulunamadı") : QStringLiteral("Bulundu: ") + t.join(QStringLiteral(", "));
+    if (!border.empty()) s += QStringLiteral(". Plaka sınırı kesilmez");
+    return s + QStringLiteral(".");
+}
+
+int contourAt(const Drawing2D &d, const std::vector<int> &among, QPointF w, double near) {
+    int best = -1;
+    double bd = 1e18;
+    for (int i : among) {
+        const std::vector<QPointF> &v = d.items[size_t(i)].pts;
+        if (v.size() < 2) continue;
+        const bool closed = isClosed(d.items[size_t(i)]);
+        double dist = 1e18;
+        for (size_t k = closed ? 0 : 1, j = closed ? v.size() - 1 : 0; k < v.size(); j = k++) {
+            const QPointF ab = v[k] - v[j];
+            const double l2 = QPointF::dotProduct(ab, ab), t = l2 > 0 ? std::clamp(QPointF::dotProduct(w - v[j], ab) / l2, 0.0, 1.0) : 0;
+            const QPointF q = v[j] + ab * t - w;
+            dist = std::min(dist, std::hypot(q.x(), q.y()));
+        }
+        // kenarına yakın olan önce, sonra içine tıklanan en küçük kontur
+        const double score = dist < near ? dist - 1e9 : closed && insidePoly(v, w) ? std::fabs(d.items[size_t(i)].signedArea()) : 1e18;
+        if (score < bd) bd = score, best = i;
+    }
+    return best;
+}
+
+// ============================================================================
+// 3B seçim
+// ============================================================================
+PickDialog::PickDialog(const Drawing2D &d, const std::vector<int> &selected, double height, QWidget *parent)
+    : QDialog(parent), m_d(d), m_sel(selected.begin(), selected.end()), m_h(height) {
+    setWindowTitle(QStringLiteral("3B Parçada Kontur Seç"));
+    setWindowFlags(windowFlags() | Qt::WindowMaximizeButtonHint);
+    resize(1100, 760);
+    for (int i = 0; i < int(d.items.size()); ++i)
+        if (isClosed(d.items[size_t(i)])) m_all.push_back(i);
+    auto *v = new QVBoxLayout(this);
+    auto *top = new QHBoxLayout;
+    m_info = new QLabel;
+    top->addWidget(m_info, 1);
+    auto *find = new QPushButton(QStringLiteral("Otomatik bul")), *none = new QPushButton(QStringLiteral("Seçimi temizle"));
+    for (QPushButton *b : {find, none}) b->setAutoDefault(false), top->addWidget(b);
+    v->addLayout(top);
+    m_view = new Viewer;
+    m_view->setSnapEnabled(false);
+    m_view->setStockVisible(false);
+    m_view->setMinimumSize(480, 320);
+    m_view->setBackground(currentTheme().view1, currentTheme().view2);
+    m_view->setRayPick(true);
+    v->addWidget(m_view, 1);
+    auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect(bb, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(bb, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    v->addWidget(bb);
+    connect(find, &QPushButton::clicked, this, [this] { autoFind(); });
+    connect(none, &QPushButton::clicked, this, [this] { m_sel.clear(), refresh(); });
+    connect(m_view, &Viewer::rayPicked, this, [this](QVector3D o, QVector3D dir, double px, bool) {
+        if (std::fabs(dir.z()) < 1e-6f) return;
+        const QVector3D p = o + dir * ((float(m_h) - o.z()) / dir.z());  // üst yüz
+        m_near = 9 * px;
+        clickAt(p.toPointF());
+    });
+    m_cavity = findFeatures(d).die;
+    const wire::PartShapes s = wire::partShapes(d, height);
+    m_view->setMesh(s.plate);
+    std::vector<Mesh> parts;
+    for (int i : m_all) {
+        Mesh m = s.items[size_t(i)];
+        m.colors.assign(m.triangles.size(), rgb(contourColor(d.items[size_t(i)], {})));
+        parts.push_back(std::move(m));
+    }
+    m_view->setParts(std::move(parts));
+    refresh();
+    m_view->setView(Viewer::View::Iso);
+    m_view->fitAll();
+}
+
+void PickDialog::toggle(int item) {
+    if (!m_sel.erase(item)) m_sel.insert(item);
+    refresh();
+}
+
+void PickDialog::autoFind() {
+    const AutoFeatures f = findFeatures(m_d);
+    m_sel.clear();
+    m_sel.insert(f.die.begin(), f.die.end());
+    m_sel.insert(f.punch.begin(), f.punch.end());
+    m_found = true;
+    refresh();
+    m_info->setText(f.text());
+}
+
+void PickDialog::refresh() {
+    std::vector<Viewer::Segment> seg;
+    const QVector3D off = rgb(currentTheme().ribbon.dim);
+    for (size_t k = 0; k < m_all.size(); ++k) {
+        const Polyline2D &p = m_d.items[size_t(m_all[k])];
+        const bool on = m_sel.count(m_all[k]) > 0;
+        // Büyük konturun içi doluysa içindekiler görünmez: yalnız içi boş olanlar dolu çizilir
+        const bool holds = std::find(m_cavity.begin(), m_cavity.end(), m_all[k]) == m_cavity.end() && std::any_of(m_all.begin(), m_all.end(), [&](int j) { return j != m_all[k] && insidePoly(p.pts, m_d.items[size_t(j)].pts.front()) && std::fabs(p.signedArea()) > std::fabs(m_d.items[size_t(j)].signedArea()); });
+        m_view->setPartVisible(int(k), on && !holds);
+        const QVector3D c = on ? rgb(QColor(0xE0, 0x65, 0x1B)) : off;
+        for (const auto &[ring, z] : {std::pair{&p.pts, -0.03}, {p.upper.empty() ? &p.pts : &p.upper, m_h + 0.03}})
+            for (size_t i = 0; i < ring->size(); ++i) {
+                const QPointF a = (*ring)[i], b = (*ring)[(i + 1) % ring->size()];
+                seg.push_back({QVector3D(float(a.x()), float(a.y()), float(z)), QVector3D(float(b.x()), float(b.y()), float(z)), c});
+            }
+    }
+    m_view->setOverlay(std::move(seg));
+    m_info->setText(QStringLiteral("%1 / %2 kontur seçili. Kontura tıklayınca kesilecekler arasına girer ya da çıkar.").arg(m_sel.size()).arg(m_all.size()));
+}
+
+// ============================================================================
+// Üst profil
+// ============================================================================
+class UpperDialog::Preview : public QWidget {
+public:
+    std::vector<QPointF> low, up;                      // çizilen şekiller
+    std::vector<std::pair<QPointF, QPointF>> pairs;    // telin alt ve üst yeri
+    Preview() { setMinimumSize(420, 320); }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter g(this);
+        g.setRenderHint(QPainter::Antialiasing);
+        g.fillRect(rect(), currentTheme().view1);
+        QPointF a(1e18, 1e18), b(-1e18, -1e18);
+        for (const auto *v : {&low, &up})
+            for (const QPointF &p : *v) a = {std::min(a.x(), p.x()), std::min(a.y(), p.y())}, b = {std::max(b.x(), p.x()), std::max(b.y(), p.y())};
+        if (a.x() > b.x()) return;
+        const double k = std::min((width() - 50) / std::max(1e-6, b.x() - a.x()), (height() - 50) / std::max(1e-6, b.y() - a.y()));
+        const QPointF mid = (a + b) / 2;
+        const auto T = [&](QPointF p) { return QPointF(width() / 2.0 + (p.x() - mid.x()) * k, height() / 2.0 - (p.y() - mid.y()) * k); };
+        g.setPen(QPen(currentTheme().ribbon.dim, 1));
+        const size_t step = std::max<size_t>(1, pairs.size() / 60);
+        for (size_t i = 0; i < pairs.size(); i += step) g.drawLine(T(pairs[i].first), T(pairs[i].second));
+        const auto ring = [&](const std::vector<QPointF> &v, const QColor &c) {
+            if (v.size() < 2) return;
+            QPainterPath p(T(v.front()));
+            for (size_t i = 1; i < v.size(); ++i) p.lineTo(T(v[i]));
+            p.closeSubpath();
+            g.setPen(QPen(c, 2.6));
+            g.drawPath(p);
+        };
+        ring(low, QColor(0x1F, 0x74, 0xDD));
+        ring(up, QColor(0xE0, 0x65, 0x1B));
+        if (!pairs.empty()) {
+            g.setPen(QPen(currentTheme().ribbon.text, 3));
+            g.drawLine(T(pairs.front().first), T(pairs.front().second));
+            g.setBrush(currentTheme().ribbon.text);
+            g.drawEllipse(T(pairs.front().first), 4, 4);
+        }
+    }
+};
+
+UpperDialog::UpperDialog(const Drawing2D &d, int item, const wire::Settings &s, QWidget *parent) : QDialog(parent), m_low(d.items[size_t(item)]), m_s(wire::settingsFor(s, item)) {
+    setWindowTitle(QStringLiteral("%1  ·  Üst Profil").arg(contourNames(d)[size_t(item)]));
+    resize(760, 640);
+    auto *v = new QVBoxLayout(this);
+    auto *l = new QLabel(QStringLiteral("Tel altta mavi, üstte turuncu şekli aynı anda keser. İnce çizgiler telin birlikte durduğu yerlerdir, kalın çizgi girişidir."));
+    l->setWordWrap(true);
+    v->addWidget(l);
+    m_preview = new Preview;
+    v->addWidget(m_preview, 1);
+    auto *f = new QFormLayout;
+    auto *row = new QHBoxLayout;
+    m_shape = new QComboBox;
+    m_shape->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_shape->setMinimumContentsLength(24);
+    row->addWidget(m_shape, 1);
+    auto *file = new QPushButton(QStringLiteral("Başka DXF'ten…"));
+    file->setAutoDefault(false);
+    row->addWidget(file);
+    f->addRow(QStringLiteral("Üst şekil"), row);
+    m_place = new QComboBox;
+    m_place->addItems({QStringLiteral("Çizimde durduğu yerde"), QStringLiteral("Alt şeklin ortasına taşı")});
+    f->addRow(QStringLiteral("Yeri"), m_place);
+    m_shift = new QSpinBox;
+    m_shift->setRange(-50, 50);
+    m_shift->setToolTip(QStringLiteral("Üst şeklin başlangıcı kaç kenar ileriden alınsın. Çizgiler çapraz duruyorsa değiştir."));
+    m_shift->setValue(m_low.upperShift);
+    f->addRow(QStringLiteral("Eşleşmeyi kaydır"), m_shift);
+    v->addLayout(f);
+    m_info = new QLabel;
+    m_info->setWordWrap(true);
+    v->addWidget(m_info);
+    auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect(bb, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(bb, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    v->addWidget(bb);
+    m_shape->addItem(QStringLiteral("Yok (dik duvar)"));
+    m_shapes.emplace_back();
+    if (!m_low.upper.empty()) {
+        Polyline2D p;
+        p.closed = true;
+        p.pts = m_low.upper;
+        m_shapes.push_back(p);
+        m_shape->addItem(QStringLiteral("Şimdiki üst profil"));
+    }
+    const std::vector<QString> names = contourNames(d);
+    for (size_t i = 0; i < d.items.size(); ++i) {
+        if (int(i) == item || !isClosed(d.items[i])) continue;
+        m_shapes.push_back(d.items[i]);
+        m_shape->addItem(QStringLiteral("%1 · %2").arg(names[i], contourSize(d.items[i])));
+    }
+    if (!m_low.upper.empty()) m_shape->setCurrentIndex(1);
+    connect(m_shape, &QComboBox::currentIndexChanged, this, [this] { refresh(); });
+    connect(m_place, &QComboBox::currentIndexChanged, this, [this] { refresh(); });
+    connect(m_shift, &QSpinBox::valueChanged, this, [this] { refresh(); });
+    connect(file, &QPushButton::clicked, this, [this] {
+        const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Üst şeklin çizimi"), QSettings().value(QStringLiteral("tel/dir")).toString(), QStringLiteral("DXF çizimi (*.dxf *.DXF)"));
+        if (path.isEmpty()) return;
+        Drawing2D up;
+        QString err;
+        if (!up.loadDxf(path, &err)) {
+            QMessageBox::warning(this, windowTitle(), err);
+            return;
+        }
+        const int first = m_shape->count();
+        addShapes(up, QFileInfo(path).fileName());
+        if (m_shape->count() == first) QMessageBox::information(this, windowTitle(), QStringLiteral("Bu çizimde kapalı kontur yok."));
+        else m_shape->setCurrentIndex(first);
+    });
+    refresh();
+}
+
+void UpperDialog::addShapes(const Drawing2D &d, const QString &from) {
+    for (const Polyline2D &p : d.items) {
+        if (!isClosed(p)) continue;
+        m_shapes.push_back(p);
+        m_shape->addItem(QStringLiteral("%1 · %2").arg(from, contourSize(p)));
+    }
+}
+void UpperDialog::choose(int row) { m_shape->setCurrentIndex(row); }
+void UpperDialog::setCentred(bool on) { m_place->setCurrentIndex(on ? 1 : 0); }
+
+std::vector<QPointF> UpperDialog::upper() const {
+    std::vector<QPointF> v = m_shapes[size_t(std::max(0, m_shape->currentIndex()))].pts;
+    if (m_place->currentIndex() == 1 && !v.empty()) {
+        const QPointF by = middle(m_low.pts) - middle(v);
+        for (QPointF &p : v) p += by;
+    }
+    // Açık bırakılan son kenar da yolun parçasıdır
+    if (!v.empty() && std::hypot(v.back().x() - v.front().x(), v.back().y() - v.front().y()) > 1e-6) v.push_back(v.front());
+    return v;
+}
+int UpperDialog::shift() const { return m_shift->value(); }
+
+void UpperDialog::refresh() {
+    m_preview->low = m_low.pts;
+    m_preview->up = upper();
+    m_preview->pairs.clear();
+    QString text = QStringLiteral("Üst şekil seçilmedi: kontur dik kesilir.");
+    if (!m_preview->up.empty()) {
+        Drawing2D d;
+        d.items = {m_low};
+        d.items[0].upper = m_preview->up;
+        d.items[0].upperShift = shift();
+        wire::Settings s = m_s;
+        s.own.clear();
+        s.axes = wire::Axes::Xyuv;
+        if (s.kind == wire::CutKind::OnLine) s.kind = wire::CutKind::Die;
+        const std::vector<wire::Cut> cuts = wire::plan(d, s, {0});
+        double most = 0;
+        if (!cuts.empty() && cuts[0].xyuv())
+            for (size_t i = 0; i < cuts[0].lower.size(); ++i) {
+                m_preview->pairs.emplace_back(cuts[0].lower[i], cuts[0].upper[i]);
+                const QPointF q = cuts[0].upper[i] - cuts[0].lower[i];
+                most = std::max(most, std::hypot(q.x(), q.y()));
+            }
+        const double h = wire::partThickness(s);
+        text = m_preview->pairs.empty() ? QStringLiteral("Bu iki şekil eşlenemedi.")
+                                        : QStringLiteral("Tel en çok %1° yatar (parça kalınlığı %2 mm). Tezgahının açı sınırını geçmesin.").arg(std::atan2(most, h) * 180 / 3.14159265358979, 0, 'f', 1).arg(h, 0, 'f', 1);
+    }
+    m_info->setText(text);
+    m_preview->update();
+}
+
+// ============================================================================
+// Kesim şablonları
+// ============================================================================
+namespace {
+const QString kGroup = QStringLiteral("wire/sablon");
+}
+
+QJsonObject TemplateDialog::strip(QJsonObject o) {
+    for (const char *k : {"items", "starts", "name", "own", "manual", "phaseOrder", "height", "clamps"}) o.remove(QLatin1String(k));
+    if (o.value("order").toInt() == 3) o["order"] = 0;  // elle sıra bu çizime aittir
+    return o;
+}
+
+TemplateDialog::TemplateDialog(const QJsonObject &now, QWidget *parent) : QDialog(parent), m_now(strip(now)) {
+    setWindowTitle(QStringLiteral("Kesim Şablonları"));
+    resize(520, 420);
+    auto *v = new QVBoxLayout(this);
+    auto *l = new QLabel(QStringLiteral("Tezgah, giriş, bağ, sıra, paso ve koşullar isimle saklanır. Seçilen konturlar ve kontura özel ayarlar şablona girmez."));
+    l->setWordWrap(true);
+    v->addWidget(l);
+    m_list = new QListWidget;
+    v->addWidget(m_list, 1);
+    auto *h = new QHBoxLayout;
+    auto *save = new QPushButton(QStringLiteral("Şimdiki ayarı sakla…")), *del = new QPushButton(QStringLiteral("Sil")), *use = new QPushButton(QStringLiteral("Uygula")), *close = new QPushButton(QStringLiteral("Vazgeç"));
+    for (QPushButton *b : {save, del}) b->setAutoDefault(false), h->addWidget(b);
+    h->addStretch();
+    h->addWidget(close);
+    h->addWidget(use);
+    use->setDefault(true);
+    v->addLayout(h);
+    const auto apply = [this] {
+        if (!m_list->currentItem()) return;
+        QSettings q;
+        m_chosen = QJsonDocument::fromJson(q.value(kGroup + QLatin1Char('/') + m_list->currentItem()->data(Qt::UserRole).toString() + QStringLiteral("/ayar")).toByteArray()).object();
+        accept();
+    };
+    connect(use, &QPushButton::clicked, this, apply);
+    connect(m_list, &QListWidget::itemDoubleClicked, this, apply);
+    connect(close, &QPushButton::clicked, this, &QDialog::reject);
+    connect(del, &QPushButton::clicked, this, [this] {
+        QListWidgetItem *it = m_list->currentItem();
+        if (!it || QMessageBox::question(this, windowTitle(), QStringLiteral("\"%1\" şablonu silinsin mi?").arg(it->text())) != QMessageBox::Yes) return;
+        QSettings().remove(kGroup + QLatin1Char('/') + it->data(Qt::UserRole).toString());
+        fill();
+    });
+    connect(save, &QPushButton::clicked, this, [this] {
+        const QString name = QInputDialog::getText(this, windowTitle(), QStringLiteral("Şablonun adı")).trimmed();
+        if (name.isEmpty()) return;
+        // Ad anahtarda değil değerde durur: / ve Türkçe harf sorun olmaz
+        QSettings q;
+        q.beginGroup(kGroup);
+        QString id;
+        int next = 1;
+        for (const QString &g : q.childGroups()) {
+            next = std::max(next, g.toInt() + 1);
+            if (q.value(g + QStringLiteral("/ad")).toString() == name) id = g;
+        }
+        if (!id.isEmpty() && QMessageBox::question(this, windowTitle(), QStringLiteral("\"%1\" zaten var. Üzerine yazılsın mı?").arg(name)) != QMessageBox::Yes) return;
+        if (id.isEmpty()) id = QString::number(next);
+        q.setValue(id + QStringLiteral("/ad"), name);
+        q.setValue(id + QStringLiteral("/ayar"), QJsonDocument(m_now).toJson(QJsonDocument::Compact));
+        q.endGroup();
+        fill(name);
+    });
+    fill();
+}
+
+void TemplateDialog::fill(const QString &select) {
+    m_list->clear();
+    QSettings q;
+    q.beginGroup(kGroup);
+    for (const QString &g : q.childGroups()) {
+        auto *it = new QListWidgetItem(q.value(g + QStringLiteral("/ad")).toString(), m_list);
+        it->setData(Qt::UserRole, g);
+        if (it->text() == select) m_list->setCurrentItem(it);
+    }
+    m_list->sortItems();
+    if (!m_list->currentItem() && m_list->count()) m_list->setCurrentRow(0);
+}
+
+}  // namespace wireui

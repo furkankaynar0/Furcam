@@ -31,6 +31,7 @@
 #include "Mesh.h"
 #include "Operations.h"
 #include "PathTransform.h"
+#include "WireClamp.h"
 #include "WireEdm.h"
 #include "CadImport.h"
 #include <QElapsedTimer>
@@ -7873,7 +7874,72 @@ static void testWireV059() {
 }
 
 // v0.99: kontura özel ayar, işe göre sıra, gidiş dönüş ince pasolar, ofsetli açık kontur, iki profilli Sodick satırı
+// Bağlama: kafa ile pabuç arasındaki uzaklık elle hesaplananla aynı
+static void testWireClamps() {
+    using namespace wire;
+    Drawing2D d;
+    Polyline2D p;
+    p.closed = true;
+    p.pts = {{0, 0}, {40, 0}, {40, 30}, {0, 30}};
+    d.items = {p};
+    for (Machine m : {Machine::Sodick, Machine::MitsubishiFx}) {
+        Settings s = defaults(m);
+        s.kind = CutKind::Die;
+        s.headDia = 30;
+        s.headGap = 0.1;
+        s.clamps = {{{65, 15}, 30, 20, 15, false}};  // sol kenarı X50: tele 10 mm, kafa 15 mm
+        const std::vector<Cut> cuts = plan(d, s, {0});
+        std::vector<ClampHit> h = clampHits(cuts, s, schedule(cuts, s));
+        CHECK(h.size() == 1 && h[0].upper && !h[0].rapid && std::fabs(h[0].depth - 5) < 0.01 && std::fabs(h[0].at.x() - 40) < 0.01);
+        CHECK(clampTexts(h, cuts, schedule(cuts, s), {QStringLiteral("M1")}).value(0) == QStringLiteral("M1 kesilirken üst kafa 1. pabuca 5.0 mm giriyor."));
+        s.headGap = 16;  // kafa pabucun üstünden geçer
+        CHECK(clampHits(cuts, s, schedule(cuts, s)).empty());
+        s.headGap = 0.1;
+        s.clamps[0].below = true;
+        h = clampHits(cuts, s, schedule(cuts, s));
+        CHECK(h.size() == 1 && !h[0].upper);
+        s.clamps[0] = {{71, 15}, 30, 20, 15, false};  // 16 mm uzakta
+        CHECK(clampHits(cuts, s, schedule(cuts, s)).empty());
+        // İki kontur arasında duran pabuç: yalnız boşta giderken
+        Drawing2D two = d;
+        for (QPointF &q : p.pts) q += QPointF(200, 0);
+        two.items.push_back(p);
+        s.clamps[0] = {{120, 15}, 30, 40, 15, false};
+        const std::vector<Cut> c2 = plan(two, s, {0, 1});
+        h = clampHits(c2, s, schedule(c2, s));
+        CHECK(h.size() == 1 && h[0].rapid);
+    }
+}
+
+// Elle kaydırılan eşleme: üst kare bir kenar döner, tel her köşede bir köşe ileriye gider
+static void testWireUpperShift() {
+    using namespace wire;
+    Drawing2D d;
+    Polyline2D p;
+    p.closed = true;
+    p.pts = {{0, 0}, {20, 0}, {20, 20}, {0, 20}};
+    p.upper = {{2, 2}, {18, 2}, {18, 18}, {2, 18}, {2, 2}};
+    d.items = {p};
+    Settings s = defaults(Machine::Sodick);
+    s.kind = CutKind::Die;
+    s.axes = Axes::Xyuv;
+    const auto lean = [&](int shift) {
+        d.items[0].upperShift = shift;
+        const std::vector<Cut> c = plan(d, s, {0});
+        double most = 0;
+        CHECK(c.size() == 1 && c[0].xyuv());
+        for (size_t i = 0; i < c[0].lower.size(); ++i) most = std::max(most, std::hypot(c[0].lower[i].x() - c[0].upper[i].x(), c[0].lower[i].y() - c[0].upper[i].y()));
+        return most;
+    };
+    CHECK(std::fabs(lean(0) - std::hypot(2, 2)) < 0.01);
+    CHECK(std::fabs(lean(1) - std::hypot(2, 18)) < 0.01);
+    CHECK(std::fabs(lean(4) - lean(0)) < 0.01);
+    CHECK(std::fabs(lean(2) - std::hypot(18, 18)) < 0.01);
+}
+
 static void testWireV099() {
+    testWireClamps();
+    testWireUpperShift();
     using namespace wire;
     Drawing2D d;
     const auto box = [](double x0, double y0, double x1, double y1) {

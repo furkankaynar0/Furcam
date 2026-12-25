@@ -22,6 +22,13 @@ struct SimPose {
     bool threaded = false, cutting = false;
 };
 
+// Çizimden 3B parça: dış konturlar dolu, içindekiler boş; her kapalı konturun kendi dolusu
+struct PartShapes {
+    Mesh plate;
+    std::vector<Mesh> items;  // Drawing2D::items sırası (açık çizgide boş)
+};
+PartShapes partShapes(const Drawing2D &d, double height);
+
 class Sim {
 public:
     Sim(const Drawing2D &d, const std::vector<wire::Cut> &cuts, const Settings &s, double height);

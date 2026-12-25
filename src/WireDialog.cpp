@@ -1,6 +1,8 @@
 #include "TrialDialog.h"
 #include "NcPanel.h"
+#include "WireClamp.h"
 #include "WireContour.h"
+#include "WirePick.h"
 #include "WireDialog.h"
 #include "NcSaveCheck.h"
 #include "SafeFile.h"
@@ -735,28 +737,17 @@ void WireDialog::orderPreset(int preset) {
     rebuild();
 }
 
-int WireDialog::contourAt(QPointF w) const {
-    int best = -1;
-    double bd = 1e18;
-    const double near = m_preview->scale() > 0 ? 9 / m_preview->scale() : 1;
-    for (int i : cutItems()) {
-        const std::vector<QPointF> &v = m_drawing.items[size_t(i)].pts;
-        const bool closed = m_drawing.items[size_t(i)].closed || m_drawing.items[size_t(i)].isCircle;
-        bool in = false;
-        double d = 1e18, area = 0;
-        for (size_t k = closed ? 0 : 1, j = closed ? v.size() - 1 : 0; k < v.size(); j = k++) {
-            const QPointF a = v[j], ab = v[k] - v[j];
-            const double l2 = QPointF::dotProduct(ab, ab), t = l2 > 0 ? std::clamp(QPointF::dotProduct(w - a, ab) / l2, 0.0, 1.0) : 0;
-            const QPointF q = a + ab * t - w;
-            d = std::min(d, std::hypot(q.x(), q.y()));
-            area += v[j].x() * v[k].y() - v[k].x() * v[j].y();
-            if ((v[k].y() > w.y()) != (v[j].y() > w.y()) && w.x() < (v[j].x() - v[k].x()) * (w.y() - v[k].y()) / (v[j].y() - v[k].y()) + v[k].x()) in = !in;
-        }
-        // kenarına yakın olan önce, sonra içine tıklanan en küçük kontur
-        const double score = d < near ? d - 1e9 : in && closed ? std::fabs(area) : 1e18;
-        if (score < bd) bd = score, best = i;
-    }
-    return best;
+void WireDialog::setClamps(const std::vector<wire::Clamp> &c, double headDia, double headGap) {
+    m_clamps = c;
+    m_headDia = headDia;
+    m_headGap = headGap;
+    rebuild();
+}
+
+void WireDialog::setStarts(const std::map<int, QPointF> &starts, double dia) {
+    for (const auto &[i, p] : starts) m_starts[i] = p;
+    if (dia > 0) m_holeDia = dia;
+    rebuild();
 }
 
 void WireDialog::previewClick(QPointF w, bool right, bool twice) {
@@ -764,7 +755,7 @@ void WireDialog::previewClick(QPointF w, bool right, bool twice) {
         pickStart(w, right);
         return;
     }
-    const int i = contourAt(w);
+    const int i = wireui::contourAt(m_drawing, cutItems(), w, m_preview->scale() > 0 ? 9 / m_preview->scale() : 1);
     if (i < 0) {
         m_tree->clearSelection();
         m_preview->setHighlight({});
@@ -804,6 +795,8 @@ std::vector<int> WireDialog::cutItems() const {
 }
 
 void WireDialog::setHighlight(const std::vector<int> &items) { m_preview->setHighlight(items); }
+
+std::vector<int> WireDialog::selectedContours() const { return m_tree->selected(); }
 
 int WireDialog::cutKind() const { return m_kind->currentIndex(); }
 
@@ -880,6 +873,9 @@ wire::Settings WireDialog::settings() const {
     s.taperFlip = m_taperFlip->isChecked();
     s.areaRate = m_rate->value();
     s.holeDia = m_holeDia;
+    s.clamps = m_clamps;
+    s.headDia = m_headDia;
+    s.headGap = m_headGap;
     s.sequence = m_sequence;
     s.manual = m_manual;
     s.phaseOrder = m_phaseOrder;
@@ -945,6 +941,7 @@ void WireDialog::loadSettings() {
     m_taperFormat->setCurrentIndex(q.value(QStringLiteral("taperFormat"), 0).toInt());
     m_taperFlip->setChecked(q.value(QStringLiteral("taperFlip"), false).toBool());
     m_holeDia = q.value(QStringLiteral("holeDia"), d.holeDia).toDouble();
+    m_headDia = q.value(key(mc, "headDia"), d.headDia).toDouble();
     m_sequence = wire::Sequence(q.value(QStringLiteral("sequence"), 0).toInt());
     m_tabs2->setChecked(q.value(QStringLiteral("tabs"), false).toBool());
     m_tabLen->setValue(q.value(QStringLiteral("tabLen"), d.tabLen).toDouble());
@@ -1026,6 +1023,7 @@ void WireDialog::saveSettings() {
     q.setValue(QStringLiteral("taperFormat"), m_taperFormat->currentIndex());
     q.setValue(QStringLiteral("taperFlip"), m_taperFlip->isChecked());
     q.setValue(QStringLiteral("holeDia"), m_holeDia);
+    q.setValue(key(mc, "headDia"), m_headDia);
     q.setValue(QStringLiteral("sequence"), int(m_sequence));
     const wire::Settings s = settings();
     QStringList rows;
@@ -1056,6 +1054,11 @@ QJsonObject WireDialog::state() const {
     o["taperFlip"] = m_taperFlip->isChecked();
     o["holeDia"] = m_holeDia;
     o["sequence"] = int(m_sequence);
+    o["headDia"] = m_headDia;
+    o["headGap"] = m_headGap;
+    QJsonArray clamps;
+    for (const wire::Clamp &c : m_clamps) clamps.append(QJsonArray{c.at.x(), c.at.y(), c.w, c.d, c.h, c.below ? 1 : 0});
+    o["clamps"] = clamps;
     const auto list = [](const std::vector<int> &v) {
         QJsonArray a;
         for (int i : v) a.append(i);
@@ -1117,6 +1120,13 @@ void WireDialog::restoreState(const QJsonObject &o) {
     if (o.contains("taperFlip")) m_taperFlip->setChecked(o.value("taperFlip").toBool());
     m_holeDia = o.value("holeDia").toDouble(2.0);
     m_sequence = wire::Sequence(std::clamp(o.value("sequence").toInt(), 0, 1));
+    if (o.contains("headDia")) m_headDia = o.value("headDia").toDouble();
+    m_headGap = o.value("headGap").toDouble(0.1);
+    m_clamps.clear();
+    for (const QJsonValue &v : o.value("clamps").toArray()) {
+        const QJsonArray a = v.toArray();
+        m_clamps.push_back({QPointF(a.at(0).toDouble(), a.at(1).toDouble()), a.at(2).toDouble(), a.at(3).toDouble(), a.at(4).toDouble(), a.at(5).toInt() == 1});
+    }
     const int count = int(m_drawing.items.size());
     const auto ints = [count](const QJsonValue &v) {
         std::vector<int> out;
@@ -1429,6 +1439,8 @@ void WireDialog::rebuild() {
         m_axInfo->setText(t);
         m_axInfo->setVisible(!t.isEmpty());
     }
+    if (const QStringList hits = wire::clampTexts(wire::clampHits(cuts, s, program), cuts, program, wireui::contourNames(m_drawing)); !hits.isEmpty())
+        notes << QStringLiteral("ÇARPMA: ") + hits.mid(0, 2).join(QLatin1Char(' ')) + (hits.size() > 2 ? QStringLiteral(" (%1 yer daha)").arg(hits.size() - 2) : QString());
     if (!notes.isEmpty()) info += QStringLiteral("\n") + notes.join(QStringLiteral("\n"));
     m_info->setText(info);
     saveSettings();
@@ -1447,6 +1459,13 @@ bool WireDialog::saveCode(QWidget *parent, const QString &code, const QString &n
     if (wire::schedule(m_cuts, settings()).day > 0 || std::any_of(m_cuts.begin(), m_cuts.end(), [s = settings()](const wire::Cut &c) { return c.of(s).tabs && wire::canTab(c); })) trials << QStringLiteral("tel-bag");
     if (m_sequence == wire::Sequence::Phases || std::any_of(m_cuts.begin(), m_cuts.end(), [s = settings()](const wire::Cut &c) { return c.of(s).alternate && wire::skimCount(c, s) > 0; })) trials << QStringLiteral("tel-sira");
     if (std::any_of(m_cuts.begin(), m_cuts.end(), [](const wire::Cut &c) { return c.relief; })) trials << QStringLiteral("tel-agiz");
+    if (const QStringList hits = wire::clampTexts(wire::clampHits(m_cuts, settings(), wire::schedule(m_cuts, settings())), m_cuts, wire::schedule(m_cuts, settings()), wireui::contourNames(m_drawing)); !hits.isEmpty()) {
+        QMessageBox box(QMessageBox::Warning, QStringLiteral("Çarpma uyarısı"), QStringLiteral("Kafa bağlamaya çarpıyor:\n\n%1").arg(hits.mid(0, 8).join(QLatin1Char('\n'))), QMessageBox::NoButton, parent);
+        QAbstractButton *go = box.addButton(QStringLiteral("Yine de kaydet"), QMessageBox::AcceptRole);
+        box.addButton(QStringLiteral("Vazgeç"), QMessageBox::RejectRole);
+        box.exec();
+        if (box.clickedButton() != go) return false;
+    }
     ncsave::Part part;
     part.code = code;
     part.dialect = nc::Dialect::Wire;

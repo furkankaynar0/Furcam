@@ -65,6 +65,7 @@ QString wireCode(const QString &id, const Machine &m) {
     s.alternate = false;
     s.sequence = wire::Sequence::ByContour;
     s.own.clear();
+    s.clamps.clear();
     s.manual.clear();
     for (auto &p : s.phaseOrder) p.clear();
     Drawing2D d;

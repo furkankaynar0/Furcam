@@ -26,6 +26,11 @@ public:
     void showRibbonPage(int page);
     void selectFeatureGroup(int group);  // ekran görüntüsü için: ağaçta grup seç
     int selfTest();
+    void autoFind();                      // konturları bul: kesilecekler, matris / zımba, başlangıç delikleri
+    class QDialog *pick3D(bool run = true);  // 3B parçada tıklayarak seç
+    void upperProfile();                  // seçilen kontura başka bir şekli üst profil yap (4 eksen)
+    void setUpper(int item, const std::vector<QPointF> &upper, int shift);
+    void templates();
     void contourDemo(int page);  // örnek plakada kontura özel ayarlar (ekran görüntüsü, sınama)
     cost::Job costJob() const;
     class WireSimDialog *openSim();
