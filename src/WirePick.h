@@ -8,6 +8,7 @@
 #include <set>
 
 class QComboBox;
+class QDoubleSpinBox;
 class QLabel;
 class QListWidget;
 class QSpinBox;
@@ -66,6 +67,25 @@ private:
     std::vector<Polyline2D> m_shapes;
     QComboBox *m_shape, *m_place;
     QSpinBox *m_shift;
+    QLabel *m_info;
+    Preview *m_preview;
+};
+
+// Programın sıfır noktası (X0 Y0): çizimden köşe / merkez / orta, dokuz nokta ya da elle X Y
+class ZeroDialog : public QDialog {
+public:
+    // own: çizimin kendi sıfırının şimdiki yeri
+    ZeroDialog(const Drawing2D &d, const std::vector<int> &selected, QPointF own, QWidget *parent);
+    QPointF zero() const;       // yeni sıfırın şimdiki koordinatı
+    void setZero(QPointF p);
+    void setCorner(int column, int row);  // 0..2 soldan sağa, 0..2 üstten alta
+    bool clickAt(QPointF w, double tol);  // yakındaki noktaya oturur
+
+private:
+    class Preview;
+    const Drawing2D &m_d;
+    QComboBox *m_ref;
+    QDoubleSpinBox *m_x, *m_y;
     QLabel *m_info;
     Preview *m_preview;
 };

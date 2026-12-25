@@ -9,11 +9,14 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QGridLayout>
+#include <QGroupBox>
 #include <QInputDialog>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QListWidget>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
@@ -210,6 +213,226 @@ void PickDialog::refresh() {
 }
 
 // ============================================================================
+// Sıfır noktası
+// ============================================================================
+class ZeroDialog::Preview : public QWidget {
+public:
+    struct Snap { QPointF at; QString what; };
+    explicit Preview(const Drawing2D &d) : m_d(d) {
+        setMinimumSize(420, 360);
+        setMouseTracking(true);
+        setCursor(Qt::CrossCursor);
+        for (const Polyline2D &p : d.items) {
+            if (p.isCircle) {
+                m_snaps.push_back({p.center, QStringLiteral("daire merkezi")});
+                continue;
+            }
+            std::vector<QPointF> v = p.pts;
+            if (v.size() < 2) continue;
+            const bool ring = isClosed(p);
+            if (ring && std::hypot(v.back().x() - v.front().x(), v.back().y() - v.front().y()) < 1e-6) v.pop_back();
+            const size_t n = v.size();
+            for (size_t i = 0; i < n; ++i) {
+                if (!ring && (i == 0 || i + 1 == n)) {
+                    m_snaps.push_back({v[i], QStringLiteral("çizgi ucu")});
+                } else {
+                    const QPointF a = v[i] - v[(i + n - 1) % n], b = v[(i + 1) % n] - v[i];
+                    if (std::fabs(std::atan2(a.x() * b.y() - a.y() * b.x(), QPointF::dotProduct(a, b))) > 0.44) m_snaps.push_back({v[i], QStringLiteral("köşe")});  // 25 derece: yay bölüntüsü köşe değildir
+                }
+                if (i + 1 == n && !ring) break;
+                const QPointF q = v[(i + 1) % n];
+                if (std::hypot(q.x() - v[i].x(), q.y() - v[i].y()) >= 4) m_snaps.push_back({(v[i] + q) / 2, QStringLiteral("kenar ortası")});
+            }
+            if (ring) m_snaps.push_back({middle(p.pts), QStringLiteral("kontur ortası")});
+        }
+    }
+    QPointF zero;
+    std::function<void(const Snap &)> onPick;
+
+    const Snap *near(QPointF w, double tol) const {
+        const Snap *best = nullptr;
+        for (const Snap &s : m_snaps) {
+            const double r = std::hypot(s.at.x() - w.x(), s.at.y() - w.y());
+            if (r < tol) best = &s, tol = r;
+        }
+        if (best) return best;
+        // Dairenin içine tıklanınca merkezi (en küçük daire)
+        double dia = 1e18;
+        for (const Polyline2D &p : m_d.items)
+            if (p.isCircle && p.diameter < dia && std::hypot(p.center.x() - w.x(), p.center.y() - w.y()) <= p.diameter / 2) {
+                for (const Snap &s : m_snaps)
+                    if (s.at == p.center) best = &s, dia = p.diameter;
+            }
+        return best;
+    }
+
+protected:
+    QPointF world(QPointF p) const { return {(p.x() - m_ox) / m_k, (m_oy - p.y()) / m_k}; }
+    void mouseMoveEvent(QMouseEvent *e) override {
+        m_hover = near(world(e->position()), 12 / m_k);
+        update();
+    }
+    void leaveEvent(QEvent *) override { m_hover = nullptr, update(); }
+    void mousePressEvent(QMouseEvent *e) override {
+        if (const Snap *s = near(world(e->position()), 12 / m_k); s && onPick) onPick(*s);
+    }
+    void paintEvent(QPaintEvent *) override {
+        QPainter g(this);
+        g.setRenderHint(QPainter::Antialiasing);
+        g.fillRect(rect(), currentTheme().view1);
+        QPointF a, b;
+        if (!m_d.bounds(a, b)) return;
+        a = {std::min(a.x(), zero.x()), std::min(a.y(), zero.y())};
+        b = {std::max(b.x(), zero.x()), std::max(b.y(), zero.y())};
+        m_k = std::min((width() - 90) / std::max(1e-6, b.x() - a.x()), (height() - 90) / std::max(1e-6, b.y() - a.y()));
+        m_ox = width() / 2.0 - (a.x() + b.x()) / 2 * m_k;
+        m_oy = height() / 2.0 + (a.y() + b.y()) / 2 * m_k;
+        const auto T = [&](QPointF p) { return QPointF(m_ox + p.x() * m_k, m_oy - p.y() * m_k); };
+        const RibbonColors &c = currentTheme().ribbon;
+        g.setPen(QPen(QColor(0x1F, 0x74, 0xDD), 1.8));
+        for (const Polyline2D &p : m_d.items) {
+            if (p.pts.size() < 2) continue;
+            QPainterPath path(T(p.pts.front()));
+            for (size_t i = 1; i < p.pts.size(); ++i) path.lineTo(T(p.pts[i]));
+            if (isClosed(p)) path.closeSubpath();
+            g.drawPath(path);
+        }
+        // Seçilebilecek yerler; çok sıksa yalnız imleçteki gösterilir
+        if (m_snaps.size() < 400) {
+            g.setPen(Qt::NoPen);
+            g.setBrush(c.dim);
+            for (const Snap &s : m_snaps) g.drawEllipse(T(s.at), 2, 2);
+        }
+        const auto text = [&](QPointF at, const QString &t, const QColor &col) {
+            const QRectF r = QFontMetricsF(font()).boundingRect(t).adjusted(-5, -3, 5, 3);
+            QRectF box(at, r.size());
+            box.moveLeft(std::clamp(box.left(), 2.0, std::max(2.0, width() - box.width() - 2)));
+            box.moveTop(std::clamp(box.top(), 2.0, std::max(2.0, height() - box.height() - 2)));
+            g.setPen(QPen(col, 1));
+            g.setBrush(c.field);
+            g.drawRoundedRect(box, 5, 5);
+            g.drawText(box, Qt::AlignCenter, t);
+        };
+        const QPointF z = T(zero);
+        const QColor green(0x1F, 0x8A, 0x4C);
+        g.setPen(QPen(green, 2.6));
+        g.setBrush(Qt::NoBrush);
+        g.drawLine(z, z + QPointF(42, 0));
+        g.drawLine(z, z - QPointF(0, 42));
+        g.drawLine(z + QPointF(42, 0), z + QPointF(35, -5));
+        g.drawLine(z + QPointF(42, 0), z + QPointF(35, 5));
+        g.drawLine(z - QPointF(0, 42), z + QPointF(-5, -35));
+        g.drawLine(z - QPointF(0, 42), z + QPointF(5, -35));
+        g.drawEllipse(z, 6, 6);
+        text(z + QPointF(8, 10), QStringLiteral("X0 Y0"), green);
+        if (m_hover) {
+            const QColor hot(0xE0, 0x65, 0x1B);
+            g.setPen(QPen(hot, 2.4));
+            g.setBrush(Qt::NoBrush);
+            g.drawEllipse(T(m_hover->at), 8, 8);
+            text(T(m_hover->at) + QPointF(12, -32), m_hover->what, hot);
+        }
+    }
+
+private:
+    const Drawing2D &m_d;
+    std::vector<Snap> m_snaps;
+    const Snap *m_hover = nullptr;
+    double m_k = 1, m_ox = 0, m_oy = 0;
+};
+
+ZeroDialog::ZeroDialog(const Drawing2D &d, const std::vector<int> &selected, QPointF own, QWidget *parent) : QDialog(parent), m_d(d) {
+    setWindowTitle(QStringLiteral("Sıfır Noktası (X0 Y0)"));
+    setWindowFlags(windowFlags() | Qt::WindowMaximizeButtonHint);
+    resize(980, 640);
+    auto *v = new QVBoxLayout(this);
+    auto *l = new QLabel(QStringLiteral("Tezgahta sıfırladığın yeri seç: çizimde köşeye, delik merkezine ya da kenar ortasına tıkla."));
+    l->setWordWrap(true);
+    v->addWidget(l);
+    auto *h = new QHBoxLayout;
+    m_preview = new Preview(d);
+    h->addWidget(m_preview, 1);
+    auto *side = new QVBoxLayout;
+    auto *bg = new QGroupBox(QStringLiteral("Dokuz nokta"));
+    auto *bv = new QVBoxLayout(bg);
+    m_ref = new QComboBox;
+    m_ref->addItem(QStringLiteral("Bütün çizim"), -1);
+    const std::vector<QString> names = contourNames(d);
+    for (size_t i = 0; i < d.items.size(); ++i)
+        if (isClosed(d.items[i])) m_ref->addItem(QStringLiteral("%1 · %2").arg(names[i], contourSize(d.items[i])), int(i));
+    if (selected.size() == 1) m_ref->setCurrentIndex(std::max(0, m_ref->findData(selected[0])));
+    bv->addWidget(m_ref);
+    auto *grid = new QGridLayout;
+    const char *tips[9] = {"Sol üst köşe", "Üst kenar ortası", "Sağ üst köşe", "Sol kenar ortası", "Orta", "Sağ kenar ortası", "Sol alt köşe", "Alt kenar ortası", "Sağ alt köşe"};
+    const char *marks[9] = {"↖", "↑", "↗", "←", "●", "→", "↙", "↓", "↘"};
+    for (int i = 0; i < 9; ++i) {
+        auto *b = new QPushButton(QString::fromUtf8(marks[i]));
+        b->setAutoDefault(false);
+        b->setToolTip(QString::fromUtf8(tips[i]));
+        b->setAccessibleName(b->toolTip());
+        grid->addWidget(b, i / 3, i % 3);
+        connect(b, &QPushButton::clicked, this, [this, i] { setCorner(i % 3, i / 3); });
+    }
+    bv->addLayout(grid);
+    side->addWidget(bg);
+    auto *xg = new QGroupBox(QStringLiteral("Elle"));
+    auto *xf = new QFormLayout(xg);
+    for (QDoubleSpinBox **b : {&m_x, &m_y}) {
+        *b = new QDoubleSpinBox;
+        (*b)->setRange(-100000, 100000);
+        (*b)->setDecimals(4);
+        (*b)->setSuffix(QStringLiteral(" mm"));
+        (*b)->setKeyboardTracking(false);
+        (*b)->setToolTip(QStringLiteral("Yeni sıfırın yeri, şimdiki koordinatla"));
+        connect(*b, &QDoubleSpinBox::valueChanged, this, [this] { setZero({m_x->value(), m_y->value()}); });
+    }
+    xf->addRow(QStringLiteral("X"), m_x);
+    xf->addRow(QStringLiteral("Y"), m_y);
+    side->addWidget(xg);
+    auto *back = new QPushButton(QStringLiteral("Çizimin kendi sıfırı"));
+    back->setAutoDefault(false);
+    connect(back, &QPushButton::clicked, this, [this, own] { setZero(own); });
+    side->addWidget(back);
+    m_info = new QLabel;
+    m_info->setWordWrap(true);
+    side->addWidget(m_info);
+    side->addStretch();
+    h->addLayout(side);
+    v->addLayout(h, 1);
+    auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect(bb, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(bb, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    v->addWidget(bb);
+    m_preview->onPick = [this](const Preview::Snap &s) { setZero(s.at); };
+    setZero({0, 0});
+}
+
+QPointF ZeroDialog::zero() const { return m_preview->zero; }
+
+void ZeroDialog::setZero(QPointF p) {
+    m_preview->zero = p;
+    const QSignalBlocker a(m_x), b(m_y);
+    m_x->setValue(p.x());
+    m_y->setValue(p.y());
+    m_info->setText(std::hypot(p.x(), p.y()) < 1e-9 ? QStringLiteral("Sıfır şimdiki yerinde.") : QStringLiteral("Sıfır X%1 Y%2 kayar. Bütün koordinatlar yeni yere göre yazılır.").arg(p.x(), 0, 'f', 3).arg(p.y(), 0, 'f', 3));
+    m_preview->update();
+}
+
+void ZeroDialog::setCorner(int column, int row) {
+    QPointF a, b;
+    const int i = m_ref->currentData().toInt();
+    if (i >= 0) m_d.items[size_t(i)].bounds(a, b);
+    else m_d.bounds(a, b);
+    setZero({a.x() + (b.x() - a.x()) * column / 2, b.y() - (b.y() - a.y()) * row / 2});
+}
+
+bool ZeroDialog::clickAt(QPointF w, double tol) {
+    const Preview::Snap *s = m_preview->near(w, tol);
+    if (s) setZero(s->at);
+    return s;
+}
+
+// ============================================================================
 // Üst profil
 // ============================================================================
 class UpperDialog::Preview : public QWidget {
@@ -383,7 +606,7 @@ const QString kGroup = QStringLiteral("wire/sablon");
 }
 
 QJsonObject TemplateDialog::strip(QJsonObject o) {
-    for (const char *k : {"items", "starts", "name", "own", "manual", "phaseOrder", "height", "clamps"}) o.remove(QLatin1String(k));
+    for (const char *k : {"items", "starts", "name", "own", "manual", "phaseOrder", "height", "clamps", "zero", "thick"}) o.remove(QLatin1String(k));
     if (o.value("order").toInt() == 3) o["order"] = 0;  // elle sıra bu çizime aittir
     return o;
 }

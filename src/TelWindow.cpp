@@ -310,6 +310,7 @@ void TelWindow::buildRibbon() {
             return a;
         };
         g->addLarge(pick(QStringLiteral("cuboid"), QStringLiteral("3B Seç"), QStringLiteral("Parçayı 3B göster, kesilecek konturlara tıklayarak seç"), [this] { pick3D(); }), QStringLiteral("3B\nseç"));
+        g->addLarge(pick(QStringLiteral("crosshair"), QStringLiteral("Sıfır Noktası"), QStringLiteral("Programın X0 Y0 noktasını çizimden seç: köşe, delik merkezi, kenar ortası"), [this] { pickZero(); }), QStringLiteral("Sıfır\nnoktası"));
         g->addSmall(act(Cmd::SelectAll, QStringLiteral("Hepsini Seç"), QStringLiteral("Kesilebilen bütün konturları işaretle"), QString(), [this] {
             std::vector<bool> on(m_drawing.items.size());
             const bool online = m_wire && m_wire->cutKind() == 2;
@@ -785,6 +786,7 @@ void TelWindow::resetWire() {
     m_wire->show();
     onRibbonPage(m_ribbon->currentPage());
     connect(m_wire, &WireDialog::kindChanged, this, [this] { defaultChecks(); });
+    connect(m_wire, &WireDialog::zeroRequested, this, &TelWindow::pickZero, Qt::QueuedConnection);
     connect(m_wire, &WireDialog::startRuleChanged, this, [this] {
         std::vector<bool> on(m_drawing.items.size(), false);
         for (int i : m_wire->cutItems()) on[size_t(i)] = true;
@@ -824,7 +826,7 @@ void TelWindow::settleUndo() {
     }
     QString label = QStringLiteral("kesim ayarı");
     auto differs = [&](const char *k) { return now.wire.value(QLatin1String(k)) != m_base.wire.value(QLatin1String(k)); };
-    if (now.drawing != m_base.drawing && now.path == m_base.path && now.drawing->items.size() == m_base.drawing->items.size() && now.drawing->name == m_base.drawing->name) label = QStringLiteral("üst profil");
+    if (now.drawing != m_base.drawing && now.path == m_base.path && now.drawing->items.size() == m_base.drawing->items.size() && now.drawing->name == m_base.drawing->name) label = differs("zero") ? QStringLiteral("sıfır noktası") : QStringLiteral("üst profil");
     else if (now.drawing != m_base.drawing) label = QStringLiteral("\"%1\" açıldı").arg(m_drawing.name);
     else if (differs("machine")) label = QStringLiteral("tezgah");
     else if (differs("kind")) label = QStringLiteral("kesim tipi");
@@ -1117,6 +1119,28 @@ void TelWindow::setUpper(int item, const std::vector<QPointF> &upper, int shift)
     });
 }
 
+void TelWindow::pickZero() {
+    if (m_drawing.empty()) {
+        QMessageBox::information(this, QStringLiteral("Sıfır Noktası"), QStringLiteral("Önce çizim ya da model aç."));
+        return;
+    }
+    wireui::ZeroDialog d(m_drawing, m_wire->selectedContours(), m_wire->drawingZero(), this);
+    if (d.exec() == QDialog::Accepted) setZero(d.zero());
+}
+
+void TelWindow::setZero(QPointF at) {
+    if (std::hypot(at.x(), at.y()) < 1e-9) return;
+    settleUndo();
+    std::vector<bool> on(m_drawing.items.size(), false);
+    for (int i : m_wire->cutItems()) on[size_t(i)] = true;
+    m_drawing.translate(-at);
+    m_drawingCopy.reset();
+    m_wire->moveDrawing(-at);
+    rebuildTree();  // listedeki delik yerleri
+    setChecks(on);
+    statusBar()->showMessage(QStringLiteral("Sıfır noktası değişti. Tezgahta da aynı yeri sıfırla."), 8000);
+}
+
 void TelWindow::upperProfile() {
     const std::vector<int> sel = m_wire ? m_wire->selectedContours() : std::vector<int>();
     if (sel.size() != 1 || !(m_drawing.items[size_t(sel[0])].closed || m_drawing.items[size_t(sel[0])].isCircle)) {
@@ -1347,6 +1371,45 @@ int TelWindow::selfTest() {
         check(pd->selected().size() == had, QStringLiteral("3B seçim: tıklanan matris girmedi"));
         show(pd, QStringLiteral("tel-3b-sec"));
         delete pd;
+        // Sıfır noktası: örnek plakada delik merkezi
+        {
+            clearUndo();
+            wire::Settings before = m_wire->currentSettings();
+            m_wire->setClamps({{{-8, 50}}}, before.headDia, before.headGap);
+            m_wire->setStarts({{1, {45, 50}}}, 0);
+            settleUndo();
+            const std::vector<int> chosen = m_wire->cutItems();
+            const QString nc = m_wire->ncText();
+            const QPointF hole = m_drawing.items[4].center;
+            const std::vector<wire::Cut> was = m_wire->cuts();
+            wireui::ZeroDialog zd(m_drawing, {}, m_wire->drawingZero(), this);
+            check(m_drawing.items[4].isCircle && zd.clickAt(hole + QPointF(0.3, 0.2), 1) && zd.zero() == hole, QStringLiteral("sıfır noktası: delik merkezine oturmadı"));
+            show(&zd, QStringLiteral("tel-sifir"));
+            zd.setCorner(1, 1);
+            QPointF lo, hi;
+            m_drawing.bounds(lo, hi);
+            check(std::hypot(zd.zero().x() - (lo.x() + hi.x()) / 2, zd.zero().y() - (lo.y() + hi.y()) / 2) < 1e-6, QStringLiteral("sıfır noktası: plaka ortası"));
+            zd.setCorner(0, 0);
+            check(std::hypot(zd.zero().x(), zd.zero().y() - 100) < 1e-6, QStringLiteral("sıfır noktası: sol üst köşe"));
+            setZero(hole);
+            settleUndo();
+            const wire::Settings s = m_wire->currentSettings();
+            check(m_wire->cutItems() == chosen && std::hypot(m_drawing.items[4].center.x(), m_drawing.items[4].center.y()) < 1e-9, QStringLiteral("sıfır noktası: çizim kaymadı ya da seçim değişti"));
+            check(s.clamps.size() == 1 && std::hypot(s.clamps[0].at.x() + 8 + hole.x(), s.clamps[0].at.y() - 50 + hole.y()) < 1e-9, QStringLiteral("sıfır noktası: pabuç kaymadı"));
+            check(m_wire->cuts().size() == was.size(), QStringLiteral("sıfır noktası: kontur sayısı değişti"));
+            for (const wire::Cut &a : was)
+                for (const wire::Cut &b : m_wire->cuts())
+                    if (a.item == b.item && a.cont == b.cont) check(std::hypot(b.start.x() + hole.x() - a.start.x(), b.start.y() + hole.y() - a.start.y()) < 1e-6, QStringLiteral("sıfır noktası: giriş yeri kaymadı"));
+            check(m_wire->ncText() != nc && !m_undo.empty() && m_undo.back().label == QStringLiteral("sıfır noktası"), QStringLiteral("sıfır noktası: geri al adımı yok"));
+            check(std::hypot(m_wire->drawingZero().x() + hole.x(), m_wire->drawingZero().y() + hole.y()) < 1e-9, QStringLiteral("sıfır noktası: eski yeri unutuldu"));
+            m_wire->showGeneral();
+            show(this, QStringLiteral("tel-sifir-sonra"));
+            stepUndo(m_undo, m_redo, QStringLiteral("Geri alındı"));
+            check(m_wire->ncText() == nc, QStringLiteral("sıfır noktası geri alınınca kod aynı değil"));
+            stepUndo(m_redo, m_undo, QStringLiteral("Yinelendi"));
+            setZero(m_wire->drawingZero());
+            check(m_wire->ncText() == nc, QStringLiteral("çizimin kendi sıfırına dönünce kod aynı değil"));
+        }
         // Küçük daire giriş deliği: plakasız matris, tıklama girişi değiştirmez, TP ile ağızlı kesim
         m_drawing = Drawing2D();
         m_drawing.items = {rectPl(0, 0, 60, 40, 6), circlePl(30, 30, 1), rectPl(100, 0, 130, 30, 0), circlePl(110, 10, 3)};

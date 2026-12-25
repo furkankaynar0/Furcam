@@ -113,7 +113,7 @@ WireSimDialog::WireSimDialog(const Drawing2D &d, std::vector<wire::Cut> cuts, co
     {
         auto *sv = new QVBoxLayout(m_side);
         sv->setContentsMargins(0, 0, 0, 0);
-        auto *l = new QLabel(QStringLiteral("X ve Y pabucun ortasıdır, çizimin sıfırına göre. Çıkıntı parça yüzünden ölçülür. Alttaki, parçanın altındaki altlıktır."));
+        auto *l = new QLabel(QStringLiteral("X ve Y pabucun ortasıdır, X0 Y0 noktasına göre. Çıkıntı parça yüzünden ölçülür. Alttaki, parçanın altındaki altlıktır."));
         l->setWordWrap(true);
         sv->addWidget(l);
         m_table = new QTableWidget(0, 6);

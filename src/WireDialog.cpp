@@ -30,6 +30,7 @@
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -439,7 +440,15 @@ WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(pare
     left->addWidget(tg);
     // ---- Açılı kesim ----
     auto *ax = new QGroupBox(QStringLiteral("Parça ve duvar"));
-    auto *af = new QFormLayout(ax);
+    auto *af = new QGridLayout(ax);
+    af->setColumnStretch(1, 1);
+    // Izgara: QFormLayout satır gizlenince (Qt 6) bellek dışına yazıyor
+    const auto axRow = [this, af](QWidget *label, QWidget *field) {
+        const int r = af->rowCount();
+        af->addWidget(label, r, 0);
+        af->addWidget(field, r, 1);
+        m_axLabel[field] = label;
+    };
     m_axes = new QComboBox;
     m_axes->addItems({QStringLiteral("2 eksen (dik kesim)"), QStringLiteral("Sabit açı (konik)"),
                       QStringLiteral("4 eksen: üst / alt farklı profil (XYUV, STL)"), QStringLiteral("Ağız düz, altı konik (matris)")});
@@ -454,19 +463,29 @@ WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(pare
     m_uv->addItems({QStringLiteral("U V = üst − alt (fark)"), QStringLiteral("U V = üst profil koordinatı")});
     m_axInfo = new QLabel;
     m_axInfo->setWordWrap(true);
-    af->addRow(QStringLiteral("Parça kalınlığı"), m_thick);
-    af->addRow(QStringLiteral("Duvar"), m_axes);
+    axRow(new QLabel(QStringLiteral("Parça kalınlığı")), m_thick);
+    axRow(new QLabel(QStringLiteral("Duvar")), m_axes);
+    {
+        auto *zr = new QHBoxLayout;
+        m_zeroInfo = new QLabel;
+        auto *zb = new QPushButton(QStringLiteral("Seç…"));
+        zb->setToolTip(QStringLiteral("Programın X0 Y0 noktasını çizimden seç"));
+        zr->addWidget(m_zeroInfo, 1);
+        zr->addWidget(zb);
+        connect(zb, &QPushButton::clicked, this, [this] { emit zeroRequested(); });
+        af->addWidget(new QLabel(QStringLiteral("Sıfır noktası")), 0, 0);
+        af->addLayout(zr, 0, 1);
+    }
     m_landTp = dspin(0, 1000, 2, 1, QStringLiteral(" mm"));
     m_landTp->setKeyboardTracking(false);
     m_landTp->setToolTip(QStringLiteral("Açının başladığı yükseklik. Parça 50 mm iken 45 yazılırsa üstte 5 mm düz ağız kalır."));
     m_landTpText = new QLabel;
-    af->addRow(m_landTpText, m_landTp);
-    af->addRow(QStringLiteral("Ağız boyu"), m_land);
-    af->addRow(QStringLiteral("Konik açı"), m_taper);
-    af->addRow(QStringLiteral("Ağız yeri"), m_landSide);
-    af->addRow(QStringLiteral("U V biçimi"), m_uv);
-    af->addRow(m_axInfo);
-    m_axForm = af;
+    axRow(m_landTpText, m_landTp);
+    axRow(new QLabel(QStringLiteral("Ağız boyu")), m_land);
+    axRow(new QLabel(QStringLiteral("Konik açı")), m_taper);
+    axRow(new QLabel(QStringLiteral("Ağız yeri")), m_landSide);
+    axRow(new QLabel(QStringLiteral("U V biçimi")), m_uv);
+    af->addWidget(m_axInfo, af->rowCount(), 0, 1, 2);
     left->insertWidget(0, ax);
     auto *lg = new QGroupBox(QStringLiteral("Kesilecek konturlar"));
     m_listGroup = lg;
@@ -798,6 +817,13 @@ void WireDialog::setStarts(const std::map<int, QPointF> &starts, double dia) {
 void WireDialog::setThickness(double mm) { m_thick->setValue(mm); }
 void WireDialog::setLandTp(double mm) { m_landTp->setValue(mm); }
 void WireDialog::armStartPick() { m_startPick->setChecked(true); }
+
+void WireDialog::moveDrawing(QPointF by) {
+    for (auto &[i, p] : m_starts) p += by;
+    for (wire::Clamp &c : m_clamps) c.at += by;
+    m_zero += by;
+    rebuild();
+}
 
 double WireDialog::startHoleMax() const { return m_startAuto->isChecked() ? m_startMax->value() : 0; }
 
@@ -1153,6 +1179,7 @@ QJsonObject WireDialog::state() const {
     for (int i : cutItems()) items.append(i);
     for (const auto &[i, p] : m_starts) starts.append(QJsonArray{i, p.x(), p.y()});
     o["thick"] = m_thick->value();
+    o["zero"] = QJsonArray{m_zero.x(), m_zero.y()};
     o["startAuto"] = m_startAuto->isChecked();
     o["startMax"] = m_startMax->value();
     o["alternate"] = m_alt->isChecked();
@@ -1208,6 +1235,7 @@ void WireDialog::restoreState(const QJsonObject &o) {
     m_startAuto->setChecked(o.value("startAuto").toBool());  // eski projede küçük daireler kesiliyordu
     num(m_startMax, "startMax");
     m_drawnDia = -1;
+    m_zero = QPointF(o.value("zero").toArray().at(0).toDouble(), o.value("zero").toArray().at(1).toDouble());
     m_startPick->setChecked(false);
     const QJsonArray passes = o.value("passes").toArray();
     if (!passes.isEmpty()) {
@@ -1513,6 +1541,7 @@ void WireDialog::rebuild() {
         if (!f.starts.empty()) notes << QStringLiteral("%1 küçük daire giriş deliği sayıldı, ayrıca kesilmez.").arg(f.circles.size());
         if (f.crowded) notes << QStringLiteral("%1 konturun içinde birden çok küçük daire var, giriş deliği seçilemedi: daireler kesilir. Fazlasının işaretini kaldır ya da Girişi elle seç.").arg(f.crowded);
     }
+    m_zeroInfo->setText(std::hypot(m_zero.x(), m_zero.y()) < 1e-9 ? QStringLiteral("Çizimin kendi sıfırı") : QStringLiteral("Seçildi"));
     const wire::Settings s = settings();
     std::vector<wire::Cut> cuts = ids.empty() ? std::vector<wire::Cut>{} : wire::plan(m_drawing, s, ids, &notes, starts);
     m_nc = cuts.empty() ? QString() : wire::post(cuts, s, &m_marks);
@@ -1539,7 +1568,7 @@ void WireDialog::rebuild() {
         info += QStringLiteral(" (gece %1, bağlar %2)").arg(wireui::minutesText(program.nightMin), wireui::minutesText(program.dayMin));
         if (day) notes << QStringLiteral("%1 konturda bağ bırakılamıyor (4 eksen, ağızlı kesim ya da çizgi üstü): bağlarla birlikte gündüz kesilir.").arg(day);
     }
-    info += QStringLiteral(". Koordinatlar çizimin sıfırına göre.");
+    info += QStringLiteral(". Koordinatlar X0 Y0 noktasına göre.");
     const bool step = s.axes == wire::Axes::Step;
     m_taper->setEnabled(s.axes == wire::Axes::Taper || step);
     m_land->setEnabled(step);
@@ -1551,13 +1580,13 @@ void WireDialog::rebuild() {
         const bool own = wire::setStepPlanes(p);
         m_tp->setEnabled(!own);
         m_tn->setEnabled(!own);
-        m_planeInfo->setVisible(own);
-        if (own) m_planeInfo->setText(QStringLiteral("Ağızlı kesimde programa TP %1, TN %2 yazılır (Genel sekmesindeki kalınlık ve ağızdan).").arg(p.tp, 0, 'g', 6).arg(p.tn, 0, 'g', 6));
+        m_planeInfo->setText(!own ? QStringLiteral("TP ve TN tabladan ölçülür.") : QStringLiteral("Ağızlı kesimde programa TP %1, TN %2 yazılır (Genel sekmesindeki kalınlık ve ağızdan).").arg(p.tp, 0, 'g', 6).arg(p.tn, 0, 'g', 6));
     }
     m_uv->setEnabled(s.axes == wire::Axes::Xyuv);
-    for (QWidget *w : std::initializer_list<QWidget *>{m_landTp, m_land, m_landSide}) m_axForm->setRowVisible(w, step);
-    m_axForm->setRowVisible(m_taper, step || s.axes == wire::Axes::Taper);
-    m_axForm->setRowVisible(m_uv, s.axes == wire::Axes::Xyuv);
+    const auto showRow = [this](QWidget *w, bool on) { m_axLabel[w]->setVisible(on), w->setVisible(on); };
+    for (QWidget *w : std::initializer_list<QWidget *>{m_landTp, m_land, m_landSide}) showRow(w, step);
+    showRow(m_taper, step || s.axes == wire::Axes::Taper);
+    showRow(m_uv, s.axes == wire::Axes::Xyuv);
     {
         const bool sod = s.machine == wire::Machine::Sodick;
         QString t;
