@@ -23,6 +23,7 @@
 #include "RibbonIcons.h"
 #include "Art.h"
 #include "Theme.h"
+#include <QEventLoop>
 #include <QMenu>
 #include <QToolButton>
 #include "Theme.h"
@@ -30,6 +31,7 @@
 #include "WireContour.h"
 #include "WirePick.h"
 #include "WireDialog.h"
+#include "WireDbFind.h"
 
 #include <QAction>
 #include <QApplication>
@@ -1172,6 +1174,33 @@ void TelWindow::contourDemo(int page) {
     if (page == 3) QTimer::singleShot(300, m_wire, [this] { m_wire->editContours({1}); });
     if (page == 4) QTimer::singleShot(300, m_wire, [this] { m_wire->editHoles(); });
     if (page == 5) m_wire->setClamps({{{-8, 50}}, {{160, 90}, 60, 25, 20}}, 40, 0.1);
+}
+
+void TelWindow::findDatabase(const QStringList &where) {
+    if (!m_dbFinder) {
+        m_dbFinder = new wiredb::Finder(this);
+        connect(m_dbFinder, &wiredb::Finder::found, this, [this](bool sodick, const QString &file) {
+            statusBar()->showMessage(QStringLiteral("Kesim koşulu veritabanı bulundu, alınıyor: %1").arg(QDir::toNativeSeparators(file)), 60000);
+            if (m_wire) m_wire->dbSearch(sodick, file);
+        });
+        connect(m_dbFinder, &wiredb::Finder::done, this, [this](bool sodick, bool ok) {
+            statusBar()->showMessage((ok ? QStringLiteral("%1 koşul tablosu hazır: Kesim > Koşullar") : QStringLiteral("%1 koşul veritabanı okunamadı: Koşullar'dan kendin seç"))
+                                         .arg(sodick ? QStringLiteral("Sodick") : QStringLiteral("Mitsubishi")), 15000);
+            if (m_wire) m_wire->dbArrived(sodick, ok);
+        });
+    }
+    m_dbFinder->start(where.isEmpty() ? wiredb::roots() : where);
+}
+
+int TelWindow::databaseTest(const QString &dir) {
+    loadSample();
+    if (!m_wire) return 2;
+    QEventLoop loop;
+    findDatabase({dir});
+    connect(m_dbFinder, &wiredb::Finder::finished, &loop, &QEventLoop::quit);
+    QTimer::singleShot(60000, &loop, &QEventLoop::quit);
+    loop.exec();
+    return wiredb::ready(wiredb::csvPath(true)) && m_wire->dbRows() > 0 ? 0 : 1;
 }
 
 int TelWindow::selfTest() {

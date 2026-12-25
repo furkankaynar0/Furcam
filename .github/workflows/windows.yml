@@ -166,8 +166,13 @@ jobs:
       - name: Tel koşul veritabanı aktarma sınaması (32 bit PowerShell, Jet)
         shell: pwsh
         run: |
-          & "$env:SystemRoot\SysWOW64\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File tools/tel-kosul-sinama.ps1
+          & "$env:SystemRoot\SysWOW64\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File tools/tel-kosul-sinama.ps1 -Keep "$env:RUNNER_TEMP\kosul"
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          $env:QT_OPENGL = 'software'
+          $p = Start-Process -FilePath dist/FurCAM/FurCamTel.exe -ArgumentList '--dbtest', "$env:RUNNER_TEMP\kosul" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Host 'ZAMAN AŞIMI' }
+          Write-Host "Çıkış kodu: $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { exit 1 }
 
       - name: Başlangıç ekranı sınaması (son dosyalar listesi durağan mı)
         shell: pwsh

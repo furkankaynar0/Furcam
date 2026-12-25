@@ -335,7 +335,7 @@ Sonraki tahminler, tezgah kağıdı ve maliyet bu ölçümlere göre düzelir. B
 
 @ kosul-w | W | Kesim | Kesim değerleri: malzeme, tel, kafalar | - | sodick mdb veritabanı koşul ofset water open close üst kafa havada g104 köşe bsa açı telafisi
 Kesim değerleri malzemeye, tele, kalınlığa ve kafaların parçaya uzaklığına göre değişir.
-1 **Koşullar** sekmesinde bir kere **Veritabanını Aktar (.mdb)…** ile tezgahın tablosunu al.
+1 Tezgahın tablosunu (Sodick.mdb / Mitsubishi.mdb) program açılınca kendisi bulup alır: masaüstüne ve EdgeCAM klasörüne bakar. Bulamazsa **Koşullar** sekmesinde **Veritabanını Aktar (.mdb)…** ile sen seç.
 2 **Malzeme**, **Tel**, **Kalınlık** ve **Kafalar**'ı seç. Pasolar, koşullar ve ofsetler hemen dolar.
 3 Paso sayısı ve yüzey için tabloda satıra tıkla.
 - Parça kalınlığını değiştirince koşul tablodaki en yakın kalınlığa geçer. Elle değer yazdıysan üstüne yazılmaz.
@@ -343,7 +343,7 @@ Kesim değerleri malzemeye, tele, kalınlığa ve kafaların parçaya uzaklığ�
 - **Köşe stratejisi:** kaba pasoda G104 X yazar, çıkıştan sonra G105 ile kapatır.
 - **A °:** dik kesimde açı telafisi, tablodan gelir. 0 ise yazılmaz.
 - Süre tahmini de tablodaki kesim hızından hesaplanır.
-- Tabloyu v0.103'ten önce aktardıysan yeniden aktar: açı telafisi ve hız eskisinde yok.
+- Eskiden aktarılmış tabloda açı telafisi ve hız yoksa program dosyayı bulup yeniler.
 ! G54'süz programda tezgahta doğru iş sıfırının seçili olduğunu kontrol et.
 
 @ kontur-w | W | Kesim | Kontura özel ayar | - | q-vic heart nc tek kontur ayrı paso koşul yön özel aynı ölçü

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.103.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.104.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -93,6 +93,8 @@ add_library(furcamcore STATIC
   src/PathOptions.cpp
   src/PathTransform.cpp
   src/WireEdm.cpp
+  src/WireDbFind.cpp
+  src/WireDbFind.h
   src/WireClamp.cpp
   src/WireProgram.cpp
   src/WireSim.cpp

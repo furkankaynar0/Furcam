@@ -4,6 +4,7 @@
 #include "WireContour.h"
 #include "WirePick.h"
 #include "WireDialog.h"
+#include "WireDbFind.h"
 #include "NcSaveCheck.h"
 #include "SafeFile.h"
 #include "Art.h"
@@ -1385,10 +1386,22 @@ void WireDialog::machineChanged() {
 // ---------------- koşul veritabanı ----------------
 
 QString WireDialog::dbCsvPath() const {
-    if (qEnvironmentVariableIsSet("FURCAM_TELDB")) return qEnvironmentVariable("FURCAM_TELDB");  // sınama
-    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    QDir().mkpath(dir);
-    return dir + (m_machine->currentIndex() == 0 ? QStringLiteral("/tel-kosul-sodick.csv") : QStringLiteral("/tel-kosul-mitsubishi.csv"));
+    return wiredb::csvPath(m_machine->currentIndex() == 0);
+}
+
+void WireDialog::dbSearch(bool sodick, const QString &file) {
+    if (sodick != (m_machine->currentIndex() == 0)) return;
+    m_dbInfo->setText(QStringLiteral("Koşul veritabanı bulundu, alınıyor: %1. Bu sırada çalışmaya devam edebilirsin.").arg(QDir::toNativeSeparators(file)));
+}
+
+void WireDialog::dbArrived(bool sodick, bool ok) {
+    if (sodick != (m_machine->currentIndex() == 0)) return;
+    if (ok) {
+        loadDb();
+        m_dbInfo->setText(QStringLiteral("Koşul tablosu bu bilgisayardan kendiliğinden alındı. ") + m_dbInfo->text());
+    } else {
+        m_dbInfo->setText(QStringLiteral("Bulunan koşul veritabanı okunamadı. Dosyayı düğmeyle kendin seç."));
+    }
 }
 
 void WireDialog::importDb() {
@@ -1407,33 +1420,23 @@ void WireDialog::importDb() {
         return;
     }
 #ifdef Q_OS_WIN
-    // Jet OLEDB yalnız 32 bit: aktarıcı betik 32 bit PowerShell ile çalışır, .mdb'nin kopyasını okur.
-    const QString script = QDir::temp().filePath(QStringLiteral("furcam-tel-kosul-aktar.ps1"));
-    QFile::remove(script);
-    QFile::copy(QStringLiteral(":/tel-kosul-aktar.ps1"), script);
-    QFile::setPermissions(script, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-    const QString ps = QDir(qEnvironmentVariable("SystemRoot", QStringLiteral("C:\\Windows"))).filePath(QStringLiteral("SysWOW64/WindowsPowerShell/v1.0/powershell.exe"));
-    QProcess proc;
-    proc.setProgram(QFileInfo::exists(ps) ? ps : QStringLiteral("powershell.exe"));
-    proc.setArguments({QStringLiteral("-NoProfile"), QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"), QStringLiteral("-File"), script,
-                       QStringLiteral("-Mdb"), QDir::toNativeSeparators(mdb), QStringLiteral("-Out"), QDir::toNativeSeparators(out),
-                       QStringLiteral("-Like"), sod ? QStringLiteral("%VZ%,%VL%") : QStringLiteral("FX%")});
+    QProcess *proc = wiredb::startExport(mdb, out, sod, this);
     QProgressDialog pd(QStringLiteral("Koşul veritabanı aktarılıyor… (büyük dosyada birkaç dakika sürebilir)"), QString(), 0, 0, this);
     pd.setWindowModality(Qt::WindowModal);
     pd.setMinimumDuration(0);
     pd.show();
-    proc.start();
-    while (!proc.waitForFinished(100)) {
+    while (!proc->waitForFinished(100)) {
         QCoreApplication::processEvents();
-        if (proc.state() == QProcess::NotRunning) break;
+        if (proc->state() == QProcess::NotRunning) break;
     }
     pd.close();
-    const QString log = QString::fromLocal8Bit(proc.readAllStandardOutput() + proc.readAllStandardError()).trimmed();
-    if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0 || !log.contains(QLatin1String("OK"))) {
+    QString log;
+    const bool ok = wiredb::exported(proc, &log);
+    proc->deleteLater();
+    if (!ok) {
         QMessageBox::warning(this, windowTitle(), QStringLiteral("Veritabanı aktarılamadı.\n\n%1").arg(log.left(1500)));
         return;
     }
-    QFile::remove(script);
     loadDb();
 #else
     QMessageBox::information(this, windowTitle(), QStringLiteral(".mdb aktarma yalnız Windows'ta çalışır (32 bit Jet sürücüsü). CSV seçebilirsiniz."));
