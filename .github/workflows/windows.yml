@@ -163,6 +163,12 @@ jobs:
           Write-Host "Çıkış kodu: $($p.ExitCode)"
           if ($p.ExitCode -ne 0) { exit 1 }
 
+      - name: Tel koşul veritabanı aktarma sınaması (32 bit PowerShell, Jet)
+        shell: pwsh
+        run: |
+          & "$env:SystemRoot\SysWOW64\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File tools/tel-kosul-sinama.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
       - name: Başlangıç ekranı sınaması (son dosyalar listesi durağan mı)
         shell: pwsh
         run: |

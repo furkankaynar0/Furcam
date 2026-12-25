@@ -31,6 +31,7 @@ struct Pass {
     int e = 0;        // Mitsubishi E koşul no
     double feed = 0;  // Mitsubishi F
     double off = 0;   // telafi (mm)
+    double tilt = 0;  // Sodick, dik kesim: açı telafisi (derece), 0 yok
 };
 
 // Kontura özel ayarlar: her kontur kendi kesim tipini, pasolarını, girişini, bağını ve açısını taşıyabilir.
@@ -44,6 +45,7 @@ struct ContourSettings {
     double feed = 2.5;
     double offApproach = 0.01;  // H000 (giriş telafisi, mm)
     double offCut = 0.145;      // H001 (kesim telafisi, mm: tel yarıçapı + kıvılcım aralığı)
+    double tiltCut = 0;         // Sodick: kaba pasoda dik kesimin açı telafisi (derece): G42 G52 .. A0.002 .. A0.0 G40 G50
     std::vector<Pass> skims;    // boşsa tek paso
     bool alternate = false;     // ince pasolar gidiş dönüş: çift pasolar ters yönde (tutma bağında zaten öyledir)
     bool stopForCore = true;    // kaba pasodan sonra M00: göbeği (düşen parçayı) almak için
@@ -105,6 +107,11 @@ struct Settings : ContourSettings {
     int uvMode = 0;
     // Sodick 4 eksen: 0 iki profil aynı satırda (G141 / G142, "TP düzlemi : TN düzlemi"), 1 G74 ve X Y U V
     int dualFormat = 0;
+    // Sodick program biçimi: 0 VZ300L örneği (34KLP2.nc: G54, G00 X0 Y0, N10 N20..),
+    // 1 EdgeCAM 2026 örneği (par20.nc: N1 N2.., TP TN işlemin içinde, G54 yok). C ve H satırları ikisinde aynı
+    int sodickStyle = 0;
+    // Sodick köşe stratejisi: kaba pasoda G104 X<değer> .. G105 (50x50 örneği: X1.0); 0 kapalı
+    double corner = 0;
     // Mitsubishi konik: 0 açı hareket satırında (G41 G01 X Y A1. H1), 1 ayrı satırda G51 / G52 A
     int taperFormat = 0;
     bool taperFlip = false;   // Mitsubishi A'nın işareti ters (denemede tel öbür yana yatarsa)
@@ -280,6 +287,8 @@ struct CondPass {
     int e = 0;          // Mitsubishi E (Power_Register)
     double feed = 0;    // mm/dk
     QString cond;       // Sodick: 17 ham değer (boşlukla)
+    double tilt = 0;    // dik kesimin açı telafisi (derece)
+    double speed = 0;   // beklenen kesim hızı (mm/dk): tablodaki aralığın ortası, 0 bilinmiyor
     QString ints;       // MC_Dependant_Ints (Sodick: sayı, WC, pompa, WP; Mitsubishi: sayı, yıkama 1 düşük / 2 yüksek, ...)
 };
 
@@ -289,10 +298,15 @@ struct Recipe {
     int wireType = 0;
     double wireDia = 0, thickness = 0, ra = 0;
     int cuts = 0;
+    bool full = false;  // dosyada açı telafisi ve hız sütunları var (v0.103'ten önce aktarılanda yok)
     std::vector<CondPass> passes;  // cutNo sırasıyla (yaklaşma varsa en sonda, 100)
     const CondPass *pass(int cutNo) const;
+    // Kılavuz kafalarının parçaya uzaklığı (kesim özelliğinden): 0 yapışık, 1 üst havada, 2 alt havada, 3 ikisi havada, 4 bilinmiyor
+    int head() const;
+    QString water() const;  // kesim özelliğinin kafa dışında kalanı (ör. "Water3-33")
     QString label() const;
 };
+QString headName(int head);
 
 // CSV okuma. Hatalıysa boş döner ve error doldurulur.
 std::vector<Recipe> loadRecipes(const QString &csvPath, QString *error = nullptr);
@@ -300,6 +314,8 @@ std::vector<Recipe> loadRecipes(const QString &csvPath, QString *error = nullptr
 // Sodick koşul satırı: 17 ham sayıyı tezgah biçimine çevir
 // ("12.0 13.0 2215.0 ..." -> "012 013 2215 000 240 +040.0 8.0 0045 0 000 0000 025 160 130 045 0000 00")
 QString sodickCond(const QString &raw17);
+// Elle ya da başka programdan yazılmış C satırını tezgahın biçimine getirir: 17 alan (sonda BSA varsa atılır), SK iki hane
+QString condLine(const QString &cond);
 
 // Reçeteyi ayarlara uygula: Sodick C000/H000 + C001..; Mitsubishi E/F/H pasoları
 void applyRecipe(const Recipe &r, Settings &s);

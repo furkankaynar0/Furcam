@@ -4789,7 +4789,7 @@ static void testTrials(const QString &dir) {
     }
     CHECK(trial::code(QStringLiteral("dort-eksen"), m).contains(QStringLiteral("G93\nG1 X30. A180. F10.\nG94")));
     CHECK(trial::code(QStringLiteral("coklu-g541"), m).contains(QStringLiteral("G54.1 P2")) && trial::code(QStringLiteral("coklu-g52"), m).contains(QStringLiteral("\nG56\n")));
-    CHECK(trial::code(QStringLiteral("tel-konik-a"), m).contains(QStringLiteral(" A1")) && trial::items(trial::Program::Wire).size() == 6);
+    CHECK(trial::code(QStringLiteral("tel-konik-a"), m).contains(QStringLiteral(" A1")) && trial::items(trial::Program::Wire).size() == 7);
     // Uyarı: denenmedi, sorun var, çalıştı
     const QString nc = QStringLiteral("G0 X0. Y0.\n(M98 H1 YORUM)\nG54.1 P1\nM30");
     const QString id = QStringLiteral("coklu-g541");
@@ -8264,6 +8264,125 @@ static void testWireEdm() {
             const QString fx = wire::post(cuts, ms);
             CHECK(fx.contains(QStringLiteral("H2=.17 \r\n")) && fx.contains(QStringLiteral("E1332 F4.4 ")) && fx.contains(QStringLiteral(" H2 \r\n")) && fx.count(QStringLiteral("M00 ")) == 2);
         }
+    }
+    // Furkan'ın EdgeCAM 2026 Sodick örnekleri: Ø20 dişi (açı telafili) ve 50x50 (köşe stratejili), 15 mm
+    {
+        const auto body = [](const QString &nc) {
+            QStringList v;
+            for (QString l : nc.split(QStringLiteral("\r\n"))) {
+                const bool c = l.startsWith(QLatin1Char('C')) || l.startsWith(QLatin1Char('H')) || l.startsWith(QLatin1Char('N'));
+                if (c) v << l.simplified().replace(QStringLiteral(" ;"), QStringLiteral(";"));
+            }
+            return v;
+        };
+        const auto same = [&](const QString &nc, const QStringList &want) {
+            const QStringList got = body(nc);
+            CHECK(got == want);
+            for (int i = 0; i < std::max(got.size(), want.size()); ++i)
+                if (got.value(i) != want.value(i)) { qWarning("par20 satir %d: '%s' != '%s'", i, qPrintable(got.value(i)), qPrintable(want.value(i))); break; }
+            const nc::Program pr = nc::read(nc, nc::Dialect::Wire);
+            CHECK(pr.issues.empty());
+            CHECK(pr.cutBounds.max.x() < 25.01 && pr.cutBounds.min.x() < -9.99);
+        };
+        wire::Settings p = wire::defaults(wire::Machine::Sodick);
+        p.programName = QStringLiteral("PAR20");
+        p.sodickStyle = 1;
+        p.stopForCore = false;
+        p.tp = 15;
+        p.condApproach = QStringLiteral("008 015 2215 000 270 +050.0 8.0 0080 0 000 0000 025 160 080 040 0000 00");
+        p.condCut = QStringLiteral("013 013 3215 000 440 +027.0 8.0 0078 0 000 0000 025 160 115 063 0000 00");
+        p.offCut = 0.168;
+        p.tiltCut = 0.002;
+        Drawing2D a;
+        Polyline2D ci;
+        ci.isCircle = ci.closed = true;
+        ci.diameter = 20;
+        appendArc(ci.pts, {}, 10, 0, 6.283185307179586, true, 0.01);
+        a.items = {ci};
+        same(wire::post(wire::plan(a, p), p), {
+            "C000 = 008 015 2215 000 270 +050.0 8.0 0080 0 000 0000 025 160 080 040 0000 00;", "C001 = 013 013 3215 000 440 +027.0 8.0 0078 0 000 0000 025 160 115 063 0000 00;",
+            "H000 = + 000000.0100 (OP1-APPROACH);", "H001 = + 000000.1680 (OP1-CUT1);",
+            "N1 G90;", "N2 T94;", "N3 (2 AXIS PROFILING OF OP1-CUT1);", "N4 TP15.0;", "N5 TN0.0;", "N6 T91;", "N7 T94;", "N8 T84;", "N9 C000;", "N10 G42 G52 H000;", "N11 G01 X10.0 Y0.0;", "N12 C001;",
+            "N13 H001;", "N14 A0.002;", "N15 G02 X-10.0 Y0.0 I-10.0 J0.0;", "N16 G02 X10.0 Y0.0 I10.0 J0.0;", "N17 H000;", "N18 A0.0;", "N19 G40 G50 G01 X0.0 Y0.0;", "N20 T85;", "N21 T90;", "N22 M02;"});
+        // Kare: giriş örnekteki noktada (EdgeCAM'in seçtiği yer), tel sıfırda
+        p.condApproach = QStringLiteral("012 013 2215 000 240 +040.0 8.0 0065 0 000 0000 025 160 130 045 0000 00");
+        p.condCut = QStringLiteral("013 013 2215 000 244 +032.0 8.0 0065 0 000 0000 025 160 130 055 0000 00");
+        p.offCut = 0.159;
+        p.tiltCut = 0;
+        p.corner = 1;
+        Drawing2D b;
+        Polyline2D q5;
+        q5.closed = true;
+        q5.pts = {QPointF(-25, -25), QPointF(25, -25), QPointF(25, 25), QPointF(-25, 25)};
+        b.items = {q5};
+        auto cq = wire::plan(b, p, {}, nullptr, {{0, QPointF(5, -2.35242)}});
+        CHECK(cq.size() == 1);
+        if (cq.size() == 1) {
+            cq[0].start = QPointF(0, 0);
+            const QString nc = wire::post(cq, p);
+            same(nc, {
+                "C000 = 012 013 2215 000 240 +040.0 8.0 0065 0 000 0000 025 160 130 045 0000 00;", "C001 = 013 013 2215 000 244 +032.0 8.0 0065 0 000 0000 025 160 130 055 0000 00;",
+                "H000 = + 000000.0100 (OP1-APPROACH);", "H001 = + 000000.1590 (OP1-CUT1);",
+                "N1 G90;", "N2 T94;", "N3 (2 AXIS PROFILING OF OP1-CUT1);", "N4 TP15.0;", "N5 TN0.0;", "N6 T91;", "N7 T94;", "N8 T84;", "N9 C000;", "N10 G42 H000;", "N11 G01 X25.0 Y-2.35242;", "N12 C001;",
+                "N13 H001;", "N14 G104 X1.0;", "N15 G01 X25.0 Y-25.0;", "N16 G01 X-25.0 Y-25.0;", "N17 G01 X-25.0 Y25.0;", "N18 G01 X25.0 Y25.0;", "N19 G01 X25.0 Y-2.35242;", "N20 H000;",
+                "N21 G40 G01 X0.0 Y0.0;", "N22 G105;", "N23 T85;", "N24 T90;", "N25 M02;"});
+        }
+        // Üst kısım harfi harfine (Furkan'ın "normalde bu şekilde" dediği program), Ø20'de köşe stratejisi
+        {
+            QString nc = wire::post(wire::plan(a, p), p);
+            const QString top = QStringLiteral("(1);\r\n(PAR20);\r\n();\r\n(SODICK-PEPS NC MM);\r\n(           ON OFF   IP HRP MAO     SV   V   SF C PIK CTRL  WK  WT  WS  WP   PC SK);\r\n"
+                                               "C000   =   012 013 2215 000 240 +040.0 8.0 0065 0 000 0000 025 160 130 045 0000 00;\r\nC001   =   013 013 2215 000 244 +032.0 8.0 0065 0 000 0000 025 160 130 055 0000 00;\r\n();\r\n"
+                                               "H000   = + 000000.0100 (OP1-APPROACH)                                  ;\r\nH001   = + 000000.1590 (OP1-CUT1)                                      ;\r\n();\r\n();\r\n(ESTIMATED CYCLE TIME ");
+            CHECK(nc.startsWith(top));
+            CHECK(nc.endsWith(QStringLiteral("N13 H001;\r\nN14 G104 X1.0;\r\nN15 G02 X-10.0 Y0.0 I-10.0 J0.0;\r\nN16 G02 X10.0 Y0.0 I10.0 J0.0;\r\nN17 H000;\r\nN18 G40 G01 X0.0 Y0.0;\r\nN19 G105;\r\nN20 T85;\r\nN21 T90;\r\nN22 M02;\r\n\r\n")));
+        }
+        // İnce paso ve ikinci delik: yalnız telafisi olan pasoda A, köşe yalnız kaba pasoda, sonraki delik M03 / G00 ile
+        p.tiltCut = 0.002;
+        p.skims = {{p.condCut, 0, 0, 0.13, 0}};
+        Drawing2D two = a;
+        two.items.push_back(ci);
+        two.items[1].center = QPointF(50, 0);
+        for (QPointF &x : two.items[1].pts) x += QPointF(50, 0);
+        for (const bool tabs : {false, true}) {
+            p.tabs = tabs;
+            const QString nc = wire::post(wire::plan(two, p), p);
+            CHECK(nc.count(QStringLiteral(" A0.002;")) == nc.count(QStringLiteral(" A0.0;")) && nc.count(QStringLiteral(" A0.0;")) == nc.count(QStringLiteral("G40 G50 ")) && nc.count(QRegularExpression(QStringLiteral(" G5[12] H000;"))) == nc.count(QStringLiteral(" A0.0;")));
+            CHECK(nc.count(QStringLiteral("G104 X1.0;")) == nc.count(QStringLiteral("G105;")) && nc.count(QStringLiteral(" A0.0;")) >= 2 && nc.count(QStringLiteral("TP15.0;")) == 1);
+            CHECK(nc.count(QStringLiteral(" T91;")) == nc.count(QStringLiteral(" M03;")) + 1 && nc.contains(QStringLiteral("G00 X50.0 Y0.0;")));
+            CHECK(nc::read(nc, nc::Dialect::Wire).issues.empty());
+        }
+        // C satırı iki biçimde
+        CHECK(wire::condLine(p.condCut) == p.condCut && wire::condLine(p.condCut + QStringLiteral("0000 000000")) == p.condCut && wire::condLine(QStringLiteral("1 2 3")) == QStringLiteral("1 2 3"));
+        // Tablodan: açı telafisi, hız ve EdgeCAM'in süresi (17.6 dk) aynı çıkar
+        {
+            QTemporaryFile f;
+            CHECK(f.open());
+            f.write("FURCAM-TEL-KOSUL;1\nseq;machine;tech;material;wire_type;wire_dia_mm;wire;thickness_mm;cuts;nozzle;cutchar;surface;ra;cut_no;offset_mm;h;e;feed_mm_min;cond;ints;a_deg;reals\n"
+                    "1;X;T;Steel;1;0.25;B;15;1;4;Open;20 Ry;2.5;1;0.168;1;1;0;13.0 13.0 3215.0 0.0 440.0 27.0 8.0 78.0 0.0 0.0 0.0 25.0 160.0 115.0 63.0 0.0 0.0;3;0.002;4 4.2 5.2 31.0 8.5\n"
+                    "1;X;T;Steel;1;0.25;B;15;1;4;Open;20 Ry;2.5;100;0.01;0;0;0;8.0 15.0 2215.0 0.0 270.0 50.0 8.0 80.0 0.0 0.0 0.0 25.0 160.0 80.0 40.0 0.0 0.0;3;0.002;4 99.9 99.9 999.0 99.9\n");
+            f.close();
+            const auto rec = wire::loadRecipes(f.fileName());
+            CHECK(rec.size() == 1);
+            wire::Settings t = wire::defaults(wire::Machine::Sodick);
+            t.sodickStyle = 1;
+            t.tp = 15;
+            t.stopForCore = false;
+            if (!rec.empty()) wire::applyRecipe(rec[0], t);
+            CHECK(!rec.empty() && rec[0].full && rec[0].pass(100)->speed == 0 && t.tiltCut == 0.002);
+            const QString nc = wire::post(wire::plan(a, t), t);
+            CHECK(nc.contains(QStringLiteral("(ESTIMATED CYCLE TIME 17.6 MINS)")) && nc.contains(QStringLiteral("N14 A0.002;")) && nc.contains(QStringLiteral("013 013 3215 000 440 +027.0 8.0 0078 0 000 0000 025 160 115 063 0000 00;")));
+        }
+        // Kafa durumu EdgeCAM'deki özellik yazısından
+        wire::Recipe r;
+        const std::pair<const char *, int> heads[] = {{"Water3-33, Open-U", 1}, {"Water3, Open", 3}, {"Water3, Close", 0}, {"STD", 0}, {"Water3, Open-L", 2}, {"SPD, Open-D", 2}, {"STD_VL, Close", 0}, {"STD_VL, Open", 3}, {"Oil, Distanced", 3}, {"", 4}};
+        for (const auto &[t, h] : heads) {
+            r.cutChar = QString::fromLatin1(t);
+            CHECK(r.head() == h);
+        }
+        r.cutChar = QStringLiteral("Water3-33, Open-U");
+        CHECK(r.water() == QStringLiteral("Water3-33"));
+        const auto js = wire::contourFromJson(wire::contourToJson(p));
+        CHECK(js.tiltCut == p.tiltCut);
     }
     // Furkan'ın Mitsubishi FX30 örneği (121.NC): Ø10 delik, merkezden giriş
     {

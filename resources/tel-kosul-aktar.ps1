@@ -20,7 +20,7 @@ try {
 SELECT s.Sequence_PK, m.Description_DS AS MachName, s.Tech_Name, mat.Description_DS AS MatName,
        w.Wire_Type, w.Wire_Diameter, w.Description_DS AS WireName, s.Part_Thickness, s.Number_of_Cuts,
        s.Nozzle_Characteristics, s.Cutting_Characteristics, s.Surface_Finish, s.Ra,
-       c.Cut_number, c.Offset_Value, c.Offset_Register, c.Power_Register, c.Feedrate, c.MC_Dependant_Ints, c.MC_Dependant_Strings
+       c.Cut_number, c.Offset_Value, c.Offset_Register, c.Power_Register, c.Feedrate, c.MC_Dependant_Ints, c.MC_Dependant_Strings, __EXTRA__
 FROM ((((Cut AS c INNER JOIN [Sequence] AS s ON c.[Sequence] = s.Sequence_PK)
         INNER JOIN Machine AS m ON s.Machine = m.Machine_PK)
         INNER JOIN Material AS mat ON s.Material = mat.Material_PK)
@@ -32,7 +32,11 @@ ORDER BY s.Sequence_PK, c.Cut_number
     # -Like birden çok desen alabilir: "%VZ%,%VL%"
     $pats = @($Like.Split(",") | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })
     if ($pats.Count -eq 0) { $pats = @("%") }
-    $cmd.CommandText = $sql.Replace("__WHERE__", [string]::Join(" OR ", @($pats | ForEach-Object { "m.Description_DS LIKE ?" })))
+    # Açı telafisi (derece) ve kesim hızı aralığı; sütunları olmayan eski veritabanında boş geçilir
+    $extra = "c.Angle_Compensation, c.MC_Dependant_Reals"
+    $have = @($cn.GetOleDbSchemaTable([System.Data.OleDb.OleDbSchemaGuid]::Columns, @($null, $null, "Cut", $null)) | ForEach-Object { $_["COLUMN_NAME"] })
+    if (-not ($have -contains "Angle_Compensation" -and $have -contains "MC_Dependant_Reals")) { $extra = "NULL AS Angle_Compensation, NULL AS MC_Dependant_Reals" }
+    $cmd.CommandText = $sql.Replace("__EXTRA__", $extra).Replace("__WHERE__", [string]::Join(" OR ", @($pats | ForEach-Object { "m.Description_DS LIKE ?" })))
     $i = 0
     foreach ($p in $pats) { [void]$cmd.Parameters.AddWithValue("p$i", $p); $i++ }
     $r = $cmd.ExecuteReader()
@@ -42,7 +46,7 @@ ORDER BY s.Sequence_PK, c.Cut_number
     function Num($v) { if ($v -is [DBNull] -or $null -eq $v) { return "" }; return ([double]$v).ToString("0.######", $inv) }
     $sw = New-Object System.IO.StreamWriter($part, $false, (New-Object System.Text.UTF8Encoding($false)))
     $sw.WriteLine("FURCAM-TEL-KOSUL;1")
-    $sw.WriteLine("seq;machine;tech;material;wire_type;wire_dia_mm;wire;thickness_mm;cuts;nozzle;cutchar;surface;ra;cut_no;offset_mm;h;e;feed_mm_min;cond;ints")
+    $sw.WriteLine("seq;machine;tech;material;wire_type;wire_dia_mm;wire;thickness_mm;cuts;nozzle;cutchar;surface;ra;cut_no;offset_mm;h;e;feed_mm_min;cond;ints;a_deg;reals")
     $n = 0
     while ($r.Read()) {
         $cond = Clean $r["MC_Dependant_Strings"]
@@ -55,7 +59,8 @@ ORDER BY s.Sequence_PK, c.Cut_number
             (Clean $r["Wire_Type"]), $dia.ToString("0.###", $inv), (Clean $r["WireName"]), (Mm $r["Part_Thickness"]),
             (Clean $r["Number_of_Cuts"]), (Clean $r["Nozzle_Characteristics"]), (Clean $r["Cutting_Characteristics"]),
             (Clean $r["Surface_Finish"]), (Num $r["Ra"]), (Clean $r["Cut_number"]), (Mm $r["Offset_Value"]),
-            (Clean $r["Offset_Register"]), (Clean $r["Power_Register"]), (Mm $r["Feedrate"]), $cond, (Clean $r["MC_Dependant_Ints"]))
+            (Clean $r["Offset_Register"]), (Clean $r["Power_Register"]), (Mm $r["Feedrate"]), $cond, (Clean $r["MC_Dependant_Ints"]),
+            (Num $r["Angle_Compensation"]), (Clean $r["MC_Dependant_Reals"]))
         $sw.WriteLine([string]::Join(";", $fields))
         $n++
     }

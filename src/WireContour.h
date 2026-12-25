@@ -52,7 +52,7 @@ private:
     QDoubleSpinBox *m_lead, *m_angle, *m_leadR, *m_tabLen, *m_taper, *m_land, *m_tp, *m_noCoreDia;
     QCheckBox *m_tabs, *m_alt, *m_core, *m_noCore;
     QTableWidget *m_table2;
-    QComboBox *m_mat = nullptr, *m_wire = nullptr, *m_thick = nullptr, *m_recipe = nullptr;
+    QComboBox *m_mat = nullptr, *m_wire = nullptr, *m_thick = nullptr, *m_head = nullptr, *m_recipe = nullptr;
     QWidget *m_angleRow = nullptr;
     bool m_loading = false;
 };

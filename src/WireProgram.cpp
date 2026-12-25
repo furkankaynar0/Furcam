@@ -102,6 +102,11 @@ double runMinutes(const Run &r, const Cut &c, const Settings &s) {
     double L = pathLength(r.on, r.segs);
     if (r.pass > 1) return L / skimFeed(c.of(s), r.pass);
     if (r.plain) L += pathLength(c.start, c.rough);
+    if (s.machine == Machine::Sodick) {  // EdgeCAM gibi: giriş ve çıkış da aynı hızla sayılır
+        const QPointF end = r.segs.empty() ? r.on : r.segs.back().end;
+        L += r.lead.empty() ? std::hypot(r.on.x() - r.from.x(), r.on.y() - r.from.y()) : pathLength(r.from, r.lead);
+        L += std::hypot(r.out.x() - end.x(), r.out.y() - end.y());
+    }
     return s.areaRate > 0 ? L * partThickness(s) / s.areaRate : 0;
 }
 
