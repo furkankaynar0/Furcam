@@ -322,14 +322,38 @@ Sonraki tahminler, tezgah kağıdı ve maliyet bu ölçümlere göre düzelir. B
 @ unsur-w | W | Unsurlar | Kesilecek konturları seçme | W2 | matris zımba delik işaretle ağaç
 - Ağaçta işaretli konturlar kesilir. Seçtiğin kontur çizimde sarı görünür.
 - **Yalnız Matris**, **Yalnız Delik** ve **Yalnız Zımba** tek tıkla seçer.
-- Kontur görünmüyorsa çizimde ucu açık olabilir. Açık çizgi yalnız **Çizgi üstü** kesimde kullanılır.
+- Kontur görünmüyorsa çizimde ucu açık olabilir. Açık çizgi **Çizgi üstü** kesimde ya da kendi kontur ayarında **Tel solda / sağda** seçilince kesilir.
 
 @ kesim-w | W | Kesim | Kesim tipi, pasolar ve koşullar | W3 | ofset paso koşul sodick mitsubishi giriş başlangıç deliği konik
 - **Dişi / matris:** iç konturlar. **Erkek / zımba:** dış konturlar. **Çizgi üstü:** tel tam çizginin üstünden gider, ofset yok.
-- **Başlangıç deliği:** çizimde tıklayarak yerini ver, sağ tık geri alır.
+- **Genel** ve **Koşullar** sekmesi bütün konturlar içindir. Tek bir konturu ayrı ayarlamak için: {kontur-w}
 - **Koşul tablosu:** malzeme, kalınlık ve tel çapına göre pasolar ve ofsetler.
+- **İnce pasolar gidiş dönüş:** çift pasolar ters yönde kesilir, tel başa boş dönmez.
 - **Konik:** sabit açı. **4 eksen:** alt ve üst profil farklı. **Ağızlı matris:** kesen ağız düz, altı konik. {agiz-w}
 ! Konik ve 4 eksen programı tezgahta henüz denenmedi. Üst / alt düzlem yüksekliklerini kontrol et ve önce kısa programla dene: {deneme}
+
+@ kontur-w | W | Kesim | Kontura özel ayar | - | q-vic heart nc tek kontur ayrı paso koşul yön özel aynı ölçü
+Her kontur kendi kesim tipini, yönünü, pasolarını, koşulunu ve tutma bağını taşıyabilir.
+1 Kesim adımında **Konturlar** sekmesini aç.
+2 Listede ya da çizimde kontura çift tıkla.
+3 Ayarı değiştir, **Tamam**'a bas. Listede yanında **özel** yazar.
+- **Aynı ölçüdekilere uygula** ayarı benzer bütün konturlara verir. **Genel ayara dön** özel ayarı siler.
+- Listede kontur seçiliyken üstteki kesim kartları yalnız ona uygulanır.
+- Açık çizgide **Tel solda** ya da **Tel sağda** seçilirse ofsetli ve pasolu kesilir. Taraf, çizginin gidiş yönüne göredir.
+
+@ delik-w | W | Kesim | Başlangıç delikleri | - | tel deliği yer çap liste dxf excel hızlı delik
+1 **Başlangıç delikleri**'ne bas. Her konturun deliği X ve Y ile listelenir.
+2 Çizimde delikler küçük daire olarak duruyorsa **Çizimden tanı**'ya bas. Değilse X ve Y'yi yaz.
+3 **Delik listesi kaydet…** delme tezgahı için DXF ya da Excel listesi verir.
+- Genel ya da Koşullar sekmesi açıkken çizimde tıklayarak da yer verilir, sağ tık geri alır.
+
+@ sira-w | W | Kesim | Paso sırası ve zaman çizelgesi | - | esprit gece gündüz kaba ince sıra sürükle süre
+1 Kesim adımında **Paso sırası**'na bas.
+2 **Gece / gündüz**'ü seç: önce bütün kabalar kesilir, sonra göbekler ayrılır, sonra bütün ince pasolar kesilir.
+3 Sırayı değiştirmek için satırı sürükle.
+- Alttaki çizelgede sarı bölüm tezgahın başında olman gereken süredir.
+- Süreler tahmindir. **Koşullar > Kaba kesim hızı**'nı kendi tezgahına göre yaz.
+! Bu sıra tezgahta henüz denenmedi. Önce kısa programla dene: {deneme}
 
 @ gece | W | Kesim | Gece çalıştırma ve tutma bağı | - | göbek bağ m00 gece otomatik
 **Tutma bağı** açıkken göbekler küçük bir bağla durur ve düşmez. Tezgah bütün konturları keser, M00 ile durur, bağlar en sona kalır.

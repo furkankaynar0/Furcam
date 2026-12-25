@@ -4771,7 +4771,7 @@ static void testTrials(const QString &dir) {
             const QString c = trial::code(i.id, m);
             if (qEnvironmentVariableIsSet("FURCAM_DUMP")) std::fprintf(stderr, "==== %s\n%s\n", qPrintable(i.id), qPrintable(c));
             CHECK(!c.isEmpty() && i.prepare.size() >= 2 && !i.expect.isEmpty());
-            const bool silent = i.id == QStringLiteral("ters-aci") || i.id == QStringLiteral("tel-bag") || i.id == QStringLiteral("tel-agiz");  // koddan anlaşılmaz
+            const bool silent = i.id == QStringLiteral("ters-aci") || i.id == QStringLiteral("tel-bag") || i.id == QStringLiteral("tel-sira") || i.id == QStringLiteral("tel-agiz");  // koddan anlaşılmaz
             CHECK(silent ? used(i.program, c).filter(i.id).isEmpty() : used(i.program, c).contains(i.id));
             const nc::Program p = nc::read(c, dialect(i.program));
             CHECK(i.program == trial::Program::Mill || p.steps.size() >= 3);  // frezede takım Z'de başlangıca çıkar, yer bilinmez
@@ -4788,7 +4788,7 @@ static void testTrials(const QString &dir) {
     }
     CHECK(trial::code(QStringLiteral("dort-eksen"), m).contains(QStringLiteral("G93\nG1 X30. A180. F10.\nG94")));
     CHECK(trial::code(QStringLiteral("coklu-g541"), m).contains(QStringLiteral("G54.1 P2")) && trial::code(QStringLiteral("coklu-g52"), m).contains(QStringLiteral("\nG56\n")));
-    CHECK(trial::code(QStringLiteral("tel-konik"), m).contains(QStringLiteral(" A1")) && trial::items(trial::Program::Wire).size() == 5);
+    CHECK(trial::code(QStringLiteral("tel-konik-a"), m).contains(QStringLiteral(" A1")) && trial::items(trial::Program::Wire).size() == 6);
     // Uyarı: denenmedi, sorun var, çalıştı
     const QString nc = QStringLiteral("G0 X0. Y0.\n(M98 H1 YORUM)\nG54.1 P1\nM30");
     const QString id = QStringLiteral("coklu-g541");
@@ -6325,7 +6325,7 @@ static void testWireLand() {
             const QString nc = post(cuts, s);
             CHECK(nc.count(mc == Machine::Sodick ? QStringLiteral(" T91;") : QStringLiteral(" M20 ")) == 2);  // tel kontur başına bir kez takılır
             CHECK(nc.count(QStringLiteral(" M00")) == 2);
-            CHECK(nc.count(QStringLiteral("G50")) == 2);
+            CHECK(nc.count(mc == Machine::Sodick ? QStringLiteral("G50") : QStringLiteral(" A0. ")) == 2);
             const Program pr = schedule(cuts, s);
             CHECK(pr.runs.size() == 6 && pr.runs[0].release && pr.runs[0].stop && !pr.runs[1].release && !pr.runs[1].thread);
             const nc::Program back = nc::read(nc, nc::Dialect::Wire);
@@ -7814,7 +7814,12 @@ static void testWireV059() {
     fx.axes = wire::Axes::Taper;
     fx.taperAngle = 0.5;
     g = wire::post(wire::plan(q, fx, {0}), fx);
-    CHECK(g.contains(QStringLiteral("G51 A.5 ")) && g.contains(QStringLiteral("G40 G50 G01")) && g.contains(QStringLiteral("(taper mode)")));
+    CHECK(g.contains(QRegularExpression(QStringLiteral("G41 G01 X\\S+ Y\\S+ A\\.5 H1 "))) && g.contains(QRegularExpression(QStringLiteral("G40 G01 .*A0\\. "))) && g.contains(QStringLiteral("(taper mode)")));
+    CHECK(!g.contains(QStringLiteral("G51")) && !g.contains(QStringLiteral("G50")));
+    fx.taperFlip = true;
+    CHECK(wire::post(wire::plan(q, fx, {0}), fx).contains(QStringLiteral(" A-.5 H1 ")));
+    fx.taperFormat = 1;
+    CHECK(wire::post(wire::plan(q, fx, {0}), fx).contains(QStringLiteral("G51 A.5 ")));
 
     // STL: kare kesik piramit zımba (alt 20x20, üst 18x18, 10 mm) + dik silindir
     std::vector<QPointF> bot{{0, 0}, {20, 0}, {20, 20}, {0, 20}}, top{{1, 1}, {19, 1}, {19, 19}, {1, 19}};
@@ -7860,10 +7865,164 @@ static void testWireV059() {
         }
     }
     CHECK(nx == 1);
+    u.dualFormat = 1;
     g = wire::post(uc, u);
     CHECK(g.contains(QStringLiteral("G74")) && g.contains(QStringLiteral("G75")) && g.contains(QStringLiteral(" U1.0 V1.0")));
     if (qEnvironmentVariableIsSet("FURCAM_WIRE_DUMP")) std::fprintf(stderr, "%s\n", qPrintable(g));
     CHECK(g.contains(QStringLiteral("(4 AXIS PROFILING")) && g.contains(QStringLiteral("(2 AXIS PROFILING")));
+}
+
+// v0.99: kontura özel ayar, işe göre sıra, gidiş dönüş ince pasolar, ofsetli açık kontur, iki profilli Sodick satırı
+static void testWireV099() {
+    using namespace wire;
+    Drawing2D d;
+    const auto box = [](double x0, double y0, double x1, double y1) {
+        Polyline2D p;
+        p.closed = true;
+        p.pts = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
+        return p;
+    };
+    d.items = {box(0, 0, 100, 60), box(10, 10, 40, 40), box(60, 10, 90, 30)};
+    Polyline2D ln;
+    ln.pts = {{10, 50}, {90, 50}};
+    d.items.push_back(ln);
+    for (Machine mc : {Machine::Sodick, Machine::MitsubishiFx}) {
+        const bool sod = mc == Machine::Sodick;
+        Settings s = defaults(mc);
+        s.order = 1;
+        s.skims = {Pass{s.condCut, 1232, 4.5, 0.13}, Pass{s.condCut, 1233, 5, 0.12}};
+        const QString plain = post(plan(d, s, {1, 2}), s);
+        // Aynı değerlerle kontura özel ayar kodu değiştirmez
+        s.own[2] = s;
+        CHECK(post(plan(d, s, {1, 2}), s) == plain);
+        // Dişi ve erkek aynı programda, zımba başka koşulla
+        s.own[0] = s;
+        s.own[0].kind = CutKind::Punch;
+        s.own[0].offCut = 0.2;
+        s.own[0].eCode = 1500;
+        s.own[0].skims.resize(1);
+        const std::vector<Cut> cuts = plan(d, s, {0, 1, 2});
+        CHECK(cuts.size() == 3 && cuts[0].rightComp != cuts[1].rightComp && cuts[0].start.y() * 1.0 != cuts[1].start.y());
+        CHECK(skimCount(cuts[0], s) == 1 && skimCount(cuts[1], s) == 2);
+        QString nc = post(cuts, s);
+        if (sod) CHECK(nc.contains(QStringLiteral("H011   = + 000000.2000 (OP2-CUT1)")) && nc.contains(QStringLiteral(" H011;")) && nc.contains(QStringLiteral(" C012;")) && !nc.contains(QStringLiteral(" C013;")));
+        else CHECK(nc.contains(QStringLiteral("H11=.2 ")) && nc.contains(QStringLiteral(" H11 ")) && nc.contains(QStringLiteral("E1500 ")) && nc.contains(QStringLiteral(" H12 ")));
+        CHECK(nc::read(nc, nc::Dialect::Wire).issues.empty());
+        // Proje dosyası için gidiş dönüş
+        CHECK(contourToJson(contourFromJson(contourToJson(s.own[0]))) == contourToJson(s.own[0]));
+
+        // İşe göre: önce kabalar (bağlı), sonra göbek ayırma, sonra bütün inceler
+        Settings p = s;
+        p.own.clear();
+        p.sequence = Sequence::Phases;
+        for (bool tabs : {true, false}) {
+            p.tabs = tabs;
+            const std::vector<Cut> cs = plan(d, p, {1, 2});
+            const Program pr = schedule(cs, p);
+            CHECK(int(pr.runs.size()) == (tabs ? 8 : 6) && pr.day == (tabs ? 2 : 0));
+            double L = 0;
+            for (size_t i = 0; i < pr.runs.size(); ++i) {
+                const Run &r = pr.runs[i];
+                CHECK(i == 0 || r.phase >= pr.runs[i - 1].phase);
+                CHECK((r.phase == 2) == (r.pass > 1) && r.release == (r.phase == 1));
+                CHECK(r.thread == (i == 0 || pr.runs[i - 1].cutWire));
+                if (r.pass == 1) L += pathLength(r.on, r.segs);
+            }
+            CHECK(near(L, 120 + 100 + (tabs ? 1.0 : 0.0), 1e-6) && pr.minutes.size() == pr.runs.size());
+            nc = post(cs, p);
+            CHECK(nc.count(QStringLiteral("(INCE PASOLAR)")) == 1 && nc.count(QStringLiteral("M00")) == (tabs ? 3 : 2));
+            CHECK(nc::read(nc, nc::Dialect::Wire).issues.empty());
+            // Aşamanın elle sırası
+            p.phaseOrder[2] = {2, 1};
+            const Program sw = schedule(cs, p);
+            CHECK(cs[size_t(sw.runs.back().cut)].item == 1 && cs[size_t(sw.runs[0].cut)].item == 1);
+            p.phaseOrder[2].clear();
+            // İnce paso bölümünden devam
+            const int k = int(pr.runs.size()) - 2;
+            const Resume re = resume(cs, p, {k, 0});
+            CHECK(re.program.runs.size() == 2 && re.program.runs[0].thread && re.program.day == 0);
+        }
+        // Elle sıra
+        Settings m = s;
+        m.own.clear();
+        m.order = 3;
+        m.manual = {2, 1};
+        CHECK(plan(d, m, {1, 2})[0].item == 2);
+
+        // Gidiş dönüş ince pasolar: telafi tarafı hep atıkta, tel aynı noktalara döner
+        Settings a = s;
+        a.own.clear();
+        a.alternate = true;
+        a.leadArc = true;
+        const std::vector<Cut> ac = plan(d, a, {1});
+        const Program ap = schedule(ac, a);
+        CHECK(ap.runs.size() == 3 && ap.runs[1].right != ap.runs[0].right && ap.runs[2].right == ap.runs[0].right && ap.runs[0].stop);
+        for (const Run &r : ap.runs) {
+            CHECK(near(pathLength(r.on, r.segs), 120, 1e-6) && r.lead.size() == 2);
+            // teğet yayın sonundaki yön, konturun ilk yönüyle aynı
+            const auto l = tessellateSegs(r.from, r.lead, 0.0001);
+            const QPointF u = l.back() - l[l.size() - 2], v = r.segs[0].end - r.on;
+            CHECK(QPointF::dotProduct(u, v) / std::hypot(u.x(), u.y()) / std::hypot(v.x(), v.y()) > 0.999);
+        }
+        nc = post(ac, a);
+        CHECK(nc.count(QStringLiteral("G41")) + nc.count(QStringLiteral("G42")) == 3 && nc.contains(QStringLiteral("G41")) && nc.contains(QStringLiteral("G42")));
+        CHECK(nc.count(QStringLiteral("M00")) == 1 && nc::read(nc, nc::Dialect::Wire).issues.empty());
+        CHECK(resume(ac, a, {1, 30}).program.runs.size() == 3);
+
+        // Ofsetli açık kontur: çizginin yanı, ince pasolar ters yönde
+        Settings o = s;
+        o.own.clear();
+        o.own[3] = o;
+        o.own[3].openSide = 1;
+        const std::vector<Cut> oc = plan(d, o, {3});
+        CHECK(oc.size() == 1 && oc[0].comp && oc[0].open && !oc[0].rightComp);
+        const Program op = schedule(oc, o);
+        CHECK(op.runs.size() == 3 && op.runs[1].right && near(op.runs[1].on.x(), 90) && near(op.runs[1].out.x(), 10 - o.leadLen) && !op.runs[0].release && op.runs[2].cutWire);
+        CHECK(nc::read(post(oc, o), nc::Dialect::Wire).issues.empty());
+        // Süre kalınlıkla orantılı, iki tezgahta da var
+        o.partHeight = 20;
+        const double t20 = runMinutes(op.runs[0], oc[0], o);
+        o.partHeight = 40;
+        CHECK(t20 > 0 && near(runMinutes(op.runs[0], oc[0], o), 2 * t20, 1e-9));
+        // Tek pasoda göbek için durur
+        Settings one = defaults(mc);
+        CHECK(post(plan(d, one, {1, 2}), one).count(QStringLiteral("M00")) == 2);
+        one.stopForCore = false;
+        CHECK(post(plan(d, one, {1, 2}), one).count(QStringLiteral("M00")) == 0);
+    }
+    // Sodick iki profil: yaylar yay kalır, okuyunca alt ve üst profil geri gelir
+    Drawing2D u;
+    Polyline2D c;
+    c.closed = c.isCircle = true;
+    c.center = {30, 20};
+    c.diameter = 20;
+    appendArc(c.pts, c.center, 10, 0, 2 * M_PI, true, 0.002);
+    appendArc(c.upper, c.center, 8, 0, 2 * M_PI, true, 0.002);
+    Polyline2D sq = box(60, 0, 80, 20);
+    sq.upper = {{61, 1}, {79, 1}, {79, 19}, {61, 19}};
+    u.items = {c, sq};
+    for (bool topFirst : {true, false}) {
+        Settings s = defaults(Machine::Sodick);
+        s.axes = Axes::Xyuv;
+        s.order = 1;
+        s.tp = topFirst ? 30 : 0;
+        s.tn = topFirst ? 0 : 30;
+        const std::vector<Cut> cs = plan(u, s);
+        CHECK(cs.size() == 2 && cs[0].xyuv() && cs[1].xyuv());
+        const QString nc = post(cs, s);
+        if (qEnvironmentVariableIsSet("FURCAM_WIRE_DUMP")) std::fprintf(stderr, "%s\n", qPrintable(nc));
+        CHECK(nc.contains(QStringLiteral("G142 H000;")) && nc.count(QStringLiteral("G140;")) == 2 && !nc.contains(QStringLiteral("G74")) && !nc.contains(QStringLiteral(" U")));
+        CHECK(nc.count(QRegularExpression(QStringLiteral("G0[23] [^:]*: G0[23]"))) >= 2 && nc.count(QLatin1Char('\n')) < 75);
+        const nc::Program rd = nc::read(nc, nc::Dialect::Wire);
+        CHECK(rd.issues.empty());
+        int seen = 0;
+        for (const nc::Step &st : rd.steps) {
+            const QPointF lo = st.to.toPointF(), up = lo + st.uvTo.toPointF();
+            const double rl = std::hypot(lo.x() - 30, lo.y() - 20), ru = std::hypot(up.x() - 30, up.y() - 20);
+            if (std::fabs(rl - 10) < 0.02) { ++seen; CHECK(std::fabs(ru - 8) < 0.03); }
+        }
+        CHECK(seen > 20);
+    }
 }
 
 static void testWireEdm() {
@@ -7882,6 +8041,7 @@ static void testWireEdm() {
     hole(67.24811, -101.97981);
     wire::Settings s;
     s.programName = QStringLiteral("34KLP2");
+    s.stopForCore = false;  // örnekte göbek için durma yok
     s.entryAngle = -10;  // örnekteki girişler 0° noktasının biraz altında
     QStringList notes;
     auto cuts = wire::plan(d, s, {}, &notes);
@@ -8030,6 +8190,7 @@ static void testWireEdm() {
         appendArc(pl.pts, pl.center, 5, 0, 6.283185307179586, true, 0.01);
         h.items.push_back(pl);
         wire::Settings m = wire::defaults(wire::Machine::MitsubishiFx);
+        m.stopForCore = false;
         const QString fx = wire::post(wire::plan(h, m), m);
         const QString exp = QStringLiteral(
             "%\r\nL/\r\nH1=.165 \r\nN0001 G90 \r\nN0003 Z1=0. Z2=15. Z5=30. \r\nN0005 M20 \r\nN0007 M90 \r\n"
@@ -8696,7 +8857,7 @@ int main() {
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LAYOUT")) { testPartLayout(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_STOCK")) { testStockBody(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V083")) { testStepHoles(); testFaz5(); return g_fail ? 1 : 0; }
-    if (qEnvironmentVariableIsSet("FURCAM_TEST_WIRE")) { testWireEdm(); testWireV059(); testWireTabs(); testWireStep(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_WIRE")) { testWireEdm(); testWireV059(); testWireV099(); testWireTabs(); testWireStep(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_ROUGH")) { testRoughV042(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V096")) { testWireLand(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V095")) { testV095(tmp.path()); testLatheSpecial(); testTrials(tmp.path()); return g_fail ? 1 : 0; }
@@ -8733,6 +8894,7 @@ int main() {
     testAxis4();
     testWireEdm();
     testWireV059();
+    testWireV099();
     testStrategyRules();
     testTools(tmp.path());
     testHeightMapAndCl();

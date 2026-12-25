@@ -122,7 +122,7 @@ mil.T404 2.000
 mil.T505 1.000
 mil.T606 1.000
 mil.T808 1.000
-tel-matris.satir 58.000
+tel-matris.satir 60.000
 tel-matris.kesme 185.679
 tel-matris.bosta 81.152
 tel-matris.sure 0.203
@@ -136,6 +136,7 @@ tel-matris.G40 2.000
 tel-matris.G42 2.000
 tel-matris.G54 1.000
 tel-matris.G90 1.000
+tel-matris.M0 2.000
 tel-matris.M2 1.000
 tel-matris.M3 2.000
 tel-matris.T84 2.000
@@ -143,7 +144,7 @@ tel-matris.T85 2.000
 tel-matris.T90 2.000
 tel-matris.T91 2.000
 tel-matris.T94 3.000
-tel-zimba.satir 58.000
+tel-zimba.satir 60.000
 tel-zimba.kesme 179.679
 tel-zimba.bosta 96.094
 tel-zimba.sure 0.240
@@ -157,6 +158,7 @@ tel-zimba.G40 2.000
 tel-zimba.G41 2.000
 tel-zimba.G54 1.000
 tel-zimba.G90 1.000
+tel-zimba.M0 2.000
 tel-zimba.M2 1.000
 tel-zimba.M3 2.000
 tel-zimba.T84 2.000

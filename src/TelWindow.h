@@ -26,6 +26,7 @@ public:
     void showRibbonPage(int page);
     void selectFeatureGroup(int group);  // ekran görüntüsü için: ağaçta grup seç
     int selfTest();
+    void contourDemo(int page);  // örnek plakada kontura özel ayarlar (ekran görüntüsü, sınama)
     cost::Job costJob() const;
     class WireSimDialog *openSim();
     class WireResumeDialog *openResume();  // kaldığı yerden devam programı

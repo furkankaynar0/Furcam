@@ -112,7 +112,6 @@ struct Sim::Impl {
 };
 
 Sim::Sim(const Drawing2D &draw, const std::vector<wire::Cut> &cuts, const Settings &s, double height) : d(new Impl), m_h(height), m_prog(schedule(cuts, s)) {
-    const double kerf = std::max(0.05, 2 * std::fabs(s.offCut + s.offAdjust));
     const double zp = refPlane(s, height);  // çizim ölçüsünün tutulduğu düzlem
 
     // ---- Plaka: kesilmeyen dış kontur varsa o, yoksa çizimi saran dikdörtgen ----
@@ -150,7 +149,7 @@ Sim::Sim(const Drawing2D &draw, const std::vector<wire::Cut> &cuts, const Settin
     std::vector<Manifold> drills;
     for (const wire::Cut &c : cuts) {
         if (c.open || !contains(outline, c.start)) continue;
-        double r = 1.0;
+        double r = std::max(0.1, s.holeDia / 2);
         for (const QPointF &p : tessellate(c, 0.05)) r = std::min(r, 0.7 * std::hypot(p.x() - c.start.x(), p.y() - c.start.y()));
         if (r > 0.1) drills.push_back(Manifold::Cylinder(height + 2, r, r, 24).Translate({c.start.x(), c.start.y(), -1}));
     }
@@ -170,22 +169,24 @@ Sim::Sim(const Drawing2D &draw, const std::vector<wire::Cut> &cuts, const Settin
     for (int ri = 0; ri < int(m_prog.runs.size()); ++ri) {
         const Run &r = m_prog.runs[size_t(ri)];
         const wire::Cut &c = cuts[size_t(r.cut)];
+        const Settings &own = c.of(s);
+        const double kerf = std::max(0.05, 2 * std::fabs(own.offCut + s.offAdjust));
         const double tanA = std::tan(c.taper * kPi / 180);
         const auto grow = [&](double z) { return -(z - zp) * tanA; };  // pozitif açı: alt geniş
-        const double feed = r.pass > 1 && s.skims[size_t(r.pass) - 2].feed > 0 ? s.skims[size_t(r.pass) - 2].feed : r.pass > 1 ? 4.0 : rough;
-        const double comp = c.comp ? std::fabs((r.pass > 1 ? s.skims[size_t(r.pass) - 2].off : s.offCut) + s.offAdjust) : 0;
+        const double feed = r.pass > 1 ? skimFeed(own, r.pass) : rough;
+        const double comp = c.comp ? std::fabs((r.pass > 1 ? own.skims[size_t(r.pass) - 2].off : own.offCut) + s.offAdjust) : 0;
         if (r.thread) {
             SimStep mv;
             mv.kind = SimStep::Move;
             mv.run = ri;
-            mv.low = {P(at, false), P(c.start, false)};
-            mv.up = {P(at, true), P(c.start, true)};
+            mv.low = {P(at, false), P(r.from, false)};
+            mv.up = {P(at, true), P(r.from, true)};
             add(std::move(mv), 5);
             SimStep th;
             th.kind = SimStep::Thread;
             th.run = ri;
-            th.low = {P(c.start, false)};
-            th.up = {P(c.start, true)};
+            th.low = {P(r.from, false)};
+            th.up = {P(r.from, true)};
             add(std::move(th), 20);
         }
         // Telin merkezi: kontur telafi kadar atık tarafına, konikte alt ve üst ayrı kayar
