@@ -321,6 +321,7 @@ Sonraki tahminler, tezgah kağıdı ve maliyet bu ölçümlere göre düzelir. B
 
 @ unsur-w | W | Unsurlar | Kesilecek konturları seçme | W2 | matris zımba delik işaretle ağaç
 - Ağaçta işaretli konturlar kesilir. Seçtiğin kontur çizimde sarı görünür.
+- **3B seç** parçayı üç boyutlu gösterir. Kontura tıklayınca kesilecekler arasına girer ya da çıkar.
 - **Yalnız Matris**, **Yalnız Delik** ve **Yalnız Zımba** tek tıkla seçer.
 - Kontur görünmüyorsa çizimde ucu açık olabilir. Açık çizgi **Çizgi üstü** kesimde ya da kendi kontur ayarında **Tel solda / sağda** seçilince kesilir.
 
@@ -340,6 +341,26 @@ Her kontur kendi kesim tipini, yönünü, pasolarını, koşulunu ve tutma bağ�
 - **Aynı ölçüdekilere uygula** ayarı benzer bütün konturlara verir. **Genel ayara dön** özel ayarı siler.
 - Listede kontur seçiliyken üstteki kesim kartları yalnız ona uygulanır.
 - Açık çizgide **Tel solda** ya da **Tel sağda** seçilirse ofsetli ve pasolu kesilir. Taraf, çizginin gidiş yönüne göredir.
+
+@ bul-w | W | Kesim | Otomatik bul | - | peps q-vic otomatik kontur matris zımba tanı
+**Otomatik bul** çizimdeki ya da modeldeki konturları tanır ve kesime hazırlar.
+- Plakanın içindeki şekiller matris, ayrı duranlar zımba olur. Plakanın dış sınırı kesilmez.
+- Matrisin içindeki küçük daire başlangıç deliği sayılır, ayrıca kesilmez.
+- Parçanın dış şeklini de kesmek istersen Unsurlar adımında işaretle ve kontur ayarından **Erkek** yap.
+
+@ ust-w | W | Kesim | Üstü altı farklı kesim: üst profil | - | 4 eksen iki çizim dxf alt üst eşleme uv
+1 **Konturlar** listesinden alttaki şekli seç.
+2 **Üst profil**'e bas. Üst şekli aynı çizimden seç ya da **Başka DXF'ten…** ile aç.
+3 Üst şekil başka yerde çizildiyse **Alt şeklin ortasına taşı**'yı seç.
+- İnce çizgiler telin altta ve üstte birlikte durduğu yerlerdir. Çapraz duruyorsa **Eşleşmeyi kaydır**'ı değiştir.
+- Pencere telin en çok kaç derece yatacağını yazar. Bu açı tezgahının sınırını geçmesin.
+! 4 eksen programı tezgahta henüz denenmedi. Önce kısa programla dene: {deneme}
+
+@ sablon-w | W | Kesim | Kesim şablonu | - | ayar sakla isim tekrar kullan reçete
+Tezgah, giriş, bağ, sıra, paso ve koşullar isimle saklanır.
+1 Ayarları yap, **Kesim şablonu**'nda **Şimdiki ayarı sakla…**'ya bas.
+2 Yeni işte şablonu seç, **Uygula**'ya bas.
+- Seçilen konturlar ve kontura özel ayarlar değişmez.
 
 @ delik-w | W | Kesim | Başlangıç delikleri | - | tel deliği yer çap liste dxf excel hızlı delik
 1 **Başlangıç delikleri**'ne bas. Her konturun deliği X ve Y ile listelenir.
@@ -383,6 +404,8 @@ Kesme kalıbında kesen ağız birkaç milim dik kalır, altı açılı genişle
 @ sim-w | W | Kesim | 3B simülasyon | - | f8 tel göbek düşer
 [resim] w-sim.jpg | Kesilen göbekler ve telin yolu
 **F8** ile açılır. Telin yolu, düşen göbek ya da parça ve konik duvar görünür. Göbeğin ne zaman düştüğüne bakarak tezgahın başında olman gereken anı görebilirsin.
+- **Bağlama:** parçayı tutan pabuçların yerini ve boyunu yaz. Kafa pabuca girecekse kırmızı uyarı çıkar, **Yerini göster** o ana gider. NC kaydederken de uyarır.
+! **Kafa çapı** örnek değerdir. Kendi tezgahında ölçüp yaz, yoksa uyarı doğru çıkmaz.
 
 @ nc-w | W | NC Kod | Programı kaydetme | W4 | sodick mitsubishi kaydet kontrol maliyet
 1 Kesim adımında tezgahı seç: Sodick VZ300L ya da Mitsubishi FX30.

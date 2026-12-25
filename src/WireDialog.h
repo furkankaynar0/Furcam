@@ -38,6 +38,7 @@ public:
     void setCutItems(const std::vector<int> &items);  // işaretli konturlar (Drawing2D::items indeksleri)
     std::vector<int> cutItems() const;
     void setHighlight(const std::vector<int> &items);  // önizlemede vurgulanan konturlar
+    std::vector<int> selectedContours() const;         // Konturlar listesinde seçilenler
     int cutKind() const;                               // 0 dişi (iç), 1 erkek (dış), 2 çizgi üstü (ofsetsiz)
     // STL'den açılan parça: yükseklik bilgisi; üst profili farklı kontur varsa 4 eksen XYUV seçilir
     void setPartHeight(double h, bool hasUpper);
@@ -58,6 +59,8 @@ public:
     void editHoles();          // başlangıç delikleri listesi
     // Hazır sıralar: 0 gece / gündüz (kabalar bağlı, göbek ayırma, inceler), 1 kontur kontur, 2 en yakın (elle sırayı siler)
     void orderPreset(int preset);
+    void setClamps(const std::vector<wire::Clamp> &c, double headDia, double headGap);
+    void setStarts(const std::map<int, QPointF> &starts, double dia);  // verilenleri ekler
     void setOwn(const std::vector<int> &items, const std::function<void(wire::ContourSettings &)> &change);
 
     // Proje dosyası: bütün kesim ayarları, pasolar, seçilen konturlar ve başlangıç delikleri
@@ -92,7 +95,6 @@ private:
     void updatePassColumns();
     void pickStart(QPointF w, bool clear);
     void previewClick(QPointF w, bool right, bool twice);
-    int contourAt(QPointF w) const;  // seçili konturlardan noktaya en yakını, -1 yok
     bool cardsToSelection(const std::function<void(wire::ContourSettings &)> &change);
 
     const Drawing2D &m_drawing;
@@ -119,6 +121,8 @@ private:
     std::array<std::vector<int>, 3> m_phaseOrder;
     wire::Sequence m_sequence = wire::Sequence::ByContour;
     double m_holeDia = 2.0;
+    std::vector<wire::Clamp> m_clamps;
+    double m_headDia = 50, m_headGap = 0.1;
     wireui::ContourTree *m_tree;
     wireui::OrderPanel *m_orderPanel;
     wireui::Timeline *m_timeline;
