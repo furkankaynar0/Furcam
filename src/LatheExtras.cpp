@@ -7,7 +7,6 @@
 #include "LatheAutoDialog.h"
 #include "DialogCheck.h"
 #include "LatheDialogs.h"
-#include "LatheSketchDialog.h"
 #include "LatheSpecial.h"
 #include "OpMemoryDialogs.h"
 #include "OpMemoryLathe.h"
@@ -495,10 +494,18 @@ void LatheWorkspace::compareDialog() {
 
 // ---------------- v0.95 işlemleri: tanıtım ve pencere sınaması ----------------
 bool LatheWorkspace::specialDemo(int kind, double frac) {
-    lathe::LatheSketch s;
-    s.outer = {{40, 0, 0, 5, 1, 1}, {40, -30, 0, 5, 1, 1}, {60, -30, 0, 5, 1, 1}, {60, -80}};
-    if (kind == 3) s.inner = {{20, 0, 0, 5, 1, 1}, {20, -80}};
-    if (!useSketch(s.toJson())) return false;
+    // Ø40 x 30 + Ø60 x 50 mil, 1 mm pahlı; kama kanalında Ø20 boydan delikli
+    Polyline2D half;
+    half.closed = true;
+    half.pts = {{0, 19}, {-1, 20}, {-29, 20}, {-30, 21}, {-30, 29}, {-31, 30}, {-80, 30}};
+    const std::vector<QPointF> rest = kind == 3 ? std::vector<QPointF>{{-80, 10}, {-1, 10}, {0, 11}} : std::vector<QPointF>{{-80, 0}, {0, 0}};
+    half.pts.insert(half.pts.end(), rest.begin(), rest.end());
+    Drawing2D drawing;
+    drawing.items.push_back(half);
+    m_job.setup = ProfileSetup();
+    m_job.setup.drawAxis = 0;  // eksen Y = 0
+    syncStockToUi();
+    if (!useDrawing(drawing, QStringLiteral("Örnek"))) return false;
     m_job.stock.diameter = 60; m_job.stock.length = 110; m_job.stock.faceAllow = 0; m_job.stock.grip = 28;
     if (kind == 3) m_job.stock.boreDia = 20;
     m_job.tools.clear();
@@ -578,33 +585,16 @@ QStringList LatheWorkspace::specialSelfTest() {
         compute(m_job.ops[0], m_job, 0);
         check(postFanuc(m_job, m_post).contains(QRegularExpression(QStringLiteral("G76 X.* R"))), "konik G76");
     }
-    // Profil Çiz: nokta ekle, geri al, hata, parça olarak kullan
-    SketchDialog d(sketchExample(0), 60, this);
-    d.show();
-    QCoreApplication::processEvents();
-    dialogcheck::shoot(&d, QStringLiteral("profil-ciz"));
-    bad << dialogcheck::clipped(&d);
-    const LatheSketch first = d.sketch();
-    for (QPushButton *b : d.findChildren<QPushButton *>())
-        if (b->text() == QStringLiteral("Nokta ekle")) b->click();
-    check(d.sketch().outer.size() == first.outer.size() + 1 && !d.drawing().empty(), "nokta ekleme");
-    d.undo();
-    check(d.sketch() == first, "profilde geri al");
-    d.redo();
-    check(d.sketch().outer.size() == first.outer.size() + 1, "profilde yinele");
-    d.setSketch(sketchExample(1));
-    QCoreApplication::processEvents();
-    dialogcheck::shoot(&d, QStringLiteral("profil-ciz-burc"));
-    LatheSketch wrong = sketchExample(0);
-    wrong.outer[2].z = 5;
-    d.setSketch(wrong);
-    check(d.drawing().empty(), "hatalı profil");
-    d.undo();
-    check(useSketch(d.sketch().toJson()) && std::abs(m_job.profile.maxR - 25) < 0.01 && std::abs(m_job.profile.zMin + 45) < 1e-6 && !m_job.profile.inner.empty(), "profil parçaya aktarma");
-    const QJsonObject saved = projectState();
+    // v0.95 - v0.98'de Profil Çiz ile yapılmış proje: noktaları yok sayılır, parça ve işlemler açılır
+    check(specialDemo(3, -1), "örnek parça");
+    QJsonObject saved = projectState();
+    saved["sketch"] = QJsonObject{{"outer", QJsonArray()}};
+    const Profile before = m_job.profile;
+    const size_t ops = m_job.ops.size();
     newProject();
     restoreProject(saved, nullptr, nullptr);
-    check(m_job.profile.valid() && m_sketch == d.sketch().toJson(), "çizilen profil projede");
+    check(m_job.profile.valid() && m_job.profile.outer == before.outer && m_job.profile.inner == before.inner && m_job.ops.size() == ops, "Profil Çiz ile yapılmış eski proje");
+    check(!projectState().contains("sketch"), "eski profil noktaları");
     newProject();
     return bad;
 }

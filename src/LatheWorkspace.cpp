@@ -9,7 +9,6 @@
 #include "DwgImport.h"
 #include "DxfNotice.h"
 #include "LatheDialogs.h"
-#include "LatheSketchDialog.h"
 #include "Lathe3D.h"
 #include "MachineModel.h"
 #include "Viewer.h"
@@ -1009,37 +1008,11 @@ bool LatheWorkspace::useDrawing(const Drawing2D &d, const QString &name) {
     m_drawing = d;
     m_sourceRev = ++g_sourceRev;
     m_drawingName = name;
-    m_sketch = QJsonObject();
     m_job.source = 1;
     const bool first = !m_job.profile.valid();
     const bool ok = reextract();
     if (ok && (first || m_job.stock.diameter < 2 * m_job.profile.maxR)) stockFromProfile();
     return ok;
-}
-
-bool LatheWorkspace::useSketch(const QJsonObject &sketch) {
-    lathe::LatheSketch s;
-    s.fromJson(sketch);
-    const Drawing2D d = lathe::sketchDrawing(s);
-    if (d.empty()) return false;
-    const int ref = m_job.setup.datumRef, end = m_job.setup.datumEnd;
-    m_job.setup = ProfileSetup();
-    m_job.setup.datumRef = ref;
-    m_job.setup.datumEnd = end;
-    m_job.setup.drawAxis = 0;  // eksen Y = 0
-    syncStockToUi();
-    const bool ok = useDrawing(d, d.name);
-    m_sketch = sketch;
-    return ok;
-}
-
-void LatheWorkspace::sketchDialog() {
-    lathe::LatheSketch s;
-    if (m_job.source == 1) s.fromJson(m_sketch);
-    lathe::SketchDialog dlg(s, m_job.stock.diameter, this);
-    if (dlg.exec() != QDialog::Accepted) return;
-    if (m_job.source == 1 && dlg.sketch() == s) return;
-    useSketch(dlg.sketch().toJson());
 }
 
 bool LatheWorkspace::openDrawing(const QString &path) {
@@ -1840,7 +1813,6 @@ QJsonObject LatheWorkspace::toJson() const {
         }
         o["drawing"] = items;
         o["drawingName"] = m_drawingName;
-        if (!m_sketch.isEmpty()) o["sketch"] = m_sketch;
     }
     return o;
 }
@@ -1899,7 +1871,6 @@ void LatheWorkspace::restoreProject(const QJsonObject &o, const Mesh *mesh, cons
         m_drawing.items.push_back(pl);
     }
     m_drawingName = o.value("drawingName").toString();
-    m_sketch = o.value("sketch").toObject();
     m_mesh = mesh ? *mesh : Mesh();
     m_sourceRev = ++g_sourceRev;
     m_modelName = o.value("modelName").toString(m_mesh.name);
@@ -1959,7 +1930,6 @@ LatheWorkspace::UndoState LatheWorkspace::undoState() const {
         src->drawing = m_drawing;
         src->modelName = m_modelName;
         src->drawingName = m_drawingName;
-        src->sketch = m_sketch;
         if (cadSource) std::tie(src->cadData, src->cadSuffix) = cadSource();
         src->rev = m_sourceRev;
         s.source = std::move(src);
@@ -2136,7 +2106,6 @@ void LatheWorkspace::applyUndo(const UndoState &s) {
         m_drawing = s.source->drawing;
         m_modelName = s.source->modelName;
         m_drawingName = s.source->drawingName;
-        m_sketch = s.source->sketch;
         m_sourceRev = s.source->rev;
         if (setCadSource) setCadSource(s.source->cadData, s.source->cadSuffix);
     }
@@ -2218,7 +2187,6 @@ void LatheWorkspace::newProject() {
     m_drawing = Drawing2D();
     m_modelName.clear();
     m_drawingName.clear();
-    m_sketch = QJsonObject();
     m_features.clear();
     m_featuresFound = false;
     m_selFeature = -1;
