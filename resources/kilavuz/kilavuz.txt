@@ -362,6 +362,14 @@ Tezgah, giriş, bağ, sıra, paso ve koşullar isimle saklanır.
 2 Yeni işte şablonu seç, **Uygula**'ya bas.
 - Seçilen konturlar ve kontura özel ayarlar değişmez.
 
+@ sifir-w | W | Unsurlar | Sıfır noktası (X0 Y0) seç | - | referans başlangıç noktası sıfırlama köşe delik merkezi g54 koordinat
+Programdaki X0 Y0, tezgahta sıfırladığın yer olmalı.
+1 **Unsurlar > Sıfır noktası**'na bas. Kesim adımında **Genel** sekmesindeki **Seç…** de aynı pencereyi açar.
+2 Çizimde köşeye, delik merkezine ya da kenar ortasına tıkla. **Dokuz nokta** bütün çizimin ya da bir konturun köşe ve ortalarını verir. X ve Y elle de yazılır.
+3 **Tamam**'a bas. Bütün koordinatlar, giriş delikleri ve pabuçlar yeni yere göre yazılır.
+- **Çizimin kendi sıfırı** ilk haline döndürür.
+! Sıfırı değiştirdikten sonra programı yeniden kaydet ve tezgahta aynı yeri sıfırla.
+
 @ delik-w | W | Kesim | Başlangıç delikleri | - | tel deliği yer çap liste dxf excel hızlı delik
 1 **Başlangıç delikleri**'ne bas. Her konturun deliği X ve Y ile listelenir.
 2 Çizimdeki 1 mm'ye kadar daireler kendiliğinden giriş deliği sayılır. Daha büyükleri için **Çizimden tanı**'ya bas ya da X ve Y'yi yaz.

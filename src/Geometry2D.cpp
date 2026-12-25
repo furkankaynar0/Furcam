@@ -419,6 +419,15 @@ void Drawing2D::scale(double k) {
     }
 }
 
+void Drawing2D::translate(QPointF by) {
+    for (Polyline2D &p : items) {
+        for (QPointF &q : p.pts) q += by;
+        for (QPointF &q : p.upper) q += by;
+        for (PathSeg2D &g : p.exact) g.end += by, g.center += by;
+        p.center += by;
+    }
+}
+
 bool Drawing2D::loadDxf(const QString &path, QString *error, double tol, DxfReport *report) {
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {

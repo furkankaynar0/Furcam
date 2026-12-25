@@ -74,6 +74,9 @@ public:
     wire::Settings currentSettings() const { return settings(); }
     void setTabs(bool on) { m_tabs2->setChecked(on); }
     double partHeight() const { return m_height; }
+    // Çizim kaydırıldı: giriş yerleri ve pabuçlar da birlikte kayar
+    void moveDrawing(QPointF by);
+    QPointF drawingZero() const { return m_zero; }  // çizimin kendi sıfırının şimdiki yeri
     double startHoleMax() const;  // bu çapa kadar daireler giriş deliği sayılır (0: kapalı)
     void setThickness(double mm) ;
     void setLandTp(double mm) ;
@@ -83,6 +86,7 @@ public:
 signals:
     void rebuilt(int cuts, double lengthMm, double minutes);
     void kindChanged(int kind);
+    void zeroRequested();     // sıfır noktası penceresi istendi
     void startRuleChanged();  // giriş deliği sayılan daire sınırı değişti
 
 private:
@@ -119,7 +123,7 @@ private:
     QComboBox *m_axes, *m_uv;
     QDoubleSpinBox *m_taper, *m_land;
     QComboBox *m_landSide;
-    class QFormLayout *m_axForm;
+    std::map<QWidget *, QWidget *> m_axLabel;  // gizlenen satırların etiketleri
     QDoubleSpinBox *m_thick, *m_landTp;  // parça kalınlığı; ağızlı kesimde açının başladığı yer (Sodick TP)
     QLabel *m_landTpText, *m_planeInfo;
     // Giriş deliği: çizimdeki küçük daireler
@@ -130,6 +134,8 @@ private:
     double m_drawnDia = -1;              // son bulunan küçük dairenin çapı (-1: proje yeni açıldı)
     QLabel *m_axInfo;
     double m_height = 0;
+    QPointF m_zero;
+    QLabel *m_zeroInfo;
     QCheckBox *m_noCore;
     QCheckBox *m_tabs2, *m_tabSkims;   // tutma bağı
     QDoubleSpinBox *m_tabLen;

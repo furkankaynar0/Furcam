@@ -58,6 +58,8 @@ private:
     void resetWire();
     void rebuildTree();
     void defaultChecks();
+    void pickZero();                // sıfır noktası penceresi
+    void setZero(QPointF at);       // şimdiki koordinattaki bu nokta X0 Y0 olur
     void applyStartHoles(std::vector<bool> &on) const;
     void treeChanged();
     void treeSelection();

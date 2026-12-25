@@ -49,6 +49,7 @@ struct Drawing2D {
     // Birbirine değen çizgi/yay uçları zincir haline getirilir.
     bool loadDxf(const QString &path, QString *error = nullptr, double chordTol = 0.01, DxfReport *report = nullptr);
     void scale(double k);
+    void translate(QPointF by);
 };
 
 // Yayı kiriş toleransına göre noktalara böl (açılar radyan, ccw=true saat yönünün tersi)

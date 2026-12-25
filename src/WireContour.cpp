@@ -834,7 +834,7 @@ HolesDialog::HolesDialog(const Drawing2D &d, const std::vector<wire::Cut> &cuts,
     find->setToolTip(QStringLiteral("Kesilmeyen küçük daireler, içinde bulundukları konturun başlangıç deliği olur."));
     for (QPushButton *b : {find, reset, out}) b->setAutoDefault(false), f->addWidget(b);
     v->addLayout(f);
-    m_note = new QLabel(QStringLiteral("X ve Y yazarak yeri değiştir. Koordinatlar çizimin sıfırına göredir."));
+    m_note = new QLabel(QStringLiteral("X ve Y yazarak yeri değiştir. Koordinatlar X0 Y0 noktasına göredir."));
     m_note->setWordWrap(true);
     v->addWidget(m_note);
     auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
