@@ -545,6 +545,13 @@ private:
         if (m_d == Dialect::Wire) {
             // Koşul / telafi tabloları, "L/" ve yükseklik satırları hareket değildir
             if (s.contains(QLatin1Char('=')) || s.startsWith(QLatin1String("L/"))) return;
+            // Sodick yükseklikleri: solda yazılan profil TP düzlemindedir
+            static const QRegularExpression height(QStringLiteral("^(?:N\\d+)?T([PN])(-?[0-9.]+)$"));
+            if (const auto h = height.match(s); h.hasMatch()) {
+                (h.captured(1) == QLatin1String("P") ? m_tp : m_tn) = h.captured(2).toDouble();
+                return;
+            }
+            if (const int c = int(s.indexOf(QLatin1Char(':'))); c > 0) { dual(s.left(c), s.mid(c + 1)); return; }
         } else if ((s.contains(QLatin1Char('#')) || s.contains(QLatin1String("GOTO")) || s.contains(QLatin1String("END")) || s.contains(QLatin1String("WHILE"))) && macro(s)) {
             return;
         }
@@ -1046,6 +1053,49 @@ private:
         latheTo(Step::Rapid, sx, sr, c0);
     }
 
+    // Sodick 4 eksen: "TP düzlemindeki hareket : TN düzlemindeki hareket", her yanın G kodu ve koordinatı kendinde kalır
+    struct Side { int g = 1; double x = NAN, y = NAN; };
+    Side m_side[2];
+    double m_tp = 0, m_tn = 0;
+    void dual(const QString &a, const QString &b) {
+        std::vector<QPointF> pts[2];
+        for (int k = 0; k < 2; ++k) {
+            Side &d = m_side[k];
+            if (std::isnan(d.x)) d.x = x, d.y = y;
+            double nx = d.x, ny = d.y, i = 0, j = 0;
+            for (const Word &w : words(k ? b : a)) {
+                if (w.k == 'G' && w.v <= 3) d.g = int(w.v);
+                else if (w.k == 'X') nx = w.v;
+                else if (w.k == 'Y') ny = w.v;
+                else if (w.k == 'I') i = w.v;
+                else if (w.k == 'J') j = w.v;
+            }
+            pts[k].push_back(QPointF(d.x, d.y));
+            if (d.g >= 2) {
+                arcCheck(std::hypot(i, j), std::hypot(nx - d.x - i, ny - d.y - j));
+                arcPoints(d.x, d.y, nx, ny, d.x + i, d.y + j, d.g == 2, [&](double e, double f, double) { pts[k].push_back(QPointF(e, f)); });
+            } else {
+                pts[k].push_back(QPointF(nx, ny));
+            }
+            d.x = nx;
+            d.y = ny;
+        }
+        const size_t n = std::max(pts[0].size(), pts[1].size()) - 1;
+        const auto at = [&](int k, size_t m) {
+            const double u = double(m) / double(n) * double(pts[k].size() - 1);
+            const size_t q = std::min(size_t(u), pts[k].size() - 2);
+            return pts[k][q] + (pts[k][q + 1] - pts[k][q]) * (u - double(q));
+        };
+        const int up = m_tp >= m_tn ? 0 : 1;
+        for (size_t m = 1; m <= n; ++m) {
+            const QPointF p = at(1 - up, m), w0 = at(up, m - 1) - at(1 - up, m - 1), w1 = at(up, m) - p;
+            if (m == 1 && !std::isnan(x)) x = at(1 - up, 0).x(), y = at(1 - up, 0).y();
+            lineTo(Step::Feed, p.x(), p.y(), 0, 0);
+            out.steps.back().uvFrom = QVector2D(float(w0.x()), float(w0.y()));
+            out.steps.back().uvTo = QVector2D(float(w1.x()), float(w1.y()));
+        }
+    }
+
     template <class G>
     void wire(double *V, bool *H, const std::vector<int> &gs, G hasG) {
         const auto has = [&](char k) { return H[k - 'A']; };
@@ -1057,6 +1107,7 @@ private:
             case 910: inc = true; break;
             case 400: m_comp = 0; break;
             case 410: case 420: m_comp = q / 10; break;
+            case 1400: case 1410: case 1420: m_side[0] = m_side[1] = Side(); break;  // 4 eksen telafisi
             case 500: case 510: case 520: case 540: case 550: case 560: case 570: case 580: case 590: case 740: case 750: case 920: case 40: case 210: break;
             default: unknownG(q);
             }

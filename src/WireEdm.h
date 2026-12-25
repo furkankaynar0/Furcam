@@ -3,7 +3,9 @@
 #include <QPointF>
 #include <QString>
 #include <QStringList>
+#include <array>
 #include <map>
+#include <memory>
 #include <vector>
 #include "Geometry2D.h"
 
@@ -31,35 +33,23 @@ struct Pass {
     double off = 0;   // telafi (mm)
 };
 
-struct Settings {
-    Machine machine = Machine::Sodick;
-    QString programName = QStringLiteral("FURCAM");
-    QString opName = QStringLiteral("OP1");
+// Kontura özel ayarlar: her kontur kendi kesim tipini, pasolarını, girişini, bağını ve açısını taşıyabilir.
+struct ContourSettings {
     CutKind kind = CutKind::Die;
+    bool cw = true;             // Kesim yönü saat yönünde (G02); telafi tarafı buna göre seçilir
     // Kesim koşulları: Sodick'te C kodu satırının alanları (ON OFF IP HRP MAO SV V SF C PIK CTRL WK WT WS WP PC SK)
     QString condApproach = QStringLiteral("012 012 2215 000 250 +045.0 8.0 9105 0 000 0000 025 160 130 045 0000 00");
     QString condCut = QStringLiteral("014 014 2215 000 282 +040.0 8.0 0105 0 000 0000 025 160 130 050 0000 00");
-    // Mitsubishi FX: E koşul numarası, ilerleme, Z1/Z2/Z5 (alt kılavuz, parça kalınlığı, üst kılavuz)
-    int eCode = 1231;
+    int eCode = 1231;           // Mitsubishi FX: E koşul numarası ve ilerleme
     double feed = 2.5;
-    double z1 = 0.0, z2 = 15.0, z5 = 30.0;
-    double exitBack = 0.5;    // G40 çıkışında kontur noktasından başlangıca doğru geri çekilme (mm)
-    double areaRate = 12.764; // Süre tahmini için kesim hızı (mm²/dk, kalınlık × uzunluk)
     double offApproach = 0.01;  // H000 (giriş telafisi, mm)
     double offCut = 0.145;      // H001 (kesim telafisi, mm: tel yarıçapı + kıvılcım aralığı)
-    double offAdjust = 0.0;     // tüm kesim pasolarının ofsetine eklenir (tezgaha özel düzeltme, mm)
     std::vector<Pass> skims;    // boşsa tek paso
+    bool alternate = false;     // ince pasolar gidiş dönüş: çift pasolar ters yönde (tutma bağında zaten öyledir)
     bool stopForCore = true;    // kaba pasodan sonra M00: göbeği (düşen parçayı) almak için
-    double tp = 12.0;           // Sodick TP (üst kılavuz / iş parçası üst yüzey yüksekliği)
-    double tn = 0.0;            // Sodick TN
     double leadLen = 3.0;       // Daire olmayan konturlarda başlangıç noktasının kontura uzaklığı
-    double entryAngle = 0.0;   // Dairelerde giriş noktası açısı (derece, merkezden)
-    bool cw = true;             // Kesim yönü saat yönünde (G02); telafi tarafı buna göre seçilir
-    // Yay uydurma toleransı (mm). DXF yayları 0.01 kiriş toleransıyla noktalara bölündüğü için
-    // kiriş sehimini kabul edecek kadar (yarısı > 0.01) olmalı; noktalar yayın üstünde kalır.
-    double tolerance = 0.021;
-    // Giriş: false = doğru, true = doğru + kontura teğet çeyrek yay
-    bool leadArc = false;
+    double entryAngle = 0.0;    // Dairelerde giriş noktası açısı (derece, merkezden)
+    bool leadArc = false;       // Giriş: false = doğru, true = doğru + kontura teğet çeyrek yay
     double leadArcR = 1.0;
     // Pulsuz kesim: bu çaptan küçük matris deliklerinde göbek bırakılmaz, merkezden
     // halkalarla boşaltılır (telafisiz, kaba koşulla), sonra kontur kesilir.
@@ -67,22 +57,55 @@ struct Settings {
     double noCoreMaxDia = 6.0;
     double noCoreStep = 0.15;      // halkalar arası (mm), tel çapının yarısı kadar
     double noCoreAllowance = 0.05; // kontura bırakılan pay (telafiye ek, mm)
-    // Kesim sırası: 0 en yakın, 1 çizim sırası, 2 soldan sağa (Y'ye göre satırlar)
-    int order = 0;
+    int openSide = 0;           // Açık çizgi: 0 ofsetsiz (yalnız çizgi üstünde kesilir), 1 tel solda, 2 tel sağda (gidiş yönüne göre)
     // ---- Açılı kesim (4 eksen) ----
     Axes axes = Axes::Two;
     double taperAngle = 1.0;  // sabit konik açı (derece). Pozitif: kesilen şekil alttan geniş (matriste boşluk açısı)
     double landLen = 5.0;     // Step: düz ağzın boyu (mm)
     bool landBottom = false;  // Step: ağız parçanın altında (false: üstünde)
-    // XYUV: U V üst profil ile alt profilin farkı (0) ya da üst profilin kendi koordinatı (1)
-    int uvMode = 0;
     // ---- Tutma bağı ----
     // Konturun sonunda bağ bırakılır: gece bütün konturlar bağa kadar kesilir, program durur (M00), bağlar gündüz kesilir.
     bool tabs = false;
     double tabLen = 3.0;      // bağ boyu (mm); küçük konturda çevrenin dörtte birini geçmez
     bool tabSkims = true;     // ince pasolar da gece (göbek içerideyken); false: göbek alınınca, tam tur
-    double partHeight = 0;    // 4 eksen: alt ve üst profil arası (STL'den), bilgi ve TN için
 };
+
+// Kontur kontur, ya da işe göre: önce bütün kabalar, sonra göbek ayırma, sonra bütün ince pasolar
+enum class Sequence { ByContour = 0, Phases = 1 };
+
+struct Settings : ContourSettings {
+    Machine machine = Machine::Sodick;
+    QString programName = QStringLiteral("FURCAM");
+    QString opName = QStringLiteral("OP1");
+    // Mitsubishi FX: Z1/Z2/Z5 (alt kılavuz, parça kalınlığı, üst kılavuz)
+    double z1 = 0.0, z2 = 15.0, z5 = 30.0;
+    double exitBack = 0.5;    // G40 çıkışında kontur noktasından başlangıca doğru geri çekilme (mm)
+    double areaRate = 12.764; // Süre tahmini için kesim hızı (mm²/dk, kalınlık × uzunluk)
+    double offAdjust = 0.0;     // tüm kesim pasolarının ofsetine eklenir (tezgaha özel düzeltme, mm)
+    double tp = 12.0;           // Sodick TP (üst kılavuz / iş parçası üst yüzey yüksekliği)
+    double tn = 0.0;            // Sodick TN
+    // Yay uydurma toleransı (mm). DXF yayları 0.01 kiriş toleransıyla noktalara bölündüğü için
+    // kiriş sehimini kabul edecek kadar (yarısı > 0.01) olmalı; noktalar yayın üstünde kalır.
+    double tolerance = 0.021;
+    // Kesim sırası: 0 en yakın, 1 çizim sırası, 2 soldan sağa (Y'ye göre satırlar), 3 elle (manual)
+    int order = 0;
+    std::vector<int> manual;             // elle sıra: çizim elemanları; listede olmayanlar en yakın sırasıyla sona
+    Sequence sequence = Sequence::ByContour;
+    std::array<std::vector<int>, 3> phaseOrder;  // Phases: her aşamanın elle sırası (boşsa kesim sırası)
+    double holeDia = 2.0;     // başlangıç deliği çapı (delik listesi, simülasyon)
+    // XYUV: U V üst profil ile alt profilin farkı (0) ya da üst profilin kendi koordinatı (1)
+    int uvMode = 0;
+    // Sodick 4 eksen: 0 iki profil aynı satırda (G141 / G142, "TP düzlemi : TN düzlemi"), 1 G74 ve X Y U V
+    int dualFormat = 0;
+    // Mitsubishi konik: 0 açı hareket satırında (G41 G01 X Y A1. H1), 1 ayrı satırda G51 / G52 A
+    int taperFormat = 0;
+    bool taperFlip = false;   // Mitsubishi A'nın işareti ters (denemede tel öbür yana yatarsa)
+    double partHeight = 0;    // 4 eksen: alt ve üst profil arası (STL'den), bilgi ve TN için
+    std::map<int, ContourSettings> own;  // kendi ayarı olan konturlar (çizim elemanı -> ayar)
+};
+Settings settingsFor(const Settings &s, int item);
+QJsonObject contourToJson(const ContourSettings &c);
+ContourSettings contourFromJson(const QJsonObject &o, const ContourSettings &base = {});
 
 // Tezgaha göre varsayılanlar (örnek programlardan): Sodick saat yönünde + G42, H001 0.145;
 // Mitsubishi saatin tersi + G41, H1 0.165.
@@ -93,6 +116,11 @@ struct Seg {
     bool cw = true;
     QPointF end;
     QPointF center;  // yaylarda
+};
+
+// 4 eksende aynı anda kesilen iki parça: alt ve üst profil
+struct DualSeg {
+    Seg low, up;
 };
 
 struct Cut {
@@ -111,6 +139,9 @@ struct Cut {
     QPointF finish;         // telin işi bitirdiği nokta (kapalı konturda start)
     // 4 eksen XYUV: eşlenik alt / üst noktalar (ilki entry ve üst karşılığı, sonuncusu yine entry)
     std::vector<QPointF> lower, upper;
+    std::vector<DualSeg> dual;  // aynı yol doğru ve yaylarla
+    std::shared_ptr<const Settings> own;  // kontura özel ayar (yoksa programın ayarı)
+    const Settings &of(const Settings &s) const { return own ? *own : s; }
     bool xyuv() const { return !upper.empty() && upper.size() == lower.size(); }
 };
 
@@ -131,6 +162,8 @@ struct Run {
     bool release = false;       // segs bitince göbek serbest kalır
     bool stop = false;          // göbek için M00
     bool custom = false;        // devam programının elle kurulan pasosu
+    bool plain = false;         // bilinen biçimde yazılan tam paso (tel aynı kontura art arda girer)
+    int phase = 0;              // 0 kaba, 1 göbek ayırma, 2 ince (Phases); bağlı sırada 0 gece, 1 gündüz
     bool right = true, cw = true;
     QPointF from, on, out;
     std::vector<Seg> lead, segs;
@@ -139,10 +172,15 @@ struct Program {
     std::vector<Run> runs;
     int day = 0;                // gündüz bölümünün ilk pasosu
     double nightMin = 0, dayMin = 0;
+    std::vector<double> minutes;  // her pasonun süresi
 };
 Program schedule(const std::vector<Cut> &cuts, const Settings &s);
 int contourNo(const std::vector<Cut> &cuts, int cut);  // 1'den: ağızlı matrisin iki kesimi tek konturdur
 int skimCount(const Cut &c, const Settings &s);  // bu konturun ince paso sayısı
+
+double runMinutes(const Run &r, const Cut &c, const Settings &s);
+// İnce paso ilerlemesi (mm/dk): tabloda F yoksa (Sodick) kabul edilen değer
+double skimFeed(const Settings &s, int pass);
 
 // NC programı. Satır sonu CRLF (tezgahların beklediği gibi).
 // marks: her N satırının hangi pasoya ait olduğu. program: schedule() yerine kesilecek pasolar (devam programı)
