@@ -8393,7 +8393,7 @@ static void testWireEdm() {
         }
         // Kafa durumu EdgeCAM'deki özellik yazısından
         wire::Recipe r;
-        const std::pair<const char *, int> heads[] = {{"Water3-33, Open-U", 1}, {"Water3, Open", 3}, {"Water3, Close", 0}, {"STD", 0}, {"Water3, Open-L", 2}, {"SPD, Open-D", 2}, {"STD_VL, Close", 0}, {"STD_VL, Open", 3}, {"Oil, Distanced", 3}, {"", 4}};
+        const std::pair<const char *, int> heads[] = {{"Water3-33, Open-U", 1}, {"Water3, Open", 3}, {"Water3, Close", 0}, {"STD", 4}, {"ACU", 4}, {"Water3, Open-L", 2}, {"SPD, Open-D", 2}, {"STD_VL, Close", 0}, {"STD_VL, Open", 3}, {"Oil, Distanced", 3}, {"", 4}};
         for (const auto &[t, h] : heads) {
             r.cutChar = QString::fromLatin1(t);
             CHECK(r.head() == h);

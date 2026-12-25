@@ -342,7 +342,8 @@ Kesim değerleri malzemeye, tele, kalınlığa ve kafaların parçaya uzaklığ�
 - **Program biçimi:** G54'süz (varsayılan) ya da G54'lü yazılır. Üstteki C ve H satırları ikisinde aynıdır.
 - **Köşe stratejisi:** kaba pasoda G104 X yazar, çıkıştan sonra G105 ile kapatır.
 - **A °:** dik kesimde açı telafisi, tablodan gelir. 0 ise yazılmaz.
-- Süre tahmini de tablodaki kesim hızından hesaplanır.
+- **Mitsubishi FX30:** tablo FXG. Kafa durumu bu tabloda yazmaz, onun yerine koşul türünü (STD, ACU, SPD, MSP, FMC) satırdan seç. E, F ve H tablodan gelir.
+- Sodick'te süre tahmini de tablodaki kesim hızından hesaplanır.
 - Eskiden aktarılmış tabloda açı telafisi ve hız yoksa program dosyayı bulup yeniler.
 ! G54'süz programda tezgahta doğru iş sıfırının seçili olduğunu kontrol et.
 
