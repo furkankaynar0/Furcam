@@ -25,7 +25,6 @@
 #include "LatheFeatures.h"
 #include "LatheStrategy.h"
 #include "LatheSpecial.h"
-#include "LatheSketch.h"
 #include "LatheProject.h"
 #include "ImageRelief.h"
 #include "Material.h"
@@ -6433,31 +6432,6 @@ static void testLatheSpecial() {
     }
     auto run = [&](const Operation &op) { Job j = job; j.ops = {op}; return j; };
     auto code = [&](const Operation &op, QStringList *w = nullptr) { return postFanuc(run(op), PostSettings(), w); };
-    {   // Profil Çiz: noktalar -> kesit -> torna profili
-        SketchError e;
-        LatheSketch sk;
-        sk.outer = {{40, 0, 0, 5, 1, 1}, {40, -30, 0, 5, 2, 2}, {60, -30}, {60, -80}};
-        sk.inner = {{20, 0, 0, 5, 1, 1}, {20, -80}};
-        LatheSketch back;
-        back.fromJson(sk.toJson());
-        CHECK(back == sk);
-        ProfileSetup su;
-        su.drawAxis = 0;
-        Profile pr;
-        CHECK(extractProfile2D(sketchDrawing(sk, &e), su, pr, &err) && e.ok());
-        CHECK(near(pr.maxR, 30, 0.01) && near(pr.zMin, -80, 0.01) && !pr.inner.empty());
-        CHECK(near(pr.outer.front().y(), 19, 0.01));  // 1 mm pah
-        for (int k = 0; k < 2; ++k) CHECK(extractProfile2D(sketchDrawing(sketchExample(k), &e), su, pr, &err) && e.ok());
-        LatheSketch bad = sk;
-        bad.outer[2].z = 5;                            // geri dönen Z
-        CHECK(sketchDrawing(bad, &e).empty() && !e.ok() && !e.inner);
-        bad = sk;
-        bad.outer[1].size = 200;                       // sığmayan radyus
-        CHECK(sketchDrawing(bad, &e).empty() && !e.ok());
-        bad = sk;
-        bad.inner[0].dia = bad.inner[1].dia = 45;      // delik dıştan büyük
-        CHECK(sketchDrawing(bad, &e).empty() && !e.ok());
-    }
     auto dump = [](const QString &c) { if (qEnvironmentVariableIsSet("FURCAM_DUMP")) std::fprintf(stderr, "%s\n", qPrintable(c)); };
     // Tırtıl: Ø40 gövdede önünde omuz yok (Ø30), teker yarım dışarıdan dalar
     {

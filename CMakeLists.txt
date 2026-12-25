@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.98.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.98.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -88,7 +88,7 @@ add_library(furcamcore STATIC
   src/Features.cpp
   src/Strategies.cpp
   src/Undercut.cpp
-  src/PathEdit.cpp src/HoldingTabs.cpp src/ToolFromModel.cpp src/LatheSpecial.cpp src/LatheSketch.cpp
+  src/PathEdit.cpp src/HoldingTabs.cpp src/ToolFromModel.cpp src/LatheSpecial.cpp
   src/Roughing.cpp
   src/PathOptions.cpp
   src/PathTransform.cpp
@@ -289,7 +289,6 @@ add_library(furcamui STATIC
   src/LatheDialogs.cpp
   src/LatheDialogs.h
   src/LatheToolStore.cpp
-  src/LatheSketchDialog.cpp src/LatheSketchDialog.h
   src/LatheFeatureDialog.cpp
   src/TornaWindow.cpp
   src/TornaWindow.h

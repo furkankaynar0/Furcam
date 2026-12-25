@@ -310,10 +310,6 @@ void TornaWindow::buildFilePage() {
         g->addLarge(act(Cmd::ImportDxf, QStringLiteral("DXF / DWG Aç"), QStringLiteral("2D çizimden (yarım profil veya tam kesit) torna profili"), QStringLiteral("Ctrl+I"),
                         [this] { onOpenDrawing(); }),
                     QStringLiteral("Çizim\nAç"));
-        auto *aSketch = new QAction(art::line(QStringLiteral("pencil-ruler")), QStringLiteral("Profil Çiz"), this);
-        aSketch->setToolTip(QStringLiteral("Çizimin yoksa: çap ve Z ölçülerini yazarak parçayı çiz"));
-        connect(aSketch, &QAction::triggered, this, [this] { m_lathe->sketchDialog(); });
-        g->addLarge(aSketch, QStringLiteral("Profil\nÇiz"));
         g->addLarge(act(Cmd::TestPart, QStringLiteral("Örnek Mil"), QStringLiteral("Deneme için kademeli, delikli, dişli örnek mil"), QString(), [this] {
                         m_cadData.clear();
                         m_cadSuffix.clear();
@@ -391,9 +387,6 @@ void TornaWindow::buildLathePage() {
             g->addLarge(act(cmdIcon(Cmd::ImportDxf), QStringLiteral("DXF / DWG Aç"), QStringLiteral("2D çizimden (yarım profil veya tam kesit) torna profili"),
                             [this] { onOpenDrawing(); }),
                         QStringLiteral("Çizim\nAç"));
-            QAction *aSketch = act(art::line(QStringLiteral("pencil-ruler")), QStringLiteral("Profil Çiz"), QStringLiteral("Çizimin yoksa: çap ve Z ölçülerini yazarak parçayı çiz, sonra yeniden aç ve değiştir"),
-                                   [this] { m_lathe->sketchDialog(); });
-            g->addLarge(aSketch, QStringLiteral("Profil\nÇiz"));
             g->addLarge(act(cmdIcon(Cmd::TestPart), QStringLiteral("Örnek Mil"), QStringLiteral("Deneme için kademeli, delikli, dişli örnek mil"), [this] {
                             m_cadData.clear();
                             m_cadSuffix.clear();
@@ -1234,7 +1227,7 @@ int TornaWindow::selfTest() {
     }
     m_modified = false;
     step(QStringLiteral("TAMAM, hata %1").arg(failures));
-    step(QStringLiteral("tırtıl, poligon, kama, konik diş, profil çizme"));
+    step(QStringLiteral("tırtıl, poligon, kama, konik diş"));
     for (const QString &b : m_lathe->specialSelfTest()) check(false, QStringLiteral("v0.95: ") + b);
     check(openSampleJob() && m_lathe->job().ops.size() >= 8 && m_projectPath.isEmpty(), QStringLiteral("kılavuzdaki örnek iş açılmadı"));
     return failures;
