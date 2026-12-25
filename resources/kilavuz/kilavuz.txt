@@ -328,10 +328,21 @@ Sonraki tahminler, tezgah kağıdı ve maliyet bu ölçümlere göre düzelir. B
 @ kesim-w | W | Kesim | Kesim tipi, pasolar ve koşullar | W3 | ofset paso koşul sodick mitsubishi giriş başlangıç deliği konik
 - **Dişi / matris:** iç konturlar. **Erkek / zımba:** dış konturlar. **Çizgi üstü:** tel tam çizginin üstünden gider, ofset yok.
 - **Genel** ve **Koşullar** sekmesi bütün konturlar içindir. Tek bir konturu ayrı ayarlamak için: {kontur-w}
-- **Koşul tablosu:** malzeme, kalınlık ve tel çapına göre pasolar ve ofsetler.
+- **Koşul tablosu:** malzeme, tel, kalınlık ve kafaların yerine göre pasolar ve ofsetler. {kosul-w}
 - **İnce pasolar gidiş dönüş:** çift pasolar ters yönde kesilir, tel başa boş dönmez.
 - **Konik:** sabit açı. **4 eksen:** alt ve üst profil farklı. **Ağızlı matris:** kesen ağız düz, altı konik. {agiz-w}
 ! Konik ve 4 eksen programı tezgahta henüz denenmedi. Üst / alt düzlem yüksekliklerini kontrol et ve önce kısa programla dene: {deneme}
+
+@ kosul-w | W | Kesim | Kesim değerleri: malzeme, tel, kafalar | - | sodick mdb veritabanı koşul ofset water open close üst kafa havada g104 köşe bsa açı telafisi
+Kesim değerleri malzemeye, tele, kalınlığa ve kafaların parçaya uzaklığına göre değişir.
+1 **Koşullar** sekmesinde bir kere **Veritabanını Aktar (.mdb)…** ile tezgahın tablosunu al.
+2 **Malzeme**, **Tel**, **Kalınlık** ve **Kafalar**'ı seç. Pasolar, koşullar ve ofsetler hemen dolar.
+3 Paso sayısı ve yüzey için tabloda satıra tıkla.
+- Parça kalınlığını değiştirince koşul tablodaki en yakın kalınlığa geçer. Elle değer yazdıysan üstüne yazılmaz.
+- **Program biçimi:** eski örnekteki gibi G54'lü ya da EdgeCAM örneğindeki gibi BSA alanlı yazılır.
+- **Köşe stratejisi:** kaba pasoda G104 X yazar, çıkıştan sonra G105 ile kapatır.
+- **A °:** dik kesimde açı telafisi. 0 ise yazılmaz.
+! EdgeCAM biçiminde G54 yazılmaz. Tezgahta doğru iş sıfırının seçili olduğunu kontrol et.
 
 @ kontur-w | W | Kesim | Kontura özel ayar | - | q-vic heart nc tek kontur ayrı paso koşul yön özel aynı ölçü
 Her kontur kendi kesim tipini, yönünü, pasolarını, koşulunu ve tutma bağını taşıyabilir.

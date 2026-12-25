@@ -65,6 +65,9 @@ QString wireCode(const QString &id, const Machine &m) {
     s.alternate = false;
     s.sequence = wire::Sequence::ByContour;
     s.own.clear();
+    s.corner = 0;
+    s.tiltCut = 0;
+    for (wire::Pass &p : s.skims) p.tilt = 0;
     s.clamps.clear();
     s.manual.clear();
     for (auto &p : s.phaseOrder) p.clear();
@@ -95,6 +98,13 @@ QString wireCode(const QString &id, const Machine &m) {
         d.items = {square(0, 10), square(20, 10)};
         const wire::Resume r = wire::resume(wire::plan(d, s), s, {0, 22});
         return wire::post(r.cuts, s, nullptr, &r.program, QStringLiteral("DEVAM"));
+    } else if (id == QLatin1String("tel-kose")) {  // yalnız Sodick
+        if (s.machine != wire::Machine::Sodick) s = wire::defaults(wire::Machine::Sodick);
+        s.leadLen = 3;
+        s.corner = m.wire.corner > 0 ? m.wire.corner : 1;
+        s.tiltCut = m.wire.tiltCut > 0 ? m.wire.tiltCut : 0.002;
+        s.programName = QStringLiteral("DENEME7");
+        d.items = {square(0, 10)};
     } else if (id == QLatin1String("tel-konik-a")) {
         s.axes = wire::Axes::Taper;
         s.taperAngle = 1;
@@ -168,6 +178,9 @@ const std::vector<Item> &items() {
         {QStringLiteral("tel-sira"), Program::Wire, QStringLiteral("Gece / gündüz paso sırası, gidiş dönüş"), QStringLiteral("20 mm arayla iki kare: önce iki kaba, sonra bağlar, sonra ince pasolar. İnce pasolar bir ileri bir geri."),
          {dry, room, QStringLiteral("Kesim koşulları şu anki ayarlarından gelir.")},
          {QStringLiteral("İki kare de bağa kadar çizilir, program durur, sonra yalnız bağlar kesilir."), QStringLiteral("İnce pasolarda tel her kareye bir kez takılır, ikinci tur öbür yöne döner."), QStringLiteral("Yön değişince G41 / G42 de değişir, alarm çıkmaz.")}},
+        {QStringLiteral("tel-kose"), Program::Wire, QStringLiteral("Sodick: köşe stratejisi ve açı telafisi"), QStringLiteral("10 mm'lik karede G104 / G105 ve dik kesimin açı telafisi (G52, A0.002). Yalnız Sodick içindir."),
+         {dry, room},
+         {QStringLiteral("G104, G105 ve tek başına A satırlarında alarm çıkmaz."), QStringLiteral("Kare ölçüsünde çizilir, sonda U ve V sıfıra döner.")}},
         {QStringLiteral("tel-konik-a"), Program::Wire, QStringLiteral("Konik kesim: 1 derece"), QStringLiteral("10 mm'lik karede sabit açı. Yazılışı şu anki Koşullar ayarından gelir."),
          {dry, room, QStringLiteral("Kılavuz ve parça yükseklikleri şu anki Koşullar ayarından gelir, tezgahındakiyle aynı olsun.")},
          {QStringLiteral("Girişte U ve V açılır, kare boyunca açık kalır, çıkışta sıfıra döner."), QStringLiteral("Tel eğimi şekli alttan geniş kesecek yöndedir. Mitsubishi'de öbür yana yatıyorsa Koşullar'da \"Konik A işareti ters\"i işaretle ve yeniden dene.")}},
@@ -337,6 +350,9 @@ QStringList used(Program p, const QString &nc, const QStringList &extra) {
         if (nc.contains(QStringLiteral("(KAMA KANALI: DELIK")) || nc.contains(QStringLiteral("- KAMA KANALI VURMA)"))) out << QStringLiteral("kama-vurma");
         if (nc.contains(QStringLiteral("DALGALANMA ACIK"))) out << QStringLiteral("devir-dalga");
     } else {
+        static const QRegularExpression alone(QStringLiteral("^(N\\d+ )?A-?[0-9.]+"), QRegularExpression::MultilineOption);  // dik kesimin açı telafisi
+        if (alone.match(c).hasMatch() || has("\\bG104\\b")) out << QStringLiteral("tel-kose");
+        c.remove(alone);
         if (has("\\bA-?[0-9.]")) out << QStringLiteral("tel-konik-a");
         if (nc.contains(QStringLiteral("(DEVAM"))) out << QStringLiteral("tel-devam");
         if (has("\\bU-?[0-9.]|\\bG14[12]\\b")) out << QStringLiteral("tel-4eksen-g");

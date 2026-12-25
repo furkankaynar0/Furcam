@@ -236,12 +236,13 @@ ContourDialog::ContourDialog(const Drawing2D &d, std::vector<int> items, const w
 
     auto *pg = new QGroupBox(QStringLiteral("Pasolar"));
     auto *pv = new QVBoxLayout(pg);
-    m_table2 = new QTableWidget(0, 4);
-    m_table2->setHorizontalHeaderLabels(sodick ? QStringList{QStringLiteral("C koşulu"), QStringLiteral("E"), QStringLiteral("F"), QStringLiteral("Ofset mm")}
+    m_table2 = new QTableWidget(0, 5);
+    m_table2->setHorizontalHeaderLabels(sodick ? QStringList{QStringLiteral("C koşulu"), QStringLiteral("E"), QStringLiteral("F"), QStringLiteral("Ofset mm"), QStringLiteral("A °")}
                                                : QStringList{QStringLiteral("C koşulu"), QStringLiteral("E koşulu"), QStringLiteral("F mm/dk"), QStringLiteral("Ofset mm")});
     m_table2->setColumnHidden(0, !sodick);
     m_table2->setColumnHidden(1, sodick);
     m_table2->setColumnHidden(2, sodick);
+    m_table2->setColumnHidden(4, !sodick);
     m_table2->horizontalHeader()->setSectionResizeMode(sodick ? 0 : 1, QHeaderView::Stretch);
     m_table2->setMinimumHeight(140);
     pv->addWidget(m_table2);
@@ -254,7 +255,7 @@ ContourDialog::ContourDialog(const Drawing2D &d, std::vector<int> items, const w
     root->addWidget(pg);
     connect(add, &QPushButton::clicked, this, [this] {
         readPasses();
-        m_s.skims.push_back(m_s.skims.empty() ? wire::Pass{m_s.condCut, m_s.eCode, m_s.feed, m_s.offCut} : m_s.skims.back());
+        m_s.skims.push_back(m_s.skims.empty() ? wire::Pass{m_s.condCut, m_s.eCode, m_s.feed, m_s.offCut, m_s.tiltCut} : m_s.skims.back());
         fillPasses();
         refresh();
     });
@@ -277,6 +278,7 @@ ContourDialog::ContourDialog(const Drawing2D &d, std::vector<int> items, const w
         m_mat = combo({}, -1);
         m_wire = combo({}, -1);
         m_thick = combo({}, -1);
+        m_head = combo({}, -1);
         m_recipe = combo({}, -1);
         dl->addWidget(new QLabel(QStringLiteral("Malzeme")), 0, 0);
         dl->addWidget(m_mat, 0, 1);
@@ -284,13 +286,16 @@ ContourDialog::ContourDialog(const Drawing2D &d, std::vector<int> items, const w
         dl->addWidget(m_wire, 0, 3);
         dl->addWidget(new QLabel(QStringLiteral("Kalınlık")), 1, 0);
         dl->addWidget(m_thick, 1, 1);
-        dl->addWidget(new QLabel(QStringLiteral("Paso / yüzey")), 1, 2);
-        dl->addWidget(m_recipe, 1, 3);
+        dl->addWidget(new QLabel(QStringLiteral("Kafalar")), 1, 2);
+        dl->addWidget(m_head, 1, 3);
+        dl->addWidget(new QLabel(QStringLiteral("Paso / yüzey")), 2, 0);
+        dl->addWidget(m_recipe, 2, 1, 1, 3);
         auto *ap = new QPushButton(QStringLiteral("Bu koşulu pasolara yaz"));
-        dl->addWidget(ap, 2, 2, 1, 2);
+        dl->addWidget(ap, 3, 2, 1, 2);
         connect(m_mat, &QComboBox::currentIndexChanged, this, [this] { if (!m_loading) fillDb(1); });
         connect(m_wire, &QComboBox::currentIndexChanged, this, [this] { if (!m_loading) fillDb(2); });
         connect(m_thick, &QComboBox::currentIndexChanged, this, [this] { if (!m_loading) fillDb(3); });
+        connect(m_head, &QComboBox::currentIndexChanged, this, [this] { if (!m_loading) fillDb(4); });
         connect(ap, &QPushButton::clicked, this, [this] { applyRecipe(); });
         fillDb(0);
     }
@@ -326,12 +331,12 @@ ContourDialog::ContourDialog(const Drawing2D &d, std::vector<int> items, const w
 
 void ContourDialog::fillPasses() {
     const auto put = [&](int r, const wire::Pass &p) {
-        const QString v[4] = {p.cond, QString::number(p.e), QString::number(p.feed, 'g', 8), QString::number(p.off, 'g', 8)};
-        for (int c = 0; c < 4; ++c) m_table2->setItem(r, c, new QTableWidgetItem(v[c]));
+        const QString v[5] = {p.cond, QString::number(p.e), QString::number(p.feed, 'g', 8), QString::number(p.off, 'g', 8), QString::number(p.tilt, 'g', 8)};
+        for (int c = 0; c < 5; ++c) m_table2->setItem(r, c, new QTableWidgetItem(v[c]));
         m_table2->setVerticalHeaderItem(r, new QTableWidgetItem(r == 0 ? QStringLiteral("Kaba") : QStringLiteral("İnce %1").arg(r)));
     };
     m_table2->setRowCount(int(m_s.skims.size()) + 1);
-    put(0, {m_s.condCut, m_s.eCode, m_s.feed, m_s.offCut});
+    put(0, {m_s.condCut, m_s.eCode, m_s.feed, m_s.offCut, m_s.tiltCut});
     for (size_t k = 0; k < m_s.skims.size(); ++k) put(int(k) + 1, m_s.skims[k]);
 }
 
@@ -340,8 +345,8 @@ void ContourDialog::readPasses() {
     for (int r = 0; r < m_table2->rowCount(); ++r) {
         const auto text = [&](int c) { return m_table2->item(r, c) ? m_table2->item(r, c)->text().trimmed() : QString(); };
         const auto number = [&](int c) { return QLocale::c().toDouble(text(c).replace(QLatin1Char(','), QLatin1Char('.'))); };
-        const wire::Pass p{text(0), text(1).toInt(), number(2), number(3)};
-        if (r == 0) m_s.condCut = p.cond, m_s.eCode = p.e, m_s.feed = p.feed, m_s.offCut = p.off;
+        const wire::Pass p{text(0), text(1).toInt(), number(2), number(3), number(4)};
+        if (r == 0) m_s.condCut = p.cond, m_s.eCode = p.e, m_s.feed = p.feed, m_s.offCut = p.off, m_s.tiltCut = p.tilt;
         else m_s.skims.push_back(p);
     }
 }
@@ -425,10 +430,18 @@ void ContourDialog::fillDb(int level) {
         }
         m_thick->setCurrentIndex(best);
     }
+    const auto match = [&](const wire::Recipe &r) { return r.machine == m_table && r.material == mat && r.wire == w && std::fabs(r.thickness - m_thick->currentData().toDouble()) < 1e-9; };
+    if (level <= 3) {
+        const int want = m_head->currentData().isValid() ? m_head->currentData().toInt() : q.value(g + QStringLiteral("dbPick")).toStringList().value(3).toInt();
+        m_head->clear();
+        for (int h = 0; h <= 4; ++h)
+            if (std::any_of(m_db.begin(), m_db.end(), [&](const wire::Recipe &r) { return match(r) && r.head() == h; })) m_head->addItem(wire::headName(h), h);
+        m_head->setCurrentIndex(std::max(0, m_head->findData(want)));
+    }
     m_recipe->clear();
     for (size_t i = 0; i < m_db.size(); ++i) {
         const wire::Recipe &r = m_db[i];
-        if (r.machine == m_table && r.material == mat && r.wire == w && std::fabs(r.thickness - m_thick->currentData().toDouble()) < 1e-9) m_recipe->addItem(r.label(), int(i));
+        if (match(r) && r.head() == m_head->currentData().toInt()) m_recipe->addItem(r.label(), int(i));
     }
     m_loading = false;
 }

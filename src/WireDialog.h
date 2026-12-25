@@ -82,6 +82,8 @@ public:
     void setLandTp(double mm) ;
     void clickPreview(QPointF w) { previewClick(w, false, false); }  // sınama
     void armStartPick() ;
+    void showSodick();
+    bool pickDb(const QString &material, const QString &wire, int head, int cuts);
 
 signals:
     void rebuilt(int cuts, double lengthMm, double minutes);
@@ -99,7 +101,8 @@ private:
     // Koşul veritabanı
     void importDb();
     void loadDb();
-    void fillDbCombos(int level);
+    void fillDbCombos(int level, bool fromPick = false);
+    void followThickness();
     void applyDbRecipe();
     QString dbCsvPath() const;
     // Paso tablosu
@@ -139,8 +142,9 @@ private:
     QCheckBox *m_noCore;
     QCheckBox *m_tabs2, *m_tabSkims;   // tutma bağı
     QDoubleSpinBox *m_tabLen;
-    QCheckBox *m_alt, *m_taperFlip;
-    QComboBox *m_dualFormat, *m_taperFormat;
+    QCheckBox *m_alt, *m_taperFlip, *m_corner;
+    QDoubleSpinBox *m_cornerX;
+    QComboBox *m_dualFormat, *m_taperFormat, *m_sodickStyle;
     // Kontura özel ayarlar ve paso sırası
     std::map<int, wire::ContourSettings> m_own;
     std::vector<int> m_manual;
@@ -158,7 +162,15 @@ private:
     std::map<int, QPointF> m_starts;  // elle seçilen başlangıç delikleri
     QGroupBox *m_sodick, *m_fx;
     QTableWidget *m_passes;
-    QComboBox *m_dbTable, *m_dbMat, *m_dbWire, *m_dbThick, *m_dbRecipe;
+    QComboBox *m_dbTable, *m_dbMat, *m_dbWire, *m_dbThick, *m_dbHead;
+    QTableWidget *m_dbRecipe;
+    struct DbPick {
+        QString table, mat, wire, water;
+        double thick = 0;
+        int head = 0, cuts = 0;
+    };
+    DbPick m_dbPick;        // tablodaki son seçim
+    bool m_dbUsed = false;  // pasolar tablodan dolduruldu, elle değiştirilmedi
     QLabel *m_dbInfo;
     std::vector<wire::Recipe> m_db;
     QTabWidget *m_tabs = nullptr;

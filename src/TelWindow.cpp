@@ -1469,6 +1469,85 @@ int TelWindow::selfTest() {
             for (int k = 0; k < 6; ++k) QCoreApplication::processEvents();
             dialogcheck::shoot(this, QStringLiteral("tel-giris-tp"));
         }
+        // Koşul tablosu: malzeme, tel, kalınlık ya da kafa durumu değişince kesim değerleri de değişir (uydurma tablo)
+        {
+            QTemporaryDir tmp;
+            const QString csv = tmp.filePath(QStringLiteral("kosul.csv"));
+            {
+                QFile f(csv);
+                check(f.open(QIODevice::WriteOnly), QStringLiteral("koşul tablosu yazılamadı"));
+                f.write("FURCAM-TEL-KOSUL;1\nseq;machine;tech;material;wire_type;wire_dia_mm;wire;thickness_mm;cuts;nozzle;cutchar;surface;ra;cut_no;offset_mm;h;e;feed_mm_min;cond;ints\n");
+                int seq = 0;
+                const char *heads[] = {"Water3, Close", "Water3, Open-U", "Water3, Open", "Water3-33, Open"};
+                for (const char *mat : {"Steel", "WC", "Al"})
+                    for (const char *w : {"0.2mm Brass", "0.25mm Brass", "0.25mm SZW"})
+                        for (int th : {15, 20})
+                            for (const char *h : heads)
+                                for (int cuts = 1; cuts <= 3; ++cuts) {
+                                    ++seq;
+                                    const double dia = QByteArray(w).startsWith("0.25") ? 0.25 : 0.2;
+                                    for (int c : {1, 2, 3, 100}) {
+                                        if (c != 100 && c > cuts) continue;
+                                        const double off = c == 100 ? 0.01 : dia / 2 + 0.045 - 0.012 * (c - 1) + 0.0001 * (seq % 50);
+                                        f.write(QStringLiteral("%1;VL;SODICK;%2;1;%3;%4;%5;%6;;%7;%8 Ry;;%9;%10;%11;0;0;%12 13 2215 0 %13 40 8 65 0 0 0 25 160 130 45 0 0 0;\n")
+                                                    .arg(seq).arg(QLatin1String(mat)).arg(dia).arg(QLatin1String(w)).arg(th).arg(cuts).arg(QLatin1String(h)).arg(cuts == 1 ? 20 : cuts == 2 ? 15 : 8)
+                                                    .arg(c).arg(off, 0, 'f', 4).arg(c % 100).arg(8 + seq % 10).arg(200 + seq).toUtf8());
+                                    }
+                                }
+            }
+            qputenv("FURCAM_TELDB", csv.toUtf8());
+            m_wire->setAxes(0);
+            m_wire->setThickness(15);
+            m_wire->restoreState(m_wire->state());  // tabloyu okur
+            const wire::Settings before = m_wire->currentSettings();
+            check(before.condCut == wire::defaults(wire::Machine::Sodick).condCut || !before.condCut.isEmpty(), QStringLiteral("tablo okununca koşul silindi"));
+            const auto cond = [&] { return m_wire->currentSettings().condCut + QString::number(m_wire->currentSettings().offCut); };
+            QStringList seen;
+            const auto differs = [&](const QString &what) {
+                check(!seen.contains(cond()), QStringLiteral("koşul değişmedi: ") + what);
+                seen << cond();
+            };
+            check(m_wire->pickDb(QStringLiteral("Steel"), QStringLiteral("0.25mm Brass"), 0, 1), QStringLiteral("tabloda çelik satırı yok"));
+            differs(QStringLiteral("ilk seçim"));
+            check(m_wire->pickDb(QStringLiteral("WC"), QStringLiteral("0.25mm Brass"), 0, 1), QStringLiteral("tabloda WC yok"));
+            differs(QStringLiteral("malzeme"));
+            check(m_wire->pickDb(QStringLiteral("WC"), QStringLiteral("0.2mm Brass"), 0, 1), QStringLiteral("tabloda 0,2 tel yok"));
+            differs(QStringLiteral("tel"));
+            check(m_wire->pickDb(QStringLiteral("WC"), QStringLiteral("0.2mm Brass"), 1, 1), QStringLiteral("üst kafa havada yok"));
+            differs(QStringLiteral("üst kafa havada"));
+            check(m_wire->pickDb(QStringLiteral("WC"), QStringLiteral("0.2mm Brass"), 3, 1), QStringLiteral("iki kafa havada yok"));
+            differs(QStringLiteral("iki kafa havada"));
+            check(m_wire->pickDb(QStringLiteral("Steel"), QStringLiteral("0.25mm Brass"), 3, 3) && m_wire->currentSettings().skims.size() == 2, QStringLiteral("3 pasolu satır iki ince paso vermedi"));
+            const QString at15 = cond();
+            m_wire->setThickness(20);
+            check(cond() != at15, QStringLiteral("kalınlık değişince koşul değişmedi"));
+            m_wire->setThickness(15);
+            check(cond() == at15, QStringLiteral("kalınlık geri gelince koşul geri gelmedi"));
+            const QJsonObject st = m_wire->state();
+            m_wire->restoreState(st);
+            check(m_wire->state() == st && cond() == at15, QStringLiteral("koşul seçimi projeden geri gelmedi"));
+            m_wire->showConditions();
+            for (int k = 0; k < 6; ++k) QCoreApplication::processEvents();
+            dialogcheck::shoot(this, QStringLiteral("tel-kosul"));
+            for (const QString &b : dialogcheck::clipped(this)) check(false, QStringLiteral("kesik: ") + b);
+            QJsonObject o = st;
+            o["sodickStyle"] = 1;
+            o["corner"] = true;
+            m_wire->restoreState(o);
+            check(m_wire->ncText().contains(QStringLiteral("G104 X1.0;")) && m_wire->ncText().contains(QStringLiteral("N1 G90;")) && !m_wire->ncText().contains(QStringLiteral("G54")), QStringLiteral("EdgeCAM biçimi yazılmadı"));
+            m_wire->showSodick();
+            for (int k = 0; k < 6; ++k) QCoreApplication::processEvents();
+            dialogcheck::shoot(this, QStringLiteral("tel-kosul-alt"));
+            m_wire->restoreState(st);
+            const std::vector<wire::Recipe> rec = wire::loadRecipes(csv);
+            if (wireui::ContourDialog cd(m_drawing, {0}, m_wire->currentSettings(), rec, QStringLiteral("VL"), false, this); true) {
+                cd.show();
+                for (int k = 0; k < 4; ++k) QCoreApplication::processEvents();
+                dialogcheck::shoot(&cd, QStringLiteral("tel-kontur-kosul"));
+                for (const QString &b : dialogcheck::clipped(&cd)) check(false, QStringLiteral("kesik: ") + b);
+            }
+            qunsetenv("FURCAM_TELDB");
+        }
         m_drawing = sample;
         m_drawingCopy.reset();
         resetWire();

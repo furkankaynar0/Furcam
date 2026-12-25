@@ -522,25 +522,35 @@ WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(pare
     m_dbMat = new QComboBox;
     m_dbWire = new QComboBox;
     m_dbThick = new QComboBox;
-    m_dbRecipe = new QComboBox;
+    m_dbHead = new QComboBox;
+    m_dbHead->setToolTip(QStringLiteral("Kılavuz kafaları parçaya yapışık mı, havada mı. Kesim değerleri buna göre değişir."));
+    m_dbRecipe = new QTableWidget(0, 4);
+    m_dbRecipe->setHorizontalHeaderLabels({QStringLiteral("Paso"), QStringLiteral("Özellik"), QStringLiteral("Yüzey"), QStringLiteral("Kaba ofset")});
+    m_dbRecipe->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_dbRecipe->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_dbRecipe->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_dbRecipe->verticalHeader()->hide();
+    m_dbRecipe->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    m_dbRecipe->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    m_dbRecipe->setMinimumHeight(190);
     m_dbInfo = new QLabel;
     m_dbInfo->setWordWrap(true);
     auto *imp = new QPushButton(QStringLiteral("Veritabanını Aktar (.mdb)…"));
-    auto *apply = new QPushButton(QStringLiteral("Reçeteyi Uygula"));
     df->addRow(imp);
     df->addRow(QStringLiteral("Tablo"), m_dbTable);
     df->addRow(QStringLiteral("Malzeme"), m_dbMat);
     df->addRow(QStringLiteral("Tel"), m_dbWire);
     df->addRow(QStringLiteral("Kalınlık"), m_dbThick);
-    df->addRow(QStringLiteral("Reçete"), m_dbRecipe);
-    df->addRow(apply);
+    df->addRow(QStringLiteral("Kafalar"), m_dbHead);
+    df->addRow(m_dbRecipe);
     df->addRow(m_dbInfo);
     cl->addWidget(db);
 
     auto *pg = new QGroupBox(QStringLiteral("Pasolar (1 = kaba, sonrakiler bitirme)"));
     auto *pl = new QVBoxLayout(pg);
-    m_passes = new QTableWidget(0, 4);
-    m_passes->setHorizontalHeaderLabels({QStringLiteral("C koşulu (ON OFF IP …)"), QStringLiteral("E"), QStringLiteral("F"), QStringLiteral("Ofset mm")});
+    m_passes = new QTableWidget(0, 5);
+    m_passes->setHorizontalHeaderLabels({QStringLiteral("C koşulu (ON OFF IP …)"), QStringLiteral("E"), QStringLiteral("F"), QStringLiteral("Ofset mm"), QStringLiteral("A °")});
+    m_passes->horizontalHeaderItem(4)->setToolTip(QStringLiteral("Dik kesimde açı telafisi (derece). 0: yazılmaz. Örnek: 0.002 yazınca G42 G52 H000, A0.002, sonda A0.0 G40 G50."));
     m_passes->setFont(mono);
     m_passes->horizontalHeader()->setStretchLastSection(false);
     m_passes->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
@@ -574,6 +584,16 @@ WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(pare
     m_planeInfo = new QLabel;
     m_planeInfo->setWordWrap(true);
     sf->addRow(m_planeInfo);
+    m_sodickStyle = new QComboBox;
+    m_sodickStyle->addItems({QStringLiteral("VZ300L örneği (G54, N10)"), QStringLiteral("EdgeCAM örneği (BSA alanı, N1)")});
+    m_sodickStyle->setToolTip(QStringLiteral("İlki eski örnek programındaki gibi: G54 ve G00 X0 Y0 yazılır, C satırı SK ile biter.\n"
+                                             "İkincisi par20.nc gibi: C satırında BSA alanı var, G54 yazılmaz, satırlar birer artar."));
+    sf->addRow(QStringLiteral("Program biçimi"), m_sodickStyle);
+    m_corner = new QCheckBox(QStringLiteral("Köşe stratejisi (G104 / G105)"));
+    m_corner->setToolTip(QStringLiteral("Kaba pasoda H001'den sonra G104 X yazılır, çıkıştan sonra G105 ile kapanır."));
+    m_cornerX = dspin(0.1, 99, 2, 0.1, QString());
+    sf->addRow(m_corner);
+    sf->addRow(QStringLiteral("G104 X değeri"), m_cornerX);
     m_dualFormat = new QComboBox;
     m_dualFormat->addItems({QStringLiteral("G141 / G142, iki yol \" : \" ile"), QStringLiteral("G74, X Y U V")});
     m_dualFormat->setToolTip(QStringLiteral("Üstü altı farklı kesimde programın yazılışı. İlki Sodick'in kendi programının (IntelliQvic) çıktısı gibidir."));
@@ -651,8 +671,8 @@ WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(pare
 
     auto re = [this] { if (!m_loading) rebuild(); };
     // Birbirine bağlı kutular hesaptan önce eşitlenir
-    connect(m_thick, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this] { if (!m_loading) syncThickness(true), syncLand(false); });
-    for (QDoubleSpinBox *b : {m_tp, m_tn, m_z1, m_z2}) connect(b, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this] { if (!m_loading) syncThickness(false), syncLand(false); });
+    connect(m_thick, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this] { if (!m_loading) syncThickness(true), syncLand(false), followThickness(); });
+    for (QDoubleSpinBox *b : {m_tp, m_tn, m_z1, m_z2}) connect(b, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this] { if (!m_loading) syncThickness(false), syncLand(false), followThickness(); });
     connect(m_land, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this] { if (!m_loading) syncLand(false); });
     connect(m_landSide, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { if (!m_loading) syncLand(false); });
     connect(m_landTp, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this] { if (!m_loading) syncLand(true); });
@@ -662,37 +682,51 @@ WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(pare
     connect(m_startMax, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this] { if (!m_loading) emit startRuleChanged(); });
     connect(m_startPick, &QPushButton::toggled, m_preview, [this](bool on) { m_preview->setCursor(on ? Qt::CrossCursor : Qt::ArrowCursor); });
     connect(m_machine, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { if (!m_loading) machineChanged(); });
-    for (QComboBox *c : {m_kind, m_dir, m_leadType, m_order, m_axes, m_uv, m_landSide, m_dualFormat, m_taperFormat}) connect(c, qOverload<int>(&QComboBox::currentIndexChanged), this, re);
+    for (QComboBox *c : {m_kind, m_dir, m_leadType, m_order, m_axes, m_uv, m_landSide, m_dualFormat, m_taperFormat, m_sodickStyle}) connect(c, qOverload<int>(&QComboBox::currentIndexChanged), this, re);
     connect(m_kind, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int k) { if (!m_loading) emit kindChanged(k); });
     for (QDoubleSpinBox *b : {m_taper, m_land}) connect(b, qOverload<double>(&QDoubleSpinBox::valueChanged), this, re);
     connect(m_noCore, &QCheckBox::toggled, this, re);
     m_preview->onPick = [this](QPointF w, bool right, bool twice) { previewClick(w, right, twice); };
     for (QLineEdit *e : {m_name, m_c0}) connect(e, &QLineEdit::textChanged, this, re);
-    for (QDoubleSpinBox *sp : {m_leadR, m_noCoreDia, m_noCoreStep, m_adj, m_lead, m_angle, m_h0, m_tp, m_tn, m_z1, m_z2, m_z5, m_back, m_rate})
+    for (QDoubleSpinBox *sp : {m_cornerX, m_leadR, m_noCoreDia, m_noCoreStep, m_adj, m_lead, m_angle, m_h0, m_tp, m_tn, m_z1, m_z2, m_z5, m_back, m_rate})
         connect(sp, qOverload<double>(&QDoubleSpinBox::valueChanged), this, re);
-    for (QCheckBox *c : {m_core, m_alt, m_taperFlip, m_tabs2, m_tabSkims}) connect(c, &QCheckBox::toggled, this, re);
+    for (QCheckBox *c : {m_core, m_alt, m_taperFlip, m_tabs2, m_tabSkims, m_corner}) connect(c, &QCheckBox::toggled, this, re);
     connect(m_tabLen, qOverload<double>(&QDoubleSpinBox::valueChanged), this, re);
     connect(m_list, &QListWidget::itemChanged, this, re);
+    // Elle yazılan değer tablodan ayrılır: kalınlık değişince üstüne yazılmaz
+    const auto byHand = [this] {
+        if (m_loading || !m_dbUsed) return;
+        m_dbUsed = false;
+        m_dbInfo->setText(QStringLiteral("Koşul elle değiştirildi. Tablodaki değerlere dönmek için bir satıra tıkla."));
+    };
+    connect(m_passes, &QTableWidget::itemChanged, this, byHand);
+    connect(m_c0, &QLineEdit::textEdited, this, byHand);
+    connect(m_h0, qOverload<double>(&QDoubleSpinBox::valueChanged), this, byHand);
     connect(m_passes, &QTableWidget::itemChanged, this, re);
-    connect(add, &QPushButton::clicked, this, [this] {
+    connect(add, &QPushButton::clicked, this, [this, byHand] {
+        byHand();
         const int r = m_passes->rowCount();
         m_loading = true;
         m_passes->insertRow(r);
-        for (int c = 0; c < 4; ++c) m_passes->setItem(r, c, new QTableWidgetItem(r > 0 && m_passes->item(r - 1, c) ? m_passes->item(r - 1, c)->text() : QString()));
+        for (int c = 0; c < 5; ++c) m_passes->setItem(r, c, new QTableWidgetItem(r > 0 && m_passes->item(r - 1, c) ? m_passes->item(r - 1, c)->text() : QString()));
         m_passes->setVerticalHeaderItem(r, new QTableWidgetItem(QString::number(r + 1)));
         m_loading = false;
         rebuild();
     });
-    connect(del, &QPushButton::clicked, this, [this] {
+    connect(del, &QPushButton::clicked, this, [this, byHand] {
+        byHand();
         if (m_passes->rowCount() > 1) m_passes->removeRow(m_passes->rowCount() - 1);
         rebuild();
     });
     connect(imp, &QPushButton::clicked, this, &WireDialog::importDb);
-    connect(apply, &QPushButton::clicked, this, &WireDialog::applyDbRecipe);
-    connect(m_dbTable, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { if (!m_loading) fillDbCombos(1); });
-    connect(m_dbMat, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { if (!m_loading) fillDbCombos(2); });
-    connect(m_dbWire, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { if (!m_loading) fillDbCombos(3); });
-    connect(m_dbThick, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { if (!m_loading) fillDbCombos(4); });
+    // Malzeme, tel, kalınlık ya da kafa değişince kesim değerleri hemen değişir
+    connect(m_dbRecipe, &QTableWidget::itemSelectionChanged, this, [this] { if (!m_loading) applyDbRecipe(); });
+    connect(m_dbRecipe, &QTableWidget::itemClicked, this, [this] { if (!m_loading && !m_dbUsed) applyDbRecipe(); });
+    connect(m_dbTable, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { if (!m_loading) fillDbCombos(1), applyDbRecipe(); });
+    connect(m_dbMat, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { if (!m_loading) fillDbCombos(2), applyDbRecipe(); });
+    connect(m_dbWire, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { if (!m_loading) fillDbCombos(3), applyDbRecipe(); });
+    connect(m_dbThick, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { if (!m_loading) fillDbCombos(4), applyDbRecipe(); });
+    connect(m_dbHead, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { if (!m_loading) fillDbCombos(5), applyDbRecipe(); });
     m_sodick->setVisible(m_machine->currentIndex() == 0);
     m_fx->setVisible(m_machine->currentIndex() == 1);
     updatePassColumns();
@@ -730,6 +764,10 @@ void WireDialog::showGeneral() {
         if (m_tabs->tabText(i) == QStringLiteral("Genel")) m_tabs->setCurrentIndex(i);
 }
 void WireDialog::showConditions() { m_tabs->setCurrentWidget(m_condPage); }
+void WireDialog::showSodick() {
+    showConditions();
+    if (auto *a = qobject_cast<QScrollArea *>(m_condPage)) QCoreApplication::processEvents(), a->ensureWidgetVisible(m_corner, 0, 200);
+}
 void WireDialog::showOrder() { m_tabs->setCurrentWidget(m_orderPage); }
 void WireDialog::showContours() { m_tabs->setCurrentWidget(m_contourPage); }
 
@@ -932,6 +970,8 @@ void WireDialog::updatePassColumns() {
     m_passes->setColumnHidden(0, !sod);
     m_passes->setColumnHidden(1, sod);
     m_passes->setColumnHidden(2, sod);
+    m_passes->setColumnHidden(4, !sod);
+    m_passes->horizontalHeader()->setSectionResizeMode(4, QHeaderView::ResizeToContents);
     if (!sod) {
         m_passes->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
         m_passes->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
@@ -947,7 +987,7 @@ void WireDialog::setPasses(const wire::Settings &s) {
     const bool old = m_loading;
     m_loading = true;
     m_passes->setRowCount(0);
-    auto row = [&](const QString &c, int e, double f, double off) {
+    auto row = [&](const QString &c, int e, double f, double off, double tilt) {
         const int r = m_passes->rowCount();
         m_passes->insertRow(r);
         m_passes->setVerticalHeaderItem(r, new QTableWidgetItem(QString::number(r + 1)));
@@ -955,9 +995,10 @@ void WireDialog::setPasses(const wire::Settings &s) {
         m_passes->setItem(r, 1, new QTableWidgetItem(QString::number(e)));
         m_passes->setItem(r, 2, new QTableWidgetItem(QString::number(f, 'g', 6)));
         m_passes->setItem(r, 3, new QTableWidgetItem(QString::number(off, 'f', 4)));
+        m_passes->setItem(r, 4, new QTableWidgetItem(QString::number(tilt, 'g', 6)));
     };
-    row(s.condCut, s.eCode, s.feed, s.offCut);
-    for (const wire::Pass &p : s.skims) row(p.cond, p.e, p.feed, p.off);
+    row(s.condCut, s.eCode, s.feed, s.offCut, s.tiltCut);
+    for (const wire::Pass &p : s.skims) row(p.cond, p.e, p.feed, p.off, p.tilt);
     m_loading = old;
 }
 
@@ -988,6 +1029,8 @@ wire::Settings WireDialog::settings() const {
     s.alternate = m_alt->isChecked();
     s.dualFormat = m_dualFormat->currentIndex();
     s.taperFormat = m_taperFormat->currentIndex();
+    s.sodickStyle = m_sodickStyle->currentIndex();
+    s.corner = m_corner->isChecked() ? m_cornerX->value() : 0;
     s.taperFlip = m_taperFlip->isChecked();
     s.areaRate = m_rate->value();
     s.holeDia = m_holeDia;
@@ -1006,11 +1049,13 @@ wire::Settings WireDialog::settings() const {
         p.e = txt(r, 1).toInt();
         p.feed = dbl(r, 2);
         p.off = dbl(r, 3);
+        p.tilt = dbl(r, 4);
         if (r == 0) {
             s.condCut = p.cond;
             s.eCode = p.e;
             s.feed = p.feed;
             s.offCut = p.off;
+            s.tiltCut = p.tilt;
         } else {
             s.skims.push_back(p);
         }
@@ -1059,6 +1104,9 @@ void WireDialog::loadSettings() {
     m_dualFormat->setCurrentIndex(q.value(QStringLiteral("dualFormat"), 0).toInt());
     m_taperFormat->setCurrentIndex(q.value(QStringLiteral("taperFormat"), 0).toInt());
     m_taperFlip->setChecked(q.value(QStringLiteral("taperFlip"), false).toBool());
+    m_sodickStyle->setCurrentIndex(q.value(QStringLiteral("sodickStyle"), 0).toInt());
+    m_corner->setChecked(q.value(QStringLiteral("corner"), false).toBool());
+    m_cornerX->setValue(q.value(QStringLiteral("cornerX"), 1.0).toDouble());
     m_holeDia = q.value(QStringLiteral("holeDia"), d.holeDia).toDouble();
     m_headDia = q.value(key(mc, "headDia"), d.headDia).toDouble();
     m_sequence = wire::Sequence(q.value(QStringLiteral("sequence"), 0).toInt());
@@ -1096,12 +1144,13 @@ void WireDialog::loadSettings() {
         for (int i = 0; i < rows.size(); ++i) {
             const QStringList f = rows[i].split(QLatin1Char('|'));
             if (f.size() < 4) continue;
-            wire::Pass p{f[0], f[1].toInt(), f[2].toDouble(), f[3].toDouble()};
+            wire::Pass p{f[0], f[1].toInt(), f[2].toDouble(), f[3].toDouble(), f.value(4).toDouble()};
             if (i == 0) {
                 ps.condCut = p.cond;
                 ps.eCode = p.e;
                 ps.feed = p.feed;
                 ps.offCut = p.off;
+                ps.tiltCut = p.tilt;
             } else {
                 ps.skims.push_back(p);
             }
@@ -1152,14 +1201,18 @@ void WireDialog::saveSettings() {
     q.setValue(QStringLiteral("dualFormat"), m_dualFormat->currentIndex());
     q.setValue(QStringLiteral("taperFormat"), m_taperFormat->currentIndex());
     q.setValue(QStringLiteral("taperFlip"), m_taperFlip->isChecked());
+    q.setValue(QStringLiteral("sodickStyle"), m_sodickStyle->currentIndex());
+    q.setValue(QStringLiteral("corner"), m_corner->isChecked());
+    q.setValue(QStringLiteral("cornerX"), m_cornerX->value());
     q.setValue(QStringLiteral("holeDia"), m_holeDia);
     q.setValue(key(mc, "headDia"), m_headDia);
     q.setValue(QStringLiteral("sequence"), int(m_sequence));
     const wire::Settings s = settings();
     QStringList rows;
-    rows << QStringLiteral("%1|%2|%3|%4").arg(s.condCut).arg(s.eCode).arg(s.feed, 0, 'g', 8).arg(s.offCut, 0, 'g', 8);
-    for (const wire::Pass &p : s.skims) rows << QStringLiteral("%1|%2|%3|%4").arg(p.cond).arg(p.e).arg(p.feed, 0, 'g', 8).arg(p.off, 0, 'g', 8);
+    rows << QStringLiteral("%1|%2|%3|%4|%5").arg(s.condCut).arg(s.eCode).arg(s.feed, 0, 'g', 8).arg(s.offCut, 0, 'g', 8).arg(s.tiltCut, 0, 'g', 8);
+    for (const wire::Pass &p : s.skims) rows << QStringLiteral("%1|%2|%3|%4|%5").arg(p.cond).arg(p.e).arg(p.feed, 0, 'g', 8).arg(p.off, 0, 'g', 8).arg(p.tilt, 0, 'g', 8);
     q.setValue(key(mc, "passes"), rows);
+    q.setValue(key(mc, "dbPick"), QStringList{m_dbPick.mat, m_dbPick.wire, m_dbPick.water, QString::number(m_dbPick.head), QString::number(m_dbPick.cuts), m_dbUsed ? QStringLiteral("1") : QStringLiteral("0")});
 }
 
 QJsonObject WireDialog::state() const {
@@ -1172,8 +1225,8 @@ QJsonObject WireDialog::state() const {
                   {"tabs", m_tabs2->isChecked()}, {"tabLen", m_tabLen->value()}, {"tabSkims", m_tabSkims->isChecked()},
                   {"c0", m_c0->text()}, {"h0", m_h0->value()}, {"tp", m_tp->value()}, {"tn", m_tn->value()},
                   {"z1", m_z1->value()}, {"z2", m_z2->value()}, {"z5", m_z5->value()}, {"back", m_back->value()}, {"rate", m_rate->value()}};
-    QJsonArray passes{QJsonObject{{"cond", s.condCut}, {"e", s.eCode}, {"f", s.feed}, {"off", s.offCut}}};
-    for (const wire::Pass &p : s.skims) passes.append(QJsonObject{{"cond", p.cond}, {"e", p.e}, {"f", p.feed}, {"off", p.off}});
+    QJsonArray passes{QJsonObject{{"cond", s.condCut}, {"e", s.eCode}, {"f", s.feed}, {"off", s.offCut}, {"a", s.tiltCut}}};
+    for (const wire::Pass &p : s.skims) passes.append(QJsonObject{{"cond", p.cond}, {"e", p.e}, {"f", p.feed}, {"off", p.off}, {"a", p.tilt}});
     o["passes"] = passes;
     QJsonArray items, starts;
     for (int i : cutItems()) items.append(i);
@@ -1186,6 +1239,11 @@ QJsonObject WireDialog::state() const {
     o["dualFormat"] = m_dualFormat->currentIndex();
     o["taperFormat"] = m_taperFormat->currentIndex();
     o["taperFlip"] = m_taperFlip->isChecked();
+    o["sodickStyle"] = m_sodickStyle->currentIndex();
+    o["corner"] = m_corner->isChecked();
+    o["cornerX"] = m_cornerX->value();
+    o["db"] = QJsonObject{{"table", m_dbPick.table}, {"mat", m_dbPick.mat}, {"wire", m_dbPick.wire}, {"thick", m_dbPick.thick}, {"head", m_dbPick.head},
+                          {"cuts", m_dbPick.cuts}, {"water", m_dbPick.water}, {"used", m_dbUsed}};
     o["holeDia"] = m_holeDia;
     o["sequence"] = int(m_sequence);
     o["headDia"] = m_headDia;
@@ -1243,12 +1301,13 @@ void WireDialog::restoreState(const QJsonObject &o) {
         s.skims.clear();
         for (int i = 0; i < passes.size(); ++i) {
             const QJsonObject p = passes[i].toObject();
-            const wire::Pass w{p.value("cond").toString(), p.value("e").toInt(), p.value("f").toDouble(), p.value("off").toDouble()};
+            const wire::Pass w{p.value("cond").toString(), p.value("e").toInt(), p.value("f").toDouble(), p.value("off").toDouble(), p.value("a").toDouble()};
             if (i == 0) {
                 s.condCut = w.cond;
                 s.eCode = w.e;
                 s.feed = w.feed;
                 s.offCut = w.off;
+                s.tiltCut = w.tilt;
             } else {
                 s.skims.push_back(w);
             }
@@ -1259,6 +1318,18 @@ void WireDialog::restoreState(const QJsonObject &o) {
     m_alt->setChecked(o.value("alternate").toBool());
     combo(m_dualFormat, "dualFormat"); combo(m_taperFormat, "taperFormat");
     if (o.contains("taperFlip")) m_taperFlip->setChecked(o.value("taperFlip").toBool());
+    m_corner->setChecked(o.value("corner").toBool());
+    num(m_cornerX, "cornerX");
+    m_sodickStyle->setCurrentIndex(std::clamp(o.value("sodickStyle").toInt(0), 0, 1));
+    {
+        const QJsonObject b = o.value("db").toObject();
+        m_dbUsed = b.value("used").toBool();
+        if (!b.value("mat").toString().isEmpty()) {
+            m_dbPick = {b.value("table").toString(), b.value("mat").toString(), b.value("wire").toString(), b.value("water").toString(), b.value("thick").toDouble(), b.value("head").toInt(), b.value("cuts").toInt()};
+            if (const int i = m_dbTable->findText(m_dbPick.table); i >= 0) m_dbTable->setCurrentIndex(i);
+            fillDbCombos(1, true);
+        }
+    }
     m_holeDia = o.value("holeDia").toDouble(2.0);
     m_sequence = wire::Sequence(std::clamp(o.value("sequence").toInt(), 0, 1));
     if (o.contains("headDia")) m_headDia = o.value("headDia").toDouble();
@@ -1314,6 +1385,7 @@ void WireDialog::machineChanged() {
 // ---------------- koşul veritabanı ----------------
 
 QString WireDialog::dbCsvPath() const {
+    if (qEnvironmentVariableIsSet("FURCAM_TELDB")) return qEnvironmentVariable("FURCAM_TELDB");  // sınama
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     QDir().mkpath(dir);
     return dir + (m_machine->currentIndex() == 0 ? QStringLiteral("/tel-kosul-sodick.csv") : QStringLiteral("/tel-kosul-mitsubishi.csv"));
@@ -1387,57 +1459,78 @@ void WireDialog::loadDb() {
     const QString last = q.value(key(m_machine->currentIndex(), "dbTable")).toString();
     if (tables.contains(last)) m_dbTable->setCurrentText(last);
     m_loading = old;
-    for (QComboBox *c : {m_dbTable, m_dbMat, m_dbWire, m_dbThick, m_dbRecipe}) c->setEnabled(!m_db.empty());
+    for (QComboBox *c : {m_dbTable, m_dbMat, m_dbWire, m_dbThick, m_dbHead}) c->setEnabled(!m_db.empty());
+    m_dbRecipe->setVisible(!m_db.empty());
     if (m_db.empty())
         m_dbInfo->setText(err.isEmpty() ? QStringLiteral("Henüz koşul veritabanı aktarılmadı. Tezgahın .mdb dosyasını seçin (ör. Masaüstü\\%1\\Data\\%1.mdb).")
                                               .arg(m_machine->currentIndex() == 0 ? QStringLiteral("Sodick") : QStringLiteral("Mitsubishi"))
                                         : err);
-    fillDbCombos(1);
+    {
+        const QString g = key(m_machine->currentIndex(), "dbPick");
+        const QStringList v = q.value(g).toStringList();  // malzeme, tel, özellik, kafa, paso, uygulandı
+        m_dbPick = DbPick();
+        m_dbPick.mat = v.value(0);
+        m_dbPick.wire = v.value(1);
+        m_dbPick.water = v.value(2);
+        m_dbPick.head = v.value(3).toInt();
+        m_dbPick.cuts = v.value(4).toInt();
+        m_dbUsed = v.value(5) == QLatin1String("1") && !m_db.empty();
+    }
+    fillDbCombos(1, true);
 }
 
-void WireDialog::fillDbCombos(int level) {
+// level: hangi kutudan sonrası yeniden dolar (1 malzeme .. 4 kafa, 5 satırlar). fromPick: seçim m_dbPick'ten gelir, yoksa kutulardan
+void WireDialog::fillDbCombos(int level, bool fromPick) {
     const bool old = m_loading;
     m_loading = true;
     const QString tab = m_dbTable->currentText();
-    QSettings q;
-    const int mc = m_machine->currentIndex();
+    if (!fromPick) {
+        if (level > 1) m_dbPick.mat = m_dbMat->currentText();
+        if (level > 2) m_dbPick.wire = m_dbWire->currentData().toString();
+        if (level > 3) m_dbPick.thick = m_dbThick->currentData().toDouble();
+        if (level > 4) m_dbPick.head = m_dbHead->currentData().toInt();
+    }
+    const DbPick want = m_dbPick;
+    const auto steel = [](const QString &m) {
+        return m.compare(QLatin1String("ST"), Qt::CaseInsensitive) == 0 || m.contains(QLatin1String("steel"), Qt::CaseInsensitive) || m.contains(QStringLiteral("çelik"), Qt::CaseInsensitive);
+    };
     if (level <= 1) {
-        q.setValue(key(mc, "dbTable"), tab);
-        const QString prev = m_dbMat->currentText().isEmpty() ? q.value(key(mc, "dbMat")).toString() : m_dbMat->currentText();
         m_dbMat->clear();
         QStringList v;
         for (const auto &r : m_db)
             if (r.machine == tab && !v.contains(r.material)) v << r.material;
         m_dbMat->addItems(v);
-        int idx = v.indexOf(prev);
+        int idx = int(v.indexOf(want.mat));
         if (idx < 0)
-            for (int i = 0; i < v.size(); ++i)
-                if (v[i].compare(QLatin1String("ST"), Qt::CaseInsensitive) == 0 || v[i].contains(QLatin1String("steel"), Qt::CaseInsensitive) ||
-                    v[i].contains(QStringLiteral("çelik"), Qt::CaseInsensitive)) { idx = i; break; }
+            for (int i = 0; i < v.size() && idx < 0; ++i)
+                if (steel(v[i])) idx = i;
         m_dbMat->setCurrentIndex(std::max(0, idx));
     }
     const QString mat = m_dbMat->currentText();
     if (level <= 2) {
-        const double prev = m_dbWire->currentData().isValid() ? m_dbWire->currentData().toDouble() : 0.25;  // Furkan: varsayılan 0,25
         m_dbWire->clear();
         std::vector<std::pair<double, QString>> v;
         for (const auto &r : m_db)
-            if (r.machine == tab && r.material == mat &&
-                std::none_of(v.begin(), v.end(), [&](const auto &x) { return x.second == r.wire; }))
-                v.push_back({r.wireDia, r.wire});
+            if (r.machine == tab && r.material == mat && std::none_of(v.begin(), v.end(), [&](const auto &x) { return x.second == r.wire; })) v.push_back({r.wireDia, r.wire});
         std::sort(v.begin(), v.end());
-        int sel = 0;
-        double bd = 1e9;
+        int sel = -1;
+        double dia = 0.25;  // Furkan: varsayılan 0,25
+        for (const auto &r : m_db)
+            if (r.wire == want.wire && r.wireDia > 0) dia = r.wireDia;
         for (size_t i = 0; i < v.size(); ++i) {
-            m_dbWire->addItem(QStringLiteral("%1  (Ø%2)").arg(v[i].second).arg(v[i].first, 0, 'f', 2), v[i].first);
-            m_dbWire->setItemData(int(i), v[i].second, Qt::UserRole + 1);
-            if (std::fabs(v[i].first - prev) < bd) { bd = std::fabs(v[i].first - prev); sel = int(i); }
+            m_dbWire->addItem(QStringLiteral("%1  (Ø%2)").arg(v[i].second).arg(v[i].first, 0, 'f', 2), v[i].second);
+            if (v[i].second == want.wire) sel = int(i);
+        }
+        if (sel < 0) {
+            sel = 0;
+            for (size_t i = 0; i < v.size(); ++i)
+                if (std::fabs(v[i].first - dia) < std::fabs(v[size_t(sel)].first - dia) - 1e-9) sel = int(i);
         }
         m_dbWire->setCurrentIndex(sel);
     }
-    const QString wireName = m_dbWire->currentData(Qt::UserRole + 1).toString();
+    const QString wireName = m_dbWire->currentData().toString();
     if (level <= 3) {
-        const double prev = m_dbThick->currentData().isValid() ? m_dbThick->currentData().toDouble() : q.value(key(mc, "dbThick"), 20.0).toDouble();
+        const double th = want.thick > 0 ? want.thick : m_thick->value();
         m_dbThick->clear();
         std::vector<double> v;
         for (const auto &r : m_db)
@@ -1446,36 +1539,51 @@ void WireDialog::fillDbCombos(int level) {
         int sel = 0;
         for (size_t i = 0; i < v.size(); ++i) {
             m_dbThick->addItem(QStringLiteral("%1 mm").arg(v[i], 0, 'g', 6), v[i]);
-            if (std::fabs(v[i] - prev) < std::fabs(v[size_t(sel)] - prev)) sel = int(i);
+            if (std::fabs(v[i] - th) < std::fabs(v[size_t(sel)] - th)) sel = int(i);
         }
         m_dbThick->setCurrentIndex(sel);
     }
     const double th = m_dbThick->currentData().toDouble();
-    q.setValue(key(mc, "dbThick"), th);
-    m_dbRecipe->clear();
-    int sel = -1, bestCuts = -1;
+    const auto match = [&](const wire::Recipe &r) { return r.machine == tab && r.material == mat && r.wire == wireName && std::fabs(r.thickness - th) < 1e-9; };
+    if (level <= 4) {
+        m_dbHead->clear();
+        for (int h = 0; h <= 4; ++h)
+            if (std::any_of(m_db.begin(), m_db.end(), [&](const wire::Recipe &r) { return match(r) && r.head() == h; })) m_dbHead->addItem(wire::headName(h), h);
+        m_dbHead->setCurrentIndex(std::max(0, m_dbHead->findData(want.head)));
+    }
+    const int head = m_dbHead->currentData().toInt();
+    m_dbRecipe->clearSelection();
+    m_dbRecipe->setRowCount(0);
+    int sel = -1, best = -1;
     for (int i = 0; i < int(m_db.size()); ++i) {
         const auto &r = m_db[size_t(i)];
-        if (r.machine != tab || r.material != mat || r.wire != wireName || std::fabs(r.thickness - th) > 1e-9) continue;
-        m_dbRecipe->addItem(r.label(), i);
-        // varsayılan: en çok pasolu STD / Close
-        const bool std = r.cutChar.contains(QLatin1String("STD"), Qt::CaseInsensitive) || r.cutChar.contains(QLatin1String("Close"), Qt::CaseInsensitive);
-        const int score = r.cuts * 2 + (std ? 1 : 0);
-        if (score > bestCuts) { bestCuts = score; sel = m_dbRecipe->count() - 1; }
+        if (!match(r) || r.head() != head) continue;
+        const int row = m_dbRecipe->rowCount();
+        m_dbRecipe->insertRow(row);
+        const QString surface = r.ra > 0 && !r.surface.isEmpty() ? QStringLiteral("%1 (Ra %2)").arg(r.surface).arg(r.ra, 0, 'g', 3) : r.surface;
+        const QString text[4] = {QString::number(r.cuts), r.water().isEmpty() ? r.tech : r.water(), surface, r.pass(1) ? QString::number(r.pass(1)->off, 'f', 4) : QString()};
+        for (int c = 0; c < 4; ++c) {
+            auto *it = new QTableWidgetItem(text[c]);
+            it->setData(Qt::UserRole, i);
+            it->setToolTip(r.label());
+            m_dbRecipe->setItem(row, c, it);
+        }
+        // Önceki seçime en yakın satır: aynı paso sayısı, aynı özellik. Seçim yoksa en çok pasolu
+        const int score = want.cuts > 0 ? (r.cuts == want.cuts ? 200 : 100 - std::abs(r.cuts - want.cuts) * 4) + (r.water() == want.water ? 2 : 0) : r.cuts;
+        if (score > best) { best = score; sel = row; }
     }
-    if (sel >= 0) m_dbRecipe->setCurrentIndex(sel);
+    if (sel >= 0) m_dbRecipe->selectRow(sel);
     if (!m_db.empty())
-        m_dbInfo->setText(m_dbRecipe->count() ? QStringLiteral("%1 reçete bu seçime uyuyor. \"Reçeteyi Uygula\" pasoları, koşulları ve ofsetleri doldurur.").arg(m_dbRecipe->count())
-                                              : QStringLiteral("Bu malzeme / tel / kalınlık için kayıt yok. Başka telin değerleri kullanılmaz."));
+        m_dbInfo->setText(sel < 0       ? QStringLiteral("Bu malzeme, tel ve kalınlık için kayıt yok. Başka telin değerleri kullanılmaz.")
+                          : m_dbUsed    ? QStringLiteral("Pasolar bu satırdan dolduruldu.")
+                                        : QStringLiteral("Bir satıra tıkla: koşullar, pasolar ve ofsetler ona göre dolar."));
     m_loading = old;
 }
 
 void WireDialog::applyDbRecipe() {
-    const int i = m_dbRecipe->currentData().isValid() ? m_dbRecipe->currentData().toInt() : -1;
-    if (i < 0 || i >= int(m_db.size())) {
-        QMessageBox::information(this, windowTitle(), QStringLiteral("Uygulanacak reçete yok."));
-        return;
-    }
+    const auto rows = m_dbRecipe->selectedItems();
+    const int i = rows.isEmpty() ? -1 : rows.front()->data(Qt::UserRole).toInt();
+    if (i < 0 || i >= int(m_db.size())) return;
     const wire::Recipe &r = m_db[size_t(i)];
     wire::Settings s = settings();
     wire::applyRecipe(r, s);
@@ -1486,11 +1594,41 @@ void WireDialog::applyDbRecipe() {
     }
     m_loading = false;
     setPasses(s);
-    QString note = QStringLiteral("Uygulandı: %1, %2, %3 mm, %4.").arg(r.material, r.wire).arg(r.thickness, 0, 'g', 6).arg(r.label());
+    m_dbUsed = true;
+    m_dbPick = {r.machine, r.material, r.wire, r.water(), r.thickness, r.head(), r.cuts};
+    QSettings q;
+    const int mc = m_machine->currentIndex();
+    q.setValue(key(mc, "dbTable"), r.machine);
+    q.setValue(key(mc, "dbMat"), r.material);
+    QString note = QStringLiteral("Uygulandı: %1, %2, %3 mm, %4, %5 paso.").arg(r.material, r.wire).arg(r.thickness, 0, 'g', 6).arg(wire::headName(r.head()).toLower()).arg(r.cuts);
+    if (std::fabs(r.thickness - m_thick->value()) > 0.01) note += QStringLiteral(" Parça %1 mm, tabloda seçilen kalınlık %2 mm.").arg(m_thick->value(), 0, 'g', 6).arg(r.thickness, 0, 'g', 6);
     if (s.machine == wire::Machine::MitsubishiFx && !r.pass(100)) note += QStringLiteral(" Tabloda giriş koşulu yok: giriş 1. paso koşuluyla yapılır.");
-    note += QStringLiteral(" Değerleri ilk kesimden önce tezgahtaki koşulla karşılaştırın.");
+    if (!m_own.empty()) note += QStringLiteral(" Kendi ayarı olan %1 kontur değişmedi.").arg(m_own.size());
     m_dbInfo->setText(note);
     rebuild();
+}
+
+// Kutulardan seçer gibi (sınama ve ekran görüntüsü)
+bool WireDialog::pickDb(const QString &material, const QString &wire, int head, int cuts) {
+    const auto set = [](QComboBox *c, int i) { if (i >= 0) c->setCurrentIndex(i); return i >= 0; };
+    if (!set(m_dbMat, m_dbMat->findText(material)) || !set(m_dbWire, m_dbWire->findData(wire)) || !set(m_dbHead, m_dbHead->findData(head))) return false;
+    for (int r = 0; r < m_dbRecipe->rowCount(); ++r)
+        if (m_dbRecipe->item(r, 0)->text().toInt() == cuts) {
+            m_dbRecipe->selectRow(r);
+            if (!m_dbUsed) applyDbRecipe();
+            return true;
+        }
+    return false;
+}
+
+// Parça kalınlığı değişince tablodan seçilmiş koşul da en yakın kalınlığa geçer
+void WireDialog::followThickness() {
+    if (!m_dbUsed || m_db.empty()) return;
+    const double was = m_dbThick->currentData().toDouble();
+    m_dbPick.thick = m_thick->value();
+    fillDbCombos(3, true);
+    m_dbPick.thick = m_dbThick->currentData().toDouble();
+    if (std::fabs(m_dbPick.thick - was) > 1e-9) applyDbRecipe();
 }
 
 // "Girişi elle seç" basılıyken önizlemede tıklama: en yakın seçili konturun başlangıç deliği bu nokta olur (sağ tık: geri al)

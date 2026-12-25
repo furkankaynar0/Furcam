@@ -859,14 +859,16 @@ int lastOf(const Program &pr, int i) {
 QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<NcMark> *marks, const Program *custom, const QString &note) {
     QStringList L;
     L << QStringLiteral("(1)") << QStringLiteral("(%1)").arg(s.programName) << QStringLiteral("()") << QStringLiteral("(SODICK-PEPS NC MM)")
-      << QStringLiteral("(           ON OFF   IP HRP MAO     SV   V   SF C PIK CTRL  WK  WT  WS  WP   PC SK)");
+      << (s.sodickStyle == 1 ? QStringLiteral("(           ON OFF   IP HRP MAO     SV   V   SF C PIK CTRL  WK  WT  WS  WP   PC     SK    BSA)")
+                             : QStringLiteral("(           ON OFF   IP HRP MAO     SV   V   SF C PIK CTRL  WK  WT  WS  WP   PC SK)"));
+    const bool ec = s.sodickStyle == 1;
     const Techs techs(cuts, s);
     const auto no = [](int k) { return QStringLiteral("%1").arg(k, 3, 10, QLatin1Char('0')); };
     for (size_t g = 0; g < techs.list.size(); ++g) {
         const Settings &q = *techs.list[g].s;
         const int b = int(g) * techs.stride;
-        L << QStringLiteral("C%1   =   %2").arg(no(b), q.condApproach.simplified()) << QStringLiteral("C%1   =   %2").arg(no(b + 1), q.condCut.simplified());
-        for (size_t k = 0; techs.list[g].comp && k < q.skims.size(); ++k) L << QStringLiteral("C%1   =   %2").arg(no(b + int(k) + 2), q.skims[k].cond.simplified());
+        L << QStringLiteral("C%1   =   %2").arg(no(b), condLine(q.condApproach, s.sodickStyle)) << QStringLiteral("C%1   =   %2").arg(no(b + 1), condLine(q.condCut, s.sodickStyle));
+        for (size_t k = 0; techs.list[g].comp && k < q.skims.size(); ++k) L << QStringLiteral("C%1   =   %2").arg(no(b + int(k) + 2), condLine(q.skims[k].cond, s.sodickStyle));
     }
     L << QStringLiteral("()");
     for (size_t g = 0; g < techs.list.size(); ++g) {
@@ -877,21 +879,49 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
         for (size_t k = 0; techs.list[g].comp && k < q.skims.size(); ++k) L << hLine(b + int(k) + 2, q.skims[k].off + s.offAdjust, QStringLiteral("%1-CUT%2").arg(name).arg(k + 2));
     }
     L << QStringLiteral("()") << QStringLiteral("()");
-    int n = 10;
+    if (ec) {
+        double total = 0;
+        for (double m : (custom ? *custom : schedule(cuts, s)).minutes) total += m;
+        L << QStringLiteral("(ESTIMATED CYCLE TIME %1 MINS)").arg(total, 0, 'f', 1);
+    }
+    int n = ec ? 1 : 10;
     int run = 0, seg = -1;  // yazılan satırın yeri (kaldığı yerden devam)
     auto N = [&](const QString &t) {
         if (marks) marks->push_back({n, run, seg});
         L << QStringLiteral("N%1 %2").arg(n).arg(t);
-        n += 10;
+        n += ec ? 1 : 10;
+    };
+    bool planesDone = false;
+    const auto planes = [&] {
+        if (planesDone) return;
+        planesDone = true;
+        N(QStringLiteral("TP%1").arg(num(s.tp)));
+        N(QStringLiteral("TN%1").arg(num(s.tn)));
     };
     N(QStringLiteral("G90"));
     N(QStringLiteral("T94"));
-    N(QStringLiteral("G54"));
-    N(QStringLiteral("G00 X0.0 Y0.0"));
-    N(QStringLiteral("TP%1").arg(num(s.tp)));
-    N(QStringLiteral("TN%1").arg(num(s.tn)));
+    if (!ec) {
+        N(QStringLiteral("G54"));
+        N(QStringLiteral("G00 X0.0 Y0.0"));
+        planes();
+    }
     if (!note.isEmpty()) N(QStringLiteral("(%1)").arg(note));
     bool first = true;
+    // Tel takma: par20 biçiminde ilk konturda tel zaten takılıdır, deliğin yeri sıfırsa G00 yazılmaz
+    bool opening = true;
+    const auto threadAt = [&](QPointF p) {
+        const bool bare = ec && opening;
+        opening = false;
+        if (!bare) N(QStringLiteral("M03"));
+        if (!first) N(QStringLiteral("T90"));
+        first = false;
+        if (!bare || std::hypot(p.x(), p.y()) > 5e-6) N(QStringLiteral("G00 X%1 Y%2").arg(num(p.x()), num(p.y())));
+        N(QStringLiteral("T91"));
+        N(QStringLiteral("T94"));
+    };
+    // Dik kesimin açı telafisi: G41 / G42 satırında G52 (ya da G51), koşuldan sonra A, çıkışta A0.0 ve G50
+    const auto tiltOf = [](const Settings &q, int k) { return k == 1 ? q.tiltCut : k >= 2 && size_t(k - 2) < q.skims.size() ? q.skims[size_t(k) - 2].tilt : 0.0; };
+    const auto tiltWord = [](double a, bool cw) { return std::fabs(a) < 1e-6 ? QString() : taperCode(a, false, cw).section(QLatin1Char(' '), 0, 0) + QLatin1Char(' '); };
     // Bilinen biçim: konturun k0..k1 pasoları, tel arada kesilmez
     const auto whole = [&](const Cut &c, int k0, int k1, bool stop) {
         const Settings &own = c.of(s);
@@ -902,14 +932,9 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
         const bool uv = c.xyuv(), dual = uv && s.dualFormat == 0;
         const QString mode = uv ? QStringLiteral("4 AXIS") : taper ? QStringLiteral("TAPER") : QStringLiteral("2 AXIS");
         N(QStringLiteral("(%1 PROFILING OF %2-CUT%3)").arg(mode, op).arg(k0));
-        if (!c.cont || k0 > 1) {
-            N(QStringLiteral("M03"));
-            if (!first) N(QStringLiteral("T90"));
-            first = false;
-            N(QStringLiteral("G00 X%1 Y%2").arg(num(c.start.x()), num(c.start.y())));
-            N(QStringLiteral("T91"));
-            N(QStringLiteral("T94"));
-        }
+        planes();
+        if (!c.cont || k0 > 1) threadAt(c.start);
+        const auto tilt = [&](int k) { return c.comp && !taper && !uv ? tiltOf(own, k) : 0.0; };
         if (k0 == 1) N(QStringLiteral("T84"));
         auto emitSegs = [&](const std::vector<Seg> &segs, QPointF p, bool contour = false) {
             if (contour) seg = -1;
@@ -936,7 +961,7 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
             N(QStringLiteral("C%1").arg(no(base + 1)));
             emitSegs(c.rough, c.start);
         }
-        auto approach = [&] {
+        auto approach = [&](int k) {
             N(QStringLiteral("C%1").arg(no(base)));
             if (dual) {
                 if (c.comp) {
@@ -947,7 +972,7 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
                 return;
             }
             if (uv) N(QStringLiteral("G74"));
-            if (c.comp) N(QStringLiteral("%1 H%2").arg(c.rightComp ? QStringLiteral("G42") : QStringLiteral("G41"), no(base)));
+            if (c.comp) N(QStringLiteral("%1 %2H%3").arg(c.rightComp ? QStringLiteral("G42") : QStringLiteral("G41"), tiltWord(tilt(k), own.cw), no(base)));
             if (taper) N(taperCode(c.taper, false, own.cw));
             if (uv) lineUV(QString(), c.lower.front(), c.upper.front());
             else if (c.lead.empty()) N(QStringLiteral("G01 X%1 Y%2").arg(num(c.entry.x()), num(c.entry.y())));
@@ -956,6 +981,10 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
         auto loop = [&](int k) {
             N(QStringLiteral("C%1").arg(no(base + k)));
             if (c.comp) N(QStringLiteral("H%1").arg(no(base + k)));
+            const bool tilted = std::fabs(tilt(k)) > 1e-6;
+            if (tilted) N(QStringLiteral("A%1").arg(num(std::fabs(tilt(k)))));
+            const bool corner = s.corner > 0 && k == 1 && c.comp && !uv;
+            if (corner) N(QStringLiteral("G104 X%1").arg(num(s.corner)));
             if (dual) {
                 QPointF pa = left.front(), pb = right.front();
                 for (const DualSeg &q : c.dual) {
@@ -971,6 +1000,7 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
             }
             seg = int(c.segs.size());
             if (c.comp) N(QStringLiteral("H%1").arg(no(base)));
+            if (tilted) N(QStringLiteral("A0.0"));
             const QPointF end = c.open ? c.finish : c.start;
             if (dual) {
                 if (c.comp) {
@@ -983,13 +1013,14 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
                 return;
             }
             QString pre = c.comp ? QStringLiteral("G40 ") : QString();
-            if (taper) pre += QStringLiteral("G50 ");
+            if (taper || tilted) pre += QStringLiteral("G50 ");
             if (uv) {
                 lineUV(pre, end, end);
                 N(QStringLiteral("G75"));
             } else {
                 N(QStringLiteral("%1G01 X%2 Y%3").arg(pre, num(end.x()), num(end.y())));
             }
+            if (corner) N(QStringLiteral("G105"));
         };
         // Bitirme pasoları: tel takılı kalır, basınçlı su kapalı (koşul tablolarındaki gibi yalnız kaba pasoda açık).
         for (int k = k0; k <= k1; ++k) {
@@ -998,7 +1029,7 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
                 seg = -1;
                 N(QStringLiteral("(%1 PROFILING OF %2-CUT%3)").arg(mode, op).arg(k));
             }
-            approach();
+            approach(k);
             loop(k);
             if (k == 1) {
                 N(QStringLiteral("T85"));
@@ -1031,13 +1062,11 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
                 continue;
             }
             N(QStringLiteral("(%1 PROFILING OF %2-CUT%3%4)").arg(taper ? QStringLiteral("TAPER") : QStringLiteral("2 AXIS"), techs.name(base, s)).arg(r.pass).arg(r.tab ? QStringLiteral(" TAB") : QString()));
+            planes();
+            const double tilt = taper ? 0.0 : tiltOf(own, r.pass);
+            const bool tilted = std::fabs(tilt) > 1e-6;
             if (r.thread) {
-                N(QStringLiteral("M03"));
-                if (!first) N(QStringLiteral("T90"));
-                first = false;
-                N(QStringLiteral("G00 X%1 Y%2").arg(num(r.from.x()), num(r.from.y())));
-                N(QStringLiteral("T91"));
-                N(QStringLiteral("T94"));
+                threadAt(r.from);
                 if (r.pass == 1) N(QStringLiteral("T84"));  // basınçlı su yalnız kaba pasoda
             }
             const auto path = [&](const std::vector<Seg> &segs, QPointF p, bool contour = false) {
@@ -1048,18 +1077,23 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
                 }
             };
             N(QStringLiteral("C%1").arg(no(base)));
-            N(QStringLiteral("%1 H%2").arg(r.right ? QStringLiteral("G42") : QStringLiteral("G41"), no(base)));
+            N(QStringLiteral("%1 %2H%3").arg(r.right ? QStringLiteral("G42") : QStringLiteral("G41"), tiltWord(tilt, r.cw), no(base)));
             if (taper) N(taperCode(c.taper, false, r.cw));
             if (r.lead.empty()) N(QStringLiteral("G01 X%1 Y%2").arg(num(r.on.x()), num(r.on.y())));
             else path(r.lead, r.from);
             N(QStringLiteral("C%1").arg(no(base + r.pass)));
             N(QStringLiteral("H%1").arg(no(base + r.pass)));
+            if (tilted) N(QStringLiteral("A%1").arg(num(std::fabs(tilt))));
+            const bool corner = s.corner > 0 && r.pass == 1;
+            if (corner) N(QStringLiteral("G104 X%1").arg(num(s.corner)));
             path(r.segs, r.on, true);
             seg = int(r.segs.size());
             const bool stopOnCut = r.stop && (r.tab || r.custom);  // tel kesim yerindeyken durur
             if (stopOnCut) N(QStringLiteral("M00"));
             N(QStringLiteral("H%1").arg(no(base)));
-            N(QStringLiteral("G40 %1G01 X%2 Y%3").arg(taper ? QStringLiteral("G50 ") : QString(), num(r.out.x()), num(r.out.y())));
+            if (tilted) N(QStringLiteral("A0.0"));
+            N(QStringLiteral("G40 %1G01 X%2 Y%3").arg(taper || tilted ? QStringLiteral("G50 ") : QString(), num(r.out.x()), num(r.out.y())));
+            if (corner) N(QStringLiteral("G105"));
             if (r.pass == 1) N(QStringLiteral("T85"));
             if (r.stop && !stopOnCut) N(QStringLiteral("M00"));
         }
@@ -1286,8 +1320,8 @@ QString postMitsubishi(const std::vector<Cut> &cuts, const Settings &s, std::vec
 
 QJsonObject contourToJson(const ContourSettings &c) {
     QJsonArray skims;
-    for (const Pass &p : c.skims) skims.append(QJsonObject{{"cond", p.cond}, {"e", p.e}, {"f", p.feed}, {"off", p.off}});
-    return {{"kind", int(c.kind)}, {"cw", c.cw}, {"c0", c.condApproach}, {"c1", c.condCut}, {"e", c.eCode}, {"f", c.feed}, {"h0", c.offApproach}, {"off", c.offCut}, {"skims", skims},
+    for (const Pass &p : c.skims) skims.append(QJsonObject{{"cond", p.cond}, {"e", p.e}, {"f", p.feed}, {"off", p.off}, {"a", p.tilt}});
+    return {{"kind", int(c.kind)}, {"cw", c.cw}, {"c0", c.condApproach}, {"c1", c.condCut}, {"e", c.eCode}, {"f", c.feed}, {"h0", c.offApproach}, {"off", c.offCut}, {"a", c.tiltCut}, {"skims", skims},
             {"alternate", c.alternate}, {"core", c.stopForCore}, {"lead", c.leadLen}, {"angle", c.entryAngle}, {"leadArc", c.leadArc}, {"leadR", c.leadArcR},
             {"noCore", c.noCore}, {"noCoreDia", c.noCoreMaxDia}, {"noCoreStep", c.noCoreStep}, {"noCoreAllow", c.noCoreAllowance}, {"side", c.openSide},
             {"axes", int(c.axes)}, {"taper", c.taperAngle}, {"land", c.landLen}, {"landBottom", c.landBottom}, {"tabs", c.tabs}, {"tabLen", c.tabLen}, {"tabSkims", c.tabSkims}};
@@ -1303,11 +1337,12 @@ ContourSettings contourFromJson(const QJsonObject &o, const ContourSettings &bas
     c.feed = o.value("f").toDouble(c.feed);
     c.offApproach = o.value("h0").toDouble(c.offApproach);
     c.offCut = o.value("off").toDouble(c.offCut);
+    c.tiltCut = o.value("a").toDouble(c.tiltCut);
     if (o.contains("skims")) {
         c.skims.clear();
         for (const QJsonValue &v : o.value("skims").toArray()) {
             const QJsonObject p = v.toObject();
-            c.skims.push_back({p.value("cond").toString(), p.value("e").toInt(), p.value("f").toDouble(), p.value("off").toDouble()});
+            c.skims.push_back({p.value("cond").toString(), p.value("e").toInt(), p.value("f").toDouble(), p.value("off").toDouble(), p.value("a").toDouble()});
         }
     }
     c.alternate = o.value("alternate").toBool(c.alternate);
@@ -1342,6 +1377,33 @@ const CondPass *Recipe::pass(int cutNo) const {
     for (const CondPass &p : passes)
         if (p.cutNo == cutNo) return &p;
     return nullptr;
+}
+
+int Recipe::head() const {
+    const QString t = (cutChar + QLatin1Char(' ') + nozzle).toLower();
+    const auto has = [&t](const char *w) { return t.contains(QLatin1String(w)); };
+    if (has("open-u") || has("upper away")) return 1;
+    if (has("open-l") || has("open-d") || has("lower away")) return 2;
+    if (has("open") || has("both away")) return 3;
+    if (has("close") || has("std")) return 0;
+    return 4;
+}
+
+QString Recipe::water() const {
+    QStringList v;
+    for (const QString &x : cutChar.split(QLatin1Char(','), Qt::SkipEmptyParts))
+        if (const QString q = x.trimmed(); !q.startsWith(QLatin1String("open"), Qt::CaseInsensitive) && !q.startsWith(QLatin1String("close"), Qt::CaseInsensitive)) v << q;
+    return v.join(QStringLiteral(", "));
+}
+
+QString headName(int head) {
+    switch (head) {
+    case 0: return QStringLiteral("İki kafa parçaya yapışık");
+    case 1: return QStringLiteral("Üst kafa havada");
+    case 2: return QStringLiteral("Alt kafa havada");
+    case 3: return QStringLiteral("İki kafa da havada");
+    default: return QStringLiteral("Tabloda yazmıyor");
+    }
 }
 
 QString Recipe::label() const {
@@ -1414,11 +1476,26 @@ QString sodickCond(const QString &raw17) {
       << QStringLiteral("%1%2").arg(sv < 0 ? QLatin1Char('-') : QLatin1Char('+')).arg(std::fabs(sv), 5, 'f', 1, QLatin1Char('0'))
       << QString::number(v[6].toDouble(), 'f', 1) << I(7, 4) << I(8, 1) << I(9, 3) << I(10, 4) << I(11, 3) << I(12, 3) << I(13, 3)
       << I(14, 3) << I(15, 4) << I(16, 2);
+    if (v.size() > 17) o << I(17, 6);  // BSA
     return o.join(QLatin1Char(' '));
+}
+
+QString condLine(const QString &cond, int style) {
+    QStringList v = cond.simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    if (v.size() < 17) return cond.simplified();
+    if (style == 1) {
+        v[16] = v[16].rightJustified(6, QLatin1Char('0'));
+        if (v.size() == 17) v << QStringLiteral("000000");
+    } else {
+        v = v.mid(0, 17);
+        while (v[16].size() > 2 && v[16].startsWith(QLatin1Char('0'))) v[16].remove(0, 1);
+    }
+    return v.join(QLatin1Char(' '));
 }
 
 void applyRecipe(const Recipe &r, Settings &s) {
     s.skims.clear();
+    s.tiltCut = 0;  // önceki koşulun değeriydi
     const bool sodick = s.machine == Machine::Sodick;
     if (const CondPass *a = r.pass(100); a && sodick) {
         s.condApproach = sodickCond(a->cond);
