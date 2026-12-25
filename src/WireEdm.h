@@ -107,8 +107,8 @@ struct Settings : ContourSettings {
     int uvMode = 0;
     // Sodick 4 eksen: 0 iki profil aynı satırda (G141 / G142, "TP düzlemi : TN düzlemi"), 1 G74 ve X Y U V
     int dualFormat = 0;
-    // Sodick program biçimi: 0 VZ300L örneği (34KLP2.nc: G54, G00 X0 Y0, 17 alanlı C satırı),
-    // 1 EdgeCAM 2026 örneği (par20.nc: BSA alanı, N1 N2.., TP TN işlemin içinde, G54 yok)
+    // Sodick program biçimi: 0 VZ300L örneği (34KLP2.nc: G54, G00 X0 Y0, N10 N20..),
+    // 1 EdgeCAM 2026 örneği (par20.nc: N1 N2.., TP TN işlemin içinde, G54 yok). C ve H satırları ikisinde aynı
     int sodickStyle = 0;
     // Sodick köşe stratejisi: kaba pasoda G104 X<değer> .. G105 (50x50 örneği: X1.0); 0 kapalı
     double corner = 0;
@@ -310,10 +310,9 @@ std::vector<Recipe> loadRecipes(const QString &csvPath, QString *error = nullptr
 
 // Sodick koşul satırı: 17 ham sayıyı tezgah biçimine çevir
 // ("12.0 13.0 2215.0 ..." -> "012 013 2215 000 240 +040.0 8.0 0045 0 000 0000 025 160 130 045 0000 00")
-// 18. değer (BSA) varsa sona eklenir
 QString sodickCond(const QString &raw17);
-// C satırını program biçimine uydur: 0 -> 17 alan, SK iki hane; 1 -> SK ve BSA altışar hane
-QString condLine(const QString &cond, int style);
+// Elle ya da başka programdan yazılmış C satırını tezgahın biçimine getirir: 17 alan (sonda BSA varsa atılır), SK iki hane
+QString condLine(const QString &cond);
 
 // Reçeteyi ayarlara uygula: Sodick C000/H000 + C001..; Mitsubishi E/F/H pasoları
 void applyRecipe(const Recipe &r, Settings &s);

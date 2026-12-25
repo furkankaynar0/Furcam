@@ -859,16 +859,15 @@ int lastOf(const Program &pr, int i) {
 QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<NcMark> *marks, const Program *custom, const QString &note) {
     QStringList L;
     L << QStringLiteral("(1)") << QStringLiteral("(%1)").arg(s.programName) << QStringLiteral("()") << QStringLiteral("(SODICK-PEPS NC MM)")
-      << (s.sodickStyle == 1 ? QStringLiteral("(           ON OFF   IP HRP MAO     SV   V   SF C PIK CTRL  WK  WT  WS  WP   PC     SK    BSA)")
-                             : QStringLiteral("(           ON OFF   IP HRP MAO     SV   V   SF C PIK CTRL  WK  WT  WS  WP   PC SK)"));
+      << QStringLiteral("(           ON OFF   IP HRP MAO     SV   V   SF C PIK CTRL  WK  WT  WS  WP   PC SK)");
     const bool ec = s.sodickStyle == 1;
     const Techs techs(cuts, s);
     const auto no = [](int k) { return QStringLiteral("%1").arg(k, 3, 10, QLatin1Char('0')); };
     for (size_t g = 0; g < techs.list.size(); ++g) {
         const Settings &q = *techs.list[g].s;
         const int b = int(g) * techs.stride;
-        L << QStringLiteral("C%1   =   %2").arg(no(b), condLine(q.condApproach, s.sodickStyle)) << QStringLiteral("C%1   =   %2").arg(no(b + 1), condLine(q.condCut, s.sodickStyle));
-        for (size_t k = 0; techs.list[g].comp && k < q.skims.size(); ++k) L << QStringLiteral("C%1   =   %2").arg(no(b + int(k) + 2), condLine(q.skims[k].cond, s.sodickStyle));
+        L << QStringLiteral("C%1   =   %2").arg(no(b), condLine(q.condApproach)) << QStringLiteral("C%1   =   %2").arg(no(b + 1), condLine(q.condCut));
+        for (size_t k = 0; techs.list[g].comp && k < q.skims.size(); ++k) L << QStringLiteral("C%1   =   %2").arg(no(b + int(k) + 2), condLine(q.skims[k].cond));
     }
     L << QStringLiteral("()");
     for (size_t g = 0; g < techs.list.size(); ++g) {
@@ -1476,20 +1475,14 @@ QString sodickCond(const QString &raw17) {
       << QStringLiteral("%1%2").arg(sv < 0 ? QLatin1Char('-') : QLatin1Char('+')).arg(std::fabs(sv), 5, 'f', 1, QLatin1Char('0'))
       << QString::number(v[6].toDouble(), 'f', 1) << I(7, 4) << I(8, 1) << I(9, 3) << I(10, 4) << I(11, 3) << I(12, 3) << I(13, 3)
       << I(14, 3) << I(15, 4) << I(16, 2);
-    if (v.size() > 17) o << I(17, 6);  // BSA
     return o.join(QLatin1Char(' '));
 }
 
-QString condLine(const QString &cond, int style) {
+QString condLine(const QString &cond) {
     QStringList v = cond.simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
     if (v.size() < 17) return cond.simplified();
-    if (style == 1) {
-        v[16] = v[16].rightJustified(6, QLatin1Char('0'));
-        if (v.size() == 17) v << QStringLiteral("000000");
-    } else {
-        v = v.mid(0, 17);
-        while (v[16].size() > 2 && v[16].startsWith(QLatin1Char('0'))) v[16].remove(0, 1);
-    }
+    v = v.mid(0, 17);
+    while (v[16].size() > 2 && v[16].startsWith(QLatin1Char('0'))) v[16].remove(0, 1);
     return v.join(QLatin1Char(' '));
 }
 

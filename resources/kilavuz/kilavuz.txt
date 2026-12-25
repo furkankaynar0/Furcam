@@ -339,10 +339,10 @@ Kesim değerleri malzemeye, tele, kalınlığa ve kafaların parçaya uzaklığ�
 2 **Malzeme**, **Tel**, **Kalınlık** ve **Kafalar**'ı seç. Pasolar, koşullar ve ofsetler hemen dolar.
 3 Paso sayısı ve yüzey için tabloda satıra tıkla.
 - Parça kalınlığını değiştirince koşul tablodaki en yakın kalınlığa geçer. Elle değer yazdıysan üstüne yazılmaz.
-- **Program biçimi:** eski örnekteki gibi G54'lü ya da EdgeCAM örneğindeki gibi BSA alanlı yazılır.
+- **Program biçimi:** G54'süz (varsayılan) ya da G54'lü yazılır. Üstteki C ve H satırları ikisinde aynıdır.
 - **Köşe stratejisi:** kaba pasoda G104 X yazar, çıkıştan sonra G105 ile kapatır.
 - **A °:** dik kesimde açı telafisi. 0 ise yazılmaz.
-! EdgeCAM biçiminde G54 yazılmaz. Tezgahta doğru iş sıfırının seçili olduğunu kontrol et.
+! G54'süz programda tezgahta doğru iş sıfırının seçili olduğunu kontrol et.
 
 @ kontur-w | W | Kesim | Kontura özel ayar | - | q-vic heart nc tek kontur ayrı paso koşul yön özel aynı ölçü
 Her kontur kendi kesim tipini, yönünü, pasolarını, koşulunu ve tutma bağını taşıyabilir.

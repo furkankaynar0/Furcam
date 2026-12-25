@@ -8300,7 +8300,7 @@ static void testWireEdm() {
         appendArc(ci.pts, {}, 10, 0, 6.283185307179586, true, 0.01);
         a.items = {ci};
         same(wire::post(wire::plan(a, p), p), {
-            "C000 = 008 015 2215 000 270 +050.0 8.0 0080 0 000 0000 025 160 080 040 0000 000000 000000;", "C001 = 013 013 3215 000 440 +027.0 8.0 0078 0 000 0000 025 160 115 063 0000 000000 000000;",
+            "C000 = 008 015 2215 000 270 +050.0 8.0 0080 0 000 0000 025 160 080 040 0000 00;", "C001 = 013 013 3215 000 440 +027.0 8.0 0078 0 000 0000 025 160 115 063 0000 00;",
             "H000 = + 000000.0100 (OP1-APPROACH);", "H001 = + 000000.1680 (OP1-CUT1);",
             "N1 G90;", "N2 T94;", "N3 (2 AXIS PROFILING OF OP1-CUT1);", "N4 TP15.0;", "N5 TN0.0;", "N6 T91;", "N7 T94;", "N8 T84;", "N9 C000;", "N10 G42 G52 H000;", "N11 G01 X10.0 Y0.0;", "N12 C001;",
             "N13 H001;", "N14 A0.002;", "N15 G02 X-10.0 Y0.0 I-10.0 J0.0;", "N16 G02 X10.0 Y0.0 I10.0 J0.0;", "N17 H000;", "N18 A0.0;", "N19 G40 G50 G01 X0.0 Y0.0;", "N20 T85;", "N21 T90;", "N22 M02;"});
@@ -8321,11 +8321,20 @@ static void testWireEdm() {
             cq[0].start = QPointF(0, 0);
             const QString nc = wire::post(cq, p);
             same(nc, {
-                "C000 = 012 013 2215 000 240 +040.0 8.0 0065 0 000 0000 025 160 130 045 0000 000000 000000;", "C001 = 013 013 2215 000 244 +032.0 8.0 0065 0 000 0000 025 160 130 055 0000 000000 000000;",
+                "C000 = 012 013 2215 000 240 +040.0 8.0 0065 0 000 0000 025 160 130 045 0000 00;", "C001 = 013 013 2215 000 244 +032.0 8.0 0065 0 000 0000 025 160 130 055 0000 00;",
                 "H000 = + 000000.0100 (OP1-APPROACH);", "H001 = + 000000.1590 (OP1-CUT1);",
                 "N1 G90;", "N2 T94;", "N3 (2 AXIS PROFILING OF OP1-CUT1);", "N4 TP15.0;", "N5 TN0.0;", "N6 T91;", "N7 T94;", "N8 T84;", "N9 C000;", "N10 G42 H000;", "N11 G01 X25.0 Y-2.35242;", "N12 C001;",
                 "N13 H001;", "N14 G104 X1.0;", "N15 G01 X25.0 Y-25.0;", "N16 G01 X-25.0 Y-25.0;", "N17 G01 X-25.0 Y25.0;", "N18 G01 X25.0 Y25.0;", "N19 G01 X25.0 Y-2.35242;", "N20 H000;",
                 "N21 G40 G01 X0.0 Y0.0;", "N22 G105;", "N23 T85;", "N24 T90;", "N25 M02;"});
+        }
+        // Üst kısım harfi harfine (Furkan'ın "normalde bu şekilde" dediği program), Ø20'de köşe stratejisi
+        {
+            QString nc = wire::post(wire::plan(a, p), p);
+            const QString top = QStringLiteral("(1);\r\n(PAR20);\r\n();\r\n(SODICK-PEPS NC MM);\r\n(           ON OFF   IP HRP MAO     SV   V   SF C PIK CTRL  WK  WT  WS  WP   PC SK);\r\n"
+                                               "C000   =   012 013 2215 000 240 +040.0 8.0 0065 0 000 0000 025 160 130 045 0000 00;\r\nC001   =   013 013 2215 000 244 +032.0 8.0 0065 0 000 0000 025 160 130 055 0000 00;\r\n();\r\n"
+                                               "H000   = + 000000.0100 (OP1-APPROACH)                                  ;\r\nH001   = + 000000.1590 (OP1-CUT1)                                      ;\r\n();\r\n();\r\n(ESTIMATED CYCLE TIME ");
+            CHECK(nc.startsWith(top));
+            CHECK(nc.endsWith(QStringLiteral("N13 H001;\r\nN14 G104 X1.0;\r\nN15 G02 X-10.0 Y0.0 I-10.0 J0.0;\r\nN16 G02 X10.0 Y0.0 I10.0 J0.0;\r\nN17 H000;\r\nN18 G40 G01 X0.0 Y0.0;\r\nN19 G105;\r\nN20 T85;\r\nN21 T90;\r\nN22 M02;\r\n\r\n")));
         }
         // İnce paso ve ikinci delik: yalnız telafisi olan pasoda A, köşe yalnız kaba pasoda, sonraki delik M03 / G00 ile
         p.tiltCut = 0.002;
@@ -8343,7 +8352,7 @@ static void testWireEdm() {
             CHECK(nc::read(nc, nc::Dialect::Wire).issues.empty());
         }
         // C satırı iki biçimde
-        CHECK(wire::condLine(wire::condLine(p.condCut, 1), 0) == p.condCut && wire::condLine(QStringLiteral("1 2 3"), 1) == QStringLiteral("1 2 3"));
+        CHECK(wire::condLine(p.condCut) == p.condCut && wire::condLine(p.condCut + QStringLiteral("0000 000000")) == p.condCut && wire::condLine(QStringLiteral("1 2 3")) == QStringLiteral("1 2 3"));
         // Kafa durumu EdgeCAM'deki özellik yazısından
         wire::Recipe r;
         const std::pair<const char *, int> heads[] = {{"Water3-33, Open-U", 1}, {"Water3, Open", 3}, {"Water3, Close", 0}, {"STD", 0}, {"Water3, Open-L", 2}, {"", 4}};

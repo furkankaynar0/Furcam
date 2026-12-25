@@ -585,9 +585,9 @@ WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(pare
     m_planeInfo->setWordWrap(true);
     sf->addRow(m_planeInfo);
     m_sodickStyle = new QComboBox;
-    m_sodickStyle->addItems({QStringLiteral("VZ300L örneği (G54, N10)"), QStringLiteral("EdgeCAM örneği (BSA alanı, N1)")});
-    m_sodickStyle->setToolTip(QStringLiteral("İlki eski örnek programındaki gibi: G54 ve G00 X0 Y0 yazılır, C satırı SK ile biter.\n"
-                                             "İkincisi par20.nc gibi: C satırında BSA alanı var, G54 yazılmaz, satırlar birer artar."));
+    m_sodickStyle->addItems({QStringLiteral("G54'lü (eski örnek, N10)"), QStringLiteral("G54'süz (N1)")});
+    m_sodickStyle->setToolTip(QStringLiteral("İlki eski 34KLP2 programındaki gibi: G54 ve G00 X0 Y0 yazılır, satırlar onar artar.\n"
+                                             "İkincisi par20.nc gibi: G54 yazılmaz, satırlar birer artar. C ve H satırları ikisinde aynıdır."));
     sf->addRow(QStringLiteral("Program biçimi"), m_sodickStyle);
     m_corner = new QCheckBox(QStringLiteral("Köşe stratejisi (G104 / G105)"));
     m_corner->setToolTip(QStringLiteral("Kaba pasoda H001'den sonra G104 X yazılır, çıkıştan sonra G105 ile kapanır."));
@@ -1104,7 +1104,7 @@ void WireDialog::loadSettings() {
     m_dualFormat->setCurrentIndex(q.value(QStringLiteral("dualFormat"), 0).toInt());
     m_taperFormat->setCurrentIndex(q.value(QStringLiteral("taperFormat"), 0).toInt());
     m_taperFlip->setChecked(q.value(QStringLiteral("taperFlip"), false).toBool());
-    m_sodickStyle->setCurrentIndex(q.value(QStringLiteral("sodickStyle"), 0).toInt());
+    m_sodickStyle->setCurrentIndex(q.value(QStringLiteral("sodickStyle"), 1).toInt());
     m_corner->setChecked(q.value(QStringLiteral("corner"), false).toBool());
     m_cornerX->setValue(q.value(QStringLiteral("cornerX"), 1.0).toDouble());
     m_holeDia = q.value(QStringLiteral("holeDia"), d.holeDia).toDouble();
@@ -1320,7 +1320,7 @@ void WireDialog::restoreState(const QJsonObject &o) {
     if (o.contains("taperFlip")) m_taperFlip->setChecked(o.value("taperFlip").toBool());
     m_corner->setChecked(o.value("corner").toBool());
     num(m_cornerX, "cornerX");
-    m_sodickStyle->setCurrentIndex(std::clamp(o.value("sodickStyle").toInt(0), 0, 1));
+    m_sodickStyle->setCurrentIndex(std::clamp(o.value("sodickStyle").toInt(1), 0, 1));
     {
         const QJsonObject b = o.value("db").toObject();
         m_dbUsed = b.value("used").toBool();
