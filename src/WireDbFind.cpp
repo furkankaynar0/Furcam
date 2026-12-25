@@ -15,7 +15,14 @@ QString csvPath(bool sodick) {
     if (qEnvironmentVariableIsSet("FURCAM_TELDB")) return qEnvironmentVariable("FURCAM_TELDB");  // sınama
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     QDir().mkpath(dir);
-    return dir + (sodick ? QStringLiteral("/tel-kosul-sodick.csv") : QStringLiteral("/tel-kosul-mitsubishi.csv"));
+    const QString name = sodick ? QStringLiteral("/tel-kosul-sodick.csv") : QStringLiteral("/tel-kosul-mitsubishi.csv");
+    const QString file = dir + name, own = QStringLiteral(":/ozel") + name;  // programa gömülü tablo (varsa) ilk seferde yerine konur
+    if (QFile::exists(own) && !ready(file)) {
+        QFile::remove(file);
+        QFile::copy(own, file);
+        QFile::setPermissions(file, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    }
+    return file;
 }
 
 bool ready(const QString &csv) {

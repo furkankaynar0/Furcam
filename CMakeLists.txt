@@ -318,6 +318,10 @@ target_compile_definitions(furcamui PUBLIC FURCAM_VERSION="${PROJECT_VERSION}")
 add_executable(FurCamFreze WIN32 src/main.cpp resources/furcam.qrc)
 add_executable(FurCamTorna WIN32 src/TornaMain.cpp resources/furcam.qrc)
 add_executable(FurCamTel WIN32 src/TelMain.cpp resources/furcam.qrc)
+# Gömülü koşul tablosu: dosya varsa programa girer. Depo ve sürümler herkese açıkken dosya depoya KONMAZ (.gitignore).
+if(EXISTS ${CMAKE_SOURCE_DIR}/resources/ozel/tel-kosul-sodick.csv)
+  qt_add_resources(FurCamTel ozel PREFIX /ozel BASE resources/ozel FILES resources/ozel/tel-kosul-sodick.csv)
+endif()
 # Tek kısayol: başlangıç ekranı, seçilen programı (Freze / Torna / Tel Erozyon) açar
 add_executable(FurCam WIN32 src/FurCamMain.cpp resources/furcam.qrc)
 # Windows: exe dosyasının ikonu (Gezgin, masaüstü kısayolu, görev çubuğu)

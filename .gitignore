@@ -3,3 +3,5 @@ dist/
 *.user
 .vs/
 CMakeLists.txt.user
+# Tezgah üreticisinin tabloları: depo herkese açıkken konmaz
+resources/ozel/
