@@ -364,9 +364,11 @@ Tezgah, giriş, bağ, sıra, paso ve koşullar isimle saklanır.
 
 @ delik-w | W | Kesim | Başlangıç delikleri | - | tel deliği yer çap liste dxf excel hızlı delik
 1 **Başlangıç delikleri**'ne bas. Her konturun deliği X ve Y ile listelenir.
-2 Çizimde delikler küçük daire olarak duruyorsa **Çizimden tanı**'ya bas. Değilse X ve Y'yi yaz.
+2 Çizimdeki 1 mm'ye kadar daireler kendiliğinden giriş deliği sayılır. Daha büyükleri için **Çizimden tanı**'ya bas ya da X ve Y'yi yaz.
 3 **Delik listesi kaydet…** delme tezgahı için DXF ya da Excel listesi verir.
-- Genel ya da Koşullar sekmesi açıkken çizimde tıklayarak da yer verilir, sağ tık geri alır.
+- **Genel > Giriş deliği** kutusunda çap sınırını değiştirebilir ya da küçük dairelerin de kesilmesini seçebilirsin.
+- Çizime tıklamak girişi değiştirmez. Taşımak için **Girişi elle seç**'e bas, sonra yeni yere tıkla. Sağ tık elle verileni siler.
+- Bir konturun içinde birden çok küçük daire varsa hangisinin giriş olduğu bilinmez, daireler kesilir ve uyarı çıkar.
 
 @ sira-w | W | Kesim | Paso sırası ve zaman çizelgesi | - | esprit gece gündüz kaba ince sıra sürükle süre
 1 Kesim adımında **Paso sırası**'na bas.
@@ -386,8 +388,8 @@ Tezgah, giriş, bağ, sıra, paso ve koşullar isimle saklanır.
 @ agiz-w | W | Kesim | Ağızlı matris: ağız düz, altı konik | - | kademeli koniklik boşluk açısı ağız land kesme kalıbı matris
 Kesme kalıbında kesen ağız birkaç milim dik kalır, altı açılı genişler. Kesilen parça matriste sıkışmaz.
 1 Kesim adımında **Ağızlı matris**'i seç.
-2 **Konik açı** ve **Ağız boyu**'nu yaz. **Ağız yeri**, kesen ağzın tezgahta üstte mi altta mı durduğudur.
-3 Koşullar sekmesinde yükseklikleri kontrol et. Mitsubishi'de Z1 parça altı, Z2 parça üstüdür. Sodick'te TP ile TN farkı parça kalınlığı olmalı.
+2 **Genel** sekmesinde **Parça kalınlığı**'nı, **Konik açı**'yı ve **TP (tabladan)** ölçüsünü yaz. Parça 50, TP 45 ise üstte 5 mm ağız kalır. TP yerine **Ağız boyu**'nu yazabilirsin, öbürü kendiliğinden değişir. **Ağız yeri**, kesen ağzın tezgahta üstte mi altta mı durduğudur.
+3 Mitsubishi'de Koşullar sekmesinde Z1 parça altı, Z2 parça üstüdür. Sodick'te TP ve TN programa kendiliğinden yazılır, çizim ölçüsü TP'de tutulur.
 - Önce konik boşluk tek pasoda kesilir ve göbek düşer. Program M00 ile durur, göbeği al. Sonra aynı telle ağız dik kesilir.
 - Yalnız **Dişi / matris** konturda yapılır. Tutma bağıyla birlikte kullanılamaz, bu konturlar gündüz kesilir.
 ! Bu kesim tezgahta henüz denenmedi. Önce kısa programla dene: {deneme}

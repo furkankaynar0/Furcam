@@ -87,6 +87,7 @@ QString wireCode(const QString &id, const Machine &m) {
         s.taperAngle = 1;
         s.landLen = std::min(5.0, wire::partThickness(s) / 2);
         s.landBottom = false;
+        wire::setStepPlanes(s);
         s.programName = QStringLiteral("DENEME4");
         d.items = {square(0, 10)};
     } else if (id == QLatin1String("tel-devam")) {
