@@ -364,10 +364,10 @@ void TelWindow::buildRibbon() {
             return a;
         };
         RibbonGroup *k = pg->addGroup(QStringLiteral("Açılı kesim"));
-        k->addLarge(act(Cmd::FeatFlat, QStringLiteral("Dik Kesim"), QStringLiteral("2 eksen, dik kesim"), QString(), [this] { if (m_wire) m_wire->setAxes(0); }), QStringLiteral("Dik\nkesim"));
+        k->addSmall(act(Cmd::FeatFlat, QStringLiteral("Dik Kesim"), QStringLiteral("2 eksen, dik kesim"), QString(), [this] { if (m_wire) m_wire->setAxes(0); }));
+        k->addSmall(lineAct(QStringLiteral("layers"), QStringLiteral("Üst Profil"), QStringLiteral("Alt ve üst şekil iki ayrı kontur ya da iki ayrı DXF: seçilen kontura üst şekli ver"), [this] { upperProfile(); }));
         k->addCard(card(QStringLiteral("w_konik"), QStringLiteral("Konik"), QStringLiteral("Sabit açı, duvar konik"), [this] { if (m_wire) m_wire->setAxes(1); }));
         k->addCard(card(QStringLiteral("w_4eks"), QStringLiteral("4 eksen"), QStringLiteral("Üst / alt farklı profil (XYUV, STL)"), [this] { if (m_wire) m_wire->setAxes(2); }));
-        k->addLarge(lineAct(QStringLiteral("layers"), QStringLiteral("Üst Profil"), QStringLiteral("Alt ve üst şekil iki ayrı kontur ya da iki ayrı DXF: seçilen kontura üst şekli ver"), [this] { upperProfile(); }), QStringLiteral("Üst\nprofil"));
         k->addCard(card(QStringLiteral("w_agiz"), QStringLiteral("Ağızlı matris"), QStringLiteral("Kesen ağız düz, altı konik boşluk"), [this] { if (m_wire) m_wire->setAxes(3); }));
         RibbonGroup *o = pg->addGroup(QStringLiteral("Kontur ve sıra"));
         o->addLarge(lineAct(QStringLiteral("scan-search"), QStringLiteral("Otomatik Bul"), QStringLiteral("Matris, delik ve zımbaları bulur, türlerini verir, çizimdeki küçük delikleri başlangıç deliği yapar"), [this] { autoFind(); }),
@@ -386,9 +386,8 @@ void TelWindow::buildRibbon() {
                     QStringLiteral("Tutma\nbağı"));
         n->addLarge(act(Cmd::Simulate, QStringLiteral("3B Simülasyon"), QStringLiteral("Telin kesmesi, düşen göbek ve konik duvar"), QStringLiteral("F8"), [this] { openSim(); }), QStringLiteral("3B\nsimülasyon"));
         RibbonGroup *c = pg->addGroup(QStringLiteral("Koşullar"));
-        c->addLarge(lineAct(QStringLiteral("star"), QStringLiteral("Kesim Şablonu"), QStringLiteral("Giriş, bağ, sıra, paso ve koşulları isimle sakla, yeni işe tek tıkla uygula"), [this] { templates(); }), QStringLiteral("Kesim\nşablonu"));
-        c->addLarge(act(Cmd::StockDb, QStringLiteral("Koşul Tablosu"), QStringLiteral("Tezgah koşul veritabanı, pasolar ve ofsetler"), QString(), [this] { if (m_wire) m_wire->showConditions(); }),
-                    QStringLiteral("Koşul\ntablosu"));
+        c->addSmall(lineAct(QStringLiteral("star"), QStringLiteral("Kesim Şablonu"), QStringLiteral("Giriş, bağ, sıra, paso ve koşulları isimle sakla, yeni işe tek tıkla uygula"), [this] { templates(); }));
+        c->addSmall(act(Cmd::StockDb, QStringLiteral("Koşul Tablosu"), QStringLiteral("Tezgah koşul veritabanı, pasolar ve ofsetler"), QString(), [this] { if (m_wire) m_wire->showConditions(); }));
     }
 
     // ---- NC Kod ----

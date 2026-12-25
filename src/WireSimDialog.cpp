@@ -50,10 +50,8 @@ Mesh clampMesh(const wire::Clamp &c, double thick, QPointF centre, bool hit) {
         const bool alongX = c.w >= c.d;
         const float side = float(alongX ? out.x() : out.y()) < 0 ? -1.f : 1.f, len = float(thick) + h;
         const float leg = std::min(w, d) * 0.55f, off = side * ((alongX ? w : d) / 2 - leg / 2);
-        b.box(alongX ? QVector3D(off, 0, h - len / 2 - h * 0.5f) : QVector3D(0, off, h - len / 2 - h * 0.5f), {leg, leg, len}, dark * 0.8f);
+        b.box(alongX ? QVector3D(off, 0, h - len / 2 - h * 0.5f) : QVector3D(0, off, h - len / 2 - h * 0.5f), {leg, leg, len}, machine::paint(0.20f, 0.25f, 0.29f));
         b.cyl(double(std::min(w, d)) * 0.24, double(h), double(h) * 1.45, 6, bolt);
-    } else {
-        b.xf.setToIdentity();
     }
     return m;
 }
