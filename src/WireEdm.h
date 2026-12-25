@@ -226,6 +226,9 @@ double pathLength(QPointF from, const std::vector<Seg> &segs);
 double cutLength(const std::vector<Cut> &cuts);
 // Telin geçtiği yüzden ölçü düzleminin yüksekliği (parça altından): Sodick'te TP, Mitsubishi'de parça altı
 double refPlane(const Settings &s, double height);
+// Ağızlı kesimde Sodick düzlemleri: TP açının başladığı yer (tabladan), TN konik bölgenin öbür ucu.
+// Aynı programda konik ya da 4 eksen kontur varsa elle verilenler kalır (false)
+bool setStepPlanes(Settings &s);
 // Ayarlardan parça kalınlığı: STL / STEP yüksekliği, yoksa tezgah ayarındaki
 double partThickness(const Settings &s);
 

@@ -58,6 +58,7 @@ private:
     void resetWire();
     void rebuildTree();
     void defaultChecks();
+    void applyStartHoles(std::vector<bool> &on) const;
     void treeChanged();
     void treeSelection();
     void setChecks(const std::vector<bool> &on);

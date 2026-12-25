@@ -7,6 +7,7 @@
 #include <QWidget>
 #include <functional>
 #include <map>
+#include <set>
 #include <vector>
 
 class QCheckBox;
@@ -48,7 +49,7 @@ private:
     const std::vector<wire::Recipe> &m_db;
     QString m_table;
     QComboBox *m_kind, *m_dir, *m_leadType, *m_axes, *m_landSide;
-    QDoubleSpinBox *m_lead, *m_angle, *m_leadR, *m_tabLen, *m_taper, *m_land, *m_noCoreDia;
+    QDoubleSpinBox *m_lead, *m_angle, *m_leadR, *m_tabLen, *m_taper, *m_land, *m_tp, *m_noCoreDia;
     QCheckBox *m_tabs, *m_alt, *m_core, *m_noCore;
     QTableWidget *m_table2;
     QComboBox *m_mat = nullptr, *m_wire = nullptr, *m_thick = nullptr, *m_recipe = nullptr;
@@ -123,6 +124,16 @@ private:
     bool m_filling = false;
 };
 // Kesilen iç konturun içindeki küçük daire: tel deliği (çizim elemanı -> merkez), çapı dia'ya
+// Çizimdeki küçük daireler (çapı maxDia'ya kadar): içinde tek küçük daire olan matrisin, yanında küçük
+// daire olan zımbanın giriş deliği. circles kesilmez.
+struct DrawnStarts {
+    std::map<int, QPointF> starts;
+    std::set<int> circles;
+    double dia = 0;
+    int crowded = 0;  // içinde birden çok küçük daire olan kesilen konturlar: hangisi olduğu bilinmez, delikler kesilir
+};
+DrawnStarts drawnStarts(const Drawing2D &d, const std::vector<int> &items, const std::function<wire::CutKind(int)> &kindOf, double maxDia);
+
 std::map<int, QPointF> findStartHoles(const Drawing2D &d, const std::vector<int> &items, double *dia = nullptr);
 QString holesDxf(const std::vector<QPointF> &at, double dia);
 

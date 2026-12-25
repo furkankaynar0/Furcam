@@ -651,7 +651,28 @@ double partThickness(const Settings &s) {
     return h > 0.5 ? h : 20;
 }
 
-double refPlane(const Settings &s, double height) { return s.machine == Machine::Sodick ? std::clamp(s.tp - std::min(s.tp, s.tn), 0.0, height) : 0.0; }
+double refPlane(const Settings &s, double height) {
+    if (s.machine != Machine::Sodick) return 0.0;
+    // İki düzlem parçanın iki yüzüyse alttaki parça altıdır; değilse parça tablada durur, TP tabladan ölçülür
+    const double base = std::fabs(std::fabs(s.tp - s.tn) - height) < 0.01 ? std::min(s.tp, s.tn) : 0.0;
+    return std::clamp(s.tp - base, 0.0, height);
+}
+
+bool setStepPlanes(Settings &s) {
+    if (s.machine != Machine::Sodick) return false;
+    const ContourSettings *step = s.axes == Axes::Step ? &s : nullptr;
+    if (s.axes == Axes::Taper || s.axes == Axes::Xyuv) return false;
+    for (const auto &[i, c] : s.own) {
+        if (c.axes == Axes::Taper || c.axes == Axes::Xyuv) return false;
+        if (!step && c.axes == Axes::Step) step = &c;
+    }
+    const double h = partThickness(s);
+    if (!step || step->landLen >= h - 0.01) return false;
+    s.partHeight = h;
+    s.tp = step->landBottom ? step->landLen : h - step->landLen;
+    s.tn = step->landBottom ? h : 0;
+    return true;
+}
 
 int contourNo(const std::vector<Cut> &cuts, int cut) {
     return int(std::count_if(cuts.begin(), cuts.begin() + std::min(cut + 1, int(cuts.size())), [](const Cut &c) { return !c.cont; }));
@@ -684,7 +705,7 @@ std::vector<Cut> plan(const Drawing2D &d, const Settings &all, const std::vector
         const double grow = (zl - refPlane(s, height)) * std::tan(angle * kPi / 180);
         Drawing2D one = d;
         std::vector<Cut> rel;
-        if (c.item >= 0 && growItem(one.items[size_t(c.item)], grow)) {
+        if (c.item >= 0 && (std::fabs(grow) < 1e-9 || growItem(one.items[size_t(c.item)], grow))) {
             std::map<int, QPointF> st = starts;
             if (!one.items[size_t(c.item)].isCircle) st[c.item] = c.start;  // tel aynı delikte kalır
             rel = planBase(one, all, {c.item}, nullptr, st);

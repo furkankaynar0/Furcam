@@ -184,10 +184,24 @@ ContourDialog::ContourDialog(const Drawing2D &d, std::vector<int> items, const w
     m_taper = spin(-30, 30, 3, 0.25, m_s.taperAngle, QStringLiteral("°"));
     m_land = spin(0.5, 200, 2, 1, m_s.landLen, QStringLiteral(" mm"));
     m_landSide = combo({QStringLiteral("Üstte"), QStringLiteral("Altta")}, m_s.landBottom ? 1 : 0);
+    const double thick = wire::partThickness(m_s);
+    m_tp = spin(0, 1000, 2, 1, m_s.landBottom ? m_s.landLen : std::max(0.0, thick - m_s.landLen), QStringLiteral(" mm"));
+    m_tp->setKeyboardTracking(false);
+    m_tp->setToolTip(QStringLiteral("Açının başladığı yükseklik, tabladan. Parça kalınlığı %1 mm (Genel sekmesi).").arg(thick, 0, 'g', 6));
+    const auto showTp = [this, thick] {
+        const QSignalBlocker b(m_tp);
+        m_tp->setValue(m_landSide->currentIndex() == 1 ? m_land->value() : std::max(0.0, thick - m_land->value()));
+    };
+    connect(m_land, &QDoubleSpinBox::valueChanged, this, showTp);
+    connect(m_landSide, &QComboBox::currentIndexChanged, this, showTp);
+    connect(m_tp, &QDoubleSpinBox::valueChanged, this, [this, thick, showTp](double v) {
+        m_land->setValue(m_landSide->currentIndex() == 1 ? v : thick - v);
+        showTp();
+    });
     put(QStringLiteral("Kesim tipi"), m_kind);
     put(open ? QStringLiteral("Giriş uzunluğu") : QStringLiteral("Yön"), open ? static_cast<QWidget *>(m_lead) : m_dir);
     if (open) {
-        for (QWidget *w : std::initializer_list<QWidget *>{m_dir, m_leadType, m_leadR, m_angle, m_axes, m_taper, m_land, m_landSide}) w->setParent(this), w->hide();
+        for (QWidget *w : std::initializer_list<QWidget *>{m_dir, m_leadType, m_leadR, m_angle, m_axes, m_taper, m_land, m_landSide, m_tp}) w->setParent(this), w->hide();
     } else {
         if (m_shape.isCircle) put(QStringLiteral("Giriş açısı"), m_angle);
         else put(QStringLiteral("Giriş uzunluğu"), m_lead);
@@ -199,6 +213,7 @@ ContourDialog::ContourDialog(const Drawing2D &d, std::vector<int> items, const w
         put(QStringLiteral("Konik açı"), m_taper);
         put(QStringLiteral("Ağız boyu"), m_land);
         put(QStringLiteral("Ağız yeri"), m_landSide);
+        put(m_s.machine == wire::Machine::Sodick ? QStringLiteral("TP (tabladan)") : QStringLiteral("Açı başı (alttan)"), m_tp);
     }
     if (col) ++row, col = 0;
     m_tabs = check(QStringLiteral("Tutma bağı bırak"), m_s.tabs);
@@ -339,6 +354,7 @@ void ContourDialog::refresh() {
     m_taper->setEnabled(axes == 1 || axes == 3);
     m_land->setEnabled(axes == 3);
     m_landSide->setEnabled(axes == 3);
+    m_tp->setEnabled(axes == 3);
     m_tabs->setEnabled(!open && comp && axes < 2 && !m_noCore->isChecked());
     m_tabLen->setEnabled(m_tabs->isEnabled() && m_tabs->isChecked());
     m_core->setEnabled(!open && !m_noCore->isChecked());
@@ -700,6 +716,74 @@ bool Timeline::event(QEvent *e) {
 // ============================================================================
 // Başlangıç delikleri
 // ============================================================================
+DrawnStarts drawnStarts(const Drawing2D &d, const std::vector<int> &items, const std::function<wire::CutKind(int)> &kindOf, double maxDia) {
+    DrawnStarts out;
+    const int n = int(d.items.size());
+    const auto closed = [&](int i) { return (d.items[size_t(i)].closed || d.items[size_t(i)].isCircle) && d.items[size_t(i)].pts.size() >= 3; };
+    const auto small = [&](int i) { return d.items[size_t(i)].isCircle && d.items[size_t(i)].diameter <= maxDia + 0.005; };
+    const auto cut = [&](int i) { return std::find(items.begin(), items.end(), i) != items.end(); };
+    const auto area = [&](int i) { return std::fabs(d.items[size_t(i)].signedArea()); };
+    // Noktayı çevreleyen en küçük kontur; üst üste çizilmişse kesilecek olan
+    const auto around = [&](QPointF p, int self) {
+        int best = -1;
+        for (int j = 0; j < n; ++j) {
+            if (j == self || !closed(j) || small(j) || (self >= 0 && area(j) <= area(self) + 0.05) || !insidePoly(d.items[size_t(j)].pts, p)) continue;
+            const double da = best < 0 ? -1 : area(j) - area(best);
+            if (da < -0.05 || (da < 0.05 && cut(j) && !cut(best))) best = j;
+        }
+        return best;
+    };
+    struct Hole { QPointF at; double dia; int parent; std::vector<int> ids; };
+    std::vector<Hole> holes;
+    for (int i = 0; i < n; ++i) {
+        if (!small(i)) continue;
+        const Polyline2D &p = d.items[size_t(i)];
+        const auto it = std::find_if(holes.begin(), holes.end(), [&](const Hole &h) { return std::hypot(h.at.x() - p.center.x(), h.at.y() - p.center.y()) < 0.01; });
+        if (it != holes.end()) it->ids.push_back(i);
+        else holes.push_back({p.center, p.diameter, around(p.center, -1), {i}});
+    }
+    if (holes.empty()) return out;
+    const auto take = [&](int item, const Hole &h) {
+        out.starts[item] = h.at;
+        out.circles.insert(h.ids.begin(), h.ids.end());
+        out.dia = std::max(out.dia, h.dia);
+    };
+    std::map<int, std::pair<double, const Hole *>> beside;
+    for (int i : items) {
+        if (i < 0 || i >= n || !closed(i) || small(i) || kindOf(i) == wire::CutKind::Punch) continue;
+        std::vector<const Hole *> in;
+        for (const Hole &h : holes)
+            if (h.parent == i) in.push_back(&h);
+        if (in.empty()) continue;
+        bool plate = false;  // içinde başka şekil de var: matris değil plaka
+        for (int j = 0; j < n && !plate; ++j) plate = j != i && closed(j) && !small(j) && area(j) < area(i) - 0.05 && insidePoly(d.items[size_t(i)].pts, d.items[size_t(j)].pts.front());
+        if (plate) continue;
+        if (in.size() == 1) take(i, *in[0]);
+        else ++out.crowded;
+    }
+    for (const Hole &h : holes) {
+        int best = -1;
+        double bd = 25;  // daha uzaktaki delik zımbanın değildir
+        for (int i = 0; i < n; ++i) {
+            if (!closed(i) || small(i) || i == h.parent) continue;
+            const std::vector<QPointF> &v = d.items[size_t(i)].pts;
+            double dist = 1e18;
+            for (size_t k = 0, j = v.size() - 1; k < v.size(); j = k++) {
+                const QPointF ab = v[k] - v[j];
+                const double l2 = QPointF::dotProduct(ab, ab), t = l2 > 0 ? std::clamp(QPointF::dotProduct(h.at - v[j], ab) / l2, 0.0, 1.0) : 0;
+                const QPointF q = v[j] + ab * t - h.at;
+                dist = std::min(dist, std::hypot(q.x(), q.y()));
+            }
+            if (dist < bd - 0.001 || (best >= 0 && dist < bd + 0.001 && cut(i) && !cut(best))) bd = dist, best = i;
+        }
+        if (best < 0 || !cut(best) || kindOf(best) != wire::CutKind::Punch || around(d.items[size_t(best)].pts.front(), best) != h.parent) continue;
+        const auto it = beside.find(best);
+        if (it == beside.end() || bd < it->second.first) beside[best] = {bd, &h};
+    }
+    for (const auto &[i, b] : beside) take(i, *b.second);
+    return out;
+}
+
 std::map<int, QPointF> findStartHoles(const Drawing2D &d, const std::vector<int> &items, double *dia) {
     std::map<int, QPointF> out;
     for (int i : items) {

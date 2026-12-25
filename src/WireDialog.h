@@ -51,7 +51,9 @@ public:
     // Çalışma adımı: 0 çizim / unsurlar (yalnız önizleme), 1 kesim (ayarlar + önizleme), 2 NC kod (önizleme + büyük kod alanı)
     void setStage(int stage);
     void setKind(int kind);    // dişi, erkek, çizgi üstü
+    void setMachine(int machine);  // 0 Sodick, 1 Mitsubishi
     void setAxes(int mode);    // 2 eksen, sabit açı, 4 eksen
+    void showGeneral();        // Genel sekmesi
     void showConditions();     // Koşullar sekmesi
     void showOrder();          // Paso sırası sekmesi
     void showContours();       // Konturlar sekmesi
@@ -72,10 +74,16 @@ public:
     wire::Settings currentSettings() const { return settings(); }
     void setTabs(bool on) { m_tabs2->setChecked(on); }
     double partHeight() const { return m_height; }
+    double startHoleMax() const;  // bu çapa kadar daireler giriş deliği sayılır (0: kapalı)
+    void setThickness(double mm) ;
+    void setLandTp(double mm) ;
+    void clickPreview(QPointF w) { previewClick(w, false, false); }  // sınama
+    void armStartPick() ;
 
 signals:
     void rebuilt(int cuts, double lengthMm, double minutes);
     void kindChanged(int kind);
+    void startRuleChanged();  // giriş deliği sayılan daire sınırı değişti
 
 private:
     void loadSettings();
@@ -94,6 +102,9 @@ private:
     void setPasses(const wire::Settings &s);
     void updatePassColumns();
     void pickStart(QPointF w, bool clear);
+    void syncLand(bool fromTp);
+    void syncThickness(bool fromThickness);
+    double planesThickness() const;
     void previewClick(QPointF w, bool right, bool twice);
     bool cardsToSelection(const std::function<void(wire::ContourSettings &)> &change);
 
@@ -108,6 +119,15 @@ private:
     QComboBox *m_axes, *m_uv;
     QDoubleSpinBox *m_taper, *m_land;
     QComboBox *m_landSide;
+    class QFormLayout *m_axForm;
+    QDoubleSpinBox *m_thick, *m_landTp;  // parça kalınlığı; ağızlı kesimde açının başladığı yer (Sodick TP)
+    QLabel *m_landTpText, *m_planeInfo;
+    // Giriş deliği: çizimdeki küçük daireler
+    QCheckBox *m_startAuto;
+    QDoubleSpinBox *m_startMax;
+    class QPushButton *m_startPick;      // basılıyken çizime tıklamak girişi taşır
+    QLabel *m_startInfo;
+    double m_drawnDia = -1;              // son bulunan küçük dairenin çapı (-1: proje yeni açıldı)
     QLabel *m_axInfo;
     double m_height = 0;
     QCheckBox *m_noCore;

@@ -6340,6 +6340,26 @@ static void testWireLand() {
             CHECK(std::fabs(hole - (sq5 + relief - M_PI * 30)) < 5);  // başlangıç deliği (Ø2 x 30) önceden boş
             if (qEnvironmentVariableIsSet("FURCAM_DUMP")) std::fprintf(stderr, "%s\nhole %g want %g\n", qPrintable(nc), hole, sq5 + relief);
         }
+    // Sodick: TP tabladan, açının başladığı yer. 50 mm parçada 5 mm ağız: TP 45, iki kesim de çizim ölçüsünde
+    for (bool bottom : {false, true}) {
+        Settings s = defaults(Machine::Sodick);
+        s.axes = Axes::Step; s.taperAngle = 1; s.landLen = 5; s.landBottom = bottom; s.partHeight = 50; s.order = 1; s.skims.clear();
+        CHECK(setStepPlanes(s) && near(s.tp, bottom ? 5 : 45) && near(s.tn, bottom ? 50 : 0) && near(refPlane(s, 50), bottom ? 5 : 45));
+        const std::vector<Cut> cuts = plan(d, s);
+        CHECK(cuts.size() == 4 && near(cutLength({cuts[0]}), 80, 1e-6) && near(cutLength({cuts[1]}), 80, 1e-6) && near(cutLength({cuts[2]}), M_PI * 10, 1e-6));
+        const QString nc = post(cuts, s);
+        CHECK(nc.contains(bottom ? QStringLiteral("TP5.0;") : QStringLiteral("TP45.0;")) && nc.count(QStringLiteral(" A1.0;")) == 2);
+        const Sim sim(d, cuts, s, 50);
+        const double t = std::tan(M_PI / 180);
+        double want = 5 * 400.0;
+        for (int k = 0; k < 2000; ++k) { const double w = 20 + 2 * 45.0 * (k + 0.5) / 2000 * t; want += w * w * 45.0 / 2000; }
+        CHECK(std::fabs(sim.plateVolume(0) - sim.plateVolume(1) - (want - M_PI * 50)) < 10);
+        Settings mix = s;  // konik kontur da varsa TP elle verilir
+        mix.tp = 12;
+        mix.own[1] = mix;
+        mix.own[1].axes = Axes::Taper;
+        CHECK(!setStepPlanes(mix) && near(mix.tp, 12));
+    }
     {   // Zımbada ve kısa parçada ağız yapılmaz, dik kesilir
         Settings s;
         s.axes = Axes::Step; s.kind = CutKind::Punch; s.partHeight = 30;

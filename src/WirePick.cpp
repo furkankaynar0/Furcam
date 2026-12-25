@@ -48,7 +48,7 @@ QPointF middle(const std::vector<QPointF> &v) {
 }
 }  // namespace
 
-AutoFeatures findFeatures(const Drawing2D &d) {
+AutoFeatures findFeatures(const Drawing2D &d, double startMax) {
     AutoFeatures f;
     const size_t n = d.items.size();
     std::vector<int> depth(n, -1), kids(n, 0);
@@ -70,13 +70,20 @@ AutoFeatures findFeatures(const Drawing2D &d) {
     for (size_t i = 0; i < n; ++i)
         if (depth[i] >= 0 && !twin[i] && depth[i] % 2 == 1) cavities.push_back(int(i));
     f.starts = findStartHoles(d, cavities, &f.dia);
+    std::vector<int> outer;
+    for (size_t i = 0; i < n; ++i)
+        if (depth[i] == 0 && !twin[i]) outer.push_back(int(i));
+    const DrawnStarts drawn = drawnStarts(d, outer, [](int) { return wire::CutKind::Die; }, startMax);
+    if (drawn.dia > 0) f.dia = drawn.dia;
+    f.starts.insert(drawn.starts.begin(), drawn.starts.end());
     const auto isStart = [&](const Polyline2D &p) {
         return p.isCircle && std::any_of(f.starts.begin(), f.starts.end(), [&](const auto &q) { return std::hypot(q.second.x() - p.center.x(), q.second.y() - p.center.y()) < 1e-3; });
     };
     for (size_t i = 0; i < n; ++i) {
         if (depth[i] < 0 || twin[i]) continue;
         const Polyline2D &p = d.items[i];
-        if (depth[i] % 2 == 1) f.die.push_back(int(i));
+        if (drawn.circles.count(int(i))) continue;
+        if (depth[i] % 2 == 1 || drawn.starts.count(int(i))) f.die.push_back(int(i));
         else if (depth[i] > 0) { if (!isStart(p)) f.punch.push_back(int(i)); }
         else if (kids[i]) f.border.push_back(int(i));
         else if (p.isCircle) f.die.push_back(int(i));  // plakası çizilmemiş delik

@@ -132,7 +132,7 @@ TelWindow::TelWindow(QWidget *parent) : QMainWindow(parent) {
     connect(m_tree, &QTreeWidget::itemSelectionChanged, this, &TelWindow::treeSelection);
     v->addWidget(m_tree, 1);
     auto *hint = new QLabel(QStringLiteral("İşaretli unsurlar telle kesilir. Seçilen unsur önizlemede sarı görünür. "
-                                           "Başlangıç deliği: önizlemede konturun yanına tıklayın, sağ tık geri alır."));
+                                           "Çizimdeki küçük daire giriş deliği sayılır, ayrıca kesilmez."));
     hint->setWordWrap(true);
     hint->setStyleSheet(QStringLiteral("color: palette(dark);"));
     v->addWidget(hint);
@@ -785,6 +785,12 @@ void TelWindow::resetWire() {
     m_wire->show();
     onRibbonPage(m_ribbon->currentPage());
     connect(m_wire, &WireDialog::kindChanged, this, [this] { defaultChecks(); });
+    connect(m_wire, &WireDialog::startRuleChanged, this, [this] {
+        std::vector<bool> on(m_drawing.items.size(), false);
+        for (int i : m_wire->cutItems()) on[size_t(i)] = true;
+        applyStartHoles(on);
+        setChecks(on);
+    });
     connect(m_wire, &WireDialog::rebuilt, this, [this](int n, double len, double min) {
         m_minutes = min;
         QString t = QStringLiteral("%1 kontur kesilecek, %2 mm").arg(n).arg(len, 0, 'f', 1);
@@ -995,7 +1001,25 @@ void TelWindow::defaultChecks() {
             on[i] = !parent;
         }
     }
+    applyStartHoles(on);
     setChecks(on);
+}
+
+// Plakası çizilmemiş matris: içinde yalnız giriş deliği var. Delik değil kontur kesilir
+void TelWindow::applyStartHoles(std::vector<bool> &on) const {
+    const size_t n = m_drawing.items.size();
+    const bool punch = m_wire && m_wire->cutKind() == 1;
+    if (const double lim = m_wire ? m_wire->startHoleMax() : 0; lim > 0 && m_groups.size() == n) {
+        std::vector<int> outer;
+        for (size_t i = 0; i < n; ++i)
+            if (m_groups[i] == GroupOuter) outer.push_back(int(i));
+        const auto kind = [punch](int) { return punch ? wire::CutKind::Punch : wire::CutKind::Die; };
+        for (const auto &[i, p] : wireui::drawnStarts(m_drawing, outer, kind, lim).starts) on[size_t(i)] = true;
+        std::vector<int> items;
+        for (size_t i = 0; i < n; ++i)
+            if (on[i]) items.push_back(int(i));
+        for (int c : wireui::drawnStarts(m_drawing, items, kind, lim).circles) on[size_t(c)] = false;
+    }
 }
 
 void TelWindow::setChecks(const std::vector<bool> &on) {
@@ -1046,7 +1070,7 @@ void TelWindow::autoFind() {
         QMessageBox::information(this, QStringLiteral("Otomatik Bul"), QStringLiteral("Önce çizim ya da model aç."));
         return;
     }
-    const wireui::AutoFeatures f = wireui::findFeatures(m_drawing);
+    const wireui::AutoFeatures f = wireui::findFeatures(m_drawing, m_wire->startHoleMax());
     std::vector<bool> on(m_drawing.items.size(), false);
     for (const auto *v : {&f.die, &f.punch})
         for (int i : *v) on[size_t(i)] = true;
@@ -1323,6 +1347,65 @@ int TelWindow::selfTest() {
         check(pd->selected().size() == had, QStringLiteral("3B seçim: tıklanan matris girmedi"));
         show(pd, QStringLiteral("tel-3b-sec"));
         delete pd;
+        // Küçük daire giriş deliği: plakasız matris, tıklama girişi değiştirmez, TP ile ağızlı kesim
+        m_drawing = Drawing2D();
+        m_drawing.items = {rectPl(0, 0, 60, 40, 6), circlePl(30, 30, 1), rectPl(100, 0, 130, 30, 0), circlePl(110, 10, 3)};
+        m_drawingCopy.reset();
+        resetWire();
+        m_wire->setMachine(0);
+        rebuildTree();
+        {
+            const auto start = [&](int item) {
+                for (const wire::Cut &c : m_wire->cuts())
+                    if (c.item == item) return c.start;
+                return QPointF(-999, -999);
+            };
+            const auto at = [](QPointF a, double x, double y) { return std::hypot(a.x() - x, a.y() - y) < 1e-6; };
+            const auto cutsItem = [&](int item) { return std::any_of(m_wire->cuts().begin(), m_wire->cuts().end(), [&](const wire::Cut &c) { return c.item == item; }); };
+            check(m_wire->startHoleMax() == 1.0, QStringLiteral("giriş deliği sınırı 1 mm değil"));
+            check(at(start(0), 30, 30) && !cutsItem(1), QStringLiteral("küçük daire giriş deliği olmadı"));
+            check(cutsItem(3), QStringLiteral("Ø3 delik kesilmiyor"));
+            const QString nc = m_wire->ncText();
+            for (int stage : {0, 1, 2}) {
+                m_wire->setStage(stage);
+                m_wire->clickPreview({8, 9});
+                m_wire->clickPreview({50, 20});
+            }
+            m_wire->setStage(1);
+            m_wire->showConditions();
+            m_wire->clickPreview({8, 9});
+            check(m_wire->ncText() == nc, QStringLiteral("çizime tıklayınca giriş yeri değişti"));
+            m_wire->armStartPick();
+            m_wire->clickPreview({30, 12});
+            check(at(start(0), 30, 12), QStringLiteral("girişi elle seç çalışmadı"));
+            m_wire->clickPreview({8, 9});
+            check(at(start(0), 30, 12), QStringLiteral("girişi elle seç açık kaldı"));
+            m_wire->setKind(0);
+            m_wire->setAxes(3);
+            m_wire->setThickness(50);
+            m_wire->setLandTp(45);
+            const wire::Settings s = m_wire->currentSettings();
+            check(s.machine == wire::Machine::Sodick, QStringLiteral("tezgah Sodick değil"));
+            {
+                check(std::fabs(s.landLen - 5) < 1e-9 && s.tp == 45 && s.tn == 0 && m_wire->ncText().contains(QStringLiteral("TP45.0;")), QStringLiteral("TP 45: ağız 5 mm olmadı"));
+                check(m_wire->cuts().size() >= 2 && m_wire->cuts()[0].relief && std::fabs(wire::cutLength({m_wire->cuts()[0]}) - wire::cutLength({m_wire->cuts()[1]})) < 1e-6, QStringLiteral("TP 45: açılı ve dik kesim aynı ölçüde değil"));
+            }
+            const QJsonObject st = m_wire->state();
+            m_wire->restoreState(st);
+            check(m_wire->state() == st, QStringLiteral("TP / giriş deliği ayarı projeden geri gelmedi"));
+            if (wireui::ContourDialog cd(m_drawing, {0}, m_wire->currentSettings(), {}, QString(), false, this); true) {
+                cd.show();
+                for (int k = 0; k < 4; ++k) QCoreApplication::processEvents();
+                dialogcheck::shoot(&cd, QStringLiteral("tel-kontur-tp"));
+                for (const QString &b : dialogcheck::clipped(&cd)) check(false, QStringLiteral("kesik: ") + b);
+            }
+            m_wire->armStartPick();
+            m_wire->clickPreview({30, 30});
+            m_wire->showGeneral();
+            m_wire->setHighlight({});
+            for (int k = 0; k < 6; ++k) QCoreApplication::processEvents();
+            dialogcheck::shoot(this, QStringLiteral("tel-giris-tp"));
+        }
         m_drawing = sample;
         m_drawingCopy.reset();
         resetWire();

@@ -22,7 +22,7 @@ struct AutoFeatures {
     std::vector<int> border;            // plaka sınırı: kesilmez
     QString text() const;
 };
-AutoFeatures findFeatures(const Drawing2D &d);
+AutoFeatures findFeatures(const Drawing2D &d, double startMax = 1.0);  // startMax: plakası çizilmemiş matriste giriş deliği sınırı
 // Noktaya kenarı near'dan yakın kontur, yoksa noktayı içine alan en küçük kontur; -1 yok
 int contourAt(const Drawing2D &d, const std::vector<int> &among, QPointF w, double near);
 
