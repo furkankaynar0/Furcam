@@ -1200,6 +1200,7 @@ int TelWindow::databaseTest(const QString &dir) {
     connect(m_dbFinder, &wiredb::Finder::finished, &loop, &QEventLoop::quit);
     QTimer::singleShot(60000, &loop, &QEventLoop::quit);
     loop.exec();
+    m_wire->setMachine(0);  // önceki oturum Mitsubishi'de kalmış olabilir
     return wiredb::ready(wiredb::csvPath(true)) && m_wire->dbRows() > 0 ? 0 : 1;
 }
 
