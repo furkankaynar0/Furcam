@@ -4,6 +4,7 @@
 #include "WireContour.h"
 #include "WirePick.h"
 #include "WireDialog.h"
+#include "WireDbFind.h"
 #include "NcSaveCheck.h"
 #include "SafeFile.h"
 #include "Art.h"
@@ -1385,10 +1386,22 @@ void WireDialog::machineChanged() {
 // ---------------- koşul veritabanı ----------------
 
 QString WireDialog::dbCsvPath() const {
-    if (qEnvironmentVariableIsSet("FURCAM_TELDB")) return qEnvironmentVariable("FURCAM_TELDB");  // sınama
-    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    QDir().mkpath(dir);
-    return dir + (m_machine->currentIndex() == 0 ? QStringLiteral("/tel-kosul-sodick.csv") : QStringLiteral("/tel-kosul-mitsubishi.csv"));
+    return wiredb::csvPath(m_machine->currentIndex() == 0);
+}
+
+void WireDialog::dbSearch(bool sodick, const QString &file) {
+    if (sodick != (m_machine->currentIndex() == 0)) return;
+    m_dbInfo->setText(QStringLiteral("Koşul veritabanı bulundu, alınıyor: %1. Bu sırada çalışmaya devam edebilirsin.").arg(QDir::toNativeSeparators(file)));
+}
+
+void WireDialog::dbArrived(bool sodick, bool ok) {
+    if (sodick != (m_machine->currentIndex() == 0)) return;
+    if (ok) {
+        loadDb();
+        m_dbInfo->setText(QStringLiteral("Koşul tablosu bu bilgisayardan kendiliğinden alındı. ") + m_dbInfo->text());
+    } else {
+        m_dbInfo->setText(QStringLiteral("Bulunan koşul veritabanı okunamadı. Dosyayı düğmeyle kendin seç."));
+    }
 }
 
 void WireDialog::importDb() {
@@ -1407,33 +1420,23 @@ void WireDialog::importDb() {
         return;
     }
 #ifdef Q_OS_WIN
-    // Jet OLEDB yalnız 32 bit: aktarıcı betik 32 bit PowerShell ile çalışır, .mdb'nin kopyasını okur.
-    const QString script = QDir::temp().filePath(QStringLiteral("furcam-tel-kosul-aktar.ps1"));
-    QFile::remove(script);
-    QFile::copy(QStringLiteral(":/tel-kosul-aktar.ps1"), script);
-    QFile::setPermissions(script, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-    const QString ps = QDir(qEnvironmentVariable("SystemRoot", QStringLiteral("C:\\Windows"))).filePath(QStringLiteral("SysWOW64/WindowsPowerShell/v1.0/powershell.exe"));
-    QProcess proc;
-    proc.setProgram(QFileInfo::exists(ps) ? ps : QStringLiteral("powershell.exe"));
-    proc.setArguments({QStringLiteral("-NoProfile"), QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"), QStringLiteral("-File"), script,
-                       QStringLiteral("-Mdb"), QDir::toNativeSeparators(mdb), QStringLiteral("-Out"), QDir::toNativeSeparators(out),
-                       QStringLiteral("-Like"), sod ? QStringLiteral("%VZ%,%VL%") : QStringLiteral("FX%")});
+    QProcess *proc = wiredb::startExport(mdb, out, sod, this);
     QProgressDialog pd(QStringLiteral("Koşul veritabanı aktarılıyor… (büyük dosyada birkaç dakika sürebilir)"), QString(), 0, 0, this);
     pd.setWindowModality(Qt::WindowModal);
     pd.setMinimumDuration(0);
     pd.show();
-    proc.start();
-    while (!proc.waitForFinished(100)) {
+    while (!proc->waitForFinished(100)) {
         QCoreApplication::processEvents();
-        if (proc.state() == QProcess::NotRunning) break;
+        if (proc->state() == QProcess::NotRunning) break;
     }
     pd.close();
-    const QString log = QString::fromLocal8Bit(proc.readAllStandardOutput() + proc.readAllStandardError()).trimmed();
-    if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0 || !log.contains(QLatin1String("OK"))) {
+    QString log;
+    const bool ok = wiredb::exported(proc, &log);
+    proc->deleteLater();
+    if (!ok) {
         QMessageBox::warning(this, windowTitle(), QStringLiteral("Veritabanı aktarılamadı.\n\n%1").arg(log.left(1500)));
         return;
     }
-    QFile::remove(script);
     loadDb();
 #else
     QMessageBox::information(this, windowTitle(), QStringLiteral(".mdb aktarma yalnız Windows'ta çalışır (32 bit Jet sürücüsü). CSV seçebilirsiniz."));
@@ -1550,6 +1553,7 @@ void WireDialog::fillDbCombos(int level, bool fromPick) {
         for (int h = 0; h <= 4; ++h)
             if (std::any_of(m_db.begin(), m_db.end(), [&](const wire::Recipe &r) { return match(r) && r.head() == h; })) m_dbHead->addItem(wire::headName(h), h);
         m_dbHead->setCurrentIndex(std::max(0, m_dbHead->findData(want.head)));
+        m_dbHead->setEnabled(m_dbHead->count() > 1 || (m_dbHead->count() == 1 && m_dbHead->itemData(0).toInt() != 4));  // FXG: tabloda kafa durumu yok
     }
     const int head = m_dbHead->currentData().toInt();
     m_dbRecipe->clearSelection();
@@ -1601,7 +1605,8 @@ void WireDialog::applyDbRecipe() {
     const int mc = m_machine->currentIndex();
     q.setValue(key(mc, "dbTable"), r.machine);
     q.setValue(key(mc, "dbMat"), r.material);
-    QString note = QStringLiteral("Uygulandı: %1, %2, %3 mm, %4, %5 paso.").arg(r.material, r.wire).arg(r.thickness, 0, 'g', 6).arg(wire::headName(r.head()).toLower()).arg(r.cuts);
+    QString note = QStringLiteral("Uygulandı: %1, %2, %3 mm%4, %5 paso.").arg(r.material, r.wire).arg(r.thickness, 0, 'g', 6)
+                       .arg(r.head() == 4 ? (r.water().isEmpty() ? QString() : QStringLiteral(", ") + r.water()) : QStringLiteral(", ") + wire::headName(r.head()).toLower()).arg(r.cuts);
     if (std::fabs(r.thickness - m_thick->value()) > 0.01) note += QStringLiteral(" Parça %1 mm, tabloda seçilen kalınlık %2 mm.").arg(m_thick->value(), 0, 'g', 6).arg(r.thickness, 0, 'g', 6);
     if (s.machine == wire::Machine::MitsubishiFx && !r.pass(100)) note += QStringLiteral(" Tabloda giriş koşulu yok: giriş 1. paso koşuluyla yapılır.");
     if (s.machine == wire::Machine::Sodick && !r.full) note += QStringLiteral(" Tablo eski: açı telafisi ve kesim hızı için .mdb dosyasını yeniden aktar.");
@@ -1625,12 +1630,18 @@ bool WireDialog::pickDb(const QString &material, const QString &wire, int head, 
 
 // Parça kalınlığı değişince tablodan seçilmiş koşul da en yakın kalınlığa geçer
 void WireDialog::followThickness() {
-    if (!m_dbUsed || m_db.empty()) return;
+    if (m_db.empty()) return;
     const double was = m_dbThick->currentData().toDouble();
     m_dbPick.thick = m_thick->value();
     fillDbCombos(3, true);
     m_dbPick.thick = m_dbThick->currentData().toDouble();
-    if (std::fabs(m_dbPick.thick - was) > 1e-9) applyDbRecipe();
+    if (m_dbUsed && std::fabs(m_dbPick.thick - was) > 1e-9) {  // henüz satır seçilmediyse yalnız kutu izler, değer yazılmaz
+        const DbPick old = m_dbPick;
+        applyDbRecipe();
+        // İstenen tür ya da paso sayısı bu kalınlıkta yoksa sessizce başkasına geçilmez
+        if (m_dbPick.water != old.water || m_dbPick.cuts != old.cuts)
+            m_dbInfo->setText(QStringLiteral("DİKKAT: bu kalınlıkta %1 %2 paso yok, %3 %4 paso alındı. ").arg(old.water).arg(old.cuts).arg(m_dbPick.water).arg(m_dbPick.cuts) + m_dbInfo->text());
+    }
 }
 
 // "Girişi elle seç" basılıyken önizlemede tıklama: en yakın seçili konturun başlangıç deliği bu nokta olur (sağ tık: geri al)

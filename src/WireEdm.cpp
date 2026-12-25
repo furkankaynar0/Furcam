@@ -1384,7 +1384,7 @@ int Recipe::head() const {
     if (has("open-u") || has("upper away")) return 1;
     if (has("open-l") || has("open-d") || has("lower away")) return 2;
     if (has("open") || has("both away") || has("distanced")) return 3;
-    if (has("close") || has("std")) return 0;
+    if (has("close")) return 0;  // "STD" kafa değil koşul türüdür (Mitsubishi FXG'de kafa durumu yazmaz)
     switch (cutChar.isEmpty() ? 0 : nozzle.toInt()) {  // EdgeCAM Sodick tablosundaki kod
     case 1: return 0;
     case 2: return 2;

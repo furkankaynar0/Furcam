@@ -1,5 +1,6 @@
 # resources/tel-kosul-aktar.ps1 gerçek Jet sürücüsüyle çalışıyor mu? 32 bit PowerShell ile çalıştırılır.
 # Uydurma değerlerle iki küçük .mdb kurar: biri yeni sütunlarla, biri onlarsız.
+param([string]$Keep = "")   # verilirse yeni sütunlu .mdb oraya Sodick.mdb adıyla da konur
 $ErrorActionPreference = "Stop"
 $dir = Join-Path $env:TEMP ("telkosul-" + [guid]::NewGuid().ToString())
 [void](New-Item -ItemType Directory $dir)
@@ -30,6 +31,7 @@ foreach ($full in $true, $false) {
     }
     $cn.Close(); $cn.Dispose()
     [System.Data.OleDb.OleDbConnection]::ReleaseObjectPool()
+    if ($full -and $Keep) { [void](New-Item -ItemType Directory -Force (Join-Path $Keep "Sodick\Data")); Copy-Item $mdb (Join-Path $Keep "Sodick\Data\Sodick.mdb") }
     $csv = Join-Path $dir "cikti-$full.csv"
     & $script -Mdb $mdb -Out $csv -Like "%VZ%,%VL%"
     $tail = ";;"

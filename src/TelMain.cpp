@@ -30,6 +30,8 @@ int main(int argc, char *argv[]) {
 
     const QStringList args = app.arguments();
     if (args.contains(QStringLiteral("--selftest"))) return w.selfTest();
+    if (const int k = args.indexOf(QStringLiteral("--dbtest")); k >= 0 && k + 1 < args.size()) return w.databaseTest(args[k + 1]);
+    if (!args.contains(QStringLiteral("--shot"))) QTimer::singleShot(1500, &w, [&w] { w.findDatabase(); });
     const QString crash = CrashGuard::pendingReport();
     if (!crash.isEmpty()) {
         bugreport::offerCrash(&w, QStringLiteral("FurCam Tel Erozyon"), crash);

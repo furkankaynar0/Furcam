@@ -15,6 +15,7 @@ class QTreeWidgetItem;
 class QDockWidget;
 class QLabel;
 class WireDialog;
+namespace wiredb { class Finder; }
 
 class TelWindow : public QMainWindow {
     Q_OBJECT
@@ -26,6 +27,8 @@ public:
     void showRibbonPage(int page);
     void selectFeatureGroup(int group);  // ekran görüntüsü için: ağaçta grup seç
     int selfTest();
+    void findDatabase(const QStringList &where = {});  // koşul tablosu yoksa bilgisayarda arar
+    int databaseTest(const QString &dir);              // CI: bu klasördeki .mdb bulunup alınıyor mu
     void autoFind();                      // konturları bul: kesilecekler, matris / zımba, başlangıç delikleri
     class QDialog *pick3D(bool run = true);  // 3B parçada tıklayarak seç
     void upperProfile();                  // seçilen kontura başka bir şekli üst profil yap (4 eksen)
@@ -72,6 +75,7 @@ private:
     QTreeWidget *m_tree = nullptr;
     QDockWidget *m_treeDock = nullptr;
     QLabel *m_summary = nullptr;
+    wiredb::Finder *m_dbFinder = nullptr;
     WireDialog *m_wire = nullptr;
     QWidget *m_center = nullptr;
     Drawing2D m_drawing;

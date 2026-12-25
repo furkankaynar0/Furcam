@@ -29,6 +29,7 @@ WHERE __WHERE__
 ORDER BY s.Sequence_PK, c.Cut_number
 "@
     $cmd = $cn.CreateCommand()
+    $cmd.CommandTimeout = 0   # Mitsubishi.mdb 2,3 milyon satır
     # -Like birden çok desen alabilir: "%VZ%,%VL%"
     $pats = @($Like.Split(",") | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })
     if ($pats.Count -eq 0) { $pats = @("%") }

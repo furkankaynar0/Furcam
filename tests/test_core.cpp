@@ -33,6 +33,7 @@
 #include "PathTransform.h"
 #include "WireClamp.h"
 #include "WireEdm.h"
+#include "WireDbFind.h"
 #include "CadImport.h"
 #include <QElapsedTimer>
 #include "SurfaceSelect.h"
@@ -8353,6 +8354,24 @@ static void testWireEdm() {
         }
         // C satırı iki biçimde
         CHECK(wire::condLine(p.condCut) == p.condCut && wire::condLine(p.condCut + QStringLiteral("0000 000000")) == p.condCut && wire::condLine(QStringLiteral("1 2 3")) == QStringLiteral("1 2 3"));
+        // Veritabanını bilgisayarda bulma: kök sırası, alt klasör, büyük / küçük harf
+        {
+            QTemporaryDir dir;
+            const QString a1 = dir.path() + "/a", b1 = dir.path() + "/b";
+            QDir().mkpath(a1 + "/x/Data");
+            QDir().mkpath(b1);
+            const auto put = [](const QString &f, const char *t) { QFile o(f); CHECK(o.open(QIODevice::WriteOnly)); o.write(t); };
+            put(b1 + "/SODICK.MDB", "x");
+            put(a1 + "/sodick.mdb.txt", "x");
+            CHECK(wiredb::find("Sodick.mdb", {a1, b1}) == b1 + "/SODICK.MDB");
+            put(a1 + "/x/Data/Sodick.mdb", "x");
+            CHECK(wiredb::find("Sodick.mdb", {a1, b1}) == a1 + "/x/Data/Sodick.mdb");
+            CHECK(wiredb::find("Mitsubishi.mdb", {a1, b1, dir.path() + "/yok"}).isEmpty());
+            CHECK(wiredb::find("Sodick.mdb", {a1}, [] { return true; }).isEmpty());
+            put(a1 + "/eski.csv", "FURCAM-TEL-KOSUL;1\nseq;cond;ints\n");
+            put(a1 + "/yeni.csv", "FURCAM-TEL-KOSUL;1\nseq;cond;ints;a_deg;reals\n");
+            CHECK(!wiredb::ready(a1 + "/eski.csv") && wiredb::ready(a1 + "/yeni.csv") && !wiredb::ready(a1 + "/yok.csv"));
+        }
         // Tablodan: açı telafisi, hız ve EdgeCAM'in süresi (17.6 dk) aynı çıkar
         {
             QTemporaryFile f;
@@ -8374,7 +8393,7 @@ static void testWireEdm() {
         }
         // Kafa durumu EdgeCAM'deki özellik yazısından
         wire::Recipe r;
-        const std::pair<const char *, int> heads[] = {{"Water3-33, Open-U", 1}, {"Water3, Open", 3}, {"Water3, Close", 0}, {"STD", 0}, {"Water3, Open-L", 2}, {"SPD, Open-D", 2}, {"STD_VL, Close", 0}, {"STD_VL, Open", 3}, {"Oil, Distanced", 3}, {"", 4}};
+        const std::pair<const char *, int> heads[] = {{"Water3-33, Open-U", 1}, {"Water3, Open", 3}, {"Water3, Close", 0}, {"STD", 4}, {"ACU", 4}, {"Water3, Open-L", 2}, {"SPD, Open-D", 2}, {"STD_VL, Close", 0}, {"STD_VL, Open", 3}, {"Oil, Distanced", 3}, {"", 4}};
         for (const auto &[t, h] : heads) {
             r.cutChar = QString::fromLatin1(t);
             CHECK(r.head() == h);

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.103.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.105.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -93,6 +93,8 @@ add_library(furcamcore STATIC
   src/PathOptions.cpp
   src/PathTransform.cpp
   src/WireEdm.cpp
+  src/WireDbFind.cpp
+  src/WireDbFind.h
   src/WireClamp.cpp
   src/WireProgram.cpp
   src/WireSim.cpp
@@ -316,6 +318,10 @@ target_compile_definitions(furcamui PUBLIC FURCAM_VERSION="${PROJECT_VERSION}")
 add_executable(FurCamFreze WIN32 src/main.cpp resources/furcam.qrc)
 add_executable(FurCamTorna WIN32 src/TornaMain.cpp resources/furcam.qrc)
 add_executable(FurCamTel WIN32 src/TelMain.cpp resources/furcam.qrc)
+# Gömülü koşul tablosu: dosya varsa programa girer. Depo ve sürümler herkese açıkken dosya depoya KONMAZ (.gitignore).
+if(EXISTS ${CMAKE_SOURCE_DIR}/resources/ozel/tel-kosul-sodick.csv)
+  qt_add_resources(FurCamTel ozel PREFIX /ozel BASE resources/ozel FILES resources/ozel/tel-kosul-sodick.csv)
+endif()
 # Tek kısayol: başlangıç ekranı, seçilen programı (Freze / Torna / Tel Erozyon) açar
 add_executable(FurCam WIN32 src/FurCamMain.cpp resources/furcam.qrc)
 # Windows: exe dosyasının ikonu (Gezgin, masaüstü kısayolu, görev çubuğu)

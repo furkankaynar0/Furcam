@@ -85,6 +85,10 @@ public:
     void showSodick();
     bool pickDb(const QString &material, const QString &wire, int head, int cuts);
 
+    void dbSearch(bool sodick, const QString &file);  // tablo kendiliğinden bulundu, alınıyor
+    void dbArrived(bool sodick, bool ok);
+    int dbRows() const { return int(m_db.size()); }
+
 signals:
     void rebuilt(int cuts, double lengthMm, double minutes);
     void kindChanged(int kind);
