@@ -8353,9 +8353,28 @@ static void testWireEdm() {
         }
         // C satırı iki biçimde
         CHECK(wire::condLine(p.condCut) == p.condCut && wire::condLine(p.condCut + QStringLiteral("0000 000000")) == p.condCut && wire::condLine(QStringLiteral("1 2 3")) == QStringLiteral("1 2 3"));
+        // Tablodan: açı telafisi, hız ve EdgeCAM'in süresi (17.6 dk) aynı çıkar
+        {
+            QTemporaryFile f;
+            CHECK(f.open());
+            f.write("FURCAM-TEL-KOSUL;1\nseq;machine;tech;material;wire_type;wire_dia_mm;wire;thickness_mm;cuts;nozzle;cutchar;surface;ra;cut_no;offset_mm;h;e;feed_mm_min;cond;ints;a_deg;reals\n"
+                    "1;X;T;Steel;1;0.25;B;15;1;4;Open;20 Ry;2.5;1;0.168;1;1;0;13.0 13.0 3215.0 0.0 440.0 27.0 8.0 78.0 0.0 0.0 0.0 25.0 160.0 115.0 63.0 0.0 0.0;3;0.002;4 4.2 5.2 31.0 8.5\n"
+                    "1;X;T;Steel;1;0.25;B;15;1;4;Open;20 Ry;2.5;100;0.01;0;0;0;8.0 15.0 2215.0 0.0 270.0 50.0 8.0 80.0 0.0 0.0 0.0 25.0 160.0 80.0 40.0 0.0 0.0;3;0.002;4 99.9 99.9 999.0 99.9\n");
+            f.close();
+            const auto rec = wire::loadRecipes(f.fileName());
+            CHECK(rec.size() == 1);
+            wire::Settings t = wire::defaults(wire::Machine::Sodick);
+            t.sodickStyle = 1;
+            t.tp = 15;
+            t.stopForCore = false;
+            if (!rec.empty()) wire::applyRecipe(rec[0], t);
+            CHECK(!rec.empty() && rec[0].full && rec[0].pass(100)->speed == 0 && t.tiltCut == 0.002);
+            const QString nc = wire::post(wire::plan(a, t), t);
+            CHECK(nc.contains(QStringLiteral("(ESTIMATED CYCLE TIME 17.6 MINS)")) && nc.contains(QStringLiteral("N14 A0.002;")) && nc.contains(QStringLiteral("013 013 3215 000 440 +027.0 8.0 0078 0 000 0000 025 160 115 063 0000 00;")));
+        }
         // Kafa durumu EdgeCAM'deki özellik yazısından
         wire::Recipe r;
-        const std::pair<const char *, int> heads[] = {{"Water3-33, Open-U", 1}, {"Water3, Open", 3}, {"Water3, Close", 0}, {"STD", 0}, {"Water3, Open-L", 2}, {"", 4}};
+        const std::pair<const char *, int> heads[] = {{"Water3-33, Open-U", 1}, {"Water3, Open", 3}, {"Water3, Close", 0}, {"STD", 0}, {"Water3, Open-L", 2}, {"SPD, Open-D", 2}, {"STD_VL, Close", 0}, {"STD_VL, Open", 3}, {"Oil, Distanced", 3}, {"", 4}};
         for (const auto &[t, h] : heads) {
             r.cutChar = QString::fromLatin1(t);
             CHECK(r.head() == h);

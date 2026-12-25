@@ -595,7 +595,7 @@ WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(pare
     sf->addRow(m_corner);
     sf->addRow(QStringLiteral("G104 X değeri"), m_cornerX);
     m_dualFormat = new QComboBox;
-    m_dualFormat->addItems({QStringLiteral("G141 / G142, iki yol \" : \" ile"), QStringLiteral("G74, X Y U V")});
+    m_dualFormat->addItems({QStringLiteral("G141 / G142, iki yol \" : \" ile"), QStringLiteral("G74, X Y U V (EdgeCAM)")});
     m_dualFormat->setToolTip(QStringLiteral("Üstü altı farklı kesimde programın yazılışı. İlki Sodick'in kendi programının (IntelliQvic) çıktısı gibidir."));
     sf->addRow(QStringLiteral("4 eksen yazılışı"), m_dualFormat);
     cl->addWidget(m_sodick);
@@ -1101,7 +1101,7 @@ void WireDialog::loadSettings() {
     m_noCoreStep->setValue(q.value(QStringLiteral("noCoreStep"), d.noCoreStep).toDouble());
     if (m_order->currentIndex() == 3 && m_manual.empty()) m_order->setCurrentIndex(0);  // elle sıra çizime özeldir
     m_alt->setChecked(q.value(QStringLiteral("alternate"), false).toBool());
-    m_dualFormat->setCurrentIndex(q.value(QStringLiteral("dualFormat"), 0).toInt());
+    m_dualFormat->setCurrentIndex(q.value(QStringLiteral("dualYazim"), 1).toInt());
     m_taperFormat->setCurrentIndex(q.value(QStringLiteral("taperFormat"), 0).toInt());
     m_taperFlip->setChecked(q.value(QStringLiteral("taperFlip"), false).toBool());
     m_sodickStyle->setCurrentIndex(q.value(QStringLiteral("sodickStyle"), 1).toInt());
@@ -1198,7 +1198,7 @@ void WireDialog::saveSettings() {
     q.setValue(QStringLiteral("back"), m_back->value());
     q.setValue(mc == 1 ? QStringLiteral("rate") : QStringLiteral("sodick/rate"), m_rate->value());
     q.setValue(QStringLiteral("alternate"), m_alt->isChecked());
-    q.setValue(QStringLiteral("dualFormat"), m_dualFormat->currentIndex());
+    q.setValue(QStringLiteral("dualYazim"), m_dualFormat->currentIndex());
     q.setValue(QStringLiteral("taperFormat"), m_taperFormat->currentIndex());
     q.setValue(QStringLiteral("taperFlip"), m_taperFlip->isChecked());
     q.setValue(QStringLiteral("sodickStyle"), m_sodickStyle->currentIndex());
@@ -1451,8 +1451,8 @@ void WireDialog::loadDb() {
     for (const auto &r : m_db)
         if (!tables.contains(r.machine)) tables << r.machine;
     m_dbTable->addItems(tables);
-    // Varsayılan tablo: Sodick VL (Furkan, örnek programındaki koşullar VL tablosunda), Mitsubishi FX30 = FXG
-    const QString want = m_machine->currentIndex() == 0 ? QStringLiteral("VL") : QStringLiteral("FXG");
+    // Varsayılan tablo: Sodick VZ (VZ300L; Furkan'ın son örneği bu tablodan), Mitsubishi FX30 = FXG
+    const QString want = m_machine->currentIndex() == 0 ? QStringLiteral("VZ") : QStringLiteral("FXG");
     for (int i = 0; i < tables.size(); ++i)
         if (tables[i].contains(want, Qt::CaseInsensitive)) { m_dbTable->setCurrentIndex(i); break; }
     QSettings q;
@@ -1539,7 +1539,7 @@ void WireDialog::fillDbCombos(int level, bool fromPick) {
         int sel = 0;
         for (size_t i = 0; i < v.size(); ++i) {
             m_dbThick->addItem(QStringLiteral("%1 mm").arg(v[i], 0, 'g', 6), v[i]);
-            if (std::fabs(v[i] - th) < std::fabs(v[size_t(sel)] - th)) sel = int(i);
+            if (std::fabs(v[i] - th) <= std::fabs(v[size_t(sel)] - th) + 1e-9) sel = int(i);  // tam ortadaysa kalını (15 mm: 20)
         }
         m_dbThick->setCurrentIndex(sel);
     }
@@ -1592,6 +1592,7 @@ void WireDialog::applyDbRecipe() {
         m_c0->setText(s.condApproach);
         m_h0->setValue(s.offApproach);
     }
+    m_rate->setValue(s.areaRate);
     m_loading = false;
     setPasses(s);
     m_dbUsed = true;
@@ -1603,6 +1604,7 @@ void WireDialog::applyDbRecipe() {
     QString note = QStringLiteral("Uygulandı: %1, %2, %3 mm, %4, %5 paso.").arg(r.material, r.wire).arg(r.thickness, 0, 'g', 6).arg(wire::headName(r.head()).toLower()).arg(r.cuts);
     if (std::fabs(r.thickness - m_thick->value()) > 0.01) note += QStringLiteral(" Parça %1 mm, tabloda seçilen kalınlık %2 mm.").arg(m_thick->value(), 0, 'g', 6).arg(r.thickness, 0, 'g', 6);
     if (s.machine == wire::Machine::MitsubishiFx && !r.pass(100)) note += QStringLiteral(" Tabloda giriş koşulu yok: giriş 1. paso koşuluyla yapılır.");
+    if (s.machine == wire::Machine::Sodick && !r.full) note += QStringLiteral(" Tablo eski: açı telafisi ve kesim hızı için .mdb dosyasını yeniden aktar.");
     if (!m_own.empty()) note += QStringLiteral(" Kendi ayarı olan %1 kontur değişmedi.").arg(m_own.size());
     m_dbInfo->setText(note);
     rebuild();

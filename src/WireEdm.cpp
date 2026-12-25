@@ -1383,9 +1383,15 @@ int Recipe::head() const {
     const auto has = [&t](const char *w) { return t.contains(QLatin1String(w)); };
     if (has("open-u") || has("upper away")) return 1;
     if (has("open-l") || has("open-d") || has("lower away")) return 2;
-    if (has("open") || has("both away")) return 3;
+    if (has("open") || has("both away") || has("distanced")) return 3;
     if (has("close") || has("std")) return 0;
-    return 4;
+    switch (cutChar.isEmpty() ? 0 : nozzle.toInt()) {  // EdgeCAM Sodick tablosundaki kod
+    case 1: return 0;
+    case 2: return 2;
+    case 3: return 1;
+    case 4: return 3;
+    default: return 4;
+    }
 }
 
 QString Recipe::water() const {
@@ -1457,6 +1463,12 @@ std::vector<Recipe> loadRecipes(const QString &csvPath, QString *error) {
         p.feed = c[17].toDouble();
         p.cond = c[18].simplified();
         if (c.size() > 19) p.ints = c[19].simplified();
+        if (c.size() > 21) {
+            out.back().full = true;
+            p.tilt = c[20].toDouble();
+            const QStringList v = c[21].split(QLatin1Char(' '), Qt::SkipEmptyParts);  // "4 en-az en-çok ..", 99.9 bilinmiyor
+            if (v.size() > 2 && v[2].toDouble() < 99) p.speed = (v[1].toDouble() + v[2].toDouble()) / 2;
+        }
         out.back().passes.push_back(p);
     }
     for (Recipe &r : out)
@@ -1499,7 +1511,10 @@ void applyRecipe(const Recipe &r, Settings &s) {
         if (p.cutNo == 1) {
             s.condCut = sodickCond(p.cond);
             s.offCut = p.off;
-            if (!sodick) {
+            if (sodick) {
+                s.tiltCut = p.tilt;
+                if (const double h = partThickness(s); p.speed > 0 && h > 0) s.areaRate = p.speed * h;
+            } else {
                 s.eCode = p.e;
                 s.feed = p.feed;
             }
@@ -1507,7 +1522,8 @@ void applyRecipe(const Recipe &r, Settings &s) {
             Pass k;
             k.cond = sodickCond(p.cond);
             k.e = p.e;
-            k.feed = p.feed;
+            k.feed = sodick && p.speed > 0 ? p.speed : p.feed;  // Sodick'te yalnız süre için
+            if (sodick) k.tilt = p.tilt;
             k.off = p.off;
             s.skims.push_back(k);
         }

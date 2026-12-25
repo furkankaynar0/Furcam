@@ -426,7 +426,7 @@ void ContourDialog::fillDb(int level) {
         int best = 0;
         for (size_t i = 0; i < v.size(); ++i) {
             m_thick->addItem(QStringLiteral("%1 mm").arg(v[i], 0, 'g', 6), v[i]);
-            if (std::fabs(v[i] - want) < std::fabs(v[size_t(best)] - want)) best = int(i);
+            if (std::fabs(v[i] - want) <= std::fabs(v[size_t(best)] - want) + 1e-9) best = int(i);
         }
         m_thick->setCurrentIndex(best);
     }

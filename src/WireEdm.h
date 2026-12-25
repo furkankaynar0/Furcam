@@ -287,6 +287,8 @@ struct CondPass {
     int e = 0;          // Mitsubishi E (Power_Register)
     double feed = 0;    // mm/dk
     QString cond;       // Sodick: 17 ham değer (boşlukla)
+    double tilt = 0;    // dik kesimin açı telafisi (derece)
+    double speed = 0;   // beklenen kesim hızı (mm/dk): tablodaki aralığın ortası, 0 bilinmiyor
     QString ints;       // MC_Dependant_Ints (Sodick: sayı, WC, pompa, WP; Mitsubishi: sayı, yıkama 1 düşük / 2 yüksek, ...)
 };
 
@@ -296,6 +298,7 @@ struct Recipe {
     int wireType = 0;
     double wireDia = 0, thickness = 0, ra = 0;
     int cuts = 0;
+    bool full = false;  // dosyada açı telafisi ve hız sütunları var (v0.103'ten önce aktarılanda yok)
     std::vector<CondPass> passes;  // cutNo sırasıyla (yaklaşma varsa en sonda, 100)
     const CondPass *pass(int cutNo) const;
     // Kılavuz kafalarının parçaya uzaklığı (kesim özelliğinden): 0 yapışık, 1 üst havada, 2 alt havada, 3 ikisi havada, 4 bilinmiyor
