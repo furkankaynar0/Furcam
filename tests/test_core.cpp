@@ -8628,6 +8628,19 @@ static void testWireEdm() {
             CHECK(after({"G90", "T94", "G54", "TP36.0", "TN0.0", "T91", "T84", "C000", "G42 G52 H000", "G01 X0.0 Y7.1", "C001", "H001", "A1.5", "H000", "A0.0", "G40 G50 G01 X0.0 Y0.0", "T85",
                          "T90", "T91", "T84", "C000", "G42 H000", "G01 X0.0 Y7.15", "C001", "H001", "H000", "G40 G01 X0.0 Y0.0", "T85", "T90", "M02"}));
             CHECK(nc.count(QStringLiteral("G54")) == 1 && nc::read(nc, nc::Dialect::Wire).issues.empty());
+            // Tıklanarak seçilen kesim (tür + giriş yeri) genel ayarla kesilenle aynı kod; genel tür ne olursa olsun
+            {
+                wire::Settings c = t;
+                c.kind = wire::CutKind::Punch;
+                c.axes = wire::Axes::Two;
+                c.taperAngle = 0;
+                c.roles[0] = {wire::CutKind::Die, wire::Axes::Step, 1.5};
+                c.entries[0] = QPointF(0, 7.15);
+                CHECK(wire::post(wire::plan(dd, c, {}, nullptr, {{0, QPointF(0, 0)}}), c) == nc);
+                c.entries[0] = QPointF(3, 7.15);
+                const auto ec = wire::plan(dd, c, {}, nullptr, {{0, QPointF(3, 1)}});
+                CHECK(ec.size() == 2 && QLineF(ec[1].entry, QPointF(3, 7.15)).length() < 1e-6 && std::fabs(wire::cutLength({ec[1]}) - wire::cutLength({wire::plan(dd, t)[1]})) < 1e-3);
+            }
             // STEP'ten gelen tam yaylarla kod fotoğraftakiyle satır satır aynı
             Polyline2D ex = slot;
             ex.exact = {{false, false, QPointF(8, r), {}}, {true, true, QPointF(8, -r), QPointF(8, 0)}, {false, false, QPointF(-8, -r), {}}, {true, true, QPointF(-8, r), QPointF(-8, 0)}};

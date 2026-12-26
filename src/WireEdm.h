@@ -85,6 +85,14 @@ struct Clamp {
     bool below = false;
 };
 
+// Tek tek seçilen konturun türü: Dişi / Erkek ve dik, açılı, ağızlı ya da 4 eksen. Öbür ayarları programdan gelir.
+struct CutRole {
+    CutKind kind = CutKind::Die;
+    Axes axes = Axes::Two;
+    double taperAngle = 1.0;
+    bool operator==(const CutRole &o) const { return kind == o.kind && axes == o.axes && taperAngle == o.taperAngle; }
+};
+
 struct Settings : ContourSettings {
     Machine machine = Machine::Sodick;
     QString programName = QStringLiteral("FURCAM");
@@ -128,6 +136,8 @@ struct Settings : ContourSettings {
     std::vector<Clamp> clamps;  // bağlama
     double headDia = 50;      // kılavuz kafasının çapı (ölçülüp girilir)
     double headGap = 0.1;     // kafa ile parça arası
+    std::map<int, CutRole> roles;     // çizimde seçilen konturların türü; kendi ayarı (own) varsa o geçerli
+    std::map<int, QPointF> entries;   // parçaya girilecek yer: konturun bu noktaya en yakın yerinden girilir
     std::map<int, ContourSettings> own;  // kendi ayarı olan konturlar (çizim elemanı -> ayar)
 };
 Settings settingsFor(const Settings &s, int item);

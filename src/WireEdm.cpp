@@ -556,11 +556,13 @@ static std::vector<Cut> planBase(const Drawing2D &d, const Settings &s0, const s
     int skipped = 0, noUpper = 0, flat = 0;
     for (int id : ids) {
         if (id < 0 || id >= int(d.items.size())) continue;
-        const std::shared_ptr<const Settings> own = base.own.count(id) ? std::make_shared<const Settings>(settingsFor(base, id)) : nullptr;
+        const std::shared_ptr<const Settings> own = base.own.count(id) || base.roles.count(id) ? std::make_shared<const Settings>(settingsFor(base, id)) : nullptr;
         const Settings &s = own ? *own : base;
         const bool online = s.kind == CutKind::OnLine;
         const Polyline2D &pl = d.items[id];
         const auto ov = starts.find(id);
+        const auto en = base.entries.find(id);
+        const bool picked = en != base.entries.end();
         Cut c;
         c.item = id;
         c.own = own;
@@ -571,7 +573,7 @@ static std::vector<Cut> planBase(const Drawing2D &d, const Settings &s0, const s
             for (const QPointF &p : pl.pts)
                 if (v.empty() || dist(v.back(), p) > 1e-6) v.push_back(p);
             if ((!online && !s.openSide) || v.size() < 2) { ++skipped; continue; }
-            if (ov != starts.end() && dist(ov->second, v.back()) < dist(ov->second, v.front())) std::reverse(v.begin(), v.end());
+            if (const QPointF *near = picked ? &en->second : ov != starts.end() ? &ov->second : nullptr; near && dist(*near, v.back()) < dist(*near, v.front())) std::reverse(v.begin(), v.end());
             QPointF t0 = v[1] - v[0], t1 = v.back() - v[v.size() - 2];
             t0 /= std::max(1e-9, std::hypot(t0.x(), t0.y()));
             t1 /= std::max(1e-9, std::hypot(t1.x(), t1.y()));
@@ -593,7 +595,9 @@ static std::vector<Cut> planBase(const Drawing2D &d, const Settings &s0, const s
         if (pl.isCircle && pl.diameter > 0 && (s.axes != Axes::Xyuv || pl.upper.empty())) {
             const double r = pl.diameter * 0.5;
             double a = s.entryAngle * kPi / 180.0;
-            if (ov != starts.end() && dist(ov->second, pl.center) > 1e-6)
+            if (picked && dist(en->second, pl.center) > 1e-6)
+                a = std::atan2(en->second.y() - pl.center.y(), en->second.x() - pl.center.x());
+            else if (ov != starts.end() && dist(ov->second, pl.center) > 1e-6)
                 a = std::atan2(ov->second.y() - pl.center.y(), ov->second.x() - pl.center.x());
             c.entry = QPointF(pl.center.x() + r * std::cos(a), pl.center.y() + r * std::sin(a));
             if (ov != starts.end()) {
@@ -638,6 +642,7 @@ static std::vector<Cut> planBase(const Drawing2D &d, const Settings &s0, const s
         for (const QPointF &p : v) g += p;
         g /= double(v.size());
         if (ov != starts.end()) g = ov->second;  // elle seçilen başlangıç: ona en yakın kontur noktasından gir
+        if (picked) g = en->second;
         size_t bi = 0;
         double bt = 0, bd = std::numeric_limits<double>::max();
         QPointF best;
@@ -648,7 +653,7 @@ static std::vector<Cut> planBase(const Drawing2D &d, const Settings &s0, const s
             if (dd < bd - 1e-5) { bd = dd; bi = i; bt = t; best = q; }  // eşit uzaklıkta hep ilki: ağızlı matrisin iki kesimi aynı yandan girer
         }
         // Delikten yaya giriliyorsa ve düz kenar da hemen hemen o kadar yakınsa düz kenardan gir (ERDKLP): iz ve bağ yeri kolay temizlenir
-        if (ov != starts.end() && dist(v[bi], v[(bi + 1) % v.size()]) < 1) {
+        if (!picked && ov != starts.end() && dist(v[bi], v[(bi + 1) % v.size()]) < 1) {
             const double limit = 1.1 * bd;
             double sd = std::numeric_limits<double>::max();
             const auto unit = [&](size_t i) {
@@ -667,7 +672,7 @@ static std::vector<Cut> planBase(const Drawing2D &d, const Settings &s0, const s
         }
         // Köşeden girmemek için kenarın ortasına yakın tut
         const QPointF a0 = v[bi], a1 = v[(bi + 1) % v.size()];
-        if (ov == starts.end() && dist(a0, a1) > 1e-6 && (bt < 0.1 || bt > 0.9)) {
+        if (!picked && ov == starts.end() && dist(a0, a1) > 1e-6 && (bt < 0.1 || bt > 0.9)) {
             bt = std::clamp(bt, 0.1, 0.9);
             best = a0 + (a1 - a0) * bt;
         }
@@ -698,7 +703,7 @@ static std::vector<Cut> planBase(const Drawing2D &d, const Settings &s0, const s
         c.entry = best;
         c.start = ov != starts.end() ? ov->second : best + side * s.leadLen;
         if (die && ov == starts.end() && !inside(v, c.start)) {
-            c.start = best + side * std::min(s.leadLen, 0.4 * std::max(0.1, bd));
+            c.start = best + side * std::min(s.leadLen, 0.4 * std::max(0.1, picked ? s.leadLen : bd));
             if (notes) notes->push_back(QStringLiteral("Kontur %1: başlangıç deliği için yer dar, giriş kısaltıldı.").arg(id + 1));
         }
         c.finish = c.start;
@@ -931,6 +936,11 @@ bool setStepPlanes(Settings &s) {
     if (s.machine != Machine::Sodick) return false;
     const ContourSettings *step = s.axes == Axes::Step ? &s : nullptr;
     if (s.axes == Axes::Taper || s.axes == Axes::Xyuv) return false;
+    for (const auto &[i, r] : s.roles) {
+        if (s.own.count(i)) continue;
+        if (r.axes == Axes::Taper || r.axes == Axes::Xyuv) return false;
+        if (r.axes == Axes::Step) step = &s;  // ağız boyu programın
+    }
     for (const auto &[i, c] : s.own) {
         if (c.axes == Axes::Taper || c.axes == Axes::Xyuv) return false;
         if (!step && c.axes == Axes::Step) step = &c;
@@ -1017,8 +1027,15 @@ std::vector<Cut> plan(const Drawing2D &d, const Settings &all, const std::vector
 Settings settingsFor(const Settings &s, int item) {
     Settings r = s;
     const auto it = s.own.find(item);
-    if (it != s.own.end()) static_cast<ContourSettings &>(r) = it->second;
+    if (it != s.own.end()) {
+        static_cast<ContourSettings &>(r) = it->second;
+    } else if (const auto role = s.roles.find(item); role != s.roles.end()) {
+        r.kind = role->second.kind;
+        r.axes = role->second.axes;
+        r.taperAngle = role->second.taperAngle;
+    }
     r.own.clear();
+    r.roles.clear();
     return r;
 }
 

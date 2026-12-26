@@ -1,5 +1,5 @@
 #pragma once
-// Tel erozyon: kontura özel ayar penceresi, kontur listesi, paso sırası, zaman çizelgesi ve başlangıç delikleri.
+// Tel erozyon: kontura özel ayar penceresi, kontur listesi, paso sırası ve zaman çizelgesi.
 #include "WireEdm.h"
 
 #include <QDialog>
@@ -19,7 +19,7 @@ class QTableWidget;
 
 namespace wireui {
 
-// Kısa adlar: M matris, D delik, Z dış kontur (zımba), A açık çizgi
+// Kısa adlar: K kapalı şekil, D daire, A açık çizgi
 std::vector<QString> contourNames(const Drawing2D &d);
 // Ölçü: "50.00 × 40.00", "Ø8.00"
 QString contourSize(const Polyline2D &p);
@@ -103,27 +103,6 @@ private:
     std::vector<QRectF> m_rects;
 };
 
-// Başlangıç delikleri: yer, çap, çizimden tanıma, liste / DXF çıktısı
-class HolesDialog : public QDialog {
-public:
-    HolesDialog(const Drawing2D &d, const std::vector<wire::Cut> &cuts, const std::map<int, QPointF> &starts, double dia, QWidget *parent);
-    std::map<int, QPointF> starts() const { return m_starts; }
-    double diameter() const;
-
-private:
-    void fill();
-    void detect();
-    void save();
-    const Drawing2D &m_d;
-    std::vector<wire::Cut> m_cuts;
-    std::map<int, QPointF> m_starts;
-    std::vector<QString> m_names;
-    QTableWidget *m_table;
-    QDoubleSpinBox *m_dia;
-    QLabel *m_note;
-    bool m_filling = false;
-};
-// Kesilen iç konturun içindeki küçük daire: tel deliği (çizim elemanı -> merkez), çapı dia'ya
 // Çizimdeki küçük daireler (çapı maxDia'ya kadar): içinde tek küçük daire olan matrisin, yanında küçük
 // daire olan zımbanın giriş deliği. circles kesilmez.
 struct DrawnStarts {
@@ -133,8 +112,5 @@ struct DrawnStarts {
     int crowded = 0;  // içinde birden çok küçük daire olan kesilen konturlar: hangisi olduğu bilinmez, delikler kesilir
 };
 DrawnStarts drawnStarts(const Drawing2D &d, const std::vector<int> &items, const std::function<wire::CutKind(int)> &kindOf, double maxDia);
-
-std::map<int, QPointF> findStartHoles(const Drawing2D &d, const std::vector<int> &items, double *dia = nullptr);
-QString holesDxf(const std::vector<QPointF> &at, double dia);
 
 }  // namespace wireui

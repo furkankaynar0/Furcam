@@ -100,16 +100,12 @@ public:
 
 std::vector<QString> contourNames(const Drawing2D &d) {
     std::vector<QString> out(d.items.size());
-    int m = 0, h = 0, z = 0, a = 0;
+    int k = 0, h = 0, a = 0;
     for (size_t i = 0; i < d.items.size(); ++i) {
         const Polyline2D &p = d.items[i];
         if (p.isCircle) { out[i] = QStringLiteral("D%1").arg(++h); continue; }
         if (!p.closed || p.pts.size() < 3) { out[i] = QStringLiteral("A%1").arg(++a); continue; }
-        bool in = false;
-        const double area = std::fabs(p.signedArea());
-        for (size_t j = 0; j < d.items.size() && !in; ++j)
-            in = j != i && d.items[j].closed && !d.items[j].isCircle && d.items[j].pts.size() > 2 && std::fabs(d.items[j].signedArea()) > area && insidePoly(d.items[j].pts, p.pts.front());
-        out[i] = in ? QStringLiteral("M%1").arg(++m) : QStringLiteral("Z%1").arg(++z);
+        out[i] = QStringLiteral("K%1").arg(++k);
     }
     return out;
 }
@@ -150,7 +146,7 @@ ContourDialog::ContourDialog(const Drawing2D &d, std::vector<int> items, const w
     : QDialog(parent), m_shape(d.items[size_t(items.front())]), m_s(wire::settingsFor(program, items.front())), m_db(db), m_table(table) {
     const std::vector<QString> names = contourNames(d);
     QString title = names[size_t(items.front())];
-    if (items.size() > 1) title += QStringLiteral(" - ") + names[size_t(items.back())] + QStringLiteral(" (%1 kontur)").arg(items.size());
+    if (items.size() > 1) title += QStringLiteral(" - ") + names[size_t(items.back())] + QStringLiteral(" (%1 kesim)").arg(items.size());
     setWindowTitle(QStringLiteral("%1  ·  %2 mm").arg(title, contourSize(m_shape)));
     const bool open = !m_shape.closed && !m_shape.isCircle, sodick = m_s.machine == wire::Machine::Sodick;
     auto *root = new QVBoxLayout(this);
@@ -166,7 +162,9 @@ ContourDialog::ContourDialog(const Drawing2D &d, std::vector<int> items, const w
     cg->setColumnStretch(3, 1);
     int row = 0, col = 0;
     const auto put = [&](const QString &t, QWidget *w) {
-        cg->addWidget(new QLabel(t), row, col);
+        auto *label = new QLabel(t);
+        label->setBuddy(w);
+        cg->addWidget(label, row, col);
         cg->addWidget(w, row, col + 1);
         if (col) ++row, col = 0;
         else col = 2;
@@ -174,13 +172,17 @@ ContourDialog::ContourDialog(const Drawing2D &d, std::vector<int> items, const w
     if (open)
         m_kind = combo({QStringLiteral("Çizgi üstü (ofsetsiz)"), QStringLiteral("Tel solda (ofsetli)"), QStringLiteral("Tel sağda (ofsetli)")}, m_s.openSide);
     else
-        m_kind = combo({QStringLiteral("Dişi: matris (iç)"), QStringLiteral("Erkek: zımba (dış)"), QStringLiteral("Çizgi üstü (ofsetsiz)")}, int(m_s.kind));
+        m_kind = combo({QStringLiteral("Dişi: matris (iç)"), QStringLiteral("Erkek: zımba (dış)")}, m_s.kind == wire::CutKind::Punch ? 1 : 0);
+    if (!open && m_s.kind == wire::CutKind::OnLine) {  // yalnız eski projelerde
+        m_kind->addItem(QStringLiteral("Çizgi üstü (ofsetsiz)"));
+        m_kind->setCurrentIndex(2);
+    }
     m_dir = combo({QStringLiteral("Saat yönünde"), QStringLiteral("Saatin tersine")}, m_s.cw ? 0 : 1);
     m_lead = spin(0.1, 50, 2, 0.5, m_s.leadLen, QStringLiteral(" mm"));
     m_leadType = combo({QStringLiteral("Doğru"), QStringLiteral("Doğru + teğet yay")}, m_s.leadArc ? 1 : 0);
     m_leadR = spin(0.05, 20, 2, 0.25, m_s.leadArcR, QStringLiteral(" mm"));
     m_angle = spin(-360, 360, 1, 15, m_s.entryAngle, QStringLiteral("°"));
-    m_axes = combo({QStringLiteral("Dik"), QStringLiteral("Konik"), QStringLiteral("Üst / alt farklı"), QStringLiteral("Ağız düz, altı konik")}, int(m_s.axes));
+    m_axes = combo({QStringLiteral("Dik"), QStringLiteral("Açılı"), QStringLiteral("4 eksen (üst / alt farklı)"), QStringLiteral("Ağızlı")}, int(m_s.axes));
     m_taper = spin(-30, 30, 3, 0.25, m_s.taperAngle, QStringLiteral("°"));
     m_land = spin(0.5, 200, 2, 1, m_s.landLen, QStringLiteral(" mm"));
     m_landGap = spin(0, 1, 3, 0.01, m_s.landGap, QStringLiteral(" mm"));
@@ -204,18 +206,21 @@ ContourDialog::ContourDialog(const Drawing2D &d, std::vector<int> items, const w
     if (open) {
         for (QWidget *w : std::initializer_list<QWidget *>{m_dir, m_leadType, m_leadR, m_angle, m_axes, m_taper, m_land, m_landGap, m_landSide, m_tp}) w->setParent(this), w->hide();
     } else {
-        if (m_shape.isCircle) put(QStringLiteral("Giriş açısı"), m_angle);
-        else put(QStringLiteral("Giriş uzunluğu"), m_lead);
-        (m_shape.isCircle ? m_lead : m_angle)->setParent(this);
-        (m_shape.isCircle ? m_lead : m_angle)->hide();
         put(QStringLiteral("Giriş tipi"), m_leadType);
         put(QStringLiteral("Yay yarıçapı"), m_leadR);
         put(QStringLiteral("Duvar"), m_axes);
-        put(QStringLiteral("Konik açı"), m_taper);
+        put(QStringLiteral("Açı"), m_taper);
         put(QStringLiteral("Ağız boyu"), m_land);
+        put(sodick ? QStringLiteral("TP (tabladan)") : QStringLiteral("Açı başı (alttan)"), m_tp);
         put(QStringLiteral("Ağız payı"), m_landGap);
         put(QStringLiteral("Ağız yeri"), m_landSide);
-        put(m_s.machine == wire::Machine::Sodick ? QStringLiteral("TP (tabladan)") : QStringLiteral("Açı başı (alttan)"), m_tp);
+        // Giriş yeri çizimde tıklandıysa uzunluk ve açı oradan bellidir
+        const bool clicked = m_s.entries.count(items.front()) > 0;
+        QWidget *far = m_shape.isCircle ? m_angle : m_lead, *off = m_shape.isCircle ? m_lead : m_angle;
+        if (!clicked) put(m_shape.isCircle ? QStringLiteral("Giriş açısı") : QStringLiteral("Giriş uzunluğu"), far);
+        else far->setParent(this), far->hide();
+        off->setParent(this);
+        off->hide();
     }
     if (col) ++row, col = 0;
     m_tabs = check(QStringLiteral("Tutma bağı bırak"), m_s.tabs);
@@ -232,7 +237,7 @@ ContourDialog::ContourDialog(const Drawing2D &d, std::vector<int> items, const w
     cg->addWidget(m_tabLen, row++, 3);
     cg->addWidget(m_core, row, 0, 1, 2);
     cg->addWidget(m_alt, row++, 2, 1, 2);
-    if (m_shape.isCircle) cg->addWidget(m_noCore, row++, 0, 1, 4);
+    if (m_shape.isCircle && m_noCore->isChecked()) cg->addWidget(m_noCore, row++, 0, 1, 4);
     else m_noCore->setParent(this), m_noCore->hide();
     root->addWidget(cut);
 
@@ -357,12 +362,16 @@ void ContourDialog::refresh() {
     const bool open = !m_shape.closed && !m_shape.isCircle;
     const int axes = m_axes->currentIndex(), kind = m_kind->currentIndex();
     const bool comp = open ? kind > 0 : kind != 2;
-    m_leadR->setEnabled(m_leadType->currentIndex() == 1);
-    m_taper->setEnabled(axes == 1 || axes == 3);
-    m_land->setEnabled(axes == 3);
-    m_landGap->setEnabled(axes == 3);
-    m_landSide->setEnabled(axes == 3);
-    m_tp->setEnabled(axes == 3);
+    // Yalnız bu duvarın alanları görünür
+    const auto show = [&](QWidget *w, bool on) {
+        if (open) return;
+        w->setVisible(on);
+        for (QLabel *l : findChildren<QLabel *>())
+            if (l->buddy() == w) l->setVisible(on);
+    };
+    show(m_leadR, m_leadType->currentIndex() == 1);
+    show(m_taper, axes == 1 || axes == 3);
+    for (QWidget *w : std::initializer_list<QWidget *>{m_land, m_landGap, m_landSide, m_tp}) show(w, axes == 3);
     m_tabs->setEnabled(!open && comp && axes < 2 && !m_noCore->isChecked());
     m_tabLen->setEnabled(m_tabs->isEnabled() && m_tabs->isChecked());
     m_core->setEnabled(!open && !m_noCore->isChecked());
@@ -462,7 +471,7 @@ void ContourDialog::applyRecipe() {
 // ============================================================================
 ContourTree::ContourTree(QWidget *parent) : QTreeWidget(parent) {
     setColumnCount(2);
-    setHeaderLabels({QStringLiteral("Kontur"), QStringLiteral("Ayar")});
+    setHeaderLabels({QStringLiteral("Kesim"), QStringLiteral("Ayar")});
     header()->setStretchLastSection(false);
     header()->setSectionResizeMode(0, QHeaderView::Stretch);
     header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
@@ -518,7 +527,8 @@ void ContourTree::fill(const Drawing2D &d, const std::vector<int> &items, const 
         const Polyline2D &p = d.items[size_t(i)];
         if (p.isCircle) {
             const auto own = s.own.find(i);
-            const QString key = contourSize(p) + (own == s.own.end() ? QString() : QString::fromUtf8(QJsonDocument(wire::contourToJson(own->second)).toJson(QJsonDocument::Compact)));
+            const wire::Settings c = wire::settingsFor(s, i);
+            const QString key = QStringLiteral("%1 %2 %3 %4").arg(contourSize(p)).arg(int(c.kind)).arg(int(c.axes)).arg(c.taperAngle) + (own == s.own.end() ? QString() : QString::fromUtf8(QJsonDocument(wire::contourToJson(own->second)).toJson(QJsonDocument::Compact)));
             if (const auto it = holes.find(key); it != holes.end()) { rows[it->second].push_back(i); continue; }
             holes[key] = rows.size();
         }
@@ -538,8 +548,8 @@ void ContourTree::fill(const Drawing2D &d, const std::vector<int> &items, const 
         QString what = open ? (c.openSide == 0 ? QStringLiteral("çizgi üstü") : c.openSide == 1 ? QStringLiteral("tel solda") : QStringLiteral("tel sağda"))
                        : c.kind == wire::CutKind::OnLine ? QStringLiteral("çizgi üstü")
                        : noCore ? QStringLiteral("pulsuz")
-                       : c.axes == wire::Axes::Taper ? QStringLiteral("konik %1°").arg(c.taperAngle, 0, 'g', 4)
-                       : c.axes == wire::Axes::Step ? QStringLiteral("ağız %1 mm").arg(c.landLen, 0, 'g', 4)
+                       : c.axes == wire::Axes::Taper ? QStringLiteral("%1, açılı %2°").arg(c.kind == wire::CutKind::Punch ? QStringLiteral("erkek") : QStringLiteral("dişi")).arg(c.taperAngle, 0, 'g', 4)
+                       : c.axes == wire::Axes::Step ? QStringLiteral("ağızlı, ağız %1 mm").arg(c.landLen, 0, 'g', 4)
                        : c.axes == wire::Axes::Xyuv && !p.upper.empty() ? QStringLiteral("4 eksen") : c.kind == wire::CutKind::Punch ? QStringLiteral("erkek") : QStringLiteral("dişi");
         if (own) what += QStringLiteral(" · özel");
         auto *top = new QTreeWidgetItem(this, {QStringLiteral("%1 · %2").arg(name, contourSize(p)), what});
@@ -799,131 +809,6 @@ DrawnStarts drawnStarts(const Drawing2D &d, const std::vector<int> &items, const
     }
     for (const auto &[i, b] : beside) take(i, *b.second);
     return out;
-}
-
-std::map<int, QPointF> findStartHoles(const Drawing2D &d, const std::vector<int> &items, double *dia) {
-    std::map<int, QPointF> out;
-    for (int i : items) {
-        const Polyline2D &p = d.items[size_t(i)];
-        if (!(p.closed || p.isCircle) || p.pts.size() < 3) continue;
-        QPointF a, b;
-        p.bounds(a, b);
-        const double size = std::min(b.x() - a.x(), b.y() - a.y());
-        double best = 1e18;
-        for (size_t j = 0; j < d.items.size(); ++j) {
-            const Polyline2D &h = d.items[j];
-            // Tel deliği: kesilmeyen, 6 mm'den ve konturun yarısından küçük daire
-            if (int(j) == i || !h.isCircle || h.diameter > 6.01 || h.diameter > 0.5 * size || h.diameter >= best) continue;
-            if (std::find(items.begin(), items.end(), int(j)) != items.end() || !insidePoly(p.pts, h.center)) continue;
-            best = h.diameter;
-            out[i] = h.center;
-            if (dia) *dia = h.diameter;
-        }
-    }
-    return out;
-}
-
-QString holesDxf(const std::vector<QPointF> &at, double dia) {
-    QString s = QStringLiteral("0\nSECTION\n2\nENTITIES\n");
-    for (const QPointF &p : at)
-        s += QStringLiteral("0\nCIRCLE\n8\nBASLANGIC_DELIGI\n10\n%1\n20\n%2\n30\n0.0\n40\n%3\n").arg(p.x(), 0, 'f', 5).arg(p.y(), 0, 'f', 5).arg(dia / 2, 0, 'f', 5);
-    return s + QStringLiteral("0\nENDSEC\n0\nEOF\n");
-}
-
-HolesDialog::HolesDialog(const Drawing2D &d, const std::vector<wire::Cut> &cuts, const std::map<int, QPointF> &starts, double dia, QWidget *parent)
-    : QDialog(parent), m_d(d), m_starts(starts), m_names(contourNames(d)) {
-    for (const wire::Cut &c : cuts)
-        if (!c.cont) m_cuts.push_back(c);
-    setWindowTitle(QStringLiteral("Başlangıç Delikleri"));
-    resize(560, 520);
-    auto *v = new QVBoxLayout(this);
-    m_table = new QTableWidget(0, 4);
-    m_table->setHorizontalHeaderLabels({QStringLiteral("Kontur"), QStringLiteral("X"), QStringLiteral("Y"), QStringLiteral("Yer")});
-    m_table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-    m_table->verticalHeader()->hide();
-    v->addWidget(m_table, 1);
-    auto *f = new QHBoxLayout;
-    m_dia = spin(0.1, 20, 2, 0.1, dia, QStringLiteral(" mm"));
-    f->addWidget(new QLabel(QStringLiteral("Delik çapı")));
-    f->addWidget(m_dia);
-    f->addStretch();
-    auto *find = new QPushButton(QStringLiteral("Çizimden tanı")), *reset = new QPushButton(QStringLiteral("Otomatik yerler")), *out = new QPushButton(QStringLiteral("Delik listesi kaydet…"));
-    find->setToolTip(QStringLiteral("Kesilmeyen küçük daireler, içinde bulundukları konturun başlangıç deliği olur."));
-    for (QPushButton *b : {find, reset, out}) b->setAutoDefault(false), f->addWidget(b);
-    v->addLayout(f);
-    m_note = new QLabel(QStringLiteral("X ve Y yazarak yeri değiştir. Koordinatlar X0 Y0 noktasına göredir."));
-    m_note->setWordWrap(true);
-    v->addWidget(m_note);
-    auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    connect(bb, &QDialogButtonBox::accepted, this, &QDialog::accept);
-    connect(bb, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    v->addWidget(bb);
-    connect(find, &QPushButton::clicked, this, [this] { detect(); });
-    connect(out, &QPushButton::clicked, this, [this] { save(); });
-    connect(reset, &QPushButton::clicked, this, [this] {
-        m_starts.clear();
-        fill();
-        m_note->setText(QStringLiteral("Elle verilen yerler silindi. Otomatik yerler Tamam'dan sonra hesaplanır."));
-    });
-    connect(m_table, &QTableWidget::itemChanged, this, [this](QTableWidgetItem *it) {
-        if (m_filling || it->column() < 1 || it->column() > 2) return;
-        const size_t r = size_t(it->row());
-        QPointF p = m_starts.count(m_cuts[r].item) ? m_starts[m_cuts[r].item] : m_cuts[r].start;
-        bool ok = false;
-        const double val = QLocale::c().toDouble(it->text().replace(QLatin1Char(','), QLatin1Char('.')), &ok);
-        if (ok) (it->column() == 1 ? p.rx() : p.ry()) = val, m_starts[m_cuts[r].item] = p;
-        fill();
-    });
-    fill();
-}
-
-double HolesDialog::diameter() const { return m_dia->value(); }
-
-void HolesDialog::fill() {
-    m_filling = true;
-    m_table->setRowCount(int(m_cuts.size()));
-    for (size_t r = 0; r < m_cuts.size(); ++r) {
-        const auto it = m_starts.find(m_cuts[r].item);
-        const QPointF p = it != m_starts.end() ? it->second : m_cuts[r].start;
-        const QString t[4] = {m_names[size_t(m_cuts[r].item)], QString::number(p.x(), 'f', 3), QString::number(p.y(), 'f', 3), it != m_starts.end() ? QStringLiteral("elle") : QStringLiteral("otomatik")};
-        for (int c = 0; c < 4; ++c) {
-            auto *q = new QTableWidgetItem(t[c]);
-            if (c == 0 || c == 3) q->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-            m_table->setItem(int(r), c, q);
-        }
-    }
-    m_filling = false;
-}
-
-void HolesDialog::detect() {
-    std::vector<int> items;
-    for (const wire::Cut &c : m_cuts) items.push_back(c.item);
-    double dia = 0;
-    const std::map<int, QPointF> found = findStartHoles(m_d, items, &dia);
-    for (const auto &[i, p] : found) m_starts[i] = p;
-    if (dia > 0) m_dia->setValue(dia);
-    fill();
-    m_note->setText(found.empty() ? QStringLiteral("Kesilen konturların içinde küçük daire bulunamadı. Daire kesilecekler arasında işaretliyse Unsurlar adımından işaretini kaldır.")
-                                  : QStringLiteral("%1 konturun başlangıç deliği çizimden alındı.").arg(found.size()));
-}
-
-void HolesDialog::save() {
-    QSettings q;
-    const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("Delik listesi"), q.value(QStringLiteral("wire/dir")).toString() + QStringLiteral("/baslangic-delikleri.dxf"),
-                                                      QStringLiteral("DXF çizimi (*.dxf);;Excel listesi (*.csv)"));
-    if (path.isEmpty()) return;
-    std::vector<QPointF> at;
-    QString csv = QStringLiteral("Kontur;X;Y;Cap\r\n");
-    for (const wire::Cut &c : m_cuts) {
-        const auto it = m_starts.find(c.item);
-        at.push_back(it != m_starts.end() ? it->second : c.start);
-        const auto n = [](double v) { return QString::number(v, 'f', 3).replace(QLatin1Char('.'), QLatin1Char(',')); };
-        csv += QStringLiteral("%1;%2;%3;%4\r\n").arg(m_names[size_t(c.item)], n(at.back().x()), n(at.back().y()), n(m_dia->value()));
-    }
-    QString err;
-    const bool list = path.endsWith(QLatin1String(".csv"), Qt::CaseInsensitive);
-    if (!safefile::write(path, (list ? csv : holesDxf(at, m_dia->value())).toUtf8(), &err)) QMessageBox::warning(this, windowTitle(), err);
-    else m_note->setText(QStringLiteral("Kaydedildi: %1").arg(path));
 }
 
 }  // namespace wireui

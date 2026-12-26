@@ -23,10 +23,10 @@ Hazır bir milin üstünde denemek için aşağıdaki **Örnek işi aç** düğm
 ! Yeni programı ilk kez çalıştırırken düşük hızlı ilerlemeyle ve tek satır (single block) ile dene.
 
 @ baslangic-w | W | Başlarken | İlk işini yap | W0 W1 | örnek deneme başlangıç nasıl
-[resim] w-kesim.jpg | Kesim adımı: solda ayarlar, sağda kesilecek konturlar
+[resim] w-kesim.jpg | Kesim adımı: solda kesimler, sağda çizim
 1 **Çizim:** **Çizim aç** ile DXF, DWG, STEP, IGES ya da STL dosyasını aç. {cizim-w}
-2 **Unsurlar:** kapalı konturlar matris, delik ve zımba olarak ayrılır. Kesilecekleri işaretle. {unsur-w}
-3 **Kesim:** kesim tipini, giriş uzunluğunu, pasoları ve koşulları ayarla. {kesim-w}
+2 **Kesim:** Dişi, Erkek, Ağızlı ya da 4 Eksen'e bas, sonra çizimde tıkla: parça, giriş deliği, giriş yeri. {kesim-w}
+3 **Koşullar** sekmesinde malzemeyi, teli ve kafaları seç. {kosul-w}
 4 **3B simülasyon** ile telin yolunu ve düşen göbekleri izle. {sim-w}
 5 **NC Kod:** programı kaydet. {nc-w}
 Hazır bir plakanın üstünde denemek için aşağıdaki **Örnek işi aç** düğmesine bas. Açık işin varsa önce kaydetmen sorulur.
@@ -315,23 +315,25 @@ Sonraki tahminler, tezgah kağıdı ve maliyet bu ölçümlere göre düzelir. B
 - **Tezgah kağıdı:** resim, takımlar ve süre tek PDF.
 
 @ cizim-w | W | Çizim | Hangi dosyalar açılır | - | dxf dwg step iges stl
-- **DXF / DWG:** kapalı çizgiler kontur olur. Spline, elips ve bloklar da okunur. Okunamayan çizim varsa açınca yazar. DWG için bilgisayarda ODA File Converter kurulu olmalı.
-- **STEP / IGES:** tel yönü modelden bulunur, yaylar tam ölçüsüyle gelir. Eğik duvarlı kontur 4 eksen olur. Boydan boya geçmeyen cepler alınmaz.
+- **DXF / DWG:** kapalı çizgiler kesilebilir. Giriş deliklerini çizimde daire olarak çiz. Spline, elips ve bloklar da okunur. Okunamayan çizim varsa açınca yazar. DWG için bilgisayarda ODA File Converter kurulu olmalı.
+- **STEP / IGES:** tel yönü modelden bulunur, yaylar tam ölçüsüyle gelir. Eğik duvarlı şekilde üst taraf da alınır, 4 Eksen ile kesilir. Boydan boya geçmeyen cepler alınmaz.
 - **STL:** modelin alt ve üst kesiti alınır.
+- Dosya açılınca hiçbir şekil kendiliğinden kesime girmez, sen tıklarsın: {kesim-w}
 
-@ unsur-w | W | Unsurlar | Kesilecek konturları seçme | W2 | matris zımba delik işaretle ağaç
-- Ağaçta işaretli konturlar kesilir. Seçtiğin kontur çizimde sarı görünür.
-- **3B seç** parçayı üç boyutlu gösterir. Kontura tıklayınca kesilecekler arasına girer ya da çıkar.
-- **Yalnız Matris**, **Yalnız Delik** ve **Yalnız Zımba** tek tıkla seçer.
-- Kontur görünmüyorsa çizimde ucu açık olabilir. Açık çizgi **Çizgi üstü** kesimde ya da kendi kontur ayarında **Tel solda / sağda** seçilince kesilir.
-
-@ kesim-w | W | Kesim | Kesim tipi, pasolar ve koşullar | W3 | ofset paso koşul sodick mitsubishi giriş başlangıç deliği konik
-- **Dişi / matris:** iç konturlar. **Erkek / zımba:** dış konturlar. **Çizgi üstü:** tel tam çizginin üstünden gider, ofset yok.
-- **Genel** ve **Koşullar** sekmesi bütün konturlar içindir. Tek bir konturu ayrı ayarlamak için: {kontur-w}
-- **Koşul tablosu:** malzeme, tel, kalınlık ve kafaların yerine göre pasolar ve ofsetler. {kosul-w}
-- **İnce pasolar gidiş dönüş:** çift pasolar ters yönde kesilir, tel başa boş dönmez.
-- **Konik:** sabit açı. **4 eksen:** alt ve üst profil farklı. **Ağızlı matris:** kesen ağız düz, altı konik. {agiz-w}
-! Konik ve 4 eksen programı tezgahta henüz denenmedi. Üst / alt düzlem yüksekliklerini kontrol et ve önce kısa programla dene: {deneme}
+@ kesim-w | W | Kesim | Kesim ekleme: Dişi, Erkek, Ağızlı, 4 Eksen | W2 | matris zımba delik giriş yeri açılı konik seçme tıkla sil
+Program sırayla sorar, sen çizimde tıklarsın. Sıradaki adım çizimin üstünde yazar.
+1 Üstten kesimi seç. **Dişi:** içi düşer, plaka kalır. **Erkek:** kesilen parça alınır. **Ağızlı:** ağzı dik, altı açılı. **4 Eksen:** üstü ve altı farklı.
+2 Dişi ve Erkek'te **Dik** ya da **Açılı**'ya bas. Açılıysa açıyı ve hangi yüzün geniş olduğunu yaz.
+3 Kesilecek parçaya tıkla.
+4 Giriş deliğine tıkla. Çizdiğin dairenin merkezi alınır. Daire yoksa boş yere de tıklanır.
+5 Parçaya gireceğin kenara tıkla. Kesim listeye eklenir, sıradaki parçaya geçebilirsin.
+- **Sağ tık** bir adım geri alır, **Esc** bitirir.
+- Seçtiğin kesim sonradan kendiliğinden değişmez. Aynı parçayı yeniden seçersen yeni seçtiğin geçerli olur.
+- Listede kesimi seçip **Sil** ile ya da Delete ile çıkar. **Ayarı…** o kesimin kendi ayarıdır: {kontur-w}
+- **Görünüm:** sol tuşla sürükleyince çizim 360 derece döner, tekerlek büyütür, sağ ya da orta tuşla kayar. **Üstten** ya da **T** üstten bakışa döner. Dönükken de tıklanır.
+- "Ucu açık" yazarsa çizgi DXF'te kapanmamıştır.
+- Sodick'te Ağızlı ile Açılı ya da 4 Eksen aynı programda olmaz, TP yüksekliği programda bir tanedir.
+! Açılı ve 4 eksen programları FurCam'den çıkıp tezgahta henüz denenmedi. Önce kısa programla dene: {deneme}
 
 @ kosul-w | W | Kesim | Kesim değerleri: malzeme, tel, kafalar | - | sodick mdb veritabanı koşul ofset water open close üst kafa havada g104 köşe bsa açı telafisi
 Kesim değerleri malzemeye, tele, kalınlığa ve kafaların parçaya uzaklığına göre değişir.
@@ -350,55 +352,33 @@ Kesim değerleri malzemeye, tele, kalınlığa ve kafaların parçaya uzaklığ�
 - Eskiden aktarılmış tabloda açı telafisi ve hız yoksa program dosyayı bulup yeniler.
 ! G54'süz programda tezgahta doğru iş sıfırının seçili olduğunu kontrol et.
 
-@ kontur-w | W | Kesim | Kontura özel ayar | - | q-vic heart nc tek kontur ayrı paso koşul yön özel aynı ölçü
-Her kontur kendi kesim tipini, yönünü, pasolarını, koşulunu ve tutma bağını taşıyabilir.
-1 Kesim adımında **Konturlar** sekmesini aç.
-2 Listede ya da çizimde kontura çift tıkla.
-3 Ayarı değiştir, **Tamam**'a bas. Listede yanında **özel** yazar.
-- **Aynı ölçüdekilere uygula** ayarı benzer bütün konturlara verir. **Genel ayara dön** özel ayarı siler.
-- Listede kontur seçiliyken üstteki kesim kartları yalnız ona uygulanır.
-- Açık çizgide **Tel solda** ya da **Tel sağda** seçilirse ofsetli ve pasolu kesilir. Taraf, çizginin gidiş yönüne göredir.
+@ kontur-w | W | Kesim | Bir kesimin kendi ayarı | - | q-vic heart nc tek kontur ayrı paso koşul yön özel aynı ölçü bağ
+Her kesim kendi yönünü, pasolarını, koşulunu ve tutma bağını taşıyabilir.
+1 **Kesimler** listesinde ya da çizimde kesime çift tıkla.
+2 Ayarı değiştir, **Tamam**'a bas. Listede yanında **özel** yazar.
+- **Aynı ölçüdekilere uygula** ayarı benzer bütün kesimlere verir. **Genel ayara dön** özel ayarı siler.
+- **Genel** ve **Koşullar** sekmesi bütün kesimler içindir.
 
-@ bul-w | W | Kesim | Otomatik bul | - | peps q-vic otomatik kontur matris zımba tanı
-**Otomatik bul** çizimdeki ya da modeldeki konturları tanır ve kesime hazırlar.
-- Plakanın içindeki şekiller matris, ayrı duranlar zımba olur. Plakanın dış sınırı kesilmez.
-- Matrisin içindeki küçük daire başlangıç deliği sayılır, ayrıca kesilmez.
-- Parçanın dış şeklini de kesmek istersen Unsurlar adımında işaretle ve kontur ayarından **Erkek** yap.
-
-@ ust-w | W | Kesim | Üstü altı farklı kesim: üst profil | - | 4 eksen iki çizim dxf alt üst eşleme uv
-1 Üst ve alt şekil tek DXF'te olsun. **Kesim > Üst + Alt Şekil**'e bas.
-2 Çizimde önce üstteki şekle, sonra alttakine tıkla.
-3 Parça kalınlığını yaz, **4 eksen yolunu çıkar**'a bas. U V kendiliğinden hesaplanır.
+@ ust-w | W | Kesim | 4 Eksen: üstü altı farklı kesim | - | iki çizim dxf alt üst eşleme uv step model
+1 **4 Eksen**'e bas, **Dişi** ya da **Erkek**'i seç, **Kalınlık**'ı yaz.
+2 Önce üstteki şekle, sonra alttakine tıkla. İkisi de aynı DXF'te olmalı.
+3 Giriş deliğine, sonra giriş yerine tıkla. U V kendiliğinden hesaplanır.
+- STEP modelde üst ve alt modelden gelir: yalnız kesilecek şekle tıkla. Kalınlık da modelden alınır.
 - Şekiller yan yana çizilmişse üstteki altın ortasına taşınır. Üst üsteyse yerinde kalır.
-- Çok konturlu işte: **Konturlar** listesinden alttakini seç, **Üst Profil**'e bas.
-- İnce çizgiler telin altta ve üstte birlikte durduğu yerlerdir. Çapraz duruyorsa **Eşleşmeyi kaydır**'ı değiştir.
-- Pencere telin en çok kaç derece yatacağını yazar. Bu açı tezgahının sınırını geçmesin.
-! 4 eksen programı tezgahta henüz denenmedi. Önce kısa programla dene: {deneme}
+- İnce çizgiler telin altta ve üstte birlikte durduğu yerlerdir. Çapraz duruyorsa **Eşleşme**'yi değiştir.
+- Telin en çok kaç derece yatacağı yazar. Bu açı tezgahının sınırını geçmesin.
+! 4 eksen programı FurCam'den çıkıp tezgahta henüz denenmedi. Önce kısa programla dene: {deneme}
 
-@ sablon-w | W | Kesim | Kesim şablonu | - | ayar sakla isim tekrar kullan reçete
-Tezgah, giriş, bağ, sıra, paso ve koşullar isimle saklanır.
-1 Ayarları yap, **Kesim şablonu**'nda **Şimdiki ayarı sakla…**'ya bas.
-2 Yeni işte şablonu seç, **Uygula**'ya bas.
-- Seçilen konturlar ve kontura özel ayarlar değişmez.
-
-@ sifir-w | W | Unsurlar | Sıfır noktası (X0 Y0) seç | - | referans başlangıç noktası sıfırlama köşe delik merkezi g54 koordinat
+@ sifir-w | W | Kesim | Sıfır noktası (X0 Y0) seç | - | referans başlangıç noktası sıfırlama köşe delik merkezi g54 koordinat
 Programdaki X0 Y0, tezgahta sıfırladığın yer olmalı.
-1 **Unsurlar > Sıfır noktası**'na bas. Kesim adımında **Genel** sekmesindeki **Seç…** de aynı pencereyi açar.
+1 Kesim adımında **Sıfır noktası**'na bas.
 2 Çizimde köşeye, delik merkezine ya da kenar ortasına tıkla. **Dokuz nokta** bütün çizimin ya da bir konturun köşe ve ortalarını verir. X ve Y elle de yazılır.
 3 **Tamam**'a bas. Bütün koordinatlar, giriş delikleri ve pabuçlar yeni yere göre yazılır.
 - **Çizimin kendi sıfırı** ilk haline döndürür.
 ! Sıfırı değiştirdikten sonra programı yeniden kaydet ve tezgahta aynı yeri sıfırla.
 
-@ delik-w | W | Kesim | Başlangıç delikleri | - | tel deliği yer çap liste dxf excel hızlı delik
-1 **Başlangıç delikleri**'ne bas. Her konturun deliği X ve Y ile listelenir.
-2 Çizimdeki 1 mm'ye kadar daireler kendiliğinden giriş deliği sayılır. Daha büyükleri için **Çizimden tanı**'ya bas ya da X ve Y'yi yaz.
-3 **Delik listesi kaydet…** delme tezgahı için DXF ya da Excel listesi verir.
-- **Genel > Giriş deliği** kutusunda çap sınırını değiştirebilir ya da küçük dairelerin de kesilmesini seçebilirsin.
-- Çizime tıklamak girişi değiştirmez. Taşımak için **Girişi elle seç**'e bas, sonra yeni yere tıkla. Sağ tık elle verileni siler.
-- Bir konturun içinde birden çok küçük daire varsa hangisinin giriş olduğu bilinmez, daireler kesilir ve uyarı çıkar.
-
 @ sira-w | W | Kesim | Paso sırası ve zaman çizelgesi | - | esprit gece gündüz kaba ince sıra sürükle süre
-1 Kesim adımında **Paso sırası**'na bas.
+1 Kesim adımında **Paso sırası** sekmesini aç.
 2 **Gece / gündüz**'ü seç: önce bütün kabalar kesilir, sonra göbekler ayrılır, sonra bütün ince pasolar kesilir.
 3 Sırayı değiştirmek için satırı sürükle.
 - Alttaki çizelgede sarı bölüm tezgahın başında olman gereken süredir.
@@ -407,15 +387,15 @@ Programdaki X0 Y0, tezgahta sıfırladığın yer olmalı.
 
 @ gece | W | Kesim | Gece çalıştırma ve tutma bağı | - | göbek bağ m00 gece otomatik
 **Tutma bağı** açıkken göbekler küçük bir bağla durur ve düşmez. Tezgah bütün konturları keser, M00 ile durur, bağlar en sona kalır. Sodick'te her bağdan önce ve bağ kesilince durur. **Düşürme ofseti** bağ kesiminin ayrı H satırıdır, boş bırakılırsa kaba ofseti kullanılır.
-1 **Tutma bağı**'nı aç, bağ boyunu gir.
+1 **Genel** sekmesinde **Tutma bağı**'nı aç, bağ boyunu gir. Tek bir kesim için o kesimin ayarından aç.
 2 İnce pasoların gece kesilmesini istiyorsan alttaki seçeneği aç.
 3 Sabah göbekleri tutarak bağları kestir.
 ! Bu sıra tezgahta henüz denenmedi. Önce kısa programla dene: {deneme}
 
 @ agiz-w | W | Kesim | Ağızlı matris: ağız düz, altı konik | - | kademeli koniklik boşluk açısı ağız land kesme kalıbı matris
 Kesme kalıbında kesen ağız birkaç milim dik kalır, altı açılı genişler. Kesilen parça matriste sıkışmaz.
-1 Kesim adımında **Ağızlı matris**'i seç.
-2 **Genel** sekmesinde **Parça kalınlığı**'nı, **Konik açı**'yı ve **TP (tabladan)** ölçüsünü yaz. Parça 50, TP 45 ise üstte 5 mm ağız kalır. TP yerine **Ağız boyu**'nu yazabilirsin, öbürü kendiliğinden değişir. **Ağız yeri**, kesen ağzın tezgahta üstte mi altta mı durduğudur.
+1 **Ağızlı**'ya bas. Çizimin üstünde açıyı, **Kalınlık**'ı ve **TP (tabladan)** ölçüsünü yaz. Parça 50, TP 45 ise üstte 5 mm ağız kalır, kesiti solda görünür.
+2 Parçaya, giriş deliğine ve giriş yerine tıkla. **Ağız yeri** (üstte / altta) ve **Ağız payı** kesimin ayarındadır.
 3 Mitsubishi'de Koşullar sekmesinde Z1 parça altı, Z2 parça üstüdür. Sodick'te TP ve TN programa kendiliğinden yazılır, çizim ölçüsü TP'de tutulur.
 - Önce konik boşluk tek pasoda kesilir ve göbek düşer. Program M00 ile durur, göbeği al. Sonra ağız dik kesilir: Sodick teli kesip aynı delikten yeniden takar, Mitsubishi aynı telle devam eder.
 - **Ağız payı:** konik kesim ağızdan her yanda bu kadar küçük yapılır (0.05 mm), ağza yalnız ikinci kesim değer. Düz ağız biraz uzar, uzunluğu altta yazar.
@@ -443,7 +423,7 @@ Kesme kalıbında kesen ağız birkaç milim dik kalır, altı açılı genişle
 - **Bağlama:** parçayı tutan pabuçların yerini ve boyunu yaz. Kafa pabuca girecekse kırmızı uyarı çıkar, **Yerini göster** o ana gider. NC kaydederken de uyarır.
 ! **Kafa çapı** örnek değerdir. Kendi tezgahında ölçüp yaz, yoksa uyarı doğru çıkmaz.
 
-@ nc-w | W | NC Kod | Programı kaydetme | W4 | sodick mitsubishi kaydet kontrol maliyet
+@ nc-w | W | NC Kod | Programı kaydetme | W3 | sodick mitsubishi kaydet kontrol maliyet
 1 Kesim adımında tezgahı seç: Sodick VZ300L ya da Mitsubishi FX30.
 2 **NC kodu kaydet**'e bas.
 - **NC Kontrol** yazılan ya da eski programı okuyup çizer.
