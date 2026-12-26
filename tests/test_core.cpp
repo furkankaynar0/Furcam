@@ -4790,7 +4790,7 @@ static void testTrials(const QString &dir) {
     }
     CHECK(trial::code(QStringLiteral("dort-eksen"), m).contains(QStringLiteral("G93\nG1 X30. A180. F10.\nG94")));
     CHECK(trial::code(QStringLiteral("coklu-g541"), m).contains(QStringLiteral("G54.1 P2")) && trial::code(QStringLiteral("coklu-g52"), m).contains(QStringLiteral("\nG56\n")));
-    CHECK(trial::code(QStringLiteral("tel-konik-a"), m).contains(QStringLiteral(" A1")) && trial::items(trial::Program::Wire).size() == 7);
+    CHECK(trial::code(QStringLiteral("tel-konik-a"), m).contains(QStringLiteral(" A1")) && trial::items(trial::Program::Wire).size() == 8);
     // Uyarı: denenmedi, sorun var, çalıştı
     const QString nc = QStringLiteral("G0 X0. Y0.\n(M98 H1 YORUM)\nG54.1 P1\nM30");
     const QString id = QStringLiteral("coklu-g541");
@@ -8354,6 +8354,42 @@ static void testWireEdm() {
         }
         // C satırı iki biçimde
         CHECK(wire::condLine(p.condCut) == p.condCut && wire::condLine(p.condCut + QStringLiteral("0000 000000")) == p.condCut && wire::condLine(QStringLiteral("1 2 3")) == QStringLiteral("1 2 3"));
+        // BSA (Furkan'ın 10X10 programı): QAIC H satırlarından sonra, G149G249 son T85'ten sonra
+        {
+            QTemporaryFile f;
+            CHECK(f.open());
+            f.write("FURCAM-TEL-KOSUL;1\nseq;machine;tech;material;wire_type;wire_dia_mm;wire;thickness_mm;cuts;nozzle;cutchar;surface;ra;cut_no;offset_mm;h;e;feed_mm_min;cond;ints;a_deg;reals;aic\n"
+                    "1;X;T;Steel;1;0.25;B;40;1;1;Close;20 Ry;2.5;1;0.166;1;1;0;13.0 13.0 2215.0 0.0 234.0 31.0 8.0 45.0 0.0 0.0 0.0 25.0 160.0 130.0 55.0 0.0 0.0;3;0;4 2.5 3.4 37.0 15.3;0.1250|002.0|0.1650|0.0400|016.0|0011|0038|15|035\n"
+                    "2;X;T;Steel;1;0.25;B;50;1;1;Close;20 Ry;2.5;1;0.166;1;1;0;13.0 13.0 2215.0 0.0 234.0 31.0 8.0 45.0 0.0 0.0 0.0 25.0 160.0 130.0 55.0 0.0 0.0;3;0;4 2.5 3.4 37.0 15.3;0.0000|000.0|0.0000\n");
+            f.close();
+            const auto rec = wire::loadRecipes(f.fileName());
+            CHECK(rec.size() == 2 && rec.back().aic.isEmpty());
+            wire::Settings t = wire::defaults(wire::Machine::Sodick);
+            t.sodickStyle = 1;
+            if (!rec.empty()) wire::applyRecipe(rec[0], t);
+            CHECK(!wire::post(wire::plan(a, t), t).contains(QStringLiteral("QAIC")));
+            t.bsa = true;
+            const QString q = QStringLiteral("QAIC(2,1,0.1250,002.0,0.1650,0.0400,016.0,0011,0038,15,035);\r\n");
+            QString nc = wire::post(wire::plan(a, t), t);
+            CHECK(nc.count(QStringLiteral("QAIC")) == 1 && nc.indexOf(q) > nc.indexOf(QStringLiteral("H001 ")) && nc.indexOf(q) < nc.indexOf(QStringLiteral("N1 G90")));
+            CHECK(nc.count(QStringLiteral("G149G249;")) == 1 && nc.indexOf(QStringLiteral("G149G249;")) > nc.lastIndexOf(QStringLiteral("T85;")));
+            for (const auto &i : nc::read(nc, nc::Dialect::Wire).issues) std::fprintf(stderr, "HATA %d %s\n", i.line, qPrintable(i.text));
+            CHECK(nc::read(nc, nc::Dialect::Wire).issues.empty());
+            // Kendi değeri olan kontur gelince QAIC yenilenir
+            Drawing2D two = a;
+            two.items.push_back(ci);
+            two.items[1].center = QPointF(50, 0);
+            for (QPointF &x : two.items[1].pts) x += QPointF(50, 0);
+            t.own[1] = t;
+            t.own[1].aic = QStringLiteral("0.2000,001.0");
+            nc = wire::post(wire::plan(two, t), t);
+            CHECK(nc.count(QStringLiteral("QAIC")) == 2 && nc.contains(QStringLiteral("QAIC(2,1,0.2000,001.0);")));
+            CHECK(wire::contourFromJson(wire::contourToJson(t.own[1]), wire::ContourSettings()).aic == t.own[1].aic);
+            t.aic.clear();
+            t.own.clear();
+            nc = wire::post(wire::plan(a, t), t);
+            CHECK(!nc.contains(QStringLiteral("QAIC")) && !nc.contains(QStringLiteral("G149")));
+        }
         // Veritabanını bilgisayarda bulma: kök sırası, alt klasör, büyük / küçük harf
         {
             QTemporaryDir dir;
@@ -8369,7 +8405,7 @@ static void testWireEdm() {
             CHECK(wiredb::find("Mitsubishi.mdb", {a1, b1, dir.path() + "/yok"}).isEmpty());
             CHECK(wiredb::find("Sodick.mdb", {a1}, [] { return true; }).isEmpty());
             put(a1 + "/eski.csv", "FURCAM-TEL-KOSUL;1\nseq;cond;ints\n");
-            put(a1 + "/yeni.csv", "FURCAM-TEL-KOSUL;1\nseq;cond;ints;a_deg;reals\n");
+            put(a1 + "/yeni.csv", "FURCAM-TEL-KOSUL;1\nseq;cond;ints;a_deg;reals;aic\n");
             CHECK(!wiredb::ready(a1 + "/eski.csv") && wiredb::ready(a1 + "/yeni.csv") && !wiredb::ready(a1 + "/yok.csv"));
         }
         // Tablodan: açı telafisi, hız ve EdgeCAM'in süresi (17.6 dk) aynı çıkar

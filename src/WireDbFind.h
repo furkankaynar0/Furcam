@@ -13,7 +13,7 @@ class QThread;
 namespace wiredb {
 
 QString csvPath(bool sodick);              // aktarılmış tablo (FURCAM_TELDB: sınama)
-bool ready(const QString &csv);            // tablo var ve açı telafisi / hız sütunları içinde
+bool ready(const QString &csv, bool sodick = true);  // tablo var ve sütunları tam (açı telafisi, hız, Sodick'te BSA)
 QStringList roots();                       // önce masaüstü (CLAUDE klasörü başta), sonra EdgeCAM klasörleri
 // Kökleri sırayla, sığdan derine gezer; ilk bulunan dosya. stop: vazgeç
 QString find(const QString &name, const QStringList &roots, const std::function<bool()> &stop = {});

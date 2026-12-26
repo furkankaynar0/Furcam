@@ -575,7 +575,7 @@ private:
         const auto val = [&](char k) { return V[k - 'A']; };
         const auto hasG = [&](int n) { return std::find(gs.begin(), gs.end(), n * 10) != gs.end(); };
         const auto hasM = [&](int n) { return std::find(ms.begin(), ms.end(), n) != ms.end(); };
-        if (m_d == Dialect::Wire && (hasG(104) || hasG(105))) return;  // Sodick köşe stratejisi: X hareket değil, değerdir
+        if (m_d == Dialect::Wire && (hasG(104) || hasG(105) || hasG(149) || hasG(249))) return;  // Sodick köşe stratejisi: X hareket değil, değerdir
         // Ondalık noktası: "X10" M80 / Fanuc'ta 0.010 mm okunabilir
         if (!(hasG(4) || hasG(10)))
             for (const Word &q : w)
