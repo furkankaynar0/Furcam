@@ -438,6 +438,10 @@ WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(pare
     tf->addRow(m_tabs2);
     tf->addRow(QStringLiteral("Bağ boyu"), m_tabLen);
     tf->addRow(m_tabSkims);
+    m_dropOff = dspin(-0.001, 2, 3, 0.001, QStringLiteral(" mm"));
+    m_dropOff->setSpecialValueText(QStringLiteral("Kaba ofseti"));
+    m_dropOff->setToolTip(QStringLiteral("Sodick: bağ kesilirken (düşürme) kullanılan ofset. Programda ayrı H satırıdır. En küçük değerde kaba ofseti kullanılır."));
+    tf->addRow(QStringLiteral("Düşürme ofseti"), m_dropOff);
     left->addWidget(tg);
     // ---- Açılı kesim ----
     auto *ax = new QGroupBox(QStringLiteral("Parça ve duvar"));
@@ -596,14 +600,17 @@ WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(pare
     m_g54 = new QCheckBox(QStringLiteral("G54 yaz"));
     m_g54->setToolTip(QStringLiteral("Programın başında G90 ve T94'ten sonra G54 yazılır. Eski örnek biçiminde G54 hep vardır."));
     sf->addRow(m_g54);
+    m_fig = new QCheckBox(QStringLiteral("Her göze FIG satırı"));
+    m_fig->setToolTip(QStringLiteral("Her göz ve kesimden önce ( FIG-1  1ST ALL CIRCUMFERENCE) açıklaması yazılır. Hareketi değiştirmez."));
+    sf->addRow(m_fig);
     connect(m_sodickStyle, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int i) { m_g54->setEnabled(i == 1); });
     m_corner = new QCheckBox(QStringLiteral("Köşe stratejisi (G104 / G105)"));
-    m_corner->setToolTip(QStringLiteral("Kaba pasoda H001'den sonra G104 X yazılır, çıkıştan sonra G105 ile kapanır."));
+    m_corner->setToolTip(QStringLiteral("Kapalıyken koda hiçbir şey yazılmaz. Açınca bütün gözlerin kaba ve düşürme kesiminde H'den sonra G104 X yazılır, çıkıştan sonra G105 ile kapanır."));
     m_cornerX = dspin(0.1, 99, 2, 0.1, QString());
     sf->addRow(m_corner);
     sf->addRow(QStringLiteral("G104 X değeri"), m_cornerX);
     m_bsa = new QCheckBox(QStringLiteral("BSA (tel aşınma telafisi)"));
-    m_bsa->setToolTip(QStringLiteral("H satırlarından sonra QAIC(2,1,..), kesim bitince G149G249 yazılır."));
+    m_bsa->setToolTip(QStringLiteral("Kapalıyken koda hiçbir şey yazılmaz. Açınca bütün gözlerin kaba ve düşürme kesiminde QAIC(2,1,..) ve G29, kesim bitince G149G249 yazılır."));
     m_aic = new QLineEdit;
     m_aic->setFont(mono);
     m_aic->setPlaceholderText(QStringLiteral("Koşul tablosundan gelir"));
@@ -706,8 +713,9 @@ WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(pare
     for (QLineEdit *e : {m_name, m_c0, m_aic}) connect(e, &QLineEdit::textChanged, this, re);
     for (QDoubleSpinBox *sp : {m_cornerX, m_leadR, m_noCoreDia, m_noCoreStep, m_adj, m_lead, m_angle, m_h0, m_tp, m_tn, m_z1, m_z2, m_z5, m_back, m_rate})
         connect(sp, qOverload<double>(&QDoubleSpinBox::valueChanged), this, re);
-    for (QCheckBox *c : {m_core, m_alt, m_taperFlip, m_tabs2, m_tabSkims, m_corner, m_bsa, m_g54}) connect(c, &QCheckBox::toggled, this, re);
+    for (QCheckBox *c : {m_core, m_alt, m_taperFlip, m_tabs2, m_tabSkims, m_corner, m_bsa, m_g54, m_fig}) connect(c, &QCheckBox::toggled, this, re);
     connect(m_tabLen, qOverload<double>(&QDoubleSpinBox::valueChanged), this, re);
+    connect(m_dropOff, qOverload<double>(&QDoubleSpinBox::valueChanged), this, re);
     connect(m_list, &QListWidget::itemChanged, this, re);
     // Elle yazılan değer tablodan ayrılır: kalınlık değişince üstüne yazılmaz
     const auto byHand = [this] {
@@ -1036,6 +1044,7 @@ wire::Settings WireDialog::settings() const {
     s.tabs = m_tabs2->isChecked();
     s.tabLen = m_tabLen->value();
     s.tabSkims = m_tabSkims->isChecked();
+    s.dropOff = m_dropOff->value() < -1e-9 ? -1 : m_dropOff->value();
     s.axes = wire::Axes(m_axes->currentIndex());
     s.taperAngle = m_taper->value();
     s.landLen = m_land->value();
@@ -1049,6 +1058,7 @@ wire::Settings WireDialog::settings() const {
     s.sodickStyle = m_sodickStyle->currentIndex();
     s.bsa = m_bsa->isChecked();
     s.g54 = m_g54->isChecked();
+    s.figNotes = m_fig->isChecked();
     s.aic = m_aic->text().simplified();
     s.corner = m_corner->isChecked() ? m_cornerX->value() : 0;
     s.taperFlip = m_taperFlip->isChecked();
@@ -1125,10 +1135,11 @@ void WireDialog::loadSettings() {
     m_taperFormat->setCurrentIndex(q.value(QStringLiteral("taperFormat"), 0).toInt());
     m_taperFlip->setChecked(q.value(QStringLiteral("taperFlip"), false).toBool());
     m_sodickStyle->setCurrentIndex(q.value(QStringLiteral("sodickStyle"), 1).toInt());
+    m_fig->setChecked(q.value(QStringLiteral("figNotes"), true).toBool());
     m_g54->setChecked(q.value(QStringLiteral("g54"), true).toBool());
-    m_bsa->setChecked(q.value(QStringLiteral("bsa"), false).toBool());
+    m_bsa->setChecked(false);  // BSA ve köşe her yeni işte kapalı başlar; açıksa projede saklanır
     m_aic->setText(q.value(QStringLiteral("aic")).toString());
-    m_corner->setChecked(q.value(QStringLiteral("corner"), false).toBool());
+    m_corner->setChecked(false);
     m_cornerX->setValue(q.value(QStringLiteral("cornerX"), 1.0).toDouble());
     m_holeDia = q.value(QStringLiteral("holeDia"), d.holeDia).toDouble();
     m_headDia = q.value(key(mc, "headDia"), d.headDia).toDouble();
@@ -1136,6 +1147,7 @@ void WireDialog::loadSettings() {
     m_tabs2->setChecked(q.value(QStringLiteral("tabs"), false).toBool());
     m_tabLen->setValue(q.value(QStringLiteral("tabLen"), d.tabLen).toDouble());
     m_tabSkims->setChecked(q.value(QStringLiteral("tabSkims"), d.tabSkims).toBool());
+    m_dropOff->setValue(q.value(QStringLiteral("dropOff"), d.dropOff).toDouble());
     m_axes->setCurrentIndex(q.value(QStringLiteral("axes"), 0).toInt());
     m_taper->setValue(q.value(QStringLiteral("taper"), d.taperAngle).toDouble());
     m_uv->setCurrentIndex(q.value(QStringLiteral("uv"), 0).toInt());
@@ -1204,11 +1216,13 @@ void WireDialog::saveSettings() {
     q.setValue(QStringLiteral("tabs"), m_tabs2->isChecked());
     q.setValue(QStringLiteral("tabLen"), m_tabLen->value());
     q.setValue(QStringLiteral("tabSkims"), m_tabSkims->isChecked());
+    q.setValue(QStringLiteral("dropOff"), m_dropOff->value());
     q.setValue(QStringLiteral("axes"), m_axes->currentIndex());
     q.setValue(QStringLiteral("taper"), m_taper->value());
     q.setValue(QStringLiteral("land"), m_land->value());
     q.setValue(QStringLiteral("landGap"), m_landGap->value());
     q.setValue(QStringLiteral("g54"), m_g54->isChecked());
+    q.setValue(QStringLiteral("figNotes"), m_fig->isChecked());
     q.setValue(QStringLiteral("landSide"), m_landSide->currentIndex());
     q.setValue(QStringLiteral("thick"), m_thick->value());
     q.setValue(QStringLiteral("startAuto"), m_startAuto->isChecked());
@@ -1228,9 +1242,7 @@ void WireDialog::saveSettings() {
     q.setValue(QStringLiteral("taperFormat"), m_taperFormat->currentIndex());
     q.setValue(QStringLiteral("taperFlip"), m_taperFlip->isChecked());
     q.setValue(QStringLiteral("sodickStyle"), m_sodickStyle->currentIndex());
-    q.setValue(QStringLiteral("bsa"), m_bsa->isChecked());
     q.setValue(QStringLiteral("aic"), m_aic->text());
-    q.setValue(QStringLiteral("corner"), m_corner->isChecked());
     q.setValue(QStringLiteral("cornerX"), m_cornerX->value());
     q.setValue(QStringLiteral("holeDia"), m_holeDia);
     q.setValue(key(mc, "headDia"), m_headDia);
@@ -1250,7 +1262,7 @@ QJsonObject WireDialog::state() const {
                   {"leadType", m_leadType->currentIndex()}, {"leadR", m_leadR->value()}, {"order", m_order->currentIndex()},
                   {"noCore", m_noCore->isChecked()}, {"noCoreDia", m_noCoreDia->value()}, {"noCoreStep", m_noCoreStep->value()},
                   {"axes", m_axes->currentIndex()}, {"taper", m_taper->value()}, {"land", m_land->value()}, {"landSide", m_landSide->currentIndex()}, {"uv", m_uv->currentIndex()}, {"height", m_height},
-                  {"tabs", m_tabs2->isChecked()}, {"tabLen", m_tabLen->value()}, {"tabSkims", m_tabSkims->isChecked()},
+                  {"tabs", m_tabs2->isChecked()}, {"tabLen", m_tabLen->value()}, {"tabSkims", m_tabSkims->isChecked()}, {"dropOff", m_dropOff->value()},
                   {"c0", m_c0->text()}, {"h0", m_h0->value()}, {"tp", m_tp->value()}, {"tn", m_tn->value()},
                   {"z1", m_z1->value()}, {"z2", m_z2->value()}, {"z5", m_z5->value()}, {"back", m_back->value()}, {"rate", m_rate->value()}};
     QJsonArray passes{QJsonObject{{"cond", s.condCut}, {"e", s.eCode}, {"f", s.feed}, {"off", s.offCut}, {"a", s.tiltCut}}};
@@ -1270,6 +1282,7 @@ QJsonObject WireDialog::state() const {
     o["sodickStyle"] = m_sodickStyle->currentIndex();
     o["landGap"] = m_landGap->value();
     o["g54"] = m_g54->isChecked();
+    o["figNotes"] = m_fig->isChecked();
     o["bsa"] = m_bsa->isChecked();
     o["aic"] = m_aic->text();
     o["corner"] = m_corner->isChecked();
@@ -1318,6 +1331,7 @@ void WireDialog::restoreState(const QJsonObject &o) {
     m_tabs2->setChecked(o.value("tabs").toBool());
     num(m_tabLen, "tabLen");
     m_tabSkims->setChecked(o.value("tabSkims").toBool(true));
+    m_dropOff->setValue(o.value("dropOff").toDouble(-1));
     if (o.contains("c0")) m_c0->setText(o.value("c0").toString());
     m_height = o.value("height").toDouble();
     m_thick->setValue(o.contains("thick") ? o.value("thick").toDouble() : m_height > 0 ? m_height : planesThickness() > 0.5 ? planesThickness() : 20);
@@ -1351,6 +1365,7 @@ void WireDialog::restoreState(const QJsonObject &o) {
     combo(m_dualFormat, "dualFormat"); combo(m_taperFormat, "taperFormat");
     if (o.contains("taperFlip")) m_taperFlip->setChecked(o.value("taperFlip").toBool());
     m_landGap->setValue(o.value("landGap").toDouble(0.05));
+    m_fig->setChecked(o.value("figNotes").toBool(true));
     m_g54->setChecked(o.value("g54").toBool(true));
     m_bsa->setChecked(o.value("bsa").toBool());
     m_aic->setText(o.value("aic").toString());
@@ -1746,7 +1761,17 @@ void WireDialog::rebuild() {
     m_preset[0]->setChecked(m_sequence == wire::Sequence::Phases);
     m_preset[1]->setChecked(m_sequence == wire::Sequence::ByContour && program.day == 0);
     m_tabLen->setEnabled(s.tabs);
-    m_tabSkims->setEnabled(s.tabs && !s.skims.empty());
+    m_tabSkims->setEnabled(s.tabs && !s.skims.empty() && s.kind != wire::CutKind::Punch);
+    const bool drop = s.machine == wire::Machine::Sodick && s.sodickStyle == 1 && std::any_of(cuts.begin(), cuts.end(), [&](const wire::Cut &c) { return c.of(s).tabs && wire::canTab(c); });
+    m_dropOff->setEnabled(drop);
+    m_cornerX->setEnabled(m_corner->isChecked());
+    m_aic->setEnabled(m_bsa->isChecked());
+    if (drop && s.dropOff >= 0) {
+        double most = 0;
+        for (const wire::Cut &c : cuts)
+            if (c.of(s).tabs && wire::canTab(c)) most = std::max(most, c.of(s).offCut + s.offAdjust - s.dropOff);
+        if (most > 0.0005) notes << QStringLiteral("Düşürme ofseti kabadan küçük: bağın yerinde tel parçaya %1 mm fazla girer.").arg(most, 0, 'f', 3);
+    }
     QString info = QStringLiteral("%1 kontur, kesim uzunluğu %2 mm").arg(std::count_if(cuts.begin(), cuts.end(), [](const wire::Cut &c) { return !c.relief; })).arg(wire::cutLength(cuts), 0, 'f', 2);
     if (!cuts.empty()) info += QStringLiteral(", tahmini süre %1").arg(wireui::minutesText(wire::cutMinutes(cuts, s)));
     if (program.day > 0 && s.sequence == wire::Sequence::ByContour) {
@@ -1794,8 +1819,18 @@ void WireDialog::rebuild() {
         } else if (s.axes == wire::Axes::Xyuv) {
             const int nUv = int(std::count_if(cuts.begin(), cuts.end(), [](const wire::Cut &c) { return c.xyuv(); }));
             t = QStringLiteral("%1 kontur 4 eksen (X Y alt profil, U V üst profil).").arg(nUv);
+            double most = 0, same = 0;
+            for (const wire::Cut &c : cuts) most = std::max(most, wire::maxTaper(c, wire::partThickness(s)));
+            for (const wire::Cut &c : cuts)
+                if (c.xyuv()) {
+                    const double a = wire::uniformTaper(m_drawing.items[size_t(c.item)], wire::partThickness(s));
+                    if (a == 0 || (same != 0 && std::fabs(a - same) > 0.002)) { same = 0; break; }
+                    same = a;
+                }
+            if (nUv) t += QStringLiteral(" Açı modelden hesaplandı, en çok %1°.").arg(most, 0, 'f', 2);
+            if (same != 0) t += QStringLiteral(" Açı her yerde %1°: istersen Duvar'da sabit koniği seç, A ile yazılır.").arg(same, 0, 'g', 4);
             if (m_height > 0) t += QStringLiteral(" Parça yüksekliği %1 mm.").arg(m_height, 0, 'f', 3);
-            t += sod ? QStringLiteral(" TP: tabladan parça altına, TN: tabladan parça üstüne.")
+            t += sod ? QStringLiteral(" TP parçanın üst yüzü, TN alt yüzüdür (tabladan).")
                      : QStringLiteral(" Z1 / Z2 / Z5 parça altı ve üstüne göre olmalı.");
             t += QStringLiteral(" İlk parçada kuru deneme yapın.");
         }

@@ -20,6 +20,7 @@ struct Polyline2D {
     double diameter = 0;
     // Tel erozyon 4 eksen: üst yüzeydeki profil (STL'den, alttakinden farklıysa). Boş: dik duvar
     std::vector<QPointF> upper;
+    bool paired = false; // upper[i] pts[i]'nin telle tam karşılığı (STEP yan yüzlerinden); elle üst profil seçilince false
     int upperShift = 0;  // üst profilin girişi kaç kenar ileride (elle eşleme)
     // Tam ölçülü kontur (STEP'ten): pts.front()'tan başlayan çizgi ve yaylar. Boş: yalnız pts
     std::vector<PathSeg2D> exact;

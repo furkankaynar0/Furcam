@@ -1112,6 +1112,7 @@ QDialog *TelWindow::pick3D(bool run) {
 void TelWindow::setUpper(int item, const std::vector<QPointF> &upper, int shift) {
     settleUndo();
     Polyline2D &p = m_drawing.items[size_t(item)];
+    p.paired = p.paired && p.upper == upper;
     p.upper = upper;
     p.upperShift = upper.empty() ? 0 : shift;
     m_drawingCopy.reset();

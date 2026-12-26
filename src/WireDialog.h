@@ -144,9 +144,10 @@ private:
     QPointF m_zero;
     QLabel *m_zeroInfo;
     QCheckBox *m_noCore;
+    QDoubleSpinBox *m_dropOff;        // düşürme ofseti (en küçük: kaba ofseti)
     QCheckBox *m_tabs2, *m_tabSkims;   // tutma bağı
     QDoubleSpinBox *m_tabLen;
-    QCheckBox *m_alt, *m_taperFlip, *m_corner, *m_bsa, *m_g54;
+    QCheckBox *m_alt, *m_taperFlip, *m_corner, *m_bsa, *m_g54, *m_fig;
     QDoubleSpinBox *m_cornerX;
     QComboBox *m_dualFormat, *m_taperFormat, *m_sodickStyle;
     // Kontura özel ayarlar ve paso sırası

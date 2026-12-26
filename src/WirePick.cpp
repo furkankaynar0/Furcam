@@ -576,6 +576,7 @@ void UpperDialog::refresh() {
     if (!m_preview->up.empty()) {
         Drawing2D d;
         d.items = {m_low};
+        d.items[0].paired = m_low.paired && m_preview->up == m_low.upper;
         d.items[0].upper = m_preview->up;
         d.items[0].upperShift = shift();
         wire::Settings s = m_s;
