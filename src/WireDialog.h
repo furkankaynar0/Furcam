@@ -19,6 +19,7 @@ class QGroupBox;
 class QTableWidget;
 class QTabWidget;
 class WirePreview;
+class WireSection;
 namespace wireui {
 class ContourTree;
 class OrderPanel;
@@ -50,15 +51,29 @@ public:
 
     // Çalışma adımı: 0 çizim / unsurlar (yalnız önizleme), 1 kesim (ayarlar + önizleme), 2 NC kod (önizleme + büyük kod alanı)
     void setStage(int stage);
-    void setKind(int kind);    // dişi, erkek, çizgi üstü
+    void setKind(int kind);    // genel tür (türü seçilmemiş konturlar): dişi, erkek, çizgi üstü
     void setMachine(int machine);  // 0 Sodick, 1 Mitsubishi
-    void setAxes(int mode);    // 2 eksen, sabit açı, 4 eksen
+    void setAxes(int mode);    // genel duvar: 2 eksen, sabit açı, 4 eksen, ağızlı
     void showGeneral();        // Genel sekmesi
     void showConditions();     // Koşullar sekmesi
     void showOrder();          // Paso sırası sekmesi
     void showContours();       // Konturlar sekmesi
     void editContours(std::vector<int> items = {});  // kontura özel ayar penceresi (boşsa listede seçilenler)
-    void editHoles();          // başlangıç delikleri listesi
+    void removeCuts(const std::vector<int> &items);
+
+    // Tıklayarak kesim ekleme: tür, (dik / açılı), şekil, giriş deliği, giriş yeri. Şekil ekledikçe sıradaki şekle geçer
+    enum class CutStep { Off, Choice, Upper, Shape, Start, Entry };
+    void beginCut(int card);   // 0 dişi, 1 erkek, 2 ağızlı, 3 4 eksen
+    void cancelCut();
+    bool cutting() const { return m_cutStep != CutStep::Off; }
+    CutStep cutStep() const { return m_cutStep; }
+    void setWall(bool tapered, double angle = 0);  // açı artı: altı geniş
+    void setSide(int kind);                        // 4 eksende 0 dişi, 1 erkek
+    void topView();
+    void isoView();
+    void pokePreview(QPointF w);  // sınama: fareyle tıkla
+    bool mixedTp() const;
+    std::function<void(int item, const std::vector<QPointF> &upper, int shift)> onUpper;  // 4 eksen: üst şekil çizime yazılır
     // Hazır sıralar: 0 gece / gündüz (kabalar bağlı, göbek ayırma, inceler), 1 kontur kontur, 2 en yakın (elle sırayı siler)
     void orderPreset(int preset);
     void setClamps(const std::vector<wire::Clamp> &c, double headDia, double headGap);
@@ -66,6 +81,7 @@ public:
     void setOwn(const std::vector<int> &items, const std::function<void(wire::ContourSettings &)> &change);
 
     // Proje dosyası: bütün kesim ayarları, pasolar, seçilen konturlar ve başlangıç delikleri
+    void reject() override;  // Esc pencereyi değil, yarım kesimi kapatır
     QJsonObject state() const;
     void restoreState(const QJsonObject &o);
 
@@ -77,11 +93,10 @@ public:
     // Çizim kaydırıldı: giriş yerleri ve pabuçlar da birlikte kayar
     void moveDrawing(QPointF by);
     QPointF drawingZero() const { return m_zero; }  // çizimin kendi sıfırının şimdiki yeri
-    double startHoleMax() const;  // bu çapa kadar daireler giriş deliği sayılır (0: kapalı)
     void setThickness(double mm) ;
     void setLandTp(double mm) ;
     void clickPreview(QPointF w) { previewClick(w, false, false); }  // sınama
-    void armStartPick() ;
+    void hoverPreview(QPointF w) { cutHover(w); }
     void showSodick();
     bool pickDb(const QString &material, const QString &wire, int head, int cuts);
 
@@ -91,9 +106,7 @@ public:
 
 signals:
     void rebuilt(int cuts, double lengthMm, double minutes);
-    void kindChanged(int kind);
     void zeroRequested();     // sıfır noktası penceresi istendi
-    void startRuleChanged();  // giriş deliği sayılan daire sınırı değişti
 
 private:
     void loadSettings();
@@ -112,12 +125,21 @@ private:
     // Paso tablosu
     void setPasses(const wire::Settings &s);
     void updatePassColumns();
-    void pickStart(QPointF w, bool clear);
+    double startHoleMax() const;  // eski projeler: bu çapa kadar daireler giriş deliği sayılır (0: kapalı)
+    void buildCutBar();
+    void showCutStep(const QString &warn = QString());
+    void cutClick(QPointF w, bool right);
+    void cutHover(QPointF w);
+    void cutPair();
+    void finishCut(QPointF entry);
+    int cutShapeAt(QPointF w) const;
+    double cutAngle() const;
+    wire::CutRole cutRole() const;
+    QString cutConflict() const;
     void syncLand(bool fromTp);
     void syncThickness(bool fromThickness);
     double planesThickness() const;
     void previewClick(QPointF w, bool right, bool twice);
-    bool cardsToSelection(const std::function<void(wire::ContourSettings &)> &change);
 
     const Drawing2D &m_drawing;
     QComboBox *m_machine, *m_kind, *m_dir;
@@ -136,8 +158,6 @@ private:
     // Giriş deliği: çizimdeki küçük daireler
     QCheckBox *m_startAuto;
     QDoubleSpinBox *m_startMax;
-    class QPushButton *m_startPick;      // basılıyken çizime tıklamak girişi taşır
-    QLabel *m_startInfo;
     double m_drawnDia = -1;              // son bulunan küçük dairenin çapı (-1: proje yeni açıldı)
     QLabel *m_axInfo;
     double m_height = 0;
@@ -164,7 +184,24 @@ private:
     QWidget *m_contourPage, *m_orderPage, *m_condPage;
     class QPushButton *m_preset[3];
     int m_stage = 0;
-    std::map<int, QPointF> m_starts;  // elle seçilen başlangıç delikleri
+    std::map<int, QPointF> m_starts;  // giriş delikleri
+    std::map<int, QPointF> m_entries; // parçaya girilen yerler
+    std::map<int, wire::CutRole> m_roles;  // tıklanarak seçilen kesim türü
+    class QFormLayout *m_genRows = nullptr;
+    // Kesim ekleme çubuğu ve adımı
+    bool m_embedded = false;
+    QWidget *m_cutBar = nullptr, *m_cutOpts = nullptr;
+    QLabel *m_cutTitle, *m_cutText, *m_cutThickText, *m_cutTpText, *m_cutShiftText;
+    class QPushButton *m_wall[2], *m_side[2], *m_cutCancel;
+    QDoubleSpinBox *m_cutAngle, *m_cutThick, *m_cutTp;
+    QComboBox *m_cutWide;
+    QSpinBox *m_cutShift;
+    CutStep m_cutStep = CutStep::Off;
+    int m_card = 0, m_cutUp = -1, m_cutItem = -1, m_cutAdded = 0;
+    QPointF m_cutStart;
+    double m_cutLean = 0;
+    std::vector<QPointF> m_cutUpper;
+    std::vector<std::pair<QPointF, QPointF>> m_cutWires;
     QGroupBox *m_sodick, *m_fx;
     QTableWidget *m_passes;
     QComboBox *m_dbTable, *m_dbMat, *m_dbWire, *m_dbThick, *m_dbHead;
@@ -184,6 +221,7 @@ private:
     QGroupBox *m_listGroup = nullptr;
     QWidget *m_closeBtn = nullptr;
     WirePreview *m_preview;
+    WireSection *m_section = nullptr;
     QPlainTextEdit *m_text;
     class NcPanel *m_ncPanel = nullptr;
     QWidget *m_saveBtn = nullptr;

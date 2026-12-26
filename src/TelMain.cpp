@@ -43,15 +43,14 @@ int main(int argc, char *argv[]) {
     if (args.size() >= 2 && args[1] == QLatin1String("--sample")) w.loadSample();
     else if (args.size() >= 2 && !args[1].startsWith(QLatin1String("--"))) w.openDrawing(args[1]);
 
-    // Ekran görüntüsü: --shot dosya.png <şerit sekmesi: 0 DOSYA, 1 UNSURLAR> [ağaçta seçilecek grup]
+    // Ekran görüntüsü: --shot dosya.png <şerit sekmesi: 0 Dosya, 1 Çizim, 2 Kesim, 3 NC Kod>
     const int shot = args.indexOf(QStringLiteral("--shot"));
     if (shot >= 0 && shot + 2 < args.size()) {
         const QString file = args[shot + 1];
         w.showRibbonPage(args[shot + 2].toInt());
-        if (shot + 3 < args.size()) w.selectFeatureGroup(args[shot + 3].toInt());
         if (qEnvironmentVariableIsSet("FURCAM_TABS")) w.wire()->setTabs(true);
         if (qEnvironmentVariableIsSet("FURCAM_TAPER")) w.wire()->setAxes(std::max(1, qEnvironmentVariableIntValue("FURCAM_TAPER")));  // 3: ağızlı matris
-        if (const int demo = qEnvironmentVariableIntValue("FURCAM_TELDEMO"); demo > 0) w.contourDemo(demo);  // 1 konturlar, 2 paso sırası, 3 kontur ayarı, 4 delikler, 5 bağlama, 6 üst ve alt şekilden 4 eksen
+        if (const int demo = qEnvironmentVariableIntValue("FURCAM_TELDEMO"); demo > 0) w.contourDemo(demo);  // 1 kesimler, 2 paso sırası, 3 giriş yeri adımı, 4 kesim ayarı, 5 bağlama, 6 ve 7 üst / alt şekilden 4 eksen
         if (const QString nc = qEnvironmentVariable("FURCAM_NCCHECK"); !nc.isEmpty()) w.openNcCheck(nc == QLatin1String("1") ? QString() : nc);
         if (const double at = qEnvironmentVariable("FURCAM_WIRESIM").toDouble(); at > 0)  // simülasyon penceresi, süresinin bu oranında
             if (WireSimDialog *d = w.openSim()) {

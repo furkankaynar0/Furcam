@@ -65,6 +65,8 @@ QString wireCode(const QString &id, const Machine &m) {
     s.alternate = false;
     s.sequence = wire::Sequence::ByContour;
     s.own.clear();
+    s.roles.clear();
+    s.entries.clear();
     s.corner = 0;
     s.bsa = false;
     s.tiltCut = 0;

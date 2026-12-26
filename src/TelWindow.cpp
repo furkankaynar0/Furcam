@@ -60,20 +60,6 @@
 #include <map>
 
 namespace {
-constexpr int kRoleItem = Qt::UserRole + 1;  // yaprak: Drawing2D::items indeksi, düğüm: -1
-
-bool insidePoly(const std::vector<QPointF> &poly, QPointF p) {
-    bool in = false;
-    const size_t n = poly.size();
-    for (size_t i = 0, j = n - 1; i < n; j = i++) {
-        const QPointF &a = poly[i], &b = poly[j];
-        if ((a.y() > p.y()) != (b.y() > p.y()) && p.x() < (b.x() - a.x()) * (p.y() - a.y()) / (b.y() - a.y()) + a.x()) in = !in;
-    }
-    return in;
-}
-
-QString mm(double v) { return QString::number(v, 'f', 2); }
-
 QString launchExe(const QString &name) {
     QString exe = QDir(QCoreApplication::applicationDirPath()).filePath(name);
 #ifdef Q_OS_WIN
@@ -82,7 +68,7 @@ QString launchExe(const QString &name) {
     return exe;
 }
 
-enum Page { PageFile, PageDrawing, PageFeatures, PageCut, PageNc };
+enum Page { PageFile, PageDrawing, PageCut, PageNc };
 
 Polyline2D rectPl(double x0, double y0, double x1, double y1, double r) {
     Polyline2D pl;
@@ -118,37 +104,6 @@ TelWindow::TelWindow(QWidget *parent) : QMainWindow(parent) {
     m_ribbon = new Ribbon(this);
     setMenuWidget(m_ribbon);
 
-    // ---- Sol: Unsur Ağacı ----
-    auto *panel = new QWidget;
-    auto *v = new QVBoxLayout(panel);
-    v->setContentsMargins(4, 4, 4, 4);
-    m_tree = new QTreeWidget;
-    m_tree->setColumnCount(2);
-    m_tree->setHeaderLabels({QStringLiteral("Unsur"), QStringLiteral("Bilgi")});
-    m_tree->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    m_tree->header()->setSectionResizeMode(1, QHeaderView::Stretch);
-    m_tree->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    connect(m_tree, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem *, int col) {
-        if (col == 0 && !m_filling) treeChanged();
-    });
-    connect(m_tree, &QTreeWidget::itemSelectionChanged, this, &TelWindow::treeSelection);
-    v->addWidget(m_tree, 1);
-    auto *hint = new QLabel(QStringLiteral("İşaretli unsurlar telle kesilir. Seçilen unsur önizlemede sarı görünür. "
-                                           "Çizimdeki küçük daire giriş deliği sayılır, ayrıca kesilmez."));
-    hint->setWordWrap(true);
-    hint->setStyleSheet(QStringLiteral("color: palette(dark);"));
-    v->addWidget(hint);
-    m_summary = new QLabel;
-    m_summary->setWordWrap(true);
-    m_summary->setStyleSheet(QStringLiteral("font-weight: 600; padding: 4px;"));
-    v->addWidget(m_summary);
-    m_treeDock = new QDockWidget(QStringLiteral("Unsurlar"), this);
-    m_treeDock->setObjectName(QStringLiteral("telTreeDock"));
-    m_treeDock->setWidget(panel);
-    m_treeDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
-    addDockWidget(Qt::LeftDockWidgetArea, m_treeDock);
-    resizeDocks({m_treeDock}, {360}, Qt::Horizontal);
-
     m_center = new QWidget;
     auto *cl = new QVBoxLayout(m_center);
     cl->setContentsMargins(0, 0, 0, 0);
@@ -159,7 +114,6 @@ TelWindow::TelWindow(QWidget *parent) : QMainWindow(parent) {
     connect(m_ribbon, &Ribbon::pageChanged, this, &TelWindow::onRibbonPage);
     applyTheme(QSettings().value(QStringLiteral("ui/theme"), 0).toInt());
     resetWire();
-    rebuildTree();
     m_guard->markSaved();
     clearUndo();
     new UndoWatch(this, [this] { settleUndo(); });
@@ -167,17 +121,15 @@ TelWindow::TelWindow(QWidget *parent) : QMainWindow(parent) {
     statusBar()->showMessage(QStringLiteral("FurCam Tel Erozyon: Sodick VZ300L / Mitsubishi FX30. Çizim Aç ile DXF / DWG çizimi, STEP ya da STL model açın."), 8000);
 }
 
-// Çizim / Unsurlar: solda unsur ağacı. Kesim: ayarlar. NC Kod: önizleme ve program yan yana.
+// Çizim: yalnız çizim. Kesim: solda ayarlar, sağda çizim. NC Kod: önizleme ve program yan yana.
 void TelWindow::onRibbonPage(int page) {
     if (!m_wire || page == PageFile) return;
     m_wire->setStage(page == PageCut ? 1 : page == PageNc ? 2 : 0);
-    if (!m_treeDock->isFloating()) m_treeDock->setVisible(page != PageCut && page != PageNc);
 }
 
 void TelWindow::updateSteps() {
     const bool cuts = m_wire && !m_wire->cutItems().empty();
     m_ribbon->setStepDone(PageDrawing, !m_drawing.empty());
-    m_ribbon->setStepDone(PageFeatures, cuts);
     m_ribbon->setStepDone(PageCut, cuts);
 }
 
@@ -241,7 +193,7 @@ void TelWindow::buildRibbon() {
     QAction *aSaveAs = act(Cmd::SaveStl, QStringLiteral("Farklı Kaydet"), QStringLiteral("Projeyi yeni bir .telcam dosyasına kaydet"), QStringLiteral("Ctrl+Shift+S"),
                            [this] { onSaveProject(true); });
     QAction *aOpen = act(Cmd::ImportDxf, QStringLiteral("Çizim Aç"),
-                         QStringLiteral("DXF / DWG çizimi, STEP / IGES ya da STL model aç: kapalı konturlar unsur ağacına gelir (modelde alt ve üst kesit, açılı duvar 4 eksen)"),
+                         QStringLiteral("DXF / DWG çizimi, STEP / IGES ya da STL model aç: modelde alt ve üst kesit alınır"),
                          QStringLiteral("Ctrl+O"), openDlg);
     QAction *aSample = act(Cmd::TestPart, QStringLiteral("Örnek Plaka"), QStringLiteral("Deneme için matris delikli kalıp plakası"), QString(),
                            [this] { if (m_guard->maybeSave()) loadSample(); });
@@ -293,105 +245,39 @@ void TelWindow::buildRibbon() {
         g->addLarge(aNew, QStringLiteral("Yeni"));
     }
 
-    // ---- UNSURLAR ----
-    pg = m_ribbon->addPage(QStringLiteral("Unsurlar"));
-    {
-        RibbonGroup *g = pg->addGroup(QStringLiteral("Unsurlar"));
-        g->addLarge(act(Cmd::FindFeatures, QStringLiteral("Unsurları Bul"),
-                        QStringLiteral("Çizimdeki konturları yeniden sınıflandır (matris, delik, dış kontur) ve kesim tipine göre varsayılan seçimi yap"),
-                        QStringLiteral("F6"), [this] {
-                            rebuildTree();
-                            statusBar()->showMessage(QStringLiteral("Unsurlar yeniden bulundu"), 4000);
-                        }),
-                    QStringLiteral("Unsurları\nBul"));
-        auto pick = [this](const QString &icon, const QString &text, const QString &tip, auto fn) {
-            auto *a = new QAction(art::line(icon), text, this);
-            a->setToolTip(tip);
-            a->setStatusTip(tip);
-            connect(a, &QAction::triggered, this, fn);
-            return a;
-        };
-        g->addLarge(pick(QStringLiteral("cuboid"), QStringLiteral("3B Seç"), QStringLiteral("Parçayı 3B göster, kesilecek konturlara tıklayarak seç"), [this] { pick3D(); }), QStringLiteral("3B\nseç"));
-        g->addLarge(pick(QStringLiteral("crosshair"), QStringLiteral("Sıfır Noktası"), QStringLiteral("Programın X0 Y0 noktasını çizimden seç: köşe, delik merkezi, kenar ortası"), [this] { pickZero(); }), QStringLiteral("Sıfır\nnoktası"));
-        g->addSmall(act(Cmd::SelectAll, QStringLiteral("Hepsini Seç"), QStringLiteral("Kesilebilen bütün konturları işaretle"), QString(), [this] {
-            std::vector<bool> on(m_drawing.items.size());
-            const bool online = m_wire && m_wire->cutKind() == 2;
-            for (size_t i = 0; i < on.size(); ++i) on[i] = online || m_groups[i] != GroupOpen;
-            setChecks(on);
-        }));
-        g->addSmall(act(Cmd::ClearSel, QStringLiteral("Seçimi Temizle"), QStringLiteral("Hiçbir kontur kesilmez"), QString(),
-                        [this] { setChecks(std::vector<bool>(m_drawing.items.size(), false)); }));
-        g->addSmall(act(Cmd::FeatWire, QStringLiteral("Varsayılan Seçim"), QStringLiteral("Dişi: iç konturlar ve delikler; Erkek: dış konturlar; Çizgi üstü: bunlara ek açık çizgiler"), QString(),
-                        [this] { defaultChecks(); }));
-    }
-    {
-        RibbonGroup *g = pg->addGroup(QStringLiteral("Tür"));
-        auto only = [this](std::initializer_list<int> gs) {
-            std::vector<bool> on(m_drawing.items.size());
-            for (size_t i = 0; i < on.size(); ++i) on[i] = std::find(gs.begin(), gs.end(), m_groups[i]) != gs.end();
-            setChecks(on);
-        };
-        g->addLarge(act(Cmd::FeatMill, QStringLiteral("Matris"), QStringLiteral("Yalnız iç konturlar (matris boşlukları)"), QString(), [only] { only({GroupInner}); }),
-                    QStringLiteral("Yalnız\nMatris"));
-        g->addLarge(act(Cmd::FeatHole, QStringLiteral("Delikler"), QStringLiteral("Yalnız daire delikler (pim, kılavuz)"), QString(), [only] { only({GroupHoles}); }),
-                    QStringLiteral("Yalnız\nDelik"));
-        g->addLarge(act(Cmd::FeatOpen, QStringLiteral("Zımba"), QStringLiteral("Yalnız dış konturlar (erkek / zımba)"), QString(), [only] { only({GroupOuter}); }),
-                    QStringLiteral("Yalnız\nZımba"));
-    }
-    {
-        RibbonGroup *g = pg->addGroup(QStringLiteral("Görünüm"));
-        g->addSmall(act(Cmd::ExpandAll, QStringLiteral("Hepsini Aç"), QStringLiteral("Ağacı genişlet"), QString(), [this] { m_tree->expandAll(); }));
-        g->addSmall(act(Cmd::CollapseAll, QStringLiteral("Hepsini Kapat"), QStringLiteral("Ağacı daralt"), QString(), [this] { m_tree->collapseAll(); }));
-    }
-
-    // ---- Kesim: tip ve eksen kartları ----
+    // ---- Kesim: dört kesim, gerisi soldaki ayarlarda ----
     pg = m_ribbon->addPage(QStringLiteral("Kesim"));
     {
-        auto card = [this](const QString &pic, const QString &text, const QString &tip, auto fn) {
+        RibbonGroup *g = pg->addGroup(QStringLiteral("Yeni kesim"));
+        const auto card = [&](const QString &pic, const QString &text, const QString &tip, int kind) {
             auto *a = new QAction(art::picture(pic), text, this);
             a->setToolTip(tip);
             a->setStatusTip(tip);
-            connect(a, &QAction::triggered, this, fn);
-            return a;
+            connect(a, &QAction::triggered, this, [this, kind] { beginCut(kind); });
+            g->addCard(a);
         };
-        RibbonGroup *g = pg->addGroup(QStringLiteral("Kesim tipi"));
-        g->addCard(card(QStringLiteral("w_matris"), QStringLiteral("Dişi / matris"), QStringLiteral("İç konturlar ve delikler, tel ofsetli"), [this] { if (m_wire) m_wire->setKind(0); }));
-        g->addCard(card(QStringLiteral("w_zimba"), QStringLiteral("Erkek / zımba"), QStringLiteral("Dış konturlar, tel ofsetli"), [this] { if (m_wire) m_wire->setKind(1); }));
-        g->addCard(card(QStringLiteral("w_delik"), QStringLiteral("Çizgi üstü"), QStringLiteral("Tel merkezi tam çizginin üstünden gider, ofset yok; açık çizgiler de kesilir"),
-                        [this] { if (m_wire) m_wire->setKind(2); }));
-        auto lineAct = [this](const QString &icon, const QString &text, const QString &tip, auto fn) {
+        card(QStringLiteral("w_matris"), QStringLiteral("Dişi"), QStringLiteral("Matris ve delik: içi düşer, plaka kalır. Dik ya da açılı"), 0);
+        card(QStringLiteral("w_zimba"), QStringLiteral("Erkek"), QStringLiteral("Zımba: kesilen parça alınır. Dik ya da açılı"), 1);
+        card(QStringLiteral("w_agiz"), QStringLiteral("Ağızlı"), QStringLiteral("Matris ağzı dik, altı açılı. Önce açılı, sonra dik kesilir"), 2);
+        card(QStringLiteral("w_4eks"), QStringLiteral("4 eksen"), QStringLiteral("Üstü ve altı farklı şekil (X Y U V)"), 3);
+        const auto line = [this](const QString &icon, const QString &text, const QString &tip, auto fn) {
             auto *a = new QAction(art::line(icon), text, this);
             a->setToolTip(tip);
             a->setStatusTip(tip);
             connect(a, &QAction::triggered, this, fn);
             return a;
         };
-        RibbonGroup *k = pg->addGroup(QStringLiteral("Açılı kesim"));
-        k->addSmall(act(Cmd::FeatFlat, QStringLiteral("Dik Kesim"), QStringLiteral("2 eksen, dik kesim"), QString(), [this] { if (m_wire) m_wire->setAxes(0); }));
-        k->addSmall(lineAct(QStringLiteral("layers"), QStringLiteral("Üst Profil"), QStringLiteral("Alt ve üst şekil iki ayrı kontur ya da iki ayrı DXF: seçilen kontura üst şekli ver"), [this] { upperProfile(); }));
-        k->addSmall(lineAct(QStringLiteral("copy"), QStringLiteral("Üst + Alt Şekil"), QStringLiteral("Çizimde önce üst, sonra alt şekle tıkla, kalınlığı yaz: 4 eksen X Y U V yolu kendiliğinden çıkar"), [this] { pairProfiles(); }));
-        k->addCard(card(QStringLiteral("w_konik"), QStringLiteral("Konik"), QStringLiteral("Sabit açı, duvar konik"), [this] { if (m_wire) m_wire->setAxes(1); }));
-        k->addCard(card(QStringLiteral("w_4eks"), QStringLiteral("4 eksen"), QStringLiteral("Üst / alt farklı profil (XYUV, STL)"), [this] { if (m_wire) m_wire->setAxes(2); }));
-        k->addCard(card(QStringLiteral("w_agiz"), QStringLiteral("Ağızlı matris"), QStringLiteral("Kesen ağız düz, altı konik boşluk"), [this] { if (m_wire) m_wire->setAxes(3); }));
-        RibbonGroup *o = pg->addGroup(QStringLiteral("Kontur ve sıra"));
-        o->addLarge(lineAct(QStringLiteral("scan-search"), QStringLiteral("Otomatik Bul"), QStringLiteral("Matris, delik ve zımbaları bulur, türlerini verir, çizimdeki küçük delikleri başlangıç deliği yapar"), [this] { autoFind(); }),
-                    QStringLiteral("Otomatik\nbul"));
-        o->addLarge(lineAct(QStringLiteral("sliders-horizontal"), QStringLiteral("Kontur Ayarı"), QStringLiteral("Seçilen konturun kendi kesim tipi, pasoları, koşulu, girişi ve bağı"), [this] {
-                        if (!m_wire) return;
-                        m_wire->showContours();
-                        m_wire->editContours();
-                    }), QStringLiteral("Kontur\nayarı"));
-        o->addLarge(lineAct(QStringLiteral("circle-dot"), QStringLiteral("Başlangıç Delikleri"), QStringLiteral("Tel deliklerinin yeri ve çapı; çizimden tanıma, DXF / Excel listesi"), [this] { if (m_wire) m_wire->editHoles(); }),
-                    QStringLiteral("Başlangıç\ndelikleri"));
-        o->addLarge(lineAct(QStringLiteral("list-ordered"), QStringLiteral("Paso Sırası"), QStringLiteral("Kaba, göbek ayırma ve ince pasoların sırası, zaman çizelgesi"), [this] { if (m_wire) m_wire->showOrder(); }),
-                    QStringLiteral("Paso\nsırası"));
-        RibbonGroup *n = pg->addGroup(QStringLiteral("Gece ve simülasyon"));
-        n->addLarge(act(Cmd::Machine, QStringLiteral("Tutma Bağı"), QStringLiteral("Göbekler küçük bağla tutulur: gece bütün konturlar kesilir, bağlar en sona kalır"), QString(), [this] { if (m_wire) m_wire->setTabs(!m_wire->currentSettings().tabs); }),
-                    QStringLiteral("Tutma\nbağı"));
-        n->addLarge(act(Cmd::Simulate, QStringLiteral("3B Simülasyon"), QStringLiteral("Telin kesmesi, düşen göbek ve konik duvar"), QStringLiteral("F8"), [this] { openSim(); }), QStringLiteral("3B\nsimülasyon"));
-        RibbonGroup *c = pg->addGroup(QStringLiteral("Koşullar"));
-        c->addSmall(lineAct(QStringLiteral("star"), QStringLiteral("Kesim Şablonu"), QStringLiteral("Giriş, bağ, sıra, paso ve koşulları isimle sakla, yeni işe tek tıkla uygula"), [this] { templates(); }));
-        c->addSmall(act(Cmd::StockDb, QStringLiteral("Koşul Tablosu"), QStringLiteral("Tezgah koşul veritabanı, pasolar ve ofsetler"), QString(), [this] { if (m_wire) m_wire->showConditions(); }));
+        RibbonGroup *o = pg->addGroup(QStringLiteral("Program"));
+        o->addLarge(line(QStringLiteral("crosshair"), QStringLiteral("Sıfır Noktası"), QStringLiteral("Programın X0 Y0 noktasını çizimden seç: köşe, delik merkezi, kenar ortası"), [this] { pickZero(); }), QStringLiteral("Sıfır\nnoktası"));
+        o->addLarge(act(Cmd::Simulate, QStringLiteral("3B Simülasyon"), QStringLiteral("Telin kesmesi, düşen göbek ve açılı duvar"), QStringLiteral("F8"), [this] { openSim(); }), QStringLiteral("3B\nsimülasyon"));
+        const auto key = [this](const QKeySequence &k, auto fn) {
+            auto *a = new QAction(this);
+            a->setShortcut(k);
+            addAction(a);
+            connect(a, &QAction::triggered, this, fn);
+        };
+        key(QKeySequence(Qt::Key_Escape), [this] { if (m_wire) m_wire->cancelCut(); });
+        key(QKeySequence(Qt::Key_T), [this] { if (m_wire) m_wire->topView(); });
     }
 
     // ---- NC Kod ----
@@ -505,7 +391,7 @@ bool TelWindow::openDrawing(const QString &pathIn) {
     dxfnotice::show(this, d, rep);
     d.name = QFileInfo(pathIn).fileName();
     adoptDrawing(std::move(d), pathIn);
-    m_ribbon->setCurrentPage(PageFeatures);
+    m_ribbon->setCurrentPage(PageCut);
     statusBar()->showMessage(QStringLiteral("%1 açıldı: %2 eleman").arg(m_drawing.name).arg(m_drawing.items.size()), 6000);
     return true;
 }
@@ -518,39 +404,8 @@ void TelWindow::adoptDrawing(Drawing2D d, const QString &path) {
     recent::add(QStringLiteral("tel/recent"), path);
     resetWire();
     m_wire->setPartHeight(0, false);
-    rebuildTree();
     m_guard->markSaved();  // yeni açılan çizim: kullanıcı bir şey değiştirene kadar sorulmaz
     updateTitle();
-}
-
-void TelWindow::pairProfiles() {
-    wireui::PairDialog d(m_drawing, m_wire ? m_wire->currentSettings() : wire::Settings(), this);
-    if (d.exec() != QDialog::Accepted || !d.ready()) return;
-    if (!d.path().isEmpty() && !m_guard->maybeSave()) return;  // yeni çizim açık olanın yerine geçer
-    applyPair(d);
-}
-
-void TelWindow::applyPair(const wireui::PairDialog &d) {
-    const int item = d.lowItem();
-    if (!d.path().isEmpty()) adoptDrawing(d.drawing(), d.path());
-    // Açık çizimde öbür işaretler durur; yeni çizimde yalnız seçilen şekil kesilir. Üst şekil ayrıca kesilmez
-    std::vector<bool> on(m_drawing.items.size(), false);
-    if (d.path().isEmpty())
-        for (int i : m_wire->cutItems()) on[size_t(i)] = i != d.upperItem();
-    on[size_t(item)] = true;
-    if (!d.path().isEmpty()) m_wire->setAxes(0);  // TP / TN kalınlıkla birlikte iki yüze gelsin
-    m_wire->setThickness(d.height());
-    setChecks(on);
-    const int kind = d.kind();
-    setUpper(item, d.upper(), d.shift());
-    m_wire->setOwn({item}, [kind](wire::ContourSettings &c) { c.kind = wire::CutKind(kind); });
-    m_ribbon->setCurrentPage(PageCut);
-    const wire::Settings s = m_wire->currentSettings();
-    if (const double gap = s.machine == wire::Machine::Sodick ? std::fabs(s.tp - s.tn) : s.z2 - s.z1; std::fabs(gap - d.height()) > 0.005) {
-        statusBar()->showMessage(QStringLiteral("4 eksen yolu hazır, ama üst / alt düzlem arası %1 mm, parça %2 mm. Genel sekmesinde düzlemleri kontrol et.").arg(gap).arg(d.height()), 12000);
-        return;
-    }
-    statusBar()->showMessage(QStringLiteral("4 eksen yolu hazır. Tel en çok %1° yatar.").arg(d.angle(), 0, 'f', 1), 8000);
 }
 
 // STL / STEP: parçanın alt ve üst kesiti. Alt kesit kesilir; üstü farklı olan konturlar 4 eksen (XYUV).
@@ -587,13 +442,12 @@ bool TelWindow::openModel(const QString &path) {
     recent::add(QStringLiteral("tel/recent"), path);
     resetWire();
     m_wire->setPartHeight(h, anyUpper);
-    rebuildTree();
     m_guard->markSaved();  // yeni açılan çizim: kullanıcı bir şey değiştirene kadar sorulmaz
     updateTitle();
-    m_ribbon->setCurrentPage(PageFeatures);
+    m_ribbon->setCurrentPage(PageCut);
     int nUp = 0;
     for (const Polyline2D &p : m_drawing.items) nUp += p.upper.empty() ? 0 : 1;
-    statusBar()->showMessage(QStringLiteral("%1 açıldı: %2 kontur, kalınlık %3 mm%4").arg(m_drawing.name).arg(m_drawing.items.size()).arg(h, 0, 'f', 3)
+    statusBar()->showMessage(QStringLiteral("%1 açıldı: %2 şekil, kalınlık %3 mm%4").arg(m_drawing.name).arg(m_drawing.items.size()).arg(h, 0, 'f', 3)
                                  .arg(nUp ? QStringLiteral(", %1 açılı kontur (4 eksen)").arg(nUp) : QString()) + (notes.isEmpty() ? QString() : QStringLiteral(".  ") + notes.join(QLatin1Char(' '))),
                              15000);
     return true;
@@ -624,10 +478,9 @@ void TelWindow::loadSample() {
     m_path.clear();
     m_projectPath.clear();
     resetWire();
-    rebuildTree();
     m_guard->markSaved();  // yeni açılan çizim: kullanıcı bir şey değiştirene kadar sorulmaz
     updateTitle();
-    m_ribbon->setCurrentPage(PageFeatures);
+    m_ribbon->setCurrentPage(PageCut);
 }
 
 // ============================================================================
@@ -675,7 +528,7 @@ void TelWindow::closeEvent(QCloseEvent *e) {
 
 WireSimDialog *TelWindow::openSim() {
     if (!m_wire || m_wire->cuts().empty()) {
-        QMessageBox::information(this, QStringLiteral("3B Simülasyon"), QStringLiteral("Önce soldan kesilecek konturları seçin."));
+        QMessageBox::information(this, QStringLiteral("3B Simülasyon"), QStringLiteral("Önce Dişi, Erkek, Ağızlı ya da 4 Eksen ile bir kesim ekle."));
         return nullptr;
     }
     auto *d = new WireSimDialog(m_drawing, m_wire->cuts(), m_wire->currentSettings(), this);
@@ -687,7 +540,7 @@ WireSimDialog *TelWindow::openSim() {
 
 WireResumeDialog *TelWindow::openResume() {
     if (!m_wire || m_wire->cuts().empty()) {
-        QMessageBox::information(this, QStringLiteral("Kaldığı Yerden Devam"), QStringLiteral("Önce yarım kalan işin projesini aç ya da kesilecek konturları seç."));
+        QMessageBox::information(this, QStringLiteral("Kaldığı Yerden Devam"), QStringLiteral("Önce yarım kalan işin projesini aç ya da bir kesim ekle."));
         return nullptr;
     }
     auto *d = new WireResumeDialog(m_wire);
@@ -736,7 +589,6 @@ void TelWindow::newProject() {
     m_path.clear();
     m_projectPath.clear();
     resetWire();
-    rebuildTree();
     m_guard->markSaved();
     clearUndo();
     updateTitle();
@@ -792,13 +644,7 @@ bool TelWindow::openProject(const QString &path) {
     m_path.clear();
     m_projectPath = path;
     resetWire();
-    rebuildTree();
     m_wire->restoreState(p.state);
-    // Ağaçtaki işaretler projedeki seçim (varsayılan seçim değil)
-    std::vector<bool> on(m_drawing.items.size(), false);
-    for (int i : m_wire->cutItems())
-        if (i >= 0 && size_t(i) < on.size()) on[size_t(i)] = true;
-    setChecks(on);
     m_guard->markSaved();
     clearUndo();
     if (!m_recovering) {
@@ -822,21 +668,13 @@ void TelWindow::resetWire() {
     m_center->layout()->addWidget(m_wire);
     m_wire->show();
     onRibbonPage(m_ribbon->currentPage());
-    connect(m_wire, &WireDialog::kindChanged, this, [this] { defaultChecks(); });
     connect(m_wire, &WireDialog::zeroRequested, this, &TelWindow::pickZero, Qt::QueuedConnection);
-    connect(m_wire, &WireDialog::startRuleChanged, this, [this] {
-        std::vector<bool> on(m_drawing.items.size(), false);
-        for (int i : m_wire->cutItems()) on[size_t(i)] = true;
-        applyStartHoles(on);
-        setChecks(on);
-    });
-    connect(m_wire, &WireDialog::rebuilt, this, [this](int n, double len, double min) {
+    connect(m_wire, &WireDialog::rebuilt, this, [this](int, double, double min) {
         m_minutes = min;
-        QString t = QStringLiteral("%1 kontur kesilecek, %2 mm").arg(n).arg(len, 0, 'f', 1);
-        if (min >= 0) t += QStringLiteral(", ~%1").arg(wireui::minutesText(min));
-        m_summary->setText(t);
         updateSteps();
     });
+    m_wire->onUpper = [this](int item, const std::vector<QPointF> &upper, int shift) { setUpper(item, upper, shift); };
+    m_wire->setCutItems({});  // çizim açılınca hiçbir şekil kendiliğinden kesilmez
 }
 
 // ============================================================================
@@ -863,16 +701,16 @@ void TelWindow::settleUndo() {
     }
     QString label = QStringLiteral("kesim ayarı");
     auto differs = [&](const char *k) { return now.wire.value(QLatin1String(k)) != m_base.wire.value(QLatin1String(k)); };
-    if (now.drawing != m_base.drawing && now.path == m_base.path && now.drawing->items.size() == m_base.drawing->items.size() && now.drawing->name == m_base.drawing->name) label = differs("zero") ? QStringLiteral("sıfır noktası") : QStringLiteral("üst profil");
+    if (now.drawing != m_base.drawing && now.path == m_base.path && now.drawing->items.size() == m_base.drawing->items.size() && now.drawing->name == m_base.drawing->name) label = differs("zero") ? QStringLiteral("sıfır noktası") : QStringLiteral("4 eksen kesim");
     else if (now.drawing != m_base.drawing) label = QStringLiteral("\"%1\" açıldı").arg(m_drawing.name);
     else if (differs("machine")) label = QStringLiteral("tezgah");
+    else if (differs("items") || differs("roles") || differs("entries")) label = QStringLiteral("kesim seçimi");
     else if (differs("kind")) label = QStringLiteral("kesim tipi");
     else if (differs("sequence") || differs("manual") || differs("phaseOrder")) label = QStringLiteral("paso sırası");
-    else if (differs("own")) label = QStringLiteral("kontur ayarı");
+    else if (differs("own")) label = QStringLiteral("kesimin ayarı");
     else if (differs("clamps")) label = QStringLiteral("bağlama");
-    else if (differs("starts")) label = QStringLiteral("başlangıç deliği");
+    else if (differs("starts")) label = QStringLiteral("giriş deliği");
     else if (differs("passes")) label = QStringLiteral("paso ayarı");
-    else if (differs("items")) label = QStringLiteral("kontur seçimi");
     const qint64 t = QDateTime::currentMSecsSinceEpoch();
     const bool merge = label == QStringLiteral("kesim ayarı") && !m_undo.empty() && m_undo.back().label == label && t - m_undoAt < 1500;  // art arda artan değer
     m_undoAt = t;
@@ -902,13 +740,8 @@ void TelWindow::stepUndo(std::vector<UndoState> &from, std::vector<UndoState> &t
         m_path = s.path;
         m_projectPath = s.projectPath;
         resetWire();
-        rebuildTree();
     }
     m_wire->restoreState(s.wire);
-    std::vector<bool> on(m_drawing.items.size(), false);
-    for (int i : m_wire->cutItems())
-        if (i >= 0 && size_t(i) < on.size()) on[size_t(i)] = true;
-    setChecks(on);
     m_base = undoState();
     updateTitle();
     updateUndoActions();
@@ -924,226 +757,18 @@ void TelWindow::updateUndoActions() {
 }
 
 // ============================================================================
-// Unsur Ağacı
+// Kesim ekleme
 // ============================================================================
-std::vector<int> TelWindow::classify(const Drawing2D &d) {
-    const size_t n = d.items.size();
-    std::vector<int> g(n, GroupOpen);
-    std::vector<double> area(n, 0);
-    for (size_t i = 0; i < n; ++i)
-        if ((d.items[i].closed || d.items[i].isCircle) && d.items[i].pts.size() >= 3) area[i] = std::abs(d.items[i].signedArea());
-    for (size_t i = 0; i < n; ++i) {
-        const Polyline2D &pl = d.items[i];
-        if (!(pl.closed || pl.isCircle) || pl.pts.size() < 3) continue;
-        if (pl.isCircle) {
-            g[i] = GroupHoles;
-            continue;
-        }
-        bool inside = false;
-        for (size_t j = 0; j < n && !inside; ++j) {
-            if (j == i || area[j] <= area[i] || d.items[j].isCircle || area[j] <= 0) continue;
-            inside = insidePoly(d.items[j].pts, pl.pts.front());
-        }
-        g[i] = inside ? GroupInner : GroupOuter;
-    }
-    return g;
-}
-
-void TelWindow::rebuildTree() {
-    m_groups = classify(m_drawing);
-    m_filling = true;
-    m_tree->clear();
-    const QString names[GroupCount] = {QStringLiteral("Matris / İç Konturlar"), QStringLiteral("Delikler"), QStringLiteral("Dış Konturlar (Zımba)"),
-                                       QStringLiteral("Açık Çizgiler (çizgi üstü kesim)")};
-    const Cmd icons[GroupCount] = {Cmd::FeatMill, Cmd::FeatHole, Cmd::FeatOpen, Cmd::FeatMixed};
-    auto *root = new QTreeWidgetItem(m_tree, {m_drawing.name.isEmpty() ? QStringLiteral("Çizim yok") : m_drawing.name,
-                                              QStringLiteral("%1 eleman").arg(m_drawing.items.size())});
-    root->setIcon(0, cmdIcon(Cmd::ImportDxf));
-    root->setData(0, kRoleItem, -1);
-    QFont bold = root->font(0);
-    bold.setBold(true);
-    root->setFont(0, bold);
-    auto node = [](QTreeWidgetItem *parent, const QString &t, const QString &info, bool checkable) {
-        auto *it = new QTreeWidgetItem(parent, {t, info});
-        it->setData(0, kRoleItem, -1);
-        if (checkable) {
-            it->setFlags(it->flags() | Qt::ItemIsUserCheckable | Qt::ItemIsAutoTristate);
-            it->setCheckState(0, Qt::Unchecked);
-        }
-        return it;
-    };
-    auto leaf = [](QTreeWidgetItem *parent, int idx, const QString &t, const QString &info, bool checkable) {
-        auto *it = new QTreeWidgetItem(parent, {t, info});
-        it->setData(0, kRoleItem, idx);
-        if (checkable) {
-            it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
-            it->setCheckState(0, Qt::Unchecked);
-        } else {
-            it->setForeground(0, QApplication::palette().color(QPalette::Disabled, QPalette::Text));
-        }
-        return it;
-    };
-    for (int gi = 0; gi < GroupCount; ++gi) {
-        std::vector<int> idx;
-        for (size_t i = 0; i < m_groups.size(); ++i)
-            if (m_groups[i] == gi) idx.push_back(int(i));
-        if (idx.empty()) continue;
-        const bool cut = true;  // açık çizgiler yalnız çizgi üstü (ofsetsiz) kesimde kesilir
-        QTreeWidgetItem *gn = node(root, names[gi], QStringLiteral("%1 adet").arg(idx.size()), cut);
-        gn->setIcon(0, cmdIcon(icons[gi]));
-        if (gi == GroupHoles) {
-            // çapa göre alt gruplar
-            std::map<long long, std::vector<int>> byDia;
-            for (int i : idx) byDia[std::llround(m_drawing.items[size_t(i)].diameter * 1000)].push_back(i);
-            for (const auto &[key, list] : byDia) {
-                QTreeWidgetItem *dn = node(gn, QStringLiteral("Ø%1").arg(mm(key / 1000.0)), QStringLiteral("%1 adet").arg(list.size()), true);
-                for (int i : list) {
-                    const Polyline2D &pl = m_drawing.items[size_t(i)];
-                    leaf(dn, i, QStringLiteral("Delik %1").arg(i + 1), QStringLiteral("X%1 Y%2").arg(mm(pl.center.x()), mm(pl.center.y())), true);
-                }
-            }
-        } else {
-            int k = 1;
-            for (int i : idx) {
-                const Polyline2D &pl = m_drawing.items[size_t(i)];
-                QPointF a, b;
-                pl.bounds(a, b);
-                const QString base = gi == GroupInner ? QStringLiteral("Matris") : gi == GroupOuter ? QStringLiteral("Dış kontur") : QStringLiteral("Açık");
-                QString info = QStringLiteral("%1 × %2 mm").arg(mm(b.x() - a.x()), mm(b.y() - a.y()));
-                if (!pl.upper.empty()) info += QStringLiteral(", açılı (4 eksen)");
-                leaf(gn, i, QStringLiteral("%1 %2").arg(base).arg(k++), info, cut);
-            }
-        }
-    }
-    m_tree->expandAll();
-    m_filling = false;
-    defaultChecks();
-}
-
-void TelWindow::defaultChecks() {
-    const size_t n = m_drawing.items.size();
-    std::vector<bool> on(n, false);
-    const bool punch = m_wire && m_wire->cutKind() == 1;
-    const bool online = m_wire && m_wire->cutKind() == 2;
-    for (size_t i = 0; i < n; ++i) {
-        if (online && m_groups[i] == GroupOpen) {
-            on[i] = true;
-        } else if (punch) {
-            on[i] = m_groups[i] == GroupOuter;
-        } else if (m_groups[i] == GroupInner || m_groups[i] == GroupHoles) {
-            on[i] = true;
-        } else if (m_groups[i] == GroupOuter) {
-            // içinde başka kontur olmayan dış kontur tek başına bir parçadır: kesilir; plaka sınırı kesilmez
-            bool parent = false;
-            for (size_t j = 0; j < n && !parent; ++j)
-                if (j != i && m_groups[j] != GroupOpen && m_groups[j] != GroupOuter) parent = true;
-            on[i] = !parent;
-        }
-    }
-    applyStartHoles(on);
-    setChecks(on);
-}
-
-// Plakası çizilmemiş matris: içinde yalnız giriş deliği var. Delik değil kontur kesilir
-void TelWindow::applyStartHoles(std::vector<bool> &on) const {
-    const size_t n = m_drawing.items.size();
-    const bool punch = m_wire && m_wire->cutKind() == 1;
-    if (const double lim = m_wire ? m_wire->startHoleMax() : 0; lim > 0 && m_groups.size() == n) {
-        std::vector<int> outer;
-        for (size_t i = 0; i < n; ++i)
-            if (m_groups[i] == GroupOuter) outer.push_back(int(i));
-        const auto kind = [punch](int) { return punch ? wire::CutKind::Punch : wire::CutKind::Die; };
-        for (const auto &[i, p] : wireui::drawnStarts(m_drawing, outer, kind, lim).starts) on[size_t(i)] = true;
-        std::vector<int> items;
-        for (size_t i = 0; i < n; ++i)
-            if (on[i]) items.push_back(int(i));
-        for (int c : wireui::drawnStarts(m_drawing, items, kind, lim).circles) on[size_t(c)] = false;
-    }
-}
-
-void TelWindow::setChecks(const std::vector<bool> &on) {
-    m_filling = true;
-    for (QTreeWidgetItemIterator it(m_tree); *it; ++it) {
-        const int idx = (*it)->data(0, kRoleItem).toInt();
-        if (idx >= 0 && ((*it)->flags() & Qt::ItemIsUserCheckable))
-            (*it)->setCheckState(0, size_t(idx) < on.size() && on[size_t(idx)] ? Qt::Checked : Qt::Unchecked);
-    }
-    m_filling = false;
-    treeChanged();
-}
-
-void TelWindow::treeChanged() {
-    std::vector<int> items;
-    for (QTreeWidgetItemIterator it(m_tree); *it; ++it) {
-        const int idx = (*it)->data(0, kRoleItem).toInt();
-        if (idx >= 0 && (*it)->checkState(0) == Qt::Checked) items.push_back(idx);
-    }
-    std::sort(items.begin(), items.end());
-    if (m_wire) m_wire->setCutItems(items);
-}
-
-void TelWindow::treeSelection() {
-    std::vector<int> hl;
-    std::function<void(QTreeWidgetItem *)> walk = [&](QTreeWidgetItem *it) {
-        const int idx = it->data(0, kRoleItem).toInt();
-        if (idx >= 0) hl.push_back(idx);
-        for (int i = 0; i < it->childCount(); ++i) walk(it->child(i));
-    };
-    for (QTreeWidgetItem *it : m_tree->selectedItems()) walk(it);
-    if (m_wire) m_wire->setHighlight(hl);
-}
-
-void TelWindow::selectFeatureGroup(int group) {
-    QTreeWidgetItem *root = m_tree->topLevelItem(0);
-    if (!root) return;
-    const QString names[GroupCount] = {QStringLiteral("Matris"), QStringLiteral("Delikler"), QStringLiteral("Dış"), QStringLiteral("Açık")};
-    for (int i = 0; i < root->childCount(); ++i)
-        if (root->child(i)->text(0).startsWith(names[std::clamp(group, 0, GroupCount - 1)])) {
-            m_tree->setCurrentItem(root->child(i));
-            return;
-        }
-}
-
-void TelWindow::autoFind() {
+void TelWindow::beginCut(int card) {
     if (m_drawing.empty()) {
-        QMessageBox::information(this, QStringLiteral("Otomatik Bul"), QStringLiteral("Önce çizim ya da model aç."));
+        QMessageBox::information(this, QStringLiteral("Kesim"), QStringLiteral("Önce çizim ya da model aç."));
         return;
     }
-    const wireui::AutoFeatures f = wireui::findFeatures(m_drawing, m_wire->startHoleMax());
-    std::vector<bool> on(m_drawing.items.size(), false);
-    for (const auto *v : {&f.die, &f.punch})
-        for (int i : *v) on[size_t(i)] = true;
-    setChecks(on);
-    const wire::Settings s = m_wire->currentSettings();
-    for (const auto &[v, kind] : {std::pair{&f.die, wire::CutKind::Die}, {&f.punch, wire::CutKind::Punch}}) {
-        std::vector<int> other;  // programın genel türünden farklı olanlar kendi ayarını alır
-        for (int i : *v)
-            if (wire::settingsFor(s, i).kind != kind) other.push_back(i);
-        if (!other.empty()) m_wire->setOwn(other, [k = kind](wire::ContourSettings &c) { c.kind = k; });
-    }
-    if (!f.starts.empty()) m_wire->setStarts(f.starts, f.dia);
-    statusBar()->showMessage(f.text(), 12000);
+    m_ribbon->setCurrentPage(PageCut);
+    m_wire->beginCut(card);
 }
 
-QDialog *TelWindow::pick3D(bool run) {
-    if (m_drawing.empty()) {
-        QMessageBox::information(this, QStringLiteral("3B Seç"), QStringLiteral("Önce çizim ya da model aç."));
-        return nullptr;
-    }
-    auto *d = new wireui::PickDialog(m_drawing, m_wire->cutItems(), wire::partThickness(m_wire->currentSettings()), this);
-    if (!run) return d;
-    if (d->exec() == QDialog::Accepted) {
-        if (d->found()) autoFind();
-        std::vector<bool> on(m_drawing.items.size(), false);
-        for (int i : m_wire->cutItems())  // açık çizgiler 3B'de görünmez: işaretleri kalır
-            if (!m_drawing.items[size_t(i)].closed && !m_drawing.items[size_t(i)].isCircle) on[size_t(i)] = true;
-        for (int i : d->selected()) on[size_t(i)] = true;
-        setChecks(on);
-    }
-    delete d;
-    return nullptr;
-}
-
+// 4 eksen: üst şekil çizime yazılır, program sonra hesaplanır
 void TelWindow::setUpper(int item, const std::vector<QPointF> &upper, int shift) {
     settleUndo();
     Polyline2D &p = m_drawing.items[size_t(item)];
@@ -1151,10 +776,6 @@ void TelWindow::setUpper(int item, const std::vector<QPointF> &upper, int shift)
     p.upper = upper;
     p.upperShift = upper.empty() ? 0 : shift;
     m_drawingCopy.reset();
-    m_wire->setOwn({item}, [&](wire::ContourSettings &c) {
-        if (!upper.empty()) c.axes = wire::Axes::Xyuv;
-        else if (c.axes == wire::Axes::Xyuv) c.axes = wire::Axes::Two;
-    });
 }
 
 void TelWindow::pickZero() {
@@ -1169,60 +790,64 @@ void TelWindow::pickZero() {
 void TelWindow::setZero(QPointF at) {
     if (std::hypot(at.x(), at.y()) < 1e-9) return;
     settleUndo();
-    std::vector<bool> on(m_drawing.items.size(), false);
-    for (int i : m_wire->cutItems()) on[size_t(i)] = true;
     m_drawing.translate(-at);
     m_drawingCopy.reset();
     m_wire->moveDrawing(-at);
-    rebuildTree();  // listedeki delik yerleri
-    setChecks(on);
     statusBar()->showMessage(QStringLiteral("Sıfır noktası değişti. Tezgahta da aynı yeri sıfırla."), 8000);
 }
 
-void TelWindow::upperProfile() {
-    const std::vector<int> sel = m_wire ? m_wire->selectedContours() : std::vector<int>();
-    if (sel.size() != 1 || !(m_drawing.items[size_t(sel[0])].closed || m_drawing.items[size_t(sel[0])].isCircle)) {
-        if (m_wire) m_wire->showContours();
-        QMessageBox::information(this, QStringLiteral("Üst Profil"), QStringLiteral("Önce Konturlar listesinden alttaki şekli seç (tek kapalı kontur)."));
-        return;
-    }
-    wireui::UpperDialog d(m_drawing, sel[0], m_wire->currentSettings(), this);
-    if (d.exec() == QDialog::Accepted) setUpper(sel[0], d.upper(), d.shift());
-}
-
-void TelWindow::templates() {
-    wireui::TemplateDialog d(m_wire->state(), this);
-    if (d.exec() != QDialog::Accepted || d.chosen().isEmpty()) return;
-    QJsonObject o = m_wire->state();
-    const QJsonObject t = d.chosen();
-    for (auto it = t.begin(); it != t.end(); ++it) o[it.key()] = it.value();
-    m_wire->restoreState(o);
-    statusBar()->showMessage(QStringLiteral("Şablon uygulandı. Kontura özel ayarlar değişmedi."), 6000);
-}
-
+// Örnek plakada tıklanarak eklenen kesimler (ekran görüntüsü, sınama)
 void TelWindow::contourDemo(int page) {
-    if (page == 6) {  // yan yana çizilmiş üst (daire) ve alt (köşeleri yuvarlak kare) şekil
-        Drawing2D d;
-        d.name = QStringLiteral("ust-alt.dxf");
-        d.items = {rectPl(0, 0, 50, 36, 6), circlePl(90, 18, 24)};
-        wireui::PairDialog pd(m_drawing, m_wire->currentSettings(), this);
-        pd.openFile(d, QStringLiteral("ust-alt.dxf"));
-        pd.clickItem(1);
-        pd.clickItem(0);
-        pd.setHeight(40);
-        applyPair(pd);
+    const auto add = [this](int card, double angle, QPointF shape, QPointF hole, QPointF entry) {
+        beginCut(card);
+        if (card < 2) m_wire->setWall(angle != 0, angle);
+        for (QPointF p : {shape, hole, entry}) m_wire->clickPreview(p);
+        m_wire->cancelCut();
+    };
+    if (page == 6 || page == 7) {  // yan yana çizilmiş üst (daire) ve alt (köşeleri yuvarlak kare) şekil
+        m_drawing = Drawing2D();
+        m_drawing.name = QStringLiteral("ust-alt.dxf");
+        m_drawing.items = {rectPl(0, 0, 50, 36, 6), circlePl(90, 18, 24), circlePl(25, 18, 1)};
+        m_drawingCopy.reset();
+        resetWire();
+        m_wire->setThickness(40);
+        beginCut(3);
+        m_wire->setSide(0);
+        m_wire->clickPreview({102, 18});
+        m_wire->clickPreview({0, 18});
+        if (page == 6) return;
+        m_wire->clickPreview({25, 18});
+        m_wire->clickPreview({0, 18});
+        m_wire->cancelCut();
         return;
     }
-    m_ribbon->setCurrentPage(PageCut);
-    m_wire->orderPreset(0);
-    m_wire->setOwn({3}, [](wire::ContourSettings &c) { c.axes = wire::Axes::Taper; });
-    m_wire->setOwn({8, 9}, [](wire::ContourSettings &c) { c.noCore = true; });
-    if (page == 2) m_wire->showOrder();
-    else m_wire->showContours();
-    if (page == 3) QTimer::singleShot(300, m_wire, [this] { m_wire->editContours({1}); });
-    if (page == 4) QTimer::singleShot(300, m_wire, [this] { m_wire->editHoles(); });
+    if (m_drawing.empty()) loadSample();
+    add(0, 0, {20, 50}, {30, 50}, {20, 50});
+    add(0, 1.5, {90, 50}, {115, 50}, {90, 50});
+    add(0, 0, {45, 18}, {45, 15}, {45, 18});
+    if (page == 5) add(0, 0, {150, 86}, {150, 90}, {150, 86});  // pabucun yanındaki delik
+    else add(1, 0, {0, 50}, {-6, 50}, {0, 50});
+    if (page == 2) m_wire->orderPreset(0), m_wire->showOrder();
+    if (page == 3) {
+        beginCut(0);
+        m_wire->setWall(true, 1);
+        m_wire->clickPreview({120, 90});
+        m_wire->clickPreview({128, 82});
+        m_wire->hoverPreview({140, 82.4});
+    }
+    if (page == 8) {
+        m_wire->setThickness(40);
+        m_wire->isoView();
+        beginCut(0);
+        m_wire->setWall(true, 1);
+        m_wire->clickPreview({120, 90});
+        m_wire->clickPreview({128, 82});
+        m_wire->hoverPreview({140, 82.4});
+    }
+    if (page == 4) QTimer::singleShot(300, m_wire, [this] { m_wire->editContours({1}); });
     if (page == 5) m_wire->setClamps({{{-8, 50}}, {{160, 90}, 60, 25, 20}}, 40, 0.1);
 }
+
 
 void TelWindow::findDatabase(const QStringList &where) {
     if (!m_dbFinder) {
@@ -1253,6 +878,12 @@ int TelWindow::databaseTest(const QString &dir) {
 }
 
 int TelWindow::selfTest() {
+    // Örnek plaka: matrisler ve delikler genel ayarla kesilir (eski projeler gibi)
+    const auto sample = [this] {
+        loadSample();
+        m_wire->setCutItems({1, 2, 3, 4, 5, 6, 7, 8, 9});
+    };
+    const auto pump = [](int n = 6) { for (int k = 0; k < n; ++k) QCoreApplication::processEvents(); };
     loadSample();
     int fails = 0;
     auto check = [&](bool ok, const QString &what) {
@@ -1262,17 +893,14 @@ int TelWindow::selfTest() {
             qWarning("%s", qPrintable(what));
         }
     };
-    const std::vector<int> g = classify(m_drawing);
-    check(g.size() == 11, QStringLiteral("eleman sayısı"));
-    check(g[0] == GroupOuter && g[1] == GroupInner && g[3] == GroupInner && g[4] == GroupHoles && g[10] == GroupOpen, QStringLiteral("sınıflandırma"));
-    // varsayılan (matris): plaka sınırı ve açık çizgi kesilmez, 3 matris + 6 delik kesilir
-    check(m_wire && m_wire->cutItems().size() == 9, QStringLiteral("varsayılan seçim 9 kontur olmalı"));
-    check(m_wire && !m_wire->ncText().isEmpty(), QStringLiteral("NC üretilmedi"));
-    setChecks(std::vector<bool>(m_drawing.items.size(), false));
-    check(m_wire && m_wire->ncText().isEmpty(), QStringLiteral("seçim temizlenince NC boş olmalı"));
+    check(m_wire && m_wire->cutItems().empty() && m_wire->ncText().isEmpty() && !m_wire->cutting(), QStringLiteral("çizim açılınca kendiliğinden kesim seçildi"));
+    sample();
+    check(m_wire->cutItems().size() == 9 && !m_wire->ncText().isEmpty(), QStringLiteral("NC üretilmedi"));
+    m_wire->setCutItems({});
+    check(m_wire->ncText().isEmpty(), QStringLiteral("kesim kalmayınca NC boş olmalı"));
     // Proje: seçim, başlangıç deliği, tezgah ve pasolar kaydedilip aynı NC ile açılmalı
     for (int machine : {0, 1}) {
-        loadSample();
+        sample();
         QJsonObject st = m_wire->state();
         st["machine"] = machine;
         st["items"] = QJsonArray{1, 3, 5};
@@ -1297,7 +925,7 @@ int TelWindow::selfTest() {
         check(m_guard->autoSaveNow(true), QStringLiteral("otomatik kayıt yazılamadı"));
     }
     m_wire->setAxes(0);
-    loadSample();
+    sample();
     // Geri al / yinele: her ayar, seçim, tezgah ve çizim açma
     {
         const QJsonObject keep = m_wire->state();  // ayarlar bilgisayarda saklanır: sınama iz bırakmasın
@@ -1319,11 +947,11 @@ int TelWindow::selfTest() {
             o[QLatin1String(k)] = v;
             m_wire->restoreState(o);
         };
-        step("kontur seçimi", [&] { setChecks(std::vector<bool>(m_drawing.items.size(), true)); });
-        step("başlangıç deliği", [&] { set("starts", QJsonArray{QJsonArray{1, 30.0, 40.0}}); });
+        step("kesim seçimi", [&] { m_wire->setCutItems({1, 2, 3, 4, 5, 6, 7, 8, 9, 10}); });
+        step("giriş deliği", [&] { set("starts", QJsonArray{QJsonArray{1, 30.0, 40.0}}); });
         step("kesim ayarı", [&] { set("lead", 9.5 - m_wire->state().value("lead").toDouble()); });
         step("kesim tipi", [&] { set("kind", 1 - m_wire->state().value("kind").toInt()); });
-        step("kontur ayarı", [&] { m_wire->setOwn({1, 4}, [](wire::ContourSettings &c) { c.leadLen = 4.5; c.cw = !c.cw; }); });
+        step("kesimin ayarı", [&] { m_wire->setOwn({1, 4}, [](wire::ContourSettings &c) { c.leadLen = 4.5; c.cw = !c.cw; }); });
         step("paso sırası", [&] { m_wire->orderPreset(m_wire->state().value("sequence").toInt() == 0 ? 0 : 1); });
         step("tezgah", [&] { set("machine", 1 - m_wire->state().value("machine").toInt()); });
         step("\"baska.dxf\" açıldı", [&] {
@@ -1333,7 +961,6 @@ int TelWindow::selfTest() {
             m_drawing = std::move(d);
             m_drawingCopy.reset();
             resetWire();
-            rebuildTree();
         });
         const QJsonObject last = m_wire->state();
         for (int round = 0; round < 2; ++round) {
@@ -1346,7 +973,7 @@ int TelWindow::selfTest() {
             check(m_wire->state() == last && m_drawing.items.size() == 1, QStringLiteral("yinele: son hal gelmedi"));
         }
         m_wire->restoreState(keep);
-        loadSample();
+        sample();
         clearUndo();
     }
     // NC Kontrol: programın kendi yazdığı kod okununca hareketler çıkmalı, uyarı olmamalı, pencerede kesik yazı kalmamalı
@@ -1387,7 +1014,12 @@ int TelWindow::selfTest() {
         m_wire->restoreState(o);
         const QString plain = m_wire->ncText();
         for (int page : {1, 2}) {
-            contourDemo(page);
+            m_ribbon->setCurrentPage(PageCut);
+            m_wire->orderPreset(0);
+            m_wire->setOwn({3}, [](wire::ContourSettings &c) { c.axes = wire::Axes::Taper; });
+            m_wire->setOwn({8, 9}, [](wire::ContourSettings &c) { c.noCore = true; });
+            if (page == 2) m_wire->showOrder();
+            else m_wire->showContours();
             for (int k = 0; k < 5; ++k) QCoreApplication::processEvents();
             for (const QString &b : dialogcheck::clipped(this)) check(false, QStringLiteral("kesik: ") + b);
             dialogcheck::shoot(this, QStringLiteral("tel-kontur-%1-%2").arg(machine).arg(page));
@@ -1413,11 +1045,6 @@ int TelWindow::selfTest() {
             if (machine == 1) dialogcheck::shoot(&cd, QStringLiteral("tel-ayar-%1").arg(item));
             for (const QString &b : dialogcheck::clipped(&cd)) check(false, QStringLiteral("kesik: ") + b);
         }
-        wireui::HolesDialog hd(m_drawing, m_wire->cuts(), {}, 2, this);
-        hd.show();
-        for (int k = 0; k < 4; ++k) QCoreApplication::processEvents();
-        if (machine == 1) dialogcheck::shoot(&hd, QStringLiteral("tel-delikler"));
-        for (const QString &b : dialogcheck::clipped(&hd)) check(false, QStringLiteral("kesik: ") + b);
         m_wire->restoreState(keep);
     }
     // Otomatik bul, 3B seçim, üst profil, şablon ve bağlama
@@ -1429,26 +1056,7 @@ int TelWindow::selfTest() {
             dialogcheck::shoot(w, name);
             for (const QString &b : dialogcheck::clipped(w)) check(false, QStringLiteral("kesik: ") + b);
         };
-        // Plaka + matris, matrisin içinde tel deliği ve ayrı bir zımba
-        const Drawing2D sample = m_drawing;
-        m_drawing.items.push_back(circlePl(30, 40, 3));
-        m_drawing.items.push_back(rectPl(200, 0, 230, 20, 2));
-        m_drawingCopy.reset();
-        resetWire();
-        rebuildTree();
-        autoFind();
-        const std::vector<int> cut = m_wire->cutItems();
-        check(cut.size() == 10 && std::find(cut.begin(), cut.end(), 0) == cut.end() && std::find(cut.begin(), cut.end(), 11) == cut.end(), QStringLiteral("otomatik bul: seçim"));
-        check(wire::settingsFor(m_wire->currentSettings(), 12).kind == wire::CutKind::Punch && wire::settingsFor(m_wire->currentSettings(), 1).kind == wire::CutKind::Die, QStringLiteral("otomatik bul: tür"));
-        check(std::any_of(m_wire->cuts().begin(), m_wire->cuts().end(), [](const wire::Cut &c) { return c.item == 1 && std::hypot(c.start.x() - 30, c.start.y() - 40) < 1e-6; }), QStringLiteral("otomatik bul: başlangıç deliği"));
-        auto *pd = static_cast<wireui::PickDialog *>(pick3D(false));
-        const size_t had = pd->selected().size();
-        pd->clickAt({45, 50});
-        check(pd->selected().size() == had - 1, QStringLiteral("3B seçim: tıklanan matris çıkmadı"));
-        pd->clickAt({45, 50});
-        check(pd->selected().size() == had, QStringLiteral("3B seçim: tıklanan matris girmedi"));
-        show(pd, QStringLiteral("tel-3b-sec"));
-        delete pd;
+        const Drawing2D sample0 = m_drawing;
         // Sıfır noktası: örnek plakada delik merkezi
         {
             clearUndo();
@@ -1494,7 +1102,7 @@ int TelWindow::selfTest() {
         m_drawingCopy.reset();
         resetWire();
         m_wire->setMachine(0);
-        rebuildTree();
+        m_wire->setCutItems({0, 2, 3});
         {
             const auto start = [&](int item) {
                 for (const wire::Cut &c : m_wire->cuts())
@@ -1503,7 +1111,6 @@ int TelWindow::selfTest() {
             };
             const auto at = [](QPointF a, double x, double y) { return std::hypot(a.x() - x, a.y() - y) < 1e-6; };
             const auto cutsItem = [&](int item) { return std::any_of(m_wire->cuts().begin(), m_wire->cuts().end(), [&](const wire::Cut &c) { return c.item == item; }); };
-            check(m_wire->startHoleMax() == 1.0, QStringLiteral("giriş deliği sınırı 1 mm değil"));
             check(at(start(0), 30, 30) && !cutsItem(1), QStringLiteral("küçük daire giriş deliği olmadı"));
             check(cutsItem(3), QStringLiteral("Ø3 delik kesilmiyor"));
             const QString nc = m_wire->ncText();
@@ -1516,11 +1123,6 @@ int TelWindow::selfTest() {
             m_wire->showConditions();
             m_wire->clickPreview({8, 9});
             check(m_wire->ncText() == nc, QStringLiteral("çizime tıklayınca giriş yeri değişti"));
-            m_wire->armStartPick();
-            m_wire->clickPreview({30, 12});
-            check(at(start(0), 30, 12), QStringLiteral("girişi elle seç çalışmadı"));
-            m_wire->clickPreview({8, 9});
-            check(at(start(0), 30, 12), QStringLiteral("girişi elle seç açık kaldı"));
             m_wire->setKind(0);
             m_wire->setAxes(3);
             m_wire->setThickness(50);
@@ -1540,8 +1142,6 @@ int TelWindow::selfTest() {
                 dialogcheck::shoot(&cd, QStringLiteral("tel-kontur-tp"));
                 for (const QString &b : dialogcheck::clipped(&cd)) check(false, QStringLiteral("kesik: ") + b);
             }
-            m_wire->armStartPick();
-            m_wire->clickPreview({30, 30});
             m_wire->showGeneral();
             m_wire->setHighlight({});
             for (int k = 0; k < 6; ++k) QCoreApplication::processEvents();
@@ -1626,69 +1226,126 @@ int TelWindow::selfTest() {
             }
             qunsetenv("FURCAM_TELDB");
         }
-        m_drawing = sample;
+        m_drawing = sample0;
         m_drawingCopy.reset();
         resetWire();
-        rebuildTree();
         clearUndo();
-        // İki şekilden 4 eksen: altta kare matris, üstte başka dosyadan küçüğü
-        for (int machine : {0, 1}) {
-            QJsonObject o = m_wire->state();
-            o["machine"] = machine;
-            m_wire->restoreState(o);
-            clearUndo();
-            wireui::UpperDialog ud(m_drawing, 1, m_wire->currentSettings(), this);
-            Drawing2D other;
-            other.items.push_back(rectPl(0, 0, 44, 34, 2));
-            ud.addShapes(other, QStringLiteral("ust.dxf"));
-            ud.choose(int(m_drawing.items.size()) - 1);  // yok + öbür 9 kapalı kontur, sonra yeni dosya
-            ud.setCentred(true);
-            if (machine == 0) show(&ud, QStringLiteral("tel-ust-profil"));
-            check(ud.upper().size() > 4, QStringLiteral("üst profil seçilmedi"));
-            setUpper(1, ud.upper(), 0);
-            settleUndo();
-            const auto four = [&] { return std::any_of(m_wire->cuts().begin(), m_wire->cuts().end(), [](const wire::Cut &c) { return c.item == 1 && c.xyuv(); }); };
-            check(four() && m_undo.size() == 1 && m_undo.back().label == QStringLiteral("üst profil"), QStringLiteral("üst profil 4 eksen olmadı"));
-            check(nc::read(m_wire->ncText(), nc::Dialect::Wire).count(nc::Issue::Error) == 0, QStringLiteral("üst profil programında hata"));
-            const QString straight = m_wire->ncText();
-            setUpper(1, ud.upper(), 1);
-            check(m_wire->ncText() != straight, QStringLiteral("eşleşme kaymadı"));
-            QTemporaryDir tmp;
-            const QString nc = m_wire->ncText();
-            check(saveProjectTo(tmp.filePath(QStringLiteral("a.telcam"))) && openProject(tmp.filePath(QStringLiteral("a.telcam"))) && m_wire->ncText() == nc, QStringLiteral("üst profil projede saklanmadı"));
-            loadSample();
-        }
-        // Tek çizimde önce üst, sonra alt şekil: 4 eksen programı; simülasyonda NC telle yürür
+        // Dört kesim, tıklanarak: dik / açılı, şekil, giriş deliği, giriş yeri
         const QJsonObject before = m_wire->state();
         for (int machine : {0, 1}) {
-            QJsonObject o = m_wire->state();
-            o["machine"] = machine;
-            m_wire->restoreState(o);
-            Drawing2D two;
-            two.name = QStringLiteral("ust-alt.dxf");
-            two.items = {rectPl(0, 0, 50, 36, 6), circlePl(90, 18, 24)};
-            wireui::PairDialog pd(m_drawing, m_wire->currentSettings(), this);
-            pd.openFile(two, QStringLiteral("ust-alt.dxf"));
-            check(!pd.ready(), QStringLiteral("şekil seçilmeden 4 eksen yolu çıktı"));
-            pd.clickItem(1);
-            pd.clickItem(0);
-            pd.setHeight(40);
-            check(pd.ready() && pd.upperItem() == 1 && pd.lowItem() == 0, QStringLiteral("üst ve alt şekil seçimi"));
+            loadSample();
+            m_wire->setMachine(machine);
+            m_wire->setThickness(50);
+            clearUndo();
+            const auto cutOf = [&](int item) {
+                for (const wire::Cut &c : m_wire->cuts())
+                    if (c.item == item && !c.cont) return c;
+                return wire::Cut();
+            };
+            const auto near = [](QPointF a, QPointF b) { return std::hypot(a.x() - b.x(), a.y() - b.y()) < 0.02; };
+            using Step = WireDialog::CutStep;
+            m_wire->clickPreview({20, 50});
+            check(m_wire->cutItems().empty(), QStringLiteral("tür seçilmeden tıklayınca kesim eklendi"));
+            beginCut(0);
+            m_wire->clickPreview({20, 50});
+            check(m_wire->cutStep() == Step::Choice, QStringLiteral("dik / açılı seçilmeden şekle geçildi"));
+            m_wire->setWall(false);
+            pump();
+            if (machine == 0) dialogcheck::shoot(this, QStringLiteral("tel-secim-1"));
+            for (const QString &b : dialogcheck::clipped(this)) check(false, QStringLiteral("kesik: ") + b);
+            m_wire->clickPreview({80, -8});
+            check(m_wire->cutStep() == Step::Shape, QStringLiteral("açık çizgi şekil sayıldı"));
+            m_wire->clickPreview({20, 50});
+            m_wire->clickPreview({10, 50});
+            check(m_wire->cutStep() == Step::Start, QStringLiteral("dişide dışarıdaki giriş deliği kabul edildi"));
+            m_wire->clickPreview({30.02, 45});
+            check(m_wire->cutStep() == Step::Entry, QStringLiteral("giriş deliği alınmadı"));
+            check(m_wire->cutItems().empty(), QStringLiteral("adımlar bitmeden kesim eklendi"));
+            m_wire->isoView();  // döndürülmüş görünümde de tıklanan yer alınır
+            pump();
+            m_wire->pokePreview({20, 45});
+            m_wire->topView();
+            check(m_wire->cutItems() == std::vector<int>{1} && m_wire->cutStep() == Step::Shape, QStringLiteral("dişi kesim eklenmedi"));
+            check(near(cutOf(1).start, {30, 45}) && near(cutOf(1).entry, {20, 45}), QStringLiteral("giriş deliği ya da giriş yeri tıklanan yer değil"));
+            // Dairenin içindeki delik: merkezi alınır
+            m_wire->clickPreview({48, 15});
+            m_wire->clickPreview({45.3, 15.2});
+            m_wire->clickPreview({48, 15});
+            check(near(cutOf(8).start, {45, 15}) && near(cutOf(8).entry, {48, 15}), QStringLiteral("dairede giriş merkeze oturmadı"));
+            // Açılı erkek: tür yalnız yeni şekle uygulanır
+            beginCut(1);
+            m_wire->setWall(true, -2);
+            m_wire->clickPreview({0, 50});
+            m_wire->clickPreview({30, 50});
+            check(m_wire->cutStep() == Step::Start, QStringLiteral("erkekte içerideki delik kabul edildi"));
+            m_wire->clickPreview({-6, 50});
+            m_wire->clickPreview({160, 50});
+            check(m_wire->cutStep() == Step::Entry, QStringLiteral("parçayı kesen giriş kabul edildi"));
+            m_wire->clickPreview({0, 50});
+            const wire::Settings s = m_wire->currentSettings();
+            check(wire::settingsFor(s, 1).kind == wire::CutKind::Die && wire::settingsFor(s, 1).axes == wire::Axes::Two && cutOf(1).taper == 0, QStringLiteral("önceki kesimin türü değişti"));
+            check(wire::settingsFor(s, 0).kind == wire::CutKind::Punch && std::fabs(cutOf(0).taper + 2) < 1e-9, QStringLiteral("açılı erkek kesim olmadı"));
+            m_wire->cancelCut();
+            pump();
+            if (machine == 0) dialogcheck::shoot(this, QStringLiteral("tel-secim-2"));
+            for (const QString &b : dialogcheck::clipped(this)) check(false, QStringLiteral("kesik: ") + b);
+            settleUndo();
+            check(!m_undo.empty() && m_undo.back().label == QStringLiteral("kesim seçimi"), QStringLiteral("kesim seçimi geri al adımı yok"));
+            check(nc::read(m_wire->ncText(), nc::Dialect::Wire).count(nc::Issue::Error) == 0, QStringLiteral("tıklanan kesimlerin programında hata"));
+            // Proje ve sıfır noktası: aynı kod
+            const QString nc = m_wire->ncText();
+            QTemporaryDir tmp;
+            check(saveProjectTo(tmp.filePath(QStringLiteral("a.telcam"))) && openProject(tmp.filePath(QStringLiteral("a.telcam"))) && m_wire->ncText() == nc, QStringLiteral("tıklanan kesimler projede saklanmadı"));
+            setZero({10, 10});
+            check(near(cutOf(1).entry, {10, 35}), QStringLiteral("sıfır değişince giriş yeri kaymadı"));
+            setZero(m_wire->drawingZero());
+            check(m_wire->ncText() == nc, QStringLiteral("sıfır geri gelince kod aynı değil"));
+            // Aynı şekil yeniden seçilince türü değişir, sil çıkarır; ağızlı ile açılı Sodick'te birlikte olmaz
+            beginCut(2);
+            m_wire->clickPreview({20, 50});
+            check((m_wire->cutStep() == Step::Start) == (machine == 1), QStringLiteral("ağızlı ile açılı kesim denetimi"));
+            m_wire->cancelCut();
+            m_wire->removeCuts({0});
+            check(m_wire->cutItems() == std::vector<int>({1, 8}), QStringLiteral("silinen kesim durdu"));
+            beginCut(2);
+            m_wire->setLandTp(45);
+            pump();
+            m_wire->clickPreview({20, 50});
+            m_wire->clickPreview({30, 45});
+            m_wire->hoverPreview({20.2, 45});
+            pump();
+            if (machine == 0) dialogcheck::shoot(this, QStringLiteral("tel-secim-3"));
+            for (const QString &b : dialogcheck::clipped(this)) check(false, QStringLiteral("kesik: ") + b);
+            m_wire->clickPreview({20, 45});
+            m_wire->cancelCut();
+            check(m_wire->cuts().size() == 3 && std::count_if(m_wire->cuts().begin(), m_wire->cuts().end(), [](const wire::Cut &c) { return c.item == 1 && c.relief && std::fabs(c.taper - 2) < 1e-9; }) == 1, QStringLiteral("ağızlı kesim olmadı"));
+            if (machine == 0) check(m_wire->ncText().contains(QStringLiteral("TP45.0;")), QStringLiteral("ağızlı kesimde TP 45 yazılmadı"));
+        }
+        // 4 eksen: tek çizimde önce üst, sonra alt şekil; simülasyonda NC telle yürür
+        for (int machine : {0, 1}) {
+            loadSample();
+            m_wire->setMachine(machine);
+            contourDemo(6);
+            pump();
+            if (machine == 0) dialogcheck::shoot(this, QStringLiteral("tel-ust-alt"));
+            for (const QString &b : dialogcheck::clipped(this)) check(false, QStringLiteral("kesik: ") + b);
+            contourDemo(7);
+            const wire::Settings s = m_wire->currentSettings();
+            check(int(s.machine) == machine && m_wire->cuts().size() == 1 && m_wire->cuts()[0].xyuv() && std::fabs(wire::partThickness(s) - 40) < 1e-6, QStringLiteral("iki şekilden 4 eksen çıkmadı"));
+            if (m_wire->cuts().empty()) continue;
             QPointF a, b;
             Polyline2D up;
-            up.pts = pd.upper();
+            up.pts = m_drawing.items[0].upper;
             up.bounds(a, b);
             check(std::hypot((a.x() + b.x()) / 2 - 25, (a.y() + b.y()) / 2 - 18) < 0.05, QStringLiteral("yan yana çizilen üst şekil altın ortasına gelmedi"));
-            pd.swapSides();
-            check(pd.ready() && pd.upperItem() == 0 && pd.lowItem() == 1, QStringLiteral("üst ile alt değişmedi"));
-            pd.swapSides();
-            if (machine == 0) show(&pd, QStringLiteral("tel-ust-alt"));
-            applyPair(pd);
-            m_wire->setMachine(machine);
-            const wire::Settings s = m_wire->currentSettings();
-            check(m_wire->cuts().size() == 1 && m_wire->cuts()[0].xyuv() && std::fabs(wire::partThickness(s) - 40) < 1e-6, QStringLiteral("iki şekilden 4 eksen çıkmadı"));
+            check(std::hypot(m_wire->cuts()[0].start.x() - 25, m_wire->cuts()[0].start.y() - 18) < 1e-6 && std::hypot(m_wire->cuts()[0].entry.x(), m_wire->cuts()[0].entry.y() - 18) < 0.02, QStringLiteral("4 eksende giriş tıklanan yer değil"));
             check(std::fabs((machine ? s.z2 - s.z1 : std::fabs(s.tp - s.tn)) - 40) < 1e-6, QStringLiteral("düzlemler kalınlığa gelmedi"));
             check(nc::read(m_wire->ncText(), nc::Dialect::Wire).count(nc::Issue::Error) == 0, QStringLiteral("iki şekil programında hata"));
+            {
+                QTemporaryDir tmp;
+                const QString nc = m_wire->ncText();
+                check(saveProjectTo(tmp.filePath(QStringLiteral("a.telcam"))) && openProject(tmp.filePath(QStringLiteral("a.telcam"))) && m_wire->ncText() == nc, QStringLiteral("4 eksen kesim projede saklanmadı"));
+            }
             if (WireSimDialog *sd = openSim()) {
                 check(sd->nc().text.join(QStringLiteral("\r\n")).trimmed() == m_wire->ncText().trimmed(), QStringLiteral("simülasyondaki kod programla aynı değil"));
                 for (int mode : {0, 1, 2, 3}) {
@@ -1714,7 +1371,7 @@ int TelWindow::selfTest() {
                 show(sd, QStringLiteral("tel-simulasyon-uv"));
                 delete sd;
             }
-            loadSample();
+            sample();
         }
         m_wire->restoreState(before);
         // Bağlama: kafanın girdiği pabuç bulunur, kaldırınca uyarı biter
@@ -1730,11 +1387,7 @@ int TelWindow::selfTest() {
             delete sd;
         }
         m_wire->setClamps({}, 50, 0.1);
-        const QJsonObject tpl = wireui::TemplateDialog::strip(m_wire->state());
-        check(!tpl.contains("items") && !tpl.contains("own") && tpl.contains("passes"), QStringLiteral("şablon içeriği"));
-        wireui::TemplateDialog td(m_wire->state(), this);
-        show(&td, QStringLiteral("tel-sablon"));
-        loadSample();
+        sample();
         m_wire->restoreState(keep);
         clearUndo();
     }
