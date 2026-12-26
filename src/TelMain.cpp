@@ -51,11 +51,20 @@ int main(int argc, char *argv[]) {
         if (shot + 3 < args.size()) w.selectFeatureGroup(args[shot + 3].toInt());
         if (qEnvironmentVariableIsSet("FURCAM_TABS")) w.wire()->setTabs(true);
         if (qEnvironmentVariableIsSet("FURCAM_TAPER")) w.wire()->setAxes(std::max(1, qEnvironmentVariableIntValue("FURCAM_TAPER")));  // 3: ağızlı matris
-        if (const int demo = qEnvironmentVariableIntValue("FURCAM_TELDEMO"); demo > 0) w.contourDemo(demo);  // 1 konturlar, 2 paso sırası, 3 kontur ayarı, 4 delikler
+        if (const int demo = qEnvironmentVariableIntValue("FURCAM_TELDEMO"); demo > 0) w.contourDemo(demo);  // 1 konturlar, 2 paso sırası, 3 kontur ayarı, 4 delikler, 5 bağlama, 6 üst ve alt şekilden 4 eksen
         if (const QString nc = qEnvironmentVariable("FURCAM_NCCHECK"); !nc.isEmpty()) w.openNcCheck(nc == QLatin1String("1") ? QString() : nc);
         if (const double at = qEnvironmentVariable("FURCAM_WIRESIM").toDouble(); at > 0)  // simülasyon penceresi, süresinin bu oranında
             if (WireSimDialog *d = w.openSim()) {
+                const QStringList opt = qEnvironmentVariable("FURCAM_WIRESIM_VIEW").split(QLatin1Char(','));
+                d->setGlass(!opt.contains(QStringLiteral("kati")));
+                d->setAngleColors(opt.contains(QStringLiteral("aci")));
+                d->setLines(opt.contains(QStringLiteral("tum")) ? WireSimDialog::All : opt.contains(QStringLiteral("satir")) ? WireSimDialog::PerLine : WireSimDialog::Dense);
+                for (int k = 1; k < 4; ++k)
+                    if (opt.contains(QStringList{QStringLiteral("ust"), QStringLiteral("on"), QStringLiteral("sag")}[k - 1])) d->look(k);
+                d->setFollow(opt.contains(QStringLiteral("izle")));
+                d->showClamps(opt.contains(QStringLiteral("baglama")));
                 d->setTime(d->total() * at);
+                if (opt.contains(QStringLiteral("m00"))) d->advance(d->total());  // sıradaki duruşta kalır
                 QTimer::singleShot(1500, d, [d, file] { d->grab().save(file + QStringLiteral(".sim.png")); });
             }
         QTimer::singleShot(qEnvironmentVariableIsSet("FURCAM_WIRESIM") ? 2500 : qEnvironmentVariableIsSet("FURCAM_NCCHECK") ? 7000 : 1200, &w, [&w, file] {

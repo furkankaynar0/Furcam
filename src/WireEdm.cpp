@@ -140,6 +140,143 @@ struct Ring {
 
 std::vector<QPointF> startNear(std::vector<QPointF> up, QPointF e, bool cw);
 
+// v'nin noktalarının p yolundan en büyük uzaklığı: eşlemede köşe kaybolmuş mu
+double lostFrom(const std::vector<QPointF> &v, const std::vector<QPointF> &p) {
+    double worst = 0;
+    for (const QPointF &q : v) {
+        double near = std::numeric_limits<double>::max();
+        for (size_t i = 1; i < p.size() && near > 1e-6; ++i) near = std::min(near, dist(closestOnSeg(p[i - 1], p[i], q), q));
+        worst = std::max(worst, near);
+    }
+    return worst;
+}
+
+// Birbirine benzemeyen iki halka: hiçbir köşe atlanmadan, telin boyunu en kısa tutan sıralı eşleme (dinamik programlama).
+// pairs: iki yöndeki en yakın karşılıklar; düz kenarların arası bunlarla bölünür.
+void alignRings(const Ring &L, const Ring &U, const std::vector<std::pair<double, double>> &pairs, std::vector<QPointF> &outL, std::vector<QPointF> &outU) {
+    std::vector<double> a, b;
+    for (const auto &[sl, su] : pairs) a.push_back(sl), b.push_back(su);
+    a.insert(a.end(), L.s.begin(), L.s.end());
+    b.insert(b.end(), U.s.begin(), U.s.end());
+    // Köşeler hep kalır, aralarındaki bölmeler çok sıksa seyrelir
+    const auto tidy = [](std::vector<double> &v, const std::vector<double> &keep) {
+        std::sort(v.begin(), v.end());
+        std::vector<double> out;
+        const double gap = v.size() > 2500 ? keep.back() / 1500 : 1e-5;
+        size_t k = 0;
+        for (double x : v) {
+            while (k < keep.size() && keep[k] < x - 1e-9) ++k;
+            const bool corner = k < keep.size() && std::fabs(keep[k] - x) <= 1e-9;
+            if (out.empty() || x - out.back() > (corner ? 1e-5 : gap)) out.push_back(x);
+        }
+        out.front() = 0;
+        if (keep.back() - out.back() > 1e-5) out.push_back(keep.back());
+        out.back() = keep.back();
+        v = std::move(out);
+    };
+    tidy(a, L.s);
+    tidy(b, U.s);
+    const size_t n = a.size(), m = b.size();
+    std::vector<QPointF> pa(n), pb(m);
+    for (size_t i = 0; i < n; ++i) pa[i] = L.at(a[i]);
+    for (size_t j = 0; j < m; ++j) pb[j] = U.at(b[j]);
+    const auto cost = [&](size_t i, size_t j) {
+        const QPointF d = pa[i] - pb[j];
+        return d.x() * d.x() + d.y() * d.y() + 1e-6;
+    };
+    std::vector<unsigned char> from(n * m, 0);  // 1 yalnız alt, 2 yalnız üst, 3 ikisi birden ilerledi
+    std::vector<double> prev(m), row(m);
+    for (size_t i = 0; i < n; ++i) {
+        for (size_t j = 0; j < m; ++j) {
+            const double here = cost(i, j), dl = i ? a[i] - a[i - 1] : 0, du = j ? b[j] - b[j - 1] : 0;
+            double best = i || j ? std::numeric_limits<double>::max() : 0;
+            unsigned char way = 0;
+            const auto tryFrom = [&](double base, double old, double len, double extra, unsigned char w) {
+                if (const double v = base + (old + here) / 2 * len * extra; v < best) best = v, way = w;
+            };
+            if (i && j) tryFrom(prev[j - 1], cost(i - 1, j - 1), dl + du, 1, 3);
+            if (i) tryFrom(prev[j], cost(i - 1, j), dl, 1.15, 1);
+            if (j) tryFrom(row[j - 1], cost(i, j - 1), du, 1.15, 2);
+            row[j] = best;
+            from[i * m + j] = way;
+        }
+        std::swap(prev, row);
+    }
+    std::vector<double> ka, kb, kt;
+    for (size_t i = n - 1, j = m - 1;;) {
+        ka.push_back(a[i]);
+        kb.push_back(b[j]);
+        const unsigned char w = from[i * m + j];
+        if (!w) break;
+        if (w & 1) --i;
+        if (w & 2) --j;
+    }
+    std::reverse(ka.begin(), ka.end());
+    std::reverse(kb.begin(), kb.end());
+    for (size_t k = 0; k < ka.size(); ++k) kt.push_back((ka[k] / L.len + kb[k] / U.len) / 2);
+
+    // Eşleme düğümden düğüme zıplar, duvar dalgalı çıkar: ilerleme yumuşatılır. Ortalama sırayı bozmaz, iki uç yerinde kalır
+    constexpr int kGrid = 3000, kHalf = 60;
+    const auto smooth = [&](const std::vector<double> &v) {
+        std::vector<double> g(kGrid + 1);
+        for (size_t i = 0, k = 1; i <= kGrid; ++i) {
+            const double t = double(i) / kGrid;
+            while (k + 1 < kt.size() && kt[k] < t) ++k;
+            const double w = kt[k] - kt[k - 1];
+            g[i] = v[k - 1] + (v[k] - v[k - 1]) * (w > 1e-15 ? std::clamp((t - kt[k - 1]) / w, 0.0, 1.0) : 1.0);
+        }
+        for (int pass = 0; pass < 2; ++pass) {
+            const auto at = [&](int i) { return i < 0 ? 2 * g[0] - g[size_t(-i)] : i > kGrid ? 2 * g[kGrid] - g[size_t(2 * kGrid - i)] : g[size_t(i)]; };
+            std::vector<double> out(g.size());
+            double sum = 0;
+            for (int i = -kHalf; i <= kHalf; ++i) sum += at(i);
+            for (int i = 0; i <= kGrid; ++i) {
+                out[size_t(i)] = sum / (2 * kHalf + 1);
+                sum += at(i + kHalf + 1) - at(i - kHalf);
+            }
+            for (size_t i = 1; i < out.size(); ++i) out[i] = std::max(out[i], out[i - 1]);
+            g = std::move(out);
+        }
+        g.front() = v.front();
+        g.back() = v.back();
+        return g;
+    };
+    const std::vector<double> ga = smooth(ka), gb = smooth(kb);
+    const auto value = [&](const std::vector<double> &g, double x) {  // x: ızgara konumu
+        const size_t i = std::min<size_t>(kGrid - 1, size_t(std::max(0.0, x)));
+        return g[i] + (g[i + 1] - g[i]) * (x - double(i));
+    };
+    const auto where = [&](const std::vector<double> &g, double v) {
+        const size_t i = std::clamp<size_t>(size_t(std::lower_bound(g.begin(), g.end(), v) - g.begin()), 1, kGrid);
+        const double w = g[i] - g[i - 1];
+        return double(i - 1) + (w > 1e-15 ? std::clamp((v - g[i - 1]) / w, 0.0, 1.0) : 1.0);
+    };
+    // İki şeklin köşeleri aynı ilerleme üstünde sıralanır: hiçbiri atlanmaz
+    std::vector<std::pair<double, std::pair<double, double>>> knots;
+    for (size_t i = 1; i + 1 < L.s.size(); ++i) {
+        const double x = where(ga, L.s[i]);
+        knots.push_back({x, {L.s[i], value(gb, x)}});
+    }
+    for (size_t j = 1; j + 1 < U.s.size(); ++j) {
+        const double x = where(gb, U.s[j]);
+        knots.push_back({x, {value(ga, x), U.s[j]}});
+    }
+    std::stable_sort(knots.begin(), knots.end(), [](const auto &p, const auto &q) { return p.first < q.first; });
+    outL = {L.p.front()};
+    outU = {U.p.front()};
+    double la = 0, lb = 0;
+    for (const auto &[x, k] : knots) {
+        const double sa = std::max(la, k.first), sb = std::max(lb, k.second);
+        if (sa - la < 1e-5 && sb - lb < 1e-5) continue;
+        outL.push_back(L.at(sa));
+        outU.push_back(U.at(sb));
+        la = sa;
+        lb = sb;
+    }
+    outL.push_back(L.p.back());
+    outU.push_back(U.p.back());
+}
+
 // Alt (entry'den başlayan, aynı yönde) ve üst halkayı eşle: köşeler iki taraftan da korunur,
 // üst parametre hep ileri gider (tel bükülmez).
 void syncRings(const std::vector<QPointF> &lowerClosed, const std::vector<QPointF> &uc, std::vector<QPointF> &outL, std::vector<QPointF> &outU) {
@@ -173,6 +310,8 @@ void syncRings(const std::vector<QPointF> &lowerClosed, const std::vector<QPoint
         outU.back() = U.p.back();
         if (lastL < L.len - 1e-5) { outL.push_back(L.p.back()); outU.push_back(U.p.back()); }
     }
+    // Karşılıklar çapraz düşünce (köşeli alt, yuvarlak üst) yukarıdaki sıralama köşe atlar: o zaman hepsini koruyan eşleme
+    if (std::max(lostFrom(L.p, outL), lostFrom(U.p, outU)) > 0.002) alignRings(L, U, pairs, outL, outU);
 }
 
 // Kontur başka bir kapalı konturun içinde mi (iç kontur / matris)
@@ -1051,9 +1190,9 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
         L << QStringLiteral("(ESTIMATED CYCLE TIME %1 MINS)").arg(total, 0, 'f', 1);
     }
     int n = ec ? 1 : 10;
-    int run = 0, seg = -1;  // yazılan satırın yeri (kaldığı yerden devam)
+    int run = 0, seg = -1, pt = -1;  // yazılan satırın yeri (kaldığı yerden devam, simülasyon)
     auto N = [&](const QString &t) {
-        if (marks) marks->push_back({n, run, seg});
+        if (marks) marks->push_back({n, run, seg, pt});
         L << QStringLiteral("N%1 %2").arg(n).arg(t);
         n += ec ? 1 : 10;
     };
@@ -1123,7 +1262,7 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
         const int base = techs.base(own);
         const QString op = techs.name(base, s);
         const bool taper = !taperCode(c.taper, false, own.cw).isEmpty();
-        seg = -1;
+        seg = pt = -1;
         const bool uv = c.xyuv(), dual = uv && s.dualFormat == 0;
         const QString mode = uv ? QStringLiteral("4 AXIS") : taper ? QStringLiteral("TAPER") : QStringLiteral("2 AXIS");
         figure(c, k0, c.open ? Fig::Cut : Fig::Full);
@@ -1136,9 +1275,9 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
         aicOpen(k0);
         if (k0 == 1) N(QStringLiteral("T84"));
         auto emitSegs = [&](const std::vector<Seg> &segs, QPointF p, bool contour = false) {
-            if (contour) seg = -1;
+            if (contour) seg = pt = -1;
             for (const Seg &sg : segs) {
-                if (contour) ++seg;
+                if (contour) pt = ++seg;
                 N(moveOf(sg, p));
                 p = sg.end;
             }
@@ -1187,17 +1326,19 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
             if (dual) {
                 QPointF pa = left.front(), pb = right.front();
                 for (const DualSeg &q : c.dual) {
+                    ++pt;
                     const Seg &l = topFirst ? q.up : q.low, &w = topFirst ? q.low : q.up;
                     pair(l, pa, w, pb);
                     pa = l.end;
                     pb = w.end;
                 }
             } else if (uv) {
-                for (size_t i = 1; i < c.lower.size(); ++i) lineUV(QString(), c.lower[i], c.upper[i]);
+                for (size_t i = 1; i < c.lower.size(); ++i) pt = int(i) - 1, lineUV(QString(), c.lower[i], c.upper[i]);
             } else {
                 emitSegs(c.segs, c.entry, true);
             }
             seg = int(c.segs.size());
+            ++pt;
             if (c.comp) N(QStringLiteral("H%1").arg(no(base)));
             if (tilted) N(QStringLiteral("A0.0"));
             const QPointF end = c.open ? c.finish : c.start;
@@ -1231,7 +1372,7 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
         for (int k = k0; k <= k1; ++k) {
             if (k > k0) {
                 ++run;
-                seg = -1;
+                seg = pt = -1;
                 figure(c, k, c.open ? Fig::Cut : Fig::Full);
                 N(QStringLiteral("(%1 PROFILING OF %2-CUT%3)").arg(mode, op).arg(k));
             }
@@ -1256,7 +1397,7 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
             const int base = techs.base(own);
             const bool taper = !taperCode(c.taper, false, r.cw).isEmpty();
             run = i;
-            seg = -1;
+            seg = pt = -1;
             // Tek gözde son ince paso tel takılıyken deliğe döner: bağ aynı telle kesilir (TRMN1)
             const bool same = i > 0 && stopBefore(r) && pr.runs[size_t(i) - 1].cut == r.cut && dist(pr.runs[size_t(i) - 1].out, r.from) < 1e-6;
             if (pr.day > 0 && i == pr.day) {
@@ -1294,7 +1435,7 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
             }
             const auto path = [&](const std::vector<Seg> &segs, QPointF p, bool contour = false) {
                 for (const Seg &sg : segs) {
-                    if (contour) ++seg;
+                    if (contour) pt = ++seg;
                     N(moveOf(sg, p));
                     p = sg.end;
                 }
@@ -1310,7 +1451,7 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
             const bool corner = s.corner > 0 && r.pass == 1;
             if (corner) N(QStringLiteral("G104 X%1").arg(num(s.corner)));
             path(r.segs, r.on, true);
-            seg = int(r.segs.size());
+            seg = pt = int(r.segs.size());
             const bool stopOnCut = r.stop && (r.tab || r.custom);  // tel kesim yerindeyken durur
             if (stopOnCut) N(QStringLiteral("M00"));
             N(QStringLiteral("H%1").arg(no(base)));
@@ -1350,9 +1491,9 @@ QString postMitsubishi(const std::vector<Cut> &cuts, const Settings &s, std::vec
         for (size_t k = 0; techs.list[g].comp && k < q.skims.size(); ++k) L << QStringLiteral("H%1=%2 ").arg(b + int(k) + 2).arg(numFx(q.skims[k].off + s.offAdjust));
     }
     int n = 1;
-    int run = 0, seg = -1;  // yazılan satırın yeri (kaldığı yerden devam)
+    int run = 0, seg = -1, pt = -1;  // yazılan satırın yeri (kaldığı yerden devam, simülasyon)
     auto N = [&](const QString &t) {
-        if (marks) marks->push_back({n, run, seg});
+        if (marks) marks->push_back({n, run, seg, pt});
         L << QStringLiteral("N%1 %2").arg(n, 4, 10, QLatin1Char('0')).arg(t);
         n += 2;
     };
@@ -1380,7 +1521,7 @@ QString postMitsubishi(const std::vector<Cut> &cuts, const Settings &s, std::vec
         const Settings &own = c.of(s);
         const int base = techs.base(own);
         const bool taper = std::fabs(c.taper) > 1e-6, word = taper && s.taperFormat == 0;
-        seg = -1;
+        seg = pt = -1;
         const bool uv = c.xyuv();
         if (!c.cont || k0 > 1) {
             if (!first) N(QStringLiteral("G00%1 ").arg(xy(c.start)));
@@ -1407,9 +1548,9 @@ QString postMitsubishi(const std::vector<Cut> &cuts, const Settings &s, std::vec
         else if (dl > 1e-6) ex = c.entry + (c.start - c.entry) * (std::min(s.exitBack, dl) / dl);
         if (uv) exUp = ex + (c.upper.front() - c.lower.front());
         auto emitSegs = [&](const std::vector<Seg> &segs, QPointF p, bool contour = false) {
-            if (contour) seg = -1;
+            if (contour) seg = pt = -1;
             for (const Seg &sg : segs) {
-                if (contour) ++seg;
+                if (contour) pt = ++seg;
                 if (sg.arc) {
                     QString t = (sg.cw ? QStringLiteral("G02") : QStringLiteral("G03")) + xy(sg.end);
                     const double i = sg.center.x() - p.x(), j = sg.center.y() - p.y();
@@ -1434,14 +1575,15 @@ QString postMitsubishi(const std::vector<Cut> &cuts, const Settings &s, std::vec
             if (taper && !word) N(taperCode(c.taper, true, own.cw) + QStringLiteral(" "));
             if (uv) {
                 N(QStringLiteral("%1G01%2%3 ").arg(comp, xyuv(c.lower.front(), c.upper.front()), hs));
-                for (size_t i = 1; i < c.lower.size(); ++i) N(QStringLiteral("G01%1 ").arg(xyuv(c.lower[i], c.upper[i])));
+                for (size_t i = 1; i < c.lower.size(); ++i) pt = int(i) - 1, N(QStringLiteral("G01%1 ").arg(xyuv(c.lower[i], c.upper[i])));
+                ++pt;
                 return;
             }
             const QPointF first = c.lead.empty() ? c.entry : c.lead.front().end;
             N(QStringLiteral("%1G01%2%3%4 ").arg(comp, xy(first), as, hs));
             if (c.lead.size() > 1) emitSegs(std::vector<Seg>(c.lead.begin() + 1, c.lead.end()), first);
             emitSegs(c.segs, c.entry, true);
-            seg = int(c.segs.size());
+            seg = pt = int(c.segs.size());
         };
         QString exPre = c.comp ? QStringLiteral("G40 ") : QString();
         if (taper && !word) exPre += QStringLiteral("G50 ");
@@ -1452,7 +1594,7 @@ QString postMitsubishi(const std::vector<Cut> &cuts, const Settings &s, std::vec
         for (int k = k0; k <= k1; ++k) {
             if (k > k0) {
                 ++run;
-                seg = -1;
+                seg = pt = -1;
                 conditions(k);
             }
             loop(k);
@@ -1478,7 +1620,7 @@ QString postMitsubishi(const std::vector<Cut> &cuts, const Settings &s, std::vec
             const int base = techs.base(own);
             const bool taper = std::fabs(c.taper) > 1e-6, word = taper && s.taperFormat == 0;
             run = i;
-            seg = -1;
+            seg = pt = -1;
             if (pr.day > 0 && i == pr.day) {
                 N(QStringLiteral("M00 "));
                 N(dayNote(pr));
@@ -1506,7 +1648,7 @@ QString postMitsubishi(const std::vector<Cut> &cuts, const Settings &s, std::vec
             N(QStringLiteral("M80 M82 M84"));
             const auto path = [&](const std::vector<Seg> &segs, QPointF p, bool contour = false) {
                 for (const Seg &sg : segs) {
-                    if (contour) ++seg;
+                    if (contour) pt = ++seg;
                     if (sg.arc) {
                         QString t = (sg.cw ? QStringLiteral("G02") : QStringLiteral("G03")) + xy(sg.end);
                         const double ci = sg.center.x() - p.x(), cj = sg.center.y() - p.y();
@@ -1525,7 +1667,7 @@ QString postMitsubishi(const std::vector<Cut> &cuts, const Settings &s, std::vec
             N(QStringLiteral("%1 G01%2%3 H%4 ").arg(r.right ? QStringLiteral("G42") : QStringLiteral("G41"), xy(in), word ? taperWord(c.taper, r.cw, s) : QString()).arg(base + r.pass));
             if (r.lead.size() > 1) path(std::vector<Seg>(r.lead.begin() + 1, r.lead.end()), in);
             path(r.segs, r.on, true);
-            seg = int(r.segs.size());
+            seg = pt = int(r.segs.size());
             const bool stopOnCut = r.stop && (r.tab || r.custom);  // tel kesim yerindeyken durur
             if (stopOnCut) N(QStringLiteral("M00 "));
             N(QStringLiteral("G40 %1G01%2%3 ").arg(taper && !word ? QStringLiteral("G50 ") : QString(), xy(r.out), word ? QStringLiteral(" A0.") : QString()));
