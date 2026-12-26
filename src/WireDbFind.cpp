@@ -17,7 +17,7 @@ QString csvPath(bool sodick) {
     QDir().mkpath(dir);
     const QString name = sodick ? QStringLiteral("/tel-kosul-sodick.csv") : QStringLiteral("/tel-kosul-mitsubishi.csv");
     const QString file = dir + name, own = QStringLiteral(":/ozel") + name;  // programa gömülü tablo (varsa) ilk seferde yerine konur
-    if (QFile::exists(own) && !ready(file)) {
+    if (QFile::exists(own) && !ready(file, sodick)) {
         QFile::remove(file);
         QFile::copy(own, file);
         QFile::setPermissions(file, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
@@ -25,11 +25,11 @@ QString csvPath(bool sodick) {
     return file;
 }
 
-bool ready(const QString &csv) {
+bool ready(const QString &csv, bool sodick) {
     QFile f(csv);
     if (!f.open(QIODevice::ReadOnly)) return false;
     f.readLine();
-    return f.readLine().contains(";a_deg;");
+    return f.readLine().contains(sodick ? ";aic" : ";a_deg;");
 }
 
 QStringList roots() {
@@ -124,7 +124,7 @@ void Finder::start(const QStringList &where) {
         if (f.lastModified().secsTo(QDateTime::currentDateTime()) > 6 * 3600) QFile::remove(f.absoluteFilePath());
     m_roots = where;
     for (bool sodick : {true, false})
-        if (!ready(csvPath(sodick))) m_todo << sodick;
+        if (!ready(csvPath(sodick), sodick)) m_todo << sodick;
     next();
 }
 
@@ -164,9 +164,9 @@ void Finder::importFile(bool sodick, const QString &mdb) {
         QProcess *p = m_proc;
         m_proc = nullptr;
         p->disconnect(this);
-        bool ok = exported(p) && ready(tmp);
+        bool ok = exported(p) && ready(tmp, sodick);
         p->deleteLater();
-        if (ok && !ready(out)) {  // bu arada elle aktarıldıysa o kalır
+        if (ok && !ready(out, sodick)) {  // bu arada elle aktarıldıysa o kalır
             QFile::remove(out);
             ok = QFile::rename(tmp, out);
         }

@@ -341,6 +341,7 @@ Kesim değerleri malzemeye, tele, kalınlığa ve kafaların parçaya uzaklığ�
 - Parça kalınlığını değiştirince koşul tablodaki en yakın kalınlığa geçer. Elle değer yazdıysan üstüne yazılmaz.
 - **Program biçimi:** G54'süz (varsayılan) ya da G54'lü yazılır. Üstteki C ve H satırları ikisinde aynıdır.
 - **Köşe stratejisi:** kaba pasoda G104 X yazar, çıkıştan sonra G105 ile kapatır.
+- **BSA (tel aşınma telafisi):** açınca QAIC satırı yazılır, kesim bitince G149G249 ile kapanır. Değerler tablodan gelir.
 - **A °:** dik kesimde açı telafisi, tablodan gelir. 0 ise yazılmaz.
 - **Mitsubishi FX30:** tablo FXG. Kafa durumu bu tabloda yazmaz, onun yerine koşul türünü (STD, ACU, SPD, MSP, FMC) satırdan seç. E, F ve H tablodan gelir.
 - Sodick'te süre tahmini de tablodaki kesim hızından hesaplanır.

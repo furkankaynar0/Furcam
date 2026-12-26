@@ -121,7 +121,7 @@ private:
 
     const Drawing2D &m_drawing;
     QComboBox *m_machine, *m_kind, *m_dir;
-    QLineEdit *m_name, *m_c0;
+    QLineEdit *m_name, *m_c0, *m_aic;
     QDoubleSpinBox *m_lead, *m_angle, *m_h0, *m_tp, *m_tn;
     QDoubleSpinBox *m_z1, *m_z2, *m_z5, *m_back, *m_rate;
     QCheckBox *m_core;
@@ -146,7 +146,7 @@ private:
     QCheckBox *m_noCore;
     QCheckBox *m_tabs2, *m_tabSkims;   // tutma bağı
     QDoubleSpinBox *m_tabLen;
-    QCheckBox *m_alt, *m_taperFlip, *m_corner;
+    QCheckBox *m_alt, *m_taperFlip, *m_corner, *m_bsa;
     QDoubleSpinBox *m_cornerX;
     QComboBox *m_dualFormat, *m_taperFormat, *m_sodickStyle;
     // Kontura özel ayarlar ve paso sırası

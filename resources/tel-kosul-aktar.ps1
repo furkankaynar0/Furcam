@@ -19,7 +19,7 @@ try {
     $sql = @"
 SELECT s.Sequence_PK, m.Description_DS AS MachName, s.Tech_Name, mat.Description_DS AS MatName,
        w.Wire_Type, w.Wire_Diameter, w.Description_DS AS WireName, s.Part_Thickness, s.Number_of_Cuts,
-       s.Nozzle_Characteristics, s.Cutting_Characteristics, s.Surface_Finish, s.Ra,
+       s.Nozzle_Characteristics, s.Cutting_Characteristics, s.Surface_Finish, s.Ra, __AIC__,
        c.Cut_number, c.Offset_Value, c.Offset_Register, c.Power_Register, c.Feedrate, c.MC_Dependant_Ints, c.MC_Dependant_Strings, __EXTRA__
 FROM ((((Cut AS c INNER JOIN [Sequence] AS s ON c.[Sequence] = s.Sequence_PK)
         INNER JOIN Machine AS m ON s.Machine = m.Machine_PK)
@@ -37,7 +37,11 @@ ORDER BY s.Sequence_PK, c.Cut_number
     $extra = "c.Angle_Compensation, c.MC_Dependant_Reals"
     $have = @($cn.GetOleDbSchemaTable([System.Data.OleDb.OleDbSchemaGuid]::Columns, @($null, $null, "Cut", $null)) | ForEach-Object { $_["COLUMN_NAME"] })
     if (-not ($have -contains "Angle_Compensation" -and $have -contains "MC_Dependant_Reals")) { $extra = "NULL AS Angle_Compensation, NULL AS MC_Dependant_Reals" }
-    $cmd.CommandText = $sql.Replace("__EXTRA__", $extra).Replace("__WHERE__", [string]::Join(" OR ", @($pats | ForEach-Object { "m.Description_DS LIKE ?" })))
+    # BSA (QAIC) değerleri Sequence.MC_Sequence_Strings'in ilk parçasında: 2 '0.1250|002.0|..' '005100'
+    $aic = "s.MC_Sequence_Strings"
+    $haveSeq = @($cn.GetOleDbSchemaTable([System.Data.OleDb.OleDbSchemaGuid]::Columns, @($null, $null, "Sequence", $null)) | ForEach-Object { $_["COLUMN_NAME"] })
+    if (-not ($haveSeq -contains "MC_Sequence_Strings")) { $aic = "NULL AS MC_Sequence_Strings" }
+    $cmd.CommandText = $sql.Replace("__AIC__", $aic).Replace("__EXTRA__", $extra).Replace("__WHERE__", [string]::Join(" OR ", @($pats | ForEach-Object { "m.Description_DS LIKE ?" })))
     $i = 0
     foreach ($p in $pats) { [void]$cmd.Parameters.AddWithValue("p$i", $p); $i++ }
     $r = $cmd.ExecuteReader()
@@ -47,12 +51,14 @@ ORDER BY s.Sequence_PK, c.Cut_number
     function Num($v) { if ($v -is [DBNull] -or $null -eq $v) { return "" }; return ([double]$v).ToString("0.######", $inv) }
     $sw = New-Object System.IO.StreamWriter($part, $false, (New-Object System.Text.UTF8Encoding($false)))
     $sw.WriteLine("FURCAM-TEL-KOSUL;1")
-    $sw.WriteLine("seq;machine;tech;material;wire_type;wire_dia_mm;wire;thickness_mm;cuts;nozzle;cutchar;surface;ra;cut_no;offset_mm;h;e;feed_mm_min;cond;ints;a_deg;reals")
+    $sw.WriteLine("seq;machine;tech;material;wire_type;wire_dia_mm;wire;thickness_mm;cuts;nozzle;cutchar;surface;ra;cut_no;offset_mm;h;e;feed_mm_min;cond;ints;a_deg;reals;aic")
     $n = 0
     while ($r.Read()) {
         $cond = Clean $r["MC_Dependant_Strings"]
         $q = $cond.IndexOf("'")
         if ($q -ge 0) { $cond = $cond.Substring($q + 1).Trim("'", " ") } else { $cond = "" }
+        $aicv = (Clean $r["MC_Sequence_Strings"]).Split("'")
+        $aicv = if ($aicv.Count -gt 1 -and $aicv[1] -match "^[0-9.|]+$") { $aicv[1] } else { "" }
         $dia = [double]$r["Wire_Diameter"]
         if ($dia -lt 0.01) { $dia = $dia * 1000.0 }
         $fields = @(
@@ -61,7 +67,7 @@ ORDER BY s.Sequence_PK, c.Cut_number
             (Clean $r["Number_of_Cuts"]), (Clean $r["Nozzle_Characteristics"]), (Clean $r["Cutting_Characteristics"]),
             (Clean $r["Surface_Finish"]), (Num $r["Ra"]), (Clean $r["Cut_number"]), (Mm $r["Offset_Value"]),
             (Clean $r["Offset_Register"]), (Clean $r["Power_Register"]), (Mm $r["Feedrate"]), $cond, (Clean $r["MC_Dependant_Ints"]),
-            (Num $r["Angle_Compensation"]), (Clean $r["MC_Dependant_Reals"]))
+            (Num $r["Angle_Compensation"]), (Clean $r["MC_Dependant_Reals"]), $aicv)
         $sw.WriteLine([string]::Join(";", $fields))
         $n++
     }

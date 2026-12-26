@@ -46,6 +46,7 @@ struct ContourSettings {
     double offApproach = 0.01;  // H000 (giriş telafisi, mm)
     double offCut = 0.145;      // H001 (kesim telafisi, mm: tel yarıçapı + kıvılcım aralığı)
     double tiltCut = 0;         // Sodick: kaba pasoda dik kesimin açı telafisi (derece): G42 G52 .. A0.002 .. A0.0 G40 G50
+    QString aic;                // Sodick BSA: QAIC(2,1, ...) içindeki değerler, virgülle ("0.1250,002.0,..."); boş: tabloda yok
     std::vector<Pass> skims;    // boşsa tek paso
     bool alternate = false;     // ince pasolar gidiş dönüş: çift pasolar ters yönde (tutma bağında zaten öyledir)
     bool stopForCore = true;    // kaba pasodan sonra M00: göbeği (düşen parçayı) almak için
@@ -112,6 +113,8 @@ struct Settings : ContourSettings {
     int sodickStyle = 0;
     // Sodick köşe stratejisi: kaba pasoda G104 X<değer> .. G105 (50x50 örneği: X1.0); 0 kapalı
     double corner = 0;
+    // Sodick BSA (tel aşınma telafisi, 10X10 örneği): H satırlarından sonra QAIC(2,1,..), son T85'ten sonra G149G249
+    bool bsa = false;
     // Mitsubishi konik: 0 açı hareket satırında (G41 G01 X Y A1. H1), 1 ayrı satırda G51 / G52 A
     int taperFormat = 0;
     bool taperFlip = false;   // Mitsubishi A'nın işareti ters (denemede tel öbür yana yatarsa)
@@ -295,6 +298,7 @@ struct CondPass {
 struct Recipe {
     int seq = 0;
     QString machine, tech, material, wire, nozzle, cutChar, surface;
+    QString aic;        // MC_Sequence_Strings'in ilk parçası, virgülle; boş ya da hepsi sıfırsa yok
     int wireType = 0;
     double wireDia = 0, thickness = 0, ra = 0;
     int cuts = 0;

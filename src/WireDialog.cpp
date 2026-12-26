@@ -595,8 +595,16 @@ WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(pare
     m_cornerX = dspin(0.1, 99, 2, 0.1, QString());
     sf->addRow(m_corner);
     sf->addRow(QStringLiteral("G104 X değeri"), m_cornerX);
+    m_bsa = new QCheckBox(QStringLiteral("BSA (tel aşınma telafisi)"));
+    m_bsa->setToolTip(QStringLiteral("H satırlarından sonra QAIC(2,1,..), kesim bitince G149G249 yazılır."));
+    m_aic = new QLineEdit;
+    m_aic->setFont(mono);
+    m_aic->setPlaceholderText(QStringLiteral("Koşul tablosundan gelir"));
+    m_aic->setToolTip(QStringLiteral("QAIC(2,1, ..) içindeki 9 değer. Koşul tablosunda satır seçince dolar."));
+    sf->addRow(m_bsa);
+    sf->addRow(QStringLiteral("QAIC değerleri"), m_aic);
     m_dualFormat = new QComboBox;
-    m_dualFormat->addItems({QStringLiteral("G141 / G142, iki yol \" : \" ile"), QStringLiteral("G74, X Y U V (EdgeCAM)")});
+    m_dualFormat->addItems({QStringLiteral("G141 / G142, iki yol \" : \" ile"), QStringLiteral("G74, X Y U V")});
     m_dualFormat->setToolTip(QStringLiteral("Üstü altı farklı kesimde programın yazılışı. İlki Sodick'in kendi programının (IntelliQvic) çıktısı gibidir."));
     sf->addRow(QStringLiteral("4 eksen yazılışı"), m_dualFormat);
     cl->addWidget(m_sodick);
@@ -688,10 +696,10 @@ WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(pare
     for (QDoubleSpinBox *b : {m_taper, m_land}) connect(b, qOverload<double>(&QDoubleSpinBox::valueChanged), this, re);
     connect(m_noCore, &QCheckBox::toggled, this, re);
     m_preview->onPick = [this](QPointF w, bool right, bool twice) { previewClick(w, right, twice); };
-    for (QLineEdit *e : {m_name, m_c0}) connect(e, &QLineEdit::textChanged, this, re);
+    for (QLineEdit *e : {m_name, m_c0, m_aic}) connect(e, &QLineEdit::textChanged, this, re);
     for (QDoubleSpinBox *sp : {m_cornerX, m_leadR, m_noCoreDia, m_noCoreStep, m_adj, m_lead, m_angle, m_h0, m_tp, m_tn, m_z1, m_z2, m_z5, m_back, m_rate})
         connect(sp, qOverload<double>(&QDoubleSpinBox::valueChanged), this, re);
-    for (QCheckBox *c : {m_core, m_alt, m_taperFlip, m_tabs2, m_tabSkims, m_corner}) connect(c, &QCheckBox::toggled, this, re);
+    for (QCheckBox *c : {m_core, m_alt, m_taperFlip, m_tabs2, m_tabSkims, m_corner, m_bsa}) connect(c, &QCheckBox::toggled, this, re);
     connect(m_tabLen, qOverload<double>(&QDoubleSpinBox::valueChanged), this, re);
     connect(m_list, &QListWidget::itemChanged, this, re);
     // Elle yazılan değer tablodan ayrılır: kalınlık değişince üstüne yazılmaz
@@ -1031,6 +1039,8 @@ wire::Settings WireDialog::settings() const {
     s.dualFormat = m_dualFormat->currentIndex();
     s.taperFormat = m_taperFormat->currentIndex();
     s.sodickStyle = m_sodickStyle->currentIndex();
+    s.bsa = m_bsa->isChecked();
+    s.aic = m_aic->text().simplified();
     s.corner = m_corner->isChecked() ? m_cornerX->value() : 0;
     s.taperFlip = m_taperFlip->isChecked();
     s.areaRate = m_rate->value();
@@ -1106,6 +1116,8 @@ void WireDialog::loadSettings() {
     m_taperFormat->setCurrentIndex(q.value(QStringLiteral("taperFormat"), 0).toInt());
     m_taperFlip->setChecked(q.value(QStringLiteral("taperFlip"), false).toBool());
     m_sodickStyle->setCurrentIndex(q.value(QStringLiteral("sodickStyle"), 1).toInt());
+    m_bsa->setChecked(q.value(QStringLiteral("bsa"), false).toBool());
+    m_aic->setText(q.value(QStringLiteral("aic")).toString());
     m_corner->setChecked(q.value(QStringLiteral("corner"), false).toBool());
     m_cornerX->setValue(q.value(QStringLiteral("cornerX"), 1.0).toDouble());
     m_holeDia = q.value(QStringLiteral("holeDia"), d.holeDia).toDouble();
@@ -1203,6 +1215,8 @@ void WireDialog::saveSettings() {
     q.setValue(QStringLiteral("taperFormat"), m_taperFormat->currentIndex());
     q.setValue(QStringLiteral("taperFlip"), m_taperFlip->isChecked());
     q.setValue(QStringLiteral("sodickStyle"), m_sodickStyle->currentIndex());
+    q.setValue(QStringLiteral("bsa"), m_bsa->isChecked());
+    q.setValue(QStringLiteral("aic"), m_aic->text());
     q.setValue(QStringLiteral("corner"), m_corner->isChecked());
     q.setValue(QStringLiteral("cornerX"), m_cornerX->value());
     q.setValue(QStringLiteral("holeDia"), m_holeDia);
@@ -1241,6 +1255,8 @@ QJsonObject WireDialog::state() const {
     o["taperFormat"] = m_taperFormat->currentIndex();
     o["taperFlip"] = m_taperFlip->isChecked();
     o["sodickStyle"] = m_sodickStyle->currentIndex();
+    o["bsa"] = m_bsa->isChecked();
+    o["aic"] = m_aic->text();
     o["corner"] = m_corner->isChecked();
     o["cornerX"] = m_cornerX->value();
     o["db"] = QJsonObject{{"table", m_dbPick.table}, {"mat", m_dbPick.mat}, {"wire", m_dbPick.wire}, {"thick", m_dbPick.thick}, {"head", m_dbPick.head},
@@ -1319,6 +1335,8 @@ void WireDialog::restoreState(const QJsonObject &o) {
     m_alt->setChecked(o.value("alternate").toBool());
     combo(m_dualFormat, "dualFormat"); combo(m_taperFormat, "taperFormat");
     if (o.contains("taperFlip")) m_taperFlip->setChecked(o.value("taperFlip").toBool());
+    m_bsa->setChecked(o.value("bsa").toBool());
+    m_aic->setText(o.value("aic").toString());
     m_corner->setChecked(o.value("corner").toBool());
     num(m_cornerX, "cornerX");
     m_sodickStyle->setCurrentIndex(std::clamp(o.value("sodickStyle").toInt(1), 0, 1));
@@ -1377,7 +1395,7 @@ void WireDialog::machineChanged() {
     // Koşul, ofset ve yön tezgaha aittir: kontura özel ayarlar yeni tezgahın genel değerlerini alır
     const wire::Settings s = settings();
     for (auto &[i, c] : m_own) {
-        c.condApproach = s.condApproach; c.condCut = s.condCut; c.eCode = s.eCode; c.feed = s.feed;
+        c.aic = s.aic; c.condApproach = s.condApproach; c.condCut = s.condCut; c.eCode = s.eCode; c.feed = s.feed;
         c.offApproach = s.offApproach; c.offCut = s.offCut; c.skims = s.skims; c.cw = s.cw;
     }
     rebuild();
@@ -1594,6 +1612,8 @@ void WireDialog::applyDbRecipe() {
     m_loading = true;
     if (s.machine == wire::Machine::Sodick) {
         m_c0->setText(s.condApproach);
+        m_aic->setText(s.aic);
+        m_aic->setCursorPosition(0);
         m_h0->setValue(s.offApproach);
     }
     m_rate->setValue(s.areaRate);
@@ -1719,6 +1739,7 @@ void WireDialog::rebuild() {
         info += QStringLiteral(" (gece %1, bağlar %2)").arg(wireui::minutesText(program.nightMin), wireui::minutesText(program.dayMin));
         if (day) notes << QStringLiteral("%1 konturda bağ bırakılamıyor (4 eksen, ağızlı kesim ya da çizgi üstü): bağlarla birlikte gündüz kesilir.").arg(day);
     }
+    if (s.machine == wire::Machine::Sodick && s.bsa && !m_nc.contains(QLatin1String("QAIC("))) notes << QStringLiteral("BSA açık ama değeri yok, programa yazılmadı: Koşullar'da tablodan satır seç.");
     info += QStringLiteral(". Koordinatlar X0 Y0 noktasına göre.");
     const bool step = s.axes == wire::Axes::Step;
     m_taper->setEnabled(s.axes == wire::Axes::Taper || step);

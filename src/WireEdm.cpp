@@ -877,7 +877,16 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
         L << hLine(b, q.offApproach, name + QStringLiteral("-APPROACH")) << hLine(b + 1, q.offCut + s.offAdjust, name + QStringLiteral("-CUT1"));
         for (size_t k = 0; techs.list[g].comp && k < q.skims.size(); ++k) L << hLine(b + int(k) + 2, q.skims[k].off + s.offAdjust, QStringLiteral("%1-CUT%2").arg(name).arg(k + 2));
     }
-    L << QStringLiteral("()") << QStringLiteral("()");
+    L << QStringLiteral("()");
+    // BSA: ilk kesilecek konturun değerleri başta, değerleri farklı kontur gelince kabasından önce yenilenir
+    const auto aicLine = [](const QString &v) { return QStringLiteral("QAIC(2,1,%1)").arg(v); };
+    QString aicNow;
+    if (s.bsa) {
+        for (size_t g = 0; g < techs.list.size() && aicNow.isEmpty(); ++g) aicNow = techs.list[g].s->aic;
+        if (!aicNow.isEmpty()) L << aicLine(aicNow);
+    }
+    const bool bsa = !aicNow.isEmpty();
+    L << QStringLiteral("()");
     if (ec) {
         double total = 0;
         for (double m : (custom ? *custom : schedule(cuts, s)).minutes) total += m;
@@ -921,6 +930,11 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
     // Dik kesimin açı telafisi: G41 / G42 satırında G52 (ya da G51), koşuldan sonra A, çıkışta A0.0 ve G50
     const auto tiltOf = [](const Settings &q, int k) { return k == 1 ? q.tiltCut : k >= 2 && size_t(k - 2) < q.skims.size() ? q.skims[size_t(k) - 2].tilt : 0.0; };
     const auto tiltWord = [](double a, bool cw) { return std::fabs(a) < 1e-6 ? QString() : taperCode(a, false, cw).section(QLatin1Char(' '), 0, 0) + QLatin1Char(' '); };
+    const auto aicFor = [&](const Settings &q, int pass) {
+        if (!bsa || pass != 1 || q.aic.isEmpty() || q.aic == aicNow) return;
+        aicNow = q.aic;
+        N(aicLine(aicNow));
+    };
     // Bilinen biçim: konturun k0..k1 pasoları, tel arada kesilmez
     const auto whole = [&](const Cut &c, int k0, int k1, bool stop) {
         const Settings &own = c.of(s);
@@ -932,6 +946,7 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
         const QString mode = uv ? QStringLiteral("4 AXIS") : taper ? QStringLiteral("TAPER") : QStringLiteral("2 AXIS");
         N(QStringLiteral("(%1 PROFILING OF %2-CUT%3)").arg(mode, op).arg(k0));
         planes();
+        aicFor(own, k0);
         if (!c.cont || k0 > 1) threadAt(c.start);
         const auto tilt = [&](int k) { return c.comp && !taper && !uv ? tiltOf(own, k) : 0.0; };
         if (k0 == 1) N(QStringLiteral("T84"));
@@ -1062,6 +1077,7 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
             }
             N(QStringLiteral("(%1 PROFILING OF %2-CUT%3%4)").arg(taper ? QStringLiteral("TAPER") : QStringLiteral("2 AXIS"), techs.name(base, s)).arg(r.pass).arg(r.tab ? QStringLiteral(" TAB") : QString()));
             planes();
+            aicFor(own, r.pass);
             const double tilt = taper ? 0.0 : tiltOf(own, r.pass);
             const bool tilted = std::fabs(tilt) > 1e-6;
             if (r.thread) {
@@ -1097,6 +1113,7 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
             if (r.stop && !stopOnCut) N(QStringLiteral("M00"));
         }
     }
+    if (bsa) N(QStringLiteral("G149G249"));
     N(QStringLiteral("T90"));
     N(QStringLiteral("M02"));
     QString out;
@@ -1320,7 +1337,7 @@ QString postMitsubishi(const std::vector<Cut> &cuts, const Settings &s, std::vec
 QJsonObject contourToJson(const ContourSettings &c) {
     QJsonArray skims;
     for (const Pass &p : c.skims) skims.append(QJsonObject{{"cond", p.cond}, {"e", p.e}, {"f", p.feed}, {"off", p.off}, {"a", p.tilt}});
-    return {{"kind", int(c.kind)}, {"cw", c.cw}, {"c0", c.condApproach}, {"c1", c.condCut}, {"e", c.eCode}, {"f", c.feed}, {"h0", c.offApproach}, {"off", c.offCut}, {"a", c.tiltCut}, {"skims", skims},
+    return {{"kind", int(c.kind)}, {"cw", c.cw}, {"c0", c.condApproach}, {"c1", c.condCut}, {"e", c.eCode}, {"f", c.feed}, {"h0", c.offApproach}, {"off", c.offCut}, {"a", c.tiltCut}, {"aic", c.aic}, {"skims", skims},
             {"alternate", c.alternate}, {"core", c.stopForCore}, {"lead", c.leadLen}, {"angle", c.entryAngle}, {"leadArc", c.leadArc}, {"leadR", c.leadArcR},
             {"noCore", c.noCore}, {"noCoreDia", c.noCoreMaxDia}, {"noCoreStep", c.noCoreStep}, {"noCoreAllow", c.noCoreAllowance}, {"side", c.openSide},
             {"axes", int(c.axes)}, {"taper", c.taperAngle}, {"land", c.landLen}, {"landBottom", c.landBottom}, {"tabs", c.tabs}, {"tabLen", c.tabLen}, {"tabSkims", c.tabSkims}};
@@ -1337,6 +1354,7 @@ ContourSettings contourFromJson(const QJsonObject &o, const ContourSettings &bas
     c.offApproach = o.value("h0").toDouble(c.offApproach);
     c.offCut = o.value("off").toDouble(c.offCut);
     c.tiltCut = o.value("a").toDouble(c.tiltCut);
+    c.aic = o.value("aic").toString(c.aic);
     if (o.contains("skims")) {
         c.skims.clear();
         for (const QJsonValue &v : o.value("skims").toArray()) {
@@ -1453,6 +1471,7 @@ std::vector<Recipe> loadRecipes(const QString &csvPath, QString *error) {
             r.cutChar = c[10];
             r.surface = c[11];
             r.ra = c[12].toDouble();
+            if (c.size() > 22 && c[22].contains(QRegularExpression(QStringLiteral("[1-9]")))) r.aic = c[22].simplified().replace(QLatin1Char('|'), QLatin1Char(','));
             out.push_back(r);
         }
         CondPass p;
@@ -1500,6 +1519,7 @@ QString condLine(const QString &cond) {
 
 void applyRecipe(const Recipe &r, Settings &s) {
     s.skims.clear();
+    s.aic = r.aic;
     s.tiltCut = 0;  // önceki koşulun değeriydi
     const bool sodick = s.machine == Machine::Sodick;
     if (const CondPass *a = r.pass(100); a && sodick) {
