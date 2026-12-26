@@ -215,6 +215,7 @@ struct NcMark {
     int n = 0;     // N numarası
     int run = 0;   // Program::runs sırası
     int seg = -1;  // pasonun kaçıncı parçası; -1 konturdan önce, parça sayısı kadar: sonra
+    int pt = -1;   // aynısı, 4 eksenli konturda da dolu (simülasyon): konturun kaçıncı hareketi
 };
 QString post(const std::vector<Cut> &cuts, const Settings &s, std::vector<NcMark> *marks = nullptr, const Program *program = nullptr, const QString &note = {});
 

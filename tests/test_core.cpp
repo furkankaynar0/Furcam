@@ -60,6 +60,7 @@
 #include "FeatureMatch.h"
 #include <QSettings>
 #include "WireSim.h"
+#include "WireSimNc.h"
 #include <QPolygonF>
 #include <QLineF>
 #include "Thumbnail.h"
@@ -1254,6 +1255,183 @@ void testWireTabs() {
     s.kind = CutKind::OnLine;
     const Program pr = schedule(plan(d, s), s);
     CHECK(pr.day == 0 && pr.runs.size() == 2 && !pr.runs[0].tab);
+}
+
+// Simülasyonda yürüyen NC: her hareket satırının bittiği anda tel, satırda yazan X Y'dedir
+void testWireSimNc() {
+    using namespace wire;
+    Drawing2D d;
+    {
+        Polyline2D p;
+        p.closed = true;
+        const double w = 40, h = 24, r = 5;
+        const QPointF c[4] = {{w - r, h - r}, {r, h - r}, {r, r}, {w - r, r}};
+        for (int k = 0; k < 4; ++k) appendArc(p.pts, c[k], r, k * M_PI / 2, (k + 1) * M_PI / 2, true, 0.01);
+        p.pts.push_back(p.pts.front());
+        d.items.push_back(p);
+        Polyline2D q;
+        q.closed = q.isCircle = true;
+        q.center = QPointF(70, 12);
+        q.diameter = 5;
+        appendArc(q.pts, q.center, 2.5, 0, 2 * M_PI, true, 0.01);
+        d.items.push_back(q);
+    }
+    static const QRegularExpression rx(QStringLiteral("X(-?[\\d.]+)")), ry(QStringLiteral("Y(-?[\\d.]+)"));
+    int cases = 0, checked = 0;
+    // 0 dik, 1 konik, 2 ağızlı, 3 dört eksen; sonuna pulsuz kesim
+    for (int style : {0, 1, 2})  // Sodick örnek, Sodick tezgah, Mitsubishi
+        for (int shape : {0, 1, 2, 3, 4})
+            for (int skims : {0, 2})
+                for (bool tabs : {false, true})
+                    for (int dual : {0, 1}) {
+                        if (dual && shape != 3) continue;
+                        Settings s = defaults(style == 2 ? Machine::MitsubishiFx : Machine::Sodick);
+                        s.sodickStyle = style == 1;
+                        s.partHeight = 30;
+                        s.tp = 30, s.tn = 0;
+                        s.dualFormat = dual;
+                        s.tabs = tabs;
+                        s.skims.assign(size_t(skims), Pass{s.condCut, 1232, 4.0, 0.135});
+                        s.axes = shape == 1 ? Axes::Taper : shape == 2 ? Axes::Step : shape == 3 ? Axes::Xyuv : Axes::Two;
+                        s.taperAngle = shape == 1 || shape == 2 ? 1 : 0;
+                        s.landLen = 5;
+                        if (shape == 2) setStepPlanes(s);
+                        s.noCore = shape == 4;
+                        Drawing2D dd = d;
+                        if (shape == 3) dd.items[0].upper = {{4, 3}, {36, 1}, {37, 22}, {2, 20}};
+                        const std::vector<Cut> cuts = plan(dd, s);
+                        const Sim sim(dd, cuts, s, 30);
+                        const NcSync y = syncNc(sim, cuts, s);
+                        ++cases;
+                        CHECK(!y.lines.empty() && y.lines.size() == size_t(y.text.size()));
+                        const double zr = refPlane(s, 30);
+                        double nx = 0, ny = 0, prev = 0, worst = 0;
+                        int moves = 0;
+                        QString bad;
+                        for (size_t i = 0; i < y.lines.size(); ++i) {
+                            const NcLine &l = y.lines[i];
+                            CHECK(l.from >= prev - 1e-9 && l.to >= l.from && l.to <= sim.total() + 1e-6);
+                            prev = l.from;
+                            if (!l.motion) continue;
+                            const QString t = y.text[int(i)].section(QStringLiteral(" : "), 0, 0);
+                            if (const auto m = rx.match(t); m.hasMatch()) nx = m.captured(1).toDouble();
+                            if (const auto m = ry.match(t); m.hasMatch()) ny = m.captured(1).toDouble();
+                            if (y.text[int(i)].contains(QStringLiteral(" : "))) continue;  // solda üst düzlem yazılıdır, aşağıda ayrıca bakılır
+                            ++moves;
+                            const SimPose p = sim.at(l.to);
+                            const QVector3D w = p.low + (p.up - p.low) * float((shape == 3 ? 0 : zr) / 30);
+                            const double off = std::hypot(double(w.x()) - nx, double(w.y()) - ny);
+                            if (off > worst) worst = off, bad = y.text[int(i)];
+                        }
+                        const double comp = std::max({std::fabs(s.offCut), 0.135, std::fabs(s.offAdjust)});
+                        if (worst > comp + 0.03 || (moves < 4 && shape != 3)) std::printf("wiresimnc style %d shape %d skims %d tabs %d dual %d: %g mm, %s\n", style, shape, skims, tabs, dual, worst, qPrintable(bad));
+                        CHECK(worst <= comp + 0.03);
+                        // Kontur satırları ile simülasyondaki parçalar bire bir
+                        for (const SimStep &st : sim.steps())
+                            if (st.kind == SimStep::Cut) CHECK(!st.knots.empty() && st.knots.back() == int(st.low.size()) - 1 && std::is_sorted(st.knots.begin(), st.knots.end()));
+                        CHECK(int(y.stops.size()) == y.text.filter(QRegularExpression(QStringLiteral("^N\\d+ M00"))).size());
+                        // Düşen göbekten sonra durur; bağdan önceki duruş kesimden öncedir
+                        for (const NcStop &p : y.stops) {
+                            CHECK(y.lineAt(p.t) >= p.line);
+                            for (const SimStep &st : sim.steps())
+                                if (st.kind == SimStep::Drop && !p.beforeTab && st.t0 < p.t) CHECK(st.t1 <= p.t + 1e-6);
+                        }
+                        int seen = 0;
+                        for (int i = y.step(-1, 1); i >= 0; i = y.step(i, 1)) ++seen;
+                        for (int i = y.step(int(y.lines.size()), -1); i >= 0; i = y.step(i, -1)) --seen;
+                        CHECK(seen == 0);
+                        checked += moves;
+                    }
+    CHECK(cases == 72 && checked > 1000);
+}
+
+// 4 eksen: birbirine benzemeyen alt ve üst şekilde hiçbir köşe atlanmaz, tel geri dönmez
+void testWireUvShapes() {
+    using namespace wire;
+    const auto round = [](double x0, double y0, double x1, double y1, double r) {
+        Polyline2D p;
+        p.closed = true;
+        if (r <= 0) p.pts = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
+        else {
+            appendArc(p.pts, {x1 - r, y0 + r}, r, -M_PI / 2, 0, true, 0.01);
+            appendArc(p.pts, {x1 - r, y1 - r}, r, 0, M_PI / 2, true, 0.01);
+            appendArc(p.pts, {x0 + r, y1 - r}, r, M_PI / 2, M_PI, true, 0.01);
+            appendArc(p.pts, {x0 + r, y0 + r}, r, M_PI, 1.5 * M_PI, true, 0.01);
+        }
+        return p;
+    };
+    const auto circle = [](double x, double y, double r) {
+        Polyline2D p;
+        p.closed = true;
+        appendArc(p.pts, {x, y}, r, 0, 2 * M_PI, true, 0.01);
+        p.pts.pop_back();
+        return p;
+    };
+    const auto star = [](int n, double r0, double r1) {
+        Polyline2D p;
+        p.closed = true;
+        for (int k = 0; k < 2 * n; ++k) p.pts.emplace_back(25 + (k % 2 ? r1 : r0) * std::cos(M_PI * k / n), 18 + (k % 2 ? r1 : r0) * std::sin(M_PI * k / n));
+        return p;
+    };
+    std::vector<Polyline2D> shapes = {round(0, 0, 50, 36, 6), round(0, 0, 50, 36, 0), circle(25, 18, 12), round(15, 10, 35, 26, 2), star(3, 20, 11), star(6, 17, 15), circle(27, 20, 4)};
+    {
+        Polyline2D el;  // L biçimi
+        el.closed = true;
+        el.pts = {{5, 5}, {45, 5}, {45, 15}, {20, 15}, {20, 31}, {5, 31}};
+        shapes.push_back(el);
+    }
+    int n = 0;
+    for (size_t i = 0; i < shapes.size(); ++i)
+        for (size_t j = 0; j < shapes.size(); ++j)
+            for (bool cw : {false, true}) {
+                if (i == j) continue;
+                Drawing2D d;
+                d.items = {shapes[i]};
+                d.items[0].upper = shapes[j].pts;
+                Settings s = defaults(Machine::Sodick);
+                s.axes = Axes::Xyuv;
+                s.cw = cw;
+                const std::vector<Cut> cuts = plan(d, s, {0});
+                CHECK(cuts.size() == 1 && cuts[0].xyuv());
+                if (cuts.empty() || !cuts[0].xyuv()) continue;
+                const Cut &c = cuts[0];
+                const auto area = [](const std::vector<QPointF> &v) {
+                    double a = 0;
+                    for (size_t k = 1; k < v.size(); ++k) a += v[k - 1].x() * v[k].y() - v[k].x() * v[k - 1].y();
+                    return std::fabs(a) / 2;
+                };
+                // Şeklin her noktası yolun üstünde, alan aynı: ne eksik köşe ne geri dönüş
+                const auto off = [](const std::vector<QPointF> &pts, const std::vector<QPointF> &path) {
+                    double worst = 0;
+                    for (const QPointF &q : pts) {
+                        double near = 1e18;
+                        for (size_t k = 1; k < path.size(); ++k) {
+                            const QPointF ab = path[k] - path[k - 1];
+                            const double l = QPointF::dotProduct(ab, ab), t = l > 0 ? std::clamp(QPointF::dotProduct(q - path[k - 1], ab) / l, 0.0, 1.0) : 0;
+                            const QPointF e = path[k - 1] + ab * t - q;
+                            near = std::min(near, std::hypot(e.x(), e.y()));
+                        }
+                        worst = std::max(worst, near);
+                    }
+                    return worst;
+                };
+                const double lo = off(shapes[i].pts, c.lower), up = off(shapes[j].pts, c.upper);
+                const double da = std::fabs(area(c.lower) - std::fabs(shapes[i].signedArea())), db = std::fabs(area(c.upper) - std::fabs(shapes[j].signedArea()));
+                if (lo > 0.02 || up > 0.02 || da > 0.5 || db > 0.5) std::printf("uv %zu %zu cw %d: alt %g ust %g alan %g %g\n", i, j, cw, lo, up, da, db);
+                CHECK(lo < 0.02 && up < 0.02 && da < 0.5 && db < 0.5);
+                if (i == 0 && j == 2) {  // köşeli alt, yuvarlak üst: tel düzgün döner, ileri geri oynamaz
+                    double jump = 0;
+                    for (size_t k = 2; k < c.lower.size(); ++k) {
+                        const auto dir = [&](size_t q) { const QPointF w = c.upper[q] - c.lower[q]; return std::atan2(w.y(), w.x()); };
+                        const double t1 = std::remainder(dir(k) - dir(k - 1), 2 * M_PI), t0 = std::remainder(dir(k - 1) - dir(k - 2), 2 * M_PI);
+                        if (t0 * t1 < 0) jump = std::max(jump, std::min(std::fabs(t0), std::fabs(t1)));
+                    }
+                    CHECK(jump < 0.02);
+                    if (jump >= 0.02) std::printf("uv dalga %g\n", jump);
+                }
+                ++n;
+            }
+    CHECK(n == 112);
 }
 
 // Takım ömrü, maliyet, NC karşılaştırma
@@ -9436,7 +9614,7 @@ int main() {
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LAYOUT")) { testPartLayout(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_STOCK")) { testStockBody(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V083")) { testStepHoles(); testFaz5(); return g_fail ? 1 : 0; }
-    if (qEnvironmentVariableIsSet("FURCAM_TEST_WIRE")) { testWireEdm(); testWireV059(); testWireV099(); testWireTabs(); testWireStep(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_WIRE")) { testWireEdm(); testWireV059(); testWireV099(); testWireTabs(); testWireSimNc(); testWireUvShapes(); testWireStep(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_ROUGH")) { testRoughV042(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V096")) { testWireLand(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V095")) { testV095(tmp.path()); testLatheSpecial(); testTrials(tmp.path()); return g_fail ? 1 : 0; }
@@ -9491,6 +9669,8 @@ int main() {
     testUpdateInfo();
     testShopTools();
     testWireTabs();
+    testWireSimNc();
+    testWireUvShapes();
     testWireStep();
     testPartLayout();
     testFaz5();

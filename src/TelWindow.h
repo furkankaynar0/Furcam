@@ -17,6 +17,7 @@ class QLabel;
 class WireDialog;
 namespace wiredb { class Finder; }
 
+namespace wireui { class PairDialog; }
 class TelWindow : public QMainWindow {
     Q_OBJECT
 public:
@@ -32,6 +33,8 @@ public:
     void autoFind();                      // konturları bul: kesilecekler, matris / zımba, başlangıç delikleri
     class QDialog *pick3D(bool run = true);  // 3B parçada tıklayarak seç
     void upperProfile();                  // seçilen kontura başka bir şekli üst profil yap (4 eksen)
+    void pairProfiles();                  // tek çizimde önce üst, sonra alt şekil, kalınlık: 4 eksen yolu
+    void applyPair(const wireui::PairDialog &d);
     void setUpper(int item, const std::vector<QPointF> &upper, int shift);
     void templates();
     void contourDemo(int page);  // örnek plakada kontura özel ayarlar (ekran görüntüsü, sınama)
@@ -56,6 +59,7 @@ public:
     static std::vector<int> classify(const Drawing2D &d);
 
 private:
+    void adoptDrawing(Drawing2D d, const QString &path);  // açık çizimin yerine geçer
     void buildRibbon();
     void applyTheme(int index);
     void resetWire();

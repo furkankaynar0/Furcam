@@ -39,6 +39,12 @@ void TimeBar::setParts(std::vector<Part> parts) {
     update();
 }
 
+void TimeBar::setBands(std::vector<Band> bands, std::vector<int> stops) {
+    m_bands = std::move(bands);
+    m_stops = std::move(stops);
+    update();
+}
+
 double TimeBar::totalSeconds() const {
     double t = 0;
     for (const Part &p : m_parts) t += p.seconds;
@@ -104,6 +110,16 @@ void TimeBar::paintEvent(QPaintEvent *) {
     if (m_parts.empty()) part(minimum(), std::max(minimum() + 1, maximum()), QString(), QString());
     for (const Part &q : m_parts) part(q.from, q.to, q.number, q.name);
     if (!isEnabled() || m_parts.empty()) return;
+    p.setPen(Qt::NoPen);
+    for (const Band &b : m_bands) {
+        p.setBrush(b.color);
+        p.drawRoundedRect(QRectF(xOf(b.from) + 1, top + h - 4, std::max(1.5, xOf(b.to) - xOf(b.from) - 2), 4), 1.5, 1.5);
+    }
+    p.setBrush(currentTheme().dark ? QColor(0xFF8A80) : QColor(0xB3261E));
+    for (int at : m_stops) {
+        const double sx = xOf(at);
+        p.drawPolygon(QPolygonF({QPointF(sx - 9, top), QPointF(sx - 1, top), QPointF(sx - 1, top + 8)}));
+    }
     const double x = xOf(v);
     p.setPen(QPen(c.text, 2));
     p.drawLine(QPointF(x, 6), QPointF(x, height() - 1));
@@ -150,7 +166,7 @@ void CornerFrame::place() {
     const QSize s = parentWidget()->size();
     const bool right = m_corner == Qt::TopRightCorner || m_corner == Qt::BottomRightCorner;
     const bool bottom = m_corner == Qt::BottomLeftCorner || m_corner == Qt::BottomRightCorner;
-    move(right ? s.width() - width() - m_margin : m_margin, bottom ? s.height() - height() - m_margin : m_margin);
+    move(right ? s.width() - width() - m_margin : m_margin, bottom ? s.height() - height() - m_margin - m_drop : m_margin + m_drop);
 }
 
 bool CornerFrame::eventFilter(QObject *o, QEvent *e) {

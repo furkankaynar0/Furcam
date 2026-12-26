@@ -1,5 +1,6 @@
 #pragma once
 // Simülasyon ekranı öğeleri (Freze ve Torna): işlemlere bölünmüş zaman çubuğu, bilgi kartı, görünüm seçimi.
+#include <QColor>
 #include <QFrame>
 #include <QList>
 #include <QPair>
@@ -22,6 +23,12 @@ public:
     };
     explicit TimeBar(QWidget *parent = nullptr);
     void setParts(std::vector<Part> parts);
+    // Parçaların altındaki renkli şerit (paso rengi) ve köşesindeki duruş işareti (M00)
+    struct Band {
+        int from = 0, to = 0;
+        QColor color;
+    };
+    void setBands(std::vector<Band> bands, std::vector<int> stops);
     double totalSeconds() const;
     double secondsAt(double value) const;  // o konuma kadar geçen işleme süresi
     QSize sizeHint() const override { return {400, 40}; }
@@ -38,6 +45,8 @@ private:
     double xOf(double value) const;
     int valueAt(double x) const;
     std::vector<Part> m_parts;
+    std::vector<Band> m_bands;
+    std::vector<int> m_stops;
 };
 
 // Görünümün köşesinde duran kart; görünüm boyutlanınca yerini korur
@@ -46,6 +55,7 @@ class CornerFrame : public QFrame {
 public:
     CornerFrame(QWidget *view, Qt::Corner corner, int margin = 14);
     void place();
+    void setDrop(int px) { m_drop = px; }  // köşedeki başka bir kartın altında / üstünde durmak için
 
 protected:
     bool eventFilter(QObject *o, QEvent *e) override;
@@ -53,7 +63,7 @@ protected:
 
 private:
     Qt::Corner m_corner;
-    int m_margin;
+    int m_margin, m_drop = 0;
 };
 
 class SimCard : public CornerFrame {

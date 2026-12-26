@@ -369,6 +369,7 @@ void TelWindow::buildRibbon() {
         RibbonGroup *k = pg->addGroup(QStringLiteral("Açılı kesim"));
         k->addSmall(act(Cmd::FeatFlat, QStringLiteral("Dik Kesim"), QStringLiteral("2 eksen, dik kesim"), QString(), [this] { if (m_wire) m_wire->setAxes(0); }));
         k->addSmall(lineAct(QStringLiteral("layers"), QStringLiteral("Üst Profil"), QStringLiteral("Alt ve üst şekil iki ayrı kontur ya da iki ayrı DXF: seçilen kontura üst şekli ver"), [this] { upperProfile(); }));
+        k->addSmall(lineAct(QStringLiteral("copy"), QStringLiteral("Üst + Alt Şekil"), QStringLiteral("Çizimde önce üst, sonra alt şekle tıkla, kalınlığı yaz: 4 eksen X Y U V yolu kendiliğinden çıkar"), [this] { pairProfiles(); }));
         k->addCard(card(QStringLiteral("w_konik"), QStringLiteral("Konik"), QStringLiteral("Sabit açı, duvar konik"), [this] { if (m_wire) m_wire->setAxes(1); }));
         k->addCard(card(QStringLiteral("w_4eks"), QStringLiteral("4 eksen"), QStringLiteral("Üst / alt farklı profil (XYUV, STL)"), [this] { if (m_wire) m_wire->setAxes(2); }));
         k->addCard(card(QStringLiteral("w_agiz"), QStringLiteral("Ağızlı matris"), QStringLiteral("Kesen ağız düz, altı konik boşluk"), [this] { if (m_wire) m_wire->setAxes(3); }));
@@ -503,19 +504,53 @@ bool TelWindow::openDrawing(const QString &pathIn) {
     }
     dxfnotice::show(this, d, rep);
     d.name = QFileInfo(pathIn).fileName();
+    adoptDrawing(std::move(d), pathIn);
+    m_ribbon->setCurrentPage(PageFeatures);
+    statusBar()->showMessage(QStringLiteral("%1 açıldı: %2 eleman").arg(m_drawing.name).arg(m_drawing.items.size()), 6000);
+    return true;
+}
+
+void TelWindow::adoptDrawing(Drawing2D d, const QString &path) {
     m_drawing = std::move(d);
     m_drawingCopy.reset();
-    m_path = pathIn;
+    m_path = path;
     m_projectPath.clear();
-    recent::add(QStringLiteral("tel/recent"), pathIn);
+    recent::add(QStringLiteral("tel/recent"), path);
     resetWire();
     m_wire->setPartHeight(0, false);
     rebuildTree();
     m_guard->markSaved();  // yeni açılan çizim: kullanıcı bir şey değiştirene kadar sorulmaz
     updateTitle();
-    m_ribbon->setCurrentPage(PageFeatures);
-    statusBar()->showMessage(QStringLiteral("%1 açıldı: %2 eleman").arg(m_drawing.name).arg(m_drawing.items.size()), 6000);
-    return true;
+}
+
+void TelWindow::pairProfiles() {
+    wireui::PairDialog d(m_drawing, m_wire ? m_wire->currentSettings() : wire::Settings(), this);
+    if (d.exec() != QDialog::Accepted || !d.ready()) return;
+    if (!d.path().isEmpty() && !m_guard->maybeSave()) return;  // yeni çizim açık olanın yerine geçer
+    applyPair(d);
+}
+
+void TelWindow::applyPair(const wireui::PairDialog &d) {
+    const int item = d.lowItem();
+    if (!d.path().isEmpty()) adoptDrawing(d.drawing(), d.path());
+    // Açık çizimde öbür işaretler durur; yeni çizimde yalnız seçilen şekil kesilir. Üst şekil ayrıca kesilmez
+    std::vector<bool> on(m_drawing.items.size(), false);
+    if (d.path().isEmpty())
+        for (int i : m_wire->cutItems()) on[size_t(i)] = i != d.upperItem();
+    on[size_t(item)] = true;
+    if (!d.path().isEmpty()) m_wire->setAxes(0);  // TP / TN kalınlıkla birlikte iki yüze gelsin
+    m_wire->setThickness(d.height());
+    setChecks(on);
+    const int kind = d.kind();
+    setUpper(item, d.upper(), d.shift());
+    m_wire->setOwn({item}, [kind](wire::ContourSettings &c) { c.kind = wire::CutKind(kind); });
+    m_ribbon->setCurrentPage(PageCut);
+    const wire::Settings s = m_wire->currentSettings();
+    if (const double gap = s.machine == wire::Machine::Sodick ? std::fabs(s.tp - s.tn) : s.z2 - s.z1; std::fabs(gap - d.height()) > 0.005) {
+        statusBar()->showMessage(QStringLiteral("4 eksen yolu hazır, ama üst / alt düzlem arası %1 mm, parça %2 mm. Genel sekmesinde düzlemleri kontrol et.").arg(gap).arg(d.height()), 12000);
+        return;
+    }
+    statusBar()->showMessage(QStringLiteral("4 eksen yolu hazır. Tel en çok %1° yatar.").arg(d.angle(), 0, 'f', 1), 8000);
 }
 
 // STL / STEP: parçanın alt ve üst kesiti. Alt kesit kesilir; üstü farklı olan konturlar 4 eksen (XYUV).
@@ -1166,6 +1201,18 @@ void TelWindow::templates() {
 }
 
 void TelWindow::contourDemo(int page) {
+    if (page == 6) {  // yan yana çizilmiş üst (daire) ve alt (köşeleri yuvarlak kare) şekil
+        Drawing2D d;
+        d.name = QStringLiteral("ust-alt.dxf");
+        d.items = {rectPl(0, 0, 50, 36, 6), circlePl(90, 18, 24)};
+        wireui::PairDialog pd(m_drawing, m_wire->currentSettings(), this);
+        pd.openFile(d, QStringLiteral("ust-alt.dxf"));
+        pd.clickItem(1);
+        pd.clickItem(0);
+        pd.setHeight(40);
+        applyPair(pd);
+        return;
+    }
     m_ribbon->setCurrentPage(PageCut);
     m_wire->orderPreset(0);
     m_wire->setOwn({3}, [](wire::ContourSettings &c) { c.axes = wire::Axes::Taper; });
@@ -1611,6 +1658,65 @@ int TelWindow::selfTest() {
             check(saveProjectTo(tmp.filePath(QStringLiteral("a.telcam"))) && openProject(tmp.filePath(QStringLiteral("a.telcam"))) && m_wire->ncText() == nc, QStringLiteral("üst profil projede saklanmadı"));
             loadSample();
         }
+        // Tek çizimde önce üst, sonra alt şekil: 4 eksen programı; simülasyonda NC telle yürür
+        const QJsonObject before = m_wire->state();
+        for (int machine : {0, 1}) {
+            QJsonObject o = m_wire->state();
+            o["machine"] = machine;
+            m_wire->restoreState(o);
+            Drawing2D two;
+            two.name = QStringLiteral("ust-alt.dxf");
+            two.items = {rectPl(0, 0, 50, 36, 6), circlePl(90, 18, 24)};
+            wireui::PairDialog pd(m_drawing, m_wire->currentSettings(), this);
+            pd.openFile(two, QStringLiteral("ust-alt.dxf"));
+            check(!pd.ready(), QStringLiteral("şekil seçilmeden 4 eksen yolu çıktı"));
+            pd.clickItem(1);
+            pd.clickItem(0);
+            pd.setHeight(40);
+            check(pd.ready() && pd.upperItem() == 1 && pd.lowItem() == 0, QStringLiteral("üst ve alt şekil seçimi"));
+            QPointF a, b;
+            Polyline2D up;
+            up.pts = pd.upper();
+            up.bounds(a, b);
+            check(std::hypot((a.x() + b.x()) / 2 - 25, (a.y() + b.y()) / 2 - 18) < 0.05, QStringLiteral("yan yana çizilen üst şekil altın ortasına gelmedi"));
+            pd.swapSides();
+            check(pd.ready() && pd.upperItem() == 0 && pd.lowItem() == 1, QStringLiteral("üst ile alt değişmedi"));
+            pd.swapSides();
+            if (machine == 0) show(&pd, QStringLiteral("tel-ust-alt"));
+            applyPair(pd);
+            m_wire->setMachine(machine);
+            const wire::Settings s = m_wire->currentSettings();
+            check(m_wire->cuts().size() == 1 && m_wire->cuts()[0].xyuv() && std::fabs(wire::partThickness(s) - 40) < 1e-6, QStringLiteral("iki şekilden 4 eksen çıkmadı"));
+            check(std::fabs((machine ? s.z2 - s.z1 : std::fabs(s.tp - s.tn)) - 40) < 1e-6, QStringLiteral("düzlemler kalınlığa gelmedi"));
+            check(nc::read(m_wire->ncText(), nc::Dialect::Wire).count(nc::Issue::Error) == 0, QStringLiteral("iki şekil programında hata"));
+            if (WireSimDialog *sd = openSim()) {
+                check(sd->nc().text.join(QStringLiteral("\r\n")).trimmed() == m_wire->ncText().trimmed(), QStringLiteral("simülasyondaki kod programla aynı değil"));
+                for (int mode : {0, 1, 2, 3}) {
+                    sd->setGlass(mode % 2 == 0);
+                    sd->setAngleColors(mode < 2);
+                    sd->setLines(mode);
+                    sd->look(mode);
+                    sd->setFollow(mode == 3);
+                    sd->setTime(sd->total() * (0.2 + 0.2 * mode));
+                    QCoreApplication::processEvents();
+                }
+                sd->look(0);
+                sd->setFollow(false);
+                sd->setTime(0);
+                int steps = 0;
+                for (int was = -2; sd->line() != was && steps < 5000; ++steps) was = sd->line(), sd->stepLine(1);
+                check(steps > 10, QStringLiteral("satır satır yürümedi"));
+                sd->setTime(0);
+                int stops = 0;
+                for (int k = 0; k < 50 && sd->time() < sd->total() - 1e-6; ++k) stops += sd->advance(sd->total());
+                check(stops == int(sd->nc().stops.size()) && stops > 0, QStringLiteral("M00'da durmadı"));
+                sd->setTime(sd->total() * 0.55);
+                show(sd, QStringLiteral("tel-simulasyon-uv"));
+                delete sd;
+            }
+            loadSample();
+        }
+        m_wire->restoreState(before);
         // Bağlama: kafanın girdiği pabuç bulunur, kaldırınca uyarı biter
         contourDemo(5);
         WireSimDialog *sd = openSim();

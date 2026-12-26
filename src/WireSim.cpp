@@ -100,6 +100,17 @@ Mesh meshOf(const Manifold &m) {
     return out;
 }
 double dist(QVector3D a, QVector3D b) { return double((a - b).length()); }
+// tessellateSegs çıktısında her parçanın son noktasının sırası
+std::vector<int> knotsOf(QPointF from, const std::vector<Seg> &segs, double tol) {
+    std::vector<int> out;
+    int at = 0;
+    for (const Seg &g : segs) {
+        at += int(tessellateSegs(from, {g}, tol).size()) - 1;
+        out.push_back(at);
+        from = g.end;
+    }
+    return out;
+}
 }  // namespace
 
 PartShapes partShapes(const Drawing2D &d, double height) {
@@ -199,6 +210,8 @@ Sim::Sim(const Drawing2D &draw, const std::vector<wire::Cut> &cuts, const Settin
         st.t1 = now += std::max(0.05, sec);
         m_steps.push_back(std::move(st));
     };
+    QVector3D backLow, backUp;  // FX30: pasolar arasında tel deliğe dönmez, konturdan exitBack kadar çıkar
+    bool back = false;
     for (int ri = 0; ri < int(m_prog.runs.size()); ++ri) {
         const Run &r = m_prog.runs[size_t(ri)];
         const wire::Cut &c = cuts[size_t(r.cut)];
@@ -231,13 +244,24 @@ Sim::Sim(const Drawing2D &draw, const std::vector<wire::Cut> &cuts, const Settin
             b.kind = SimStep::Cut;
             b.run = ri;
             for (const QPointF &p : tessellateSegs(c.start, c.rough, 0.02)) b.low.push_back(P(p, false)), b.up.push_back(P(p, true));
+            b.knots = knotsOf(c.start, c.rough, 0.02);
             double L = 0;
             for (size_t i = 1; i < b.low.size(); ++i) L += dist(b.low[i - 1], b.low[i]);
             add(std::move(b), L / rough * 60);
         }
         if (c.xyuv()) {
             for (size_t i = 0; i < c.lower.size(); ++i) cut.low.push_back(P(c.lower[i], false)), cut.up.push_back(P(c.upper[i], true));
+            if (s.machine == Machine::Sodick && s.dualFormat == 0) {  // iki profil: her satır bir parça çifti
+                size_t k = 0;
+                for (const DualSeg &q : c.dual) {
+                    while (k + 1 < c.lower.size() && (++k, std::hypot(c.lower[k].x() - q.low.end.x(), c.lower[k].y() - q.low.end.y()) + std::hypot(c.upper[k].x() - q.up.end.x(), c.upper[k].y() - q.up.end.y()) > 1e-6)) {}
+                    cut.knots.push_back(int(k));
+                }
+            } else {
+                for (size_t i = 1; i < c.lower.size(); ++i) cut.knots.push_back(int(i));
+            }
         } else {
+            cut.knots = knotsOf(r.on, r.segs, 0.01);
             const std::vector<QPointF> pts = tessellateSegs(r.on, r.segs, 0.01);
             const double side = r.right ? 1 : -1;
             // Kesilen şeklin dışı: matriste atık içeride, zımbada dışarıda
@@ -262,8 +286,12 @@ Sim::Sim(const Drawing2D &draw, const std::vector<wire::Cut> &cuts, const Settin
         if (r.lead.empty()) in.low = {P(r.from, false)}, in.up = {P(r.from, true)};
         else
             for (const QPointF &p : tessellateSegs(r.from, std::vector<Seg>(r.lead.begin(), r.lead.end() - 1), 0.02)) in.low.push_back(P(p, false)), in.up.push_back(P(p, true));
+        if (r.lead.size() > 1) in.knots = knotsOf(r.from, std::vector<Seg>(r.lead.begin(), r.lead.end() - 1), 0.02);
+        in.knots.push_back(int(in.low.size()));
         in.low.push_back(cut.low.front());
         in.up.push_back(cut.up.front());
+        if (back && !r.thread) in.low.front() = backLow, in.up.front() = backUp;
+        back = false;
         double Li = 0, Lc = 0;
         for (size_t i = 1; i < in.low.size(); ++i) Li += dist(in.low[i - 1], in.low[i]);
         for (size_t i = 1; i < cut.low.size(); ++i) Lc += dist(cut.low[i - 1], cut.low[i]);
@@ -317,6 +345,13 @@ Sim::Sim(const Drawing2D &draw, const std::vector<wire::Cut> &cuts, const Settin
         out.run = ri;
         out.low = {el, P(r.out, false)};
         out.up = {eu, P(r.out, true)};
+        if (const double dl = std::hypot(c.start.x() - c.entry.x(), c.start.y() - c.entry.y()); s.machine == Machine::MitsubishiFx && r.plain && !c.open && dl > 1e-6 && ri + 1 < int(m_prog.runs.size()) &&
+            m_prog.runs[size_t(ri) + 1].cut == r.cut && !m_prog.runs[size_t(ri) + 1].thread) {
+            const QPointF ex = c.entry + (c.start - c.entry) * (std::min(s.exitBack, dl) / dl);
+            backLow = out.low[1] = P(ex, false);
+            backUp = out.up[1] = P(c.xyuv() ? ex + (c.upper.front() - c.lower.front()) : ex, true);
+            back = true;
+        }
         const double Lx = dist(out.low[0], out.low[1]);
         add(std::move(out), Lx / std::max(feed, 60.0) * 60);
         at = r.out;
@@ -336,6 +371,15 @@ Sim::~Sim() = default;
 
 Mesh Sim::plate(int n) const { return meshOf(d->after(n)); }
 double Sim::plateVolume(int n) const { return d->after(n).Volume(); }
+
+double SimStep::timeOf(int point) const {
+    double L = 0, at = 0;
+    for (int i = 1; i < int(low.size()); ++i) {
+        L += std::max(dist(low[size_t(i) - 1], low[size_t(i)]), dist(up[size_t(i) - 1], up[size_t(i)]));
+        if (i == point) at = L;
+    }
+    return point <= 0 ? t0 : L > 0 && point + 1 < int(low.size()) ? t0 + (t1 - t0) * at / L : t1;
+}
 
 SimPose Sim::at(double t) const {
     SimPose p;

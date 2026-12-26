@@ -61,6 +61,7 @@ public:
 
 private:
     class Preview;
+    friend class PairDialog;
     void refresh();
     const Polyline2D m_low;
     wire::Settings m_s;
@@ -69,6 +70,50 @@ private:
     QSpinBox *m_shift;
     QLabel *m_info;
     Preview *m_preview;
+};
+
+// Tek çizimden 4 eksen: önce üstteki, sonra alttaki şekle tıklanır, kalınlık yazılır; U V yolu kendiliğinden hesaplanır.
+// Üst şekil istenirse başka dosyadan da alınır.
+class PairDialog : public QDialog {
+public:
+    PairDialog(const Drawing2D &open, const wire::Settings &s, QWidget *parent);  // open: açık çizim (boş olabilir)
+    void openFile(const Drawing2D &d, const QString &path);    // çizimi değiştirir
+    void addUpper(const Drawing2D &d, const QString &path);    // üst şekil başka dosyada
+    void clickItem(int item);                                  // ilki üst, ikincisi alt; sonraki yeniden başlar
+    void swapSides();
+    void setHeight(double mm);
+    bool ready() const { return m_ready; }
+    const Drawing2D &drawing() const { return m_d; }
+    QString path() const { return m_path; }                    // boş: açık çizim
+    int lowItem() const { return m_low; }
+    int upperItem() const { return m_up; }                     // bu çizimde değilse -1
+    std::vector<QPointF> upper() const;
+    int shift() const;
+    double height() const;
+    int kind() const;                                          // 0 dişi, 1 erkek
+    double angle() const { return m_angle; }
+
+private:
+    class View;
+    void refresh();
+    void fill();
+    void place();
+    bool load(const QString &title, Drawing2D &d, QString &path);
+    Drawing2D m_d;
+    QString m_path;
+    Polyline2D m_other;                    // başka dosyadaki üst şekil
+    bool m_useOther = false;
+    int m_up = -1, m_low = -1, m_hits = 0;
+    wire::Settings m_s;
+    std::vector<int> m_items;              // listelerin sırası
+    QComboBox *m_upBox, *m_lowBox, *m_place, *m_kind;
+    class QDoubleSpinBox *m_height;
+    QSpinBox *m_shift;
+    QLabel *m_info;
+    class QPushButton *m_ok;
+    View *m_view;
+    bool m_ready = false, m_filling = false;
+    double m_angle = 0;
 };
 
 // Programın sıfır noktası (X0 Y0): çizimden köşe / merkez / orta, dokuz nokta ya da elle X Y

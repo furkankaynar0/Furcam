@@ -14,6 +14,8 @@ struct SimStep {
     double t0 = 0, t1 = 0;                 // saniye
     std::vector<QVector3D> low, up;        // telin alt ve üst yüzdeki yolu (z: 0 ve yükseklik)
     int piece = -1;                        // Drop: düşen parça
+    std::vector<int> knots;                // Lead / Cut: programdaki her hareketin bittiği nokta (low sırası)
+    double timeOf(int point) const;        // telin o noktada olduğu an
 };
 struct SimPose {
     int step = -1;

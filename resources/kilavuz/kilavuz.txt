@@ -366,9 +366,11 @@ Her kontur kendi kesim tipini, yönünü, pasolarını, koşulunu ve tutma bağ�
 - Parçanın dış şeklini de kesmek istersen Unsurlar adımında işaretle ve kontur ayarından **Erkek** yap.
 
 @ ust-w | W | Kesim | Üstü altı farklı kesim: üst profil | - | 4 eksen iki çizim dxf alt üst eşleme uv
-1 **Konturlar** listesinden alttaki şekli seç.
-2 **Üst profil**'e bas. Üst şekli aynı çizimden seç ya da **Başka DXF'ten…** ile aç.
-3 Üst şekil başka yerde çizildiyse **Alt şeklin ortasına taşı**'yı seç.
+1 Üst ve alt şekil tek DXF'te olsun. **Kesim > Üst + Alt Şekil**'e bas.
+2 Çizimde önce üstteki şekle, sonra alttakine tıkla.
+3 Parça kalınlığını yaz, **4 eksen yolunu çıkar**'a bas. U V kendiliğinden hesaplanır.
+- Şekiller yan yana çizilmişse üstteki altın ortasına taşınır. Üst üsteyse yerinde kalır.
+- Çok konturlu işte: **Konturlar** listesinden alttakini seç, **Üst Profil**'e bas.
 - İnce çizgiler telin altta ve üstte birlikte durduğu yerlerdir. Çapraz duruyorsa **Eşleşmeyi kaydır**'ı değiştir.
 - Pencere telin en çok kaç derece yatacağını yazar. Bu açı tezgahının sınırını geçmesin.
 ! 4 eksen programı tezgahta henüz denenmedi. Önce kısa programla dene: {deneme}
@@ -429,9 +431,15 @@ Kesme kalıbında kesen ağız birkaç milim dik kalır, altı açılı genişle
 - Tutma bağlı işte yarım kalan kontur ilk pasosundan başlar.
 ! Mitsubishi'de program G92 ile başlar: tel, pencerede yazan noktada olmadan başlatma. Bu program tezgahta henüz denenmedi, önce kısa denemesini yap: {deneme}
 
-@ sim-w | W | Kesim | 3B simülasyon | - | f8 tel göbek düşer
-[resim] w-sim.jpg | Kesilen göbekler ve telin yolu
-**F8** ile açılır. Telin yolu, düşen göbek ya da parça ve konik duvar görünür. Göbeğin ne zaman düştüğüne bakarak tezgahın başında olman gereken anı görebilirsin.
+@ sim-w | W | Kesim | 3B simülasyon | - | f8 tel göbek düşer çizgi açı nc satır m00 kadran izle cam
+[resim] w-sim.jpg | Tel yolu çizgi çizgi, program telle birlikte yürür
+**F8** ile açılır. Boşluk tuşu oynatır, sağ ve sol ok satır satır yürütür.
+- **NC kod:** tel yürürken satır da yürür. Bir satıra tıklayınca tel oraya gider.
+- **Cam / Katı:** Cam'da telin açtığı duvar parçanın içinden görünür.
+- **Çizgi:** telin durduğu yerler üstten alta çizilir. Koyu çizgi NC satırının sonudur. **Tüm yol önceden** kesilmemiş yolu da soluk gösterir.
+- **Açı rengi:** duvar telin yatışına göre boyanır, en yatık yer kırmızıdır. Tel kadranı telin hangi yöne kaç derece yattığını gösterir.
+- **M00'da dur:** oynatma tezgahın durduğu yerde durur. Göbeğin başında olman gereken anı böyle görürsün.
+- **Teli izle:** kamera kesilen yeri yakından takip eder. **Üst, Ön, Sağ** tam dik bakıştır.
 - **Bağlama:** parçayı tutan pabuçların yerini ve boyunu yaz. Kafa pabuca girecekse kırmızı uyarı çıkar, **Yerini göster** o ana gider. NC kaydederken de uyarır.
 ! **Kafa çapı** örnek değerdir. Kendi tezgahında ölçüp yaz, yoksa uyarı doğru çıkmaz.
 

@@ -28,6 +28,7 @@ public:
     // Takım yolu ve 2D çizim gibi ek çizgiler (renkli doğru parçaları)
     struct Segment {
         QVector3D a, b, color;
+        int width = 1;  // ekranda piksel; yakınlaşınca kalınlaşmaz
     };
 
     explicit Viewer(QWidget *parent = nullptr);
@@ -66,6 +67,8 @@ public:
     // Kamera tezgahın arkasına / altına geçince bu parça yavaşça kaybolur, içerisi görünür kalır
     void setPartHide(int i, bool fromBack, bool fromBelow);
     void setPartLiquid(int i, bool on);  // açık: yarı saydam çizilir, gölge düşürmez
+    void setPartGlass(int i, float glass);  // 0 dolu, 1 görünmez: iki yüzü de saydam çizilir, gölge düşürmez
+    void setMeshGlass(float glass);         // model cam gibi: içindeki çizgi ve parçalar görünür
     void setPartShadow(int i, bool on);  // kapalı: gölge düşürmez (kabin duvarları)
     int partCount() const { return int(m_parts.size()); }
     // Ağı değiştirir ama kamera / ızgara sınırlarını korur (oynatma sırasında)
@@ -88,6 +91,20 @@ public:
     // Torna görünümü: açık arka plan, ızgara ve G54 eksenleri yok; sol altta X / Z eksen işareti,
     // sıfır noktasında torna eksenleri (dünya X = torna Z, dünya Z = torna X)
     void setLatheMode(bool on);
+    // Parçalar varken de paralel bakış (ölçü doğru görünür); kapalı: perspektif
+    void setParallel(bool on);
+    // Tekerlek ekranın ortasına değil fareye yakınlaşır
+    void setZoomToCursor(bool on) { m_zoomCursor = on; }
+    void lookAt(const QVector3D &target, float scale = 0);  // scale: görünen yarı yükseklik (mm), 0 aynı kalır
+    float viewScale() const { return m_scale; }
+    // Modelin üstünde yuvarlak etiketler (kontur numarası)
+    struct Label {
+        QVector3D at;
+        QString text;
+        bool active = false;
+    };
+    void setLabels(std::vector<Label> labels);
+    void setActiveLabel(const QString &text);
     // Sığdır / görünüm düğmeleri bu kutuyu sığdırır (geçersiz kutu: tüm sahne)
     void setFitBox(const Bounds &b) { m_fitBox = b; }
     bool latheMode() const { return m_lathe; }
@@ -167,6 +184,7 @@ protected:  // modelleme görünümü (ModelView) kamerayı ve seçimi kullanır
         QMatrix4x4 xf;
         bool visible = true;
         bool shadow = true, hideBack = false, hideBelow = false, liquid = false;
+        float glass = 0;
         bool dirty = true;
         int count = 0;
         QOpenGLVertexArrayObject vao;
@@ -211,6 +229,11 @@ protected:  // modelleme görünümü (ModelView) kamerayı ve seçimi kullanır
     QMatrix4x4 m_shadowXf;
     QVector3D m_lightDir{-0.36f, -0.26f, 0.9f};
     Bounds m_fitBox;
+    float m_glass = 0;
+    bool m_parallel = false, m_zoomCursor = false;
+    std::vector<Label> m_labels;
+    QWidget *m_labelLayer = nullptr;
+    friend class LabelLayer;
     QWidget *m_triad = nullptr;
     bool m_meshDirty = false;
     bool m_linesDirty = true;
@@ -232,4 +255,5 @@ protected:  // modelleme görünümü (ModelView) kamerayı ve seçimi kullanır
     QOpenGLBuffer m_lineVbo{QOpenGLBuffer::VertexBuffer}, m_bgVbo{QOpenGLBuffer::VertexBuffer};
     int m_meshVertexCount = 0;
     int m_lineVertexCount = 0, m_gridVertexCount = 0;
+    std::vector<std::pair<int, int>> m_boldRuns;  // çizgi arabelleğinde 2, 3 ... piksel kalınların yeri (başlangıç, sayı)
 };

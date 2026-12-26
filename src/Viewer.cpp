@@ -62,6 +62,7 @@ uniform int uShadowOn;
 uniform sampler2DShadow uShadowMap;
 uniform vec3 uLightDir;
 uniform float uTexel;
+uniform float uGlass;     // 0 dolu, 1 görünmez
 uniform float uFade;      // 0 tam görünür, 1 görünmez (arada noktalı geçiş)
 out vec4 fragColor;
 float band(float x, float c, float w, float soft) { return smoothstep(c - w - soft, c - w + soft, x) * (1.0 - smoothstep(c + w - soft, c + w + soft, x)); }
@@ -129,7 +130,8 @@ void main() {
     }
     // parlak yüzey düz beyaza patlamasın: 0.72 üstü yumuşakça sıkışır
     c = mix(c, 0.72 + 0.28 * (1.0 - exp(-(c - 0.72) / 0.28)), step(0.72, c));
-    fragColor = vec4(c, 1.0);
+    if (uGlass > 0.0) c = mix(c, col * (0.70 + 0.30 * hemi), 0.6);  // camda parlama az, renk belli
+    fragColor = vec4(c, 1.0 - uGlass);
 })";
 
 const char *kDepthVs = R"(#version 330 core
@@ -172,10 +174,12 @@ const char *kLineVs = R"(#version 330 core
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aColor;
 uniform mat4 uMvp;
+uniform vec2 uShift;  // ekranda kayma: kalın çizgi birkaç kez çizilir
 out vec3 vColor;
 void main() {
     vColor = aColor;
     gl_Position = uMvp * vec4(aPos, 1.0);
+    gl_Position.xy += uShift * gl_Position.w;
 })";
 
 const char *kLineFs = R"(#version 330 core
@@ -361,6 +365,80 @@ void Viewer::setPartHide(int i, bool fromBack, bool fromBelow) {
 
 void Viewer::setPartLiquid(int i, bool on) {
     if (i >= 0 && i < int(m_parts.size())) m_parts[size_t(i)]->liquid = on, m_parts[size_t(i)]->shadow = !on;
+    update();
+}
+
+void Viewer::setPartGlass(int i, float glass) {
+    if (i < 0 || i >= int(m_parts.size())) return;
+    m_parts[size_t(i)]->glass = glass;
+    m_parts[size_t(i)]->shadow = glass <= 0;
+    update();
+}
+
+void Viewer::setMeshGlass(float glass) {
+    m_glass = glass;
+    update();
+}
+
+void Viewer::setParallel(bool on) {
+    m_parallel = on;
+    update();
+}
+
+void Viewer::lookAt(const QVector3D &target, float scale) {
+    m_target = target;
+    if (scale > 0) m_scale = std::clamp(scale, 1.0f, 20000.0f);
+    update();
+}
+
+// Etiketler ayrı bir katmanda çizilir: kartların altında, 3B'nin üstünde
+class LabelLayer : public QWidget {
+public:
+    explicit LabelLayer(Viewer *v) : QWidget(v), m_v(v) {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setAttribute(Qt::WA_NoSystemBackground);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter pa(this);
+        pa.setRenderHint(QPainter::Antialiasing);
+        const QMatrix4x4 mvp = m_v->projMatrix() * m_v->viewMatrix();
+        const RibbonColors &c = currentTheme().ribbon;
+        QFont f = font();
+        f.setBold(true);
+        pa.setFont(f);
+        const QFontMetrics fm(f);
+        for (const Viewer::Label &l : m_v->m_labels) {
+            const QVector3D q = mvp.map(l.at);
+            if (q.z() > 1) continue;
+            const double w = std::max(22, fm.horizontalAdvance(l.text) + 12);
+            const QRectF box((q.x() * 0.5 + 0.5) * width() - w / 2, (0.5 - q.y() * 0.5) * height() - 11, w, 22);
+            pa.setPen(QPen(c.border, 1));
+            pa.setBrush(l.active ? c.accent : c.bar);
+            pa.drawRoundedRect(box, 11, 11);
+            pa.setPen(l.active ? c.accentOn : c.text);
+            pa.drawText(box, Qt::AlignCenter, l.text);
+        }
+    }
+
+private:
+    Viewer *m_v;
+};
+
+void Viewer::setLabels(std::vector<Label> labels) {
+    m_labels = std::move(labels);
+    if (!m_labels.empty() && !m_labelLayer) {
+        m_labelLayer = new LabelLayer(this);
+        m_labelLayer->setGeometry(rect());
+        m_labelLayer->lower();
+        m_labelLayer->show();
+    }
+    update();
+}
+
+void Viewer::setActiveLabel(const QString &text) {
+    for (Label &l : m_labels) l.active = l.text == text;
     update();
 }
 
@@ -730,7 +808,11 @@ void Viewer::rebuildLines() {
         for (size_t end = v.size(), c2 = 0; c2 < m_copies.size(); ++c2)
             for (size_t i = stockFrom; i < end; ++i) v.push_back({v[i].pos + m_copies[c2], v[i].color});
 
-    for (const Segment &sg : m_overlay) line(sg.a, sg.b, sg.color);
+    int thick = 1;
+    for (const Segment &sg : m_overlay) {
+        if (sg.width <= 1) line(sg.a, sg.b, sg.color);
+        thick = std::max(thick, sg.width);
+    }
 
     // G54 eksenleri: X kırmızı, Y yeşil, Z mavi
     const float axLen = std::max(15.0f, sb.size().length() * 0.15f);
@@ -747,6 +829,13 @@ void Viewer::rebuildLines() {
     }
 
     m_lineVertexCount = static_cast<int>(v.size());
+    m_boldRuns.clear();
+    for (int w = 2; w <= thick; ++w) {
+        const int from = int(v.size());
+        for (const Segment &sg : m_overlay)
+            if (sg.width == w) line(sg.a, sg.b, sg.color);
+        m_boldRuns.emplace_back(from, int(v.size()) - from);
+    }
     m_lineVao.bind();
     m_lineVbo.bind();
     m_lineVbo.allocate(v.data(), static_cast<int>(v.size() * sizeof(LineVertex)));
@@ -794,11 +883,16 @@ QMatrix4x4 Viewer::viewMatrix() const {
 // Tezgah görünümü perspektiftir (gerçek bakış); parça görünümü ölçü için paralel kalır
 constexpr float kPerspTan = 0.21f;  // yarım açı ~12 derece
 
-float Viewer::eyeDistance() const { return m_parts.empty() ? m_scale * 10.0f : m_scale / kPerspTan; }
+float Viewer::eyeDistance() const { return m_parts.empty() || m_parallel ? m_scale * 10.0f : m_scale / kPerspTan; }
 
 QMatrix4x4 Viewer::projMatrix() const {
     const float aspect = height() > 0 ? float(width()) / float(height()) : 1.0f;
     QMatrix4x4 p;
+    if (!m_parts.empty() && m_parallel) {  // yakın bakışta büyük kafalar gözün arkasında kalmasın
+        const float reach = std::max(eyeDistance(), sceneBounds().size().length() * 2.0f);
+        p.ortho(-m_scale * aspect, m_scale * aspect, -m_scale, m_scale, eyeDistance() - reach, eyeDistance() + reach);
+        return p;
+    }
     if (!m_parts.empty()) {
         const float d = eyeDistance(), n = std::max(d * 0.08f, 5.0f), h = n * kPerspTan;
         p.frustum(-h * aspect, h * aspect, -h, h, n, d + 9000.0f);
@@ -884,7 +978,7 @@ bool Viewer::paintShadow() {
     m_depthProg->setUniformValue("uOffset", QVector3D());
     m_depthProg->setUniformValue("uClipOn", m_clipAxis > 0 ? 1 : 0);
     if (m_clipAxis > 0) m_depthProg->setUniformValue("uClip", clipPlane());
-    if (m_meshVisible) {
+    if (m_meshVisible && m_glass <= 0) {
         m_meshVao.bind();
         glDrawArrays(GL_TRIANGLES, 0, m_meshVertexCount);
         m_meshVao.release();
@@ -1020,7 +1114,8 @@ void Viewer::paintGL() {
     m_meshProg->setUniformValue("uLightDir", m_lightDir);
     m_meshProg->release();
 
-    if (m_meshVertexCount > 0 && m_meshVisible) {
+    if (m_meshVertexCount > 0 && m_meshVisible && m_glass > 0) paintEdges(mvp);  // gövdesi en son
+    if (m_meshVertexCount > 0 && m_meshVisible && m_glass <= 0) {
         m_meshProg->bind();
         m_meshProg->setUniformValue("uMvp", mvp);
         m_meshProg->setUniformValue("uView", view);
@@ -1085,7 +1180,7 @@ void Viewer::paintGL() {
                 glDepthMask(GL_FALSE);
             }
             for (auto &p : m_parts) {
-                if (p->count <= 0 || !p->visible || p->liquid != liquid) continue;
+                if (p->count <= 0 || !p->visible || p->liquid != liquid || p->glass > 0) continue;
                 const float fade = std::max(p->hideBack ? back : 0.0f, p->hideBelow ? below : 0.0f);
                 if (fade >= 1.0f) continue;
                 m_meshProg->setUniformValue("uModel", p->xf);
@@ -1108,11 +1203,55 @@ void Viewer::paintGL() {
         m_lineVao.bind();
         const int first = view(2, 2) < 0 ? m_gridVertexCount : 0;  // alttan bakışta ızgara parçayı örtmesin
         glDrawArrays(GL_LINES, first, m_lineVertexCount - first);
+        // Kalın çizgi: 1 piksellik çizgi, kalınlığı kadar kaydırılıp yeniden çizilir (çekirdek profilde glLineWidth yok)
+        for (size_t i = 0; i < m_boldRuns.size(); ++i) {
+            const auto [from, count] = m_boldRuns[i];
+            if (count <= 0) continue;
+            const float r = float(i + 1) * 0.5f;  // genişlik i + 2
+            for (const auto &[dx, dy] : {std::pair{-1.f, 0.f}, {1.f, 0.f}, {0.f, -1.f}, {0.f, 1.f}, {0.f, 0.f}, {-0.7f, -0.7f}, {0.7f, 0.7f}, {-0.7f, 0.7f}, {0.7f, -0.7f}}) {
+                m_lineProg->setUniformValue("uShift", QVector2D(dx * r * 2.0f / float(std::max(1, width())), dy * r * 2.0f / float(std::max(1, height()))));
+                glDrawArrays(GL_LINES, from, count);
+            }
+        }
+        m_lineProg->setUniformValue("uShift", QVector2D());
         m_lineVao.release();
         m_lineProg->release();
     }
 
+    // Saydamlar en son: önce kesilen duvarlar, sonra parçanın gövdesi
+    const bool glassMesh = m_glass > 0 && m_meshVertexCount > 0 && m_meshVisible;
+    if (glassMesh || std::any_of(m_parts.begin(), m_parts.end(), [](const auto &p) { return p->glass > 0 && p->visible && p->count > 0; })) {
+        m_meshProg->bind();
+        m_meshProg->setUniformValue("uMvp", mvp);
+        m_meshProg->setUniformValue("uView", view);
+        m_meshProg->setUniformValue("uOffset", QVector3D());
+        m_meshProg->setUniformValue("uShadowOn", 0);
+        glEnable(GL_BLEND);
+        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE);
+        glDepthMask(GL_FALSE);
+        for (auto &p : m_parts) {
+            if (p->count <= 0 || !p->visible || p->glass <= 0) continue;
+            m_meshProg->setUniformValue("uGlass", p->glass);
+            m_meshProg->setUniformValue("uModel", p->xf);
+            p->vao.bind();
+            glDrawArrays(GL_TRIANGLES, 0, p->count);
+            p->vao.release();
+        }
+        if (glassMesh) {
+            m_meshProg->setUniformValue("uGlass", m_glass);
+            m_meshProg->setUniformValue("uModel", QMatrix4x4());
+            m_meshVao.bind();
+            glDrawArrays(GL_TRIANGLES, 0, m_meshVertexCount);
+            m_meshVao.release();
+        }
+        m_meshProg->setUniformValue("uGlass", 0.0f);
+        glDepthMask(GL_TRUE);
+        glDisable(GL_BLEND);
+        m_meshProg->release();
+    }
+
     if (m_triad) m_triad->update();
+    if (m_labelLayer) m_labelLayer->update();
     if (m_measureLayer && m_measure) m_measureLayer->update();
     if (m_hoverValid || !m_hint.isEmpty()) {
         QPainter pa(this);
@@ -1303,6 +1442,7 @@ void Viewer::keyPressEvent(QKeyEvent *e) {
 void Viewer::resizeEvent(QResizeEvent *e) {
     QOpenGLWidget::resizeEvent(e);
     if (m_measureLayer) m_measureLayer->setGeometry(rect());
+    if (m_labelLayer) m_labelLayer->setGeometry(rect());
 }
 
 void Viewer::mouseReleaseEvent(QMouseEvent *e) {
@@ -1406,7 +1546,12 @@ void Viewer::mouseMoveEvent(QMouseEvent *e) {
 }
 
 void Viewer::wheelEvent(QWheelEvent *e) {
-    const float steps = e->angleDelta().y() / 120.0f;
+    const float steps = e->angleDelta().y() / 120.0f, before = m_scale;
     m_scale = std::clamp(m_scale * std::pow(0.85f, steps), 1.0f, 20000.0f);
+    if (m_zoomCursor && height() > 0) {  // farenin altındaki yer ekranda kalır
+        const float k = (before - m_scale) * 2.0f / float(height());
+        const QVector3D move(float(e->position().x() - width() / 2.0) * k, float(height() / 2.0 - e->position().y()) * k, 0);
+        m_target += m_rot.conjugated().rotatedVector(move);
+    }
     update();
 }
