@@ -1621,8 +1621,7 @@ void WireDialog::cutClick(QPointF w, bool right) {
             return;
         }
     }
-    showCutStep();
-    cutHover(w);
+    showCutStep();  // sıradaki yer fare kıpırdayınca gösterilir
 }
 
 void WireDialog::finishCut(QPointF entry) {
@@ -2492,15 +2491,15 @@ void WireDialog::rebuild() {
     }
     QString info = QStringLiteral("%1 kesim, uzunluk %2 mm").arg(std::count_if(cuts.begin(), cuts.end(), [](const wire::Cut &c) { return !c.relief; })).arg(wire::cutLength(cuts), 0, 'f', 2);
     // Kesim hızı ne tablodan ne elle verildiyse süre uydurma olur: yazılmaz
+    const bool known = std::fabs(s.areaRate - wire::Settings().areaRate) > 0.01;
     if (!cuts.empty()) {
-        const bool known = std::fabs(s.areaRate - wire::Settings().areaRate) > 0.01;
         info += known ? QStringLiteral(", tahmini süre %1").arg(wireui::minutesText(wire::cutMinutes(cuts, s))) : QStringLiteral(". Süre için Koşullar'dan malzeme seç");
     }
     if (program.day > 0 && s.sequence == wire::Sequence::ByContour) {
         const int tabs = int(std::count_if(cuts.begin(), cuts.end(), [](const wire::Cut &c) { return wire::canTab(c); }));
         const int day = int(std::count_if(cuts.begin(), cuts.end(), [](const wire::Cut &c) { return !wire::canTab(c) && !c.open && !c.cont && c.rough.empty(); }));
         info += QStringLiteral(", %1 bağ").arg(tabs);
-        info += QStringLiteral(" (gece %1, bağlar %2)").arg(wireui::minutesText(program.nightMin), wireui::minutesText(program.dayMin));
+        if (known) info += QStringLiteral(" (gece %1, bağlar %2)").arg(wireui::minutesText(program.nightMin), wireui::minutesText(program.dayMin));
         if (day) notes << QStringLiteral("%1 konturda bağ bırakılamıyor (4 eksen, ağızlı kesim ya da çizgi üstü): bağlarla birlikte gündüz kesilir.").arg(day);
     }
     if (s.machine == wire::Machine::Sodick && s.bsa && !m_nc.contains(QLatin1String("QAIC("))) notes << QStringLiteral("BSA açık ama değeri yok, programa yazılmadı: Koşullar'da tablodan satır seç.");

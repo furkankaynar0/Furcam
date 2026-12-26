@@ -815,7 +815,7 @@ void TelWindow::contourDemo(int page) {
         m_wire->setSide(0);
         m_wire->clickPreview({102, 18});
         m_wire->clickPreview({0, 18});
-        if (page == 6) return;
+        if (page == 6) return m_wire->hoverPreview({25.4, 18});
         m_wire->clickPreview({25, 18});
         m_wire->clickPreview({0, 18});
         m_wire->cancelCut();
@@ -1320,6 +1320,22 @@ int TelWindow::selfTest() {
             m_wire->cancelCut();
             check(m_wire->cuts().size() == 3 && std::count_if(m_wire->cuts().begin(), m_wire->cuts().end(), [](const wire::Cut &c) { return c.item == 1 && c.relief && std::fabs(c.taper - 2) < 1e-9; }) == 1, QStringLiteral("ağızlı kesim olmadı"));
             if (machine == 0) check(m_wire->ncText().contains(QStringLiteral("TP45.0;")), QStringLiteral("ağızlı kesimde TP 45 yazılmadı"));
+        }
+        // Paylı iki göz ve iki pasolu erkek: tıklanan giriş yeri bağda ve ince pasoda da aynı
+        loadSample();
+        m_wire->setMachine(0);
+        m_wire->setThickness(36);
+        beginCut(0);
+        m_wire->setWall(false);
+        for (QPointF p : {QPointF(20, 50), QPointF(30, 50), QPointF(20, 50), QPointF(90, 50), QPointF(100, 50), QPointF(90, 50)}) m_wire->clickPreview(p);
+        m_wire->cancelCut();
+        m_wire->setOwn({1, 2}, [](wire::ContourSettings &c) { c.tabs = true, c.tabLen = 1, c.skims = {wire::Pass{c.condCut, c.eCode, c.feed, 0.13}}; });
+        {
+            const QString nc = m_wire->ncText();
+            const wire::Settings s = m_wire->currentSettings();
+            check(nc.count(QStringLiteral("REMAINS")) == 2 && nc.count(QStringLiteral("  CUT)")) == 2, QStringLiteral("tıklanan paylı kesimde REMAINS / CUT yok"));
+            check(nc.contains(QStringLiteral("G01 X20.0 Y50.0")) && nc.contains(QStringLiteral("G01 X90.0 Y50.0")) && nc::read(nc, nc::Dialect::Wire).count(nc::Issue::Error) == 0, QStringLiteral("paylı kesimde giriş yeri tıklanan yer değil"));
+            check(s.entries.size() == 2 && wire::settingsFor(s, 1).tabs, QStringLiteral("kesimin kendi bağı uygulanmadı"));
         }
         // 4 eksen: tek çizimde önce üst, sonra alt şekil; simülasyonda NC telle yürür
         for (int machine : {0, 1}) {
