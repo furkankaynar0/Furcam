@@ -341,6 +341,7 @@ Kesim değerleri malzemeye, tele, kalınlığa ve kafaların parçaya uzaklığ�
 - Parça kalınlığını değiştirince koşul tablodaki en yakın kalınlığa geçer. Elle değer yazdıysan üstüne yazılmaz.
 - **Program biçimi:** G54'süz (varsayılan) ya da G54'lü yazılır. Üstteki C ve H satırları ikisinde aynıdır.
 - **Köşe stratejisi:** kaba pasoda G104 X yazar, çıkıştan sonra G105 ile kapatır.
+- **G54 yaz:** açıkken programın başına G54 yazılır.
 - **BSA (tel aşınma telafisi):** açınca QAIC satırı yazılır, kesim bitince G149G249 ile kapanır. Değerler tablodan gelir.
 - **A °:** dik kesimde açı telafisi, tablodan gelir. 0 ise yazılmaz.
 - **Mitsubishi FX30:** tablo FXG. Kafa durumu bu tabloda yazmaz, onun yerine koşul türünü (STD, ACU, SPD, MSP, FMC) satırdan seç. E, F ve H tablodan gelir.
@@ -413,7 +414,8 @@ Kesme kalıbında kesen ağız birkaç milim dik kalır, altı açılı genişle
 1 Kesim adımında **Ağızlı matris**'i seç.
 2 **Genel** sekmesinde **Parça kalınlığı**'nı, **Konik açı**'yı ve **TP (tabladan)** ölçüsünü yaz. Parça 50, TP 45 ise üstte 5 mm ağız kalır. TP yerine **Ağız boyu**'nu yazabilirsin, öbürü kendiliğinden değişir. **Ağız yeri**, kesen ağzın tezgahta üstte mi altta mı durduğudur.
 3 Mitsubishi'de Koşullar sekmesinde Z1 parça altı, Z2 parça üstüdür. Sodick'te TP ve TN programa kendiliğinden yazılır, çizim ölçüsü TP'de tutulur.
-- Önce konik boşluk tek pasoda kesilir ve göbek düşer. Program M00 ile durur, göbeği al. Sonra aynı telle ağız dik kesilir.
+- Önce konik boşluk tek pasoda kesilir ve göbek düşer. Program M00 ile durur, göbeği al. Sonra ağız dik kesilir: Sodick teli kesip aynı delikten yeniden takar, Mitsubishi aynı telle devam eder.
+- **Ağız payı:** konik kesim ağızdan her yanda bu kadar küçük yapılır (0.05 mm), ağza yalnız ikinci kesim değer. Düz ağız biraz uzar, uzunluğu altta yazar.
 - Yalnız **Dişi / matris** konturda yapılır. Tutma bağıyla birlikte kullanılamaz, bu konturlar gündüz kesilir.
 ! Bu kesim tezgahta henüz denenmedi. Önce kısa programla dene: {deneme}
 

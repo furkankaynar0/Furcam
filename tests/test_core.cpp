@@ -6309,6 +6309,7 @@ static void testWireLand() {
             s.axes = Axes::Step;
             s.taperAngle = 1;
             s.landLen = 5;
+            s.landGap = 0;
             s.landBottom = bottom;
             s.partHeight = 30;
             s.tp = 30; s.tn = 0;
@@ -6325,11 +6326,11 @@ static void testWireLand() {
             CHECK(near(cutLength({cuts[0]}), 80 + 8 * grow, 0.01) && near(cutLength({cuts[1]}), 80, 1e-6));
             CHECK(near(cutLength({cuts[2]}), M_PI * (10 + 2 * grow), 0.01));
             const QString nc = post(cuts, s);
-            CHECK(nc.count(mc == Machine::Sodick ? QStringLiteral(" T91;") : QStringLiteral(" M20 ")) == 2);  // tel kontur başına bir kez takılır
+            CHECK(nc.count(mc == Machine::Sodick ? QStringLiteral(" T91;") : QStringLiteral(" M20 ")) == (mc == Machine::Sodick ? 4 : 2));  // Sodick'te konik ile ağız arasında tel kesilir, FX'te kontur başına bir kez takılır
             CHECK(nc.count(QStringLiteral(" M00")) == 2);
             CHECK(nc.count(mc == Machine::Sodick ? QStringLiteral("G50") : QStringLiteral(" A0. ")) == 2);
             const Program pr = schedule(cuts, s);
-            CHECK(pr.runs.size() == 6 && pr.runs[0].release && pr.runs[0].stop && !pr.runs[1].release && !pr.runs[1].thread);
+            CHECK(pr.runs.size() == 6 && pr.runs[0].release && pr.runs[0].stop && !pr.runs[1].release && pr.runs[1].thread == (mc == Machine::Sodick));
             const nc::Program back = nc::read(nc, nc::Dialect::Wire);
             CHECK(back.count(nc::Issue::Error) == 0);
             // 3B: ağız dik, boşluk geniş
@@ -6344,12 +6345,12 @@ static void testWireLand() {
     // Sodick: TP tabladan, açının başladığı yer. 50 mm parçada 5 mm ağız: TP 45, iki kesim de çizim ölçüsünde
     for (bool bottom : {false, true}) {
         Settings s = defaults(Machine::Sodick);
-        s.axes = Axes::Step; s.taperAngle = 1; s.landLen = 5; s.landBottom = bottom; s.partHeight = 50; s.order = 1; s.skims.clear();
+        s.axes = Axes::Step; s.taperAngle = 1; s.landLen = 5; s.landGap = 0; s.landBottom = bottom; s.partHeight = 50; s.order = 1; s.skims.clear();
         CHECK(setStepPlanes(s) && near(s.tp, bottom ? 5 : 45) && near(s.tn, bottom ? 50 : 0) && near(refPlane(s, 50), bottom ? 5 : 45));
         const std::vector<Cut> cuts = plan(d, s);
         CHECK(cuts.size() == 4 && near(cutLength({cuts[0]}), 80, 1e-6) && near(cutLength({cuts[1]}), 80, 1e-6) && near(cutLength({cuts[2]}), M_PI * 10, 1e-6));
         const QString nc = post(cuts, s);
-        CHECK(nc.contains(bottom ? QStringLiteral("TP5.0;") : QStringLiteral("TP45.0;")) && nc.count(QStringLiteral(" A1.0;")) == 2);
+        CHECK(nc.contains(bottom ? QStringLiteral("TP5.0;") : QStringLiteral("TP45.0;")) && nc.count(QStringLiteral(" A1.0;")) == 2 && nc.count(QStringLiteral("A0.0;")) == 2);
         const Sim sim(d, cuts, s, 50);
         const double t = std::tan(M_PI / 180);
         double want = 5 * 400.0;
@@ -6425,7 +6426,7 @@ static void testWireLand() {
         const Resume r6 = resume(sc, st, {0, 30});
         CHECK(r6.program.runs.size() == schedule(sc, st).runs.size() && !r6.cuts[1].cont && r6.program.runs[1].thread);
         rn = post(r6.cuts, st, nullptr, &r6.program);
-        CHECK(rn.count(mc == Machine::Sodick ? QStringLiteral(" T91;") : QStringLiteral(" M20 ")) == 3);
+        CHECK(rn.count(mc == Machine::Sodick ? QStringLiteral(" T91;") : QStringLiteral(" M20 ")) == (mc == Machine::Sodick ? 4 : 3));
     }
 }
 
@@ -7827,11 +7828,11 @@ static void testWireV059() {
     t.axes = wire::Axes::Taper;
     t.taperAngle = 1.5;
     QString g = wire::post(wire::plan(q, t, {0}), t);
-    CHECK(g.contains(QStringLiteral("G52 A1.5")) && g.contains(QStringLiteral("G40 G50 G01")));
+    CHECK(g.contains(QRegularExpression(QStringLiteral(" G42 G52 H000;\r\n\\S+ G01 X\\S+ Y\\S+;\r\n\\S+ C001;\r\n\\S+ H001;\r\n\\S+ A1.5;"))) && g.contains(QRegularExpression(QStringLiteral(" H000;\r\n\\S+ A0.0;\r\n\\S+ G40 G50 G01"))));
     t.cw = false;
-    CHECK(wire::post(wire::plan(q, t, {0}), t).contains(QStringLiteral("G51 A1.5")));
+    CHECK(wire::post(wire::plan(q, t, {0}), t).contains(QStringLiteral("G41 G51 H000")));
     t.taperAngle = -1.5;
-    CHECK(wire::post(wire::plan(q, t, {0}), t).contains(QStringLiteral("G52 A1.5")));
+    CHECK(wire::post(wire::plan(q, t, {0}), t).contains(QStringLiteral("G41 G52 H000")));
     fx.kind = wire::CutKind::Die;
     fx.axes = wire::Axes::Taper;
     fx.taperAngle = 0.5;
@@ -8288,6 +8289,7 @@ static void testWireEdm() {
         wire::Settings p = wire::defaults(wire::Machine::Sodick);
         p.programName = QStringLiteral("PAR20");
         p.sodickStyle = 1;
+        p.g54 = false;
         p.stopForCore = false;
         p.tp = 15;
         p.condApproach = QStringLiteral("008 015 2215 000 270 +050.0 8.0 0080 0 000 0000 025 160 080 040 0000 00");
@@ -8371,7 +8373,7 @@ static void testWireEdm() {
             t.bsa = true;
             const QString q = QStringLiteral("QAIC(2,1,0.1250,002.0,0.1650,0.0400,016.0,0011,0038,15,035);\r\n");
             QString nc = wire::post(wire::plan(a, t), t);
-            CHECK(nc.count(QStringLiteral("QAIC")) == 1 && nc.indexOf(q) > nc.indexOf(QStringLiteral("H001 ")) && nc.indexOf(q) < nc.indexOf(QStringLiteral("N1 G90")));
+            CHECK(nc.count(QStringLiteral("QAIC")) == 1 && nc.indexOf(q) > nc.indexOf(QStringLiteral("H001 ")) && nc.indexOf(q) < nc.indexOf(QStringLiteral("N1 G90;\r\nN2 T94;\r\nN3 G54;")));
             CHECK(nc.count(QStringLiteral("G149G249;")) == 1 && nc.indexOf(QStringLiteral("G149G249;")) > nc.lastIndexOf(QStringLiteral("T85;")));
             for (const auto &i : nc::read(nc, nc::Dialect::Wire).issues) std::fprintf(stderr, "HATA %d %s\n", i.line, qPrintable(i.text));
             CHECK(nc::read(nc, nc::Dialect::Wire).issues.empty());
@@ -8389,6 +8391,63 @@ static void testWireEdm() {
             t.own.clear();
             nc = wire::post(wire::plan(a, t), t);
             CHECK(!nc.contains(QStringLiteral("QAIC")) && !nc.contains(QStringLiteral("G149")));
+        }
+        // Ağızlı matris (Furkan'ın tezgahtaki 14X30DD programı): konik 7.1 TP36'da, tel kesilir, sonra dik 7.15
+        {
+            Polyline2D slot;
+            slot.closed = true;
+            const double r = 7.15;
+            slot.pts.push_back(QPointF(-8, r));
+            for (int side = 0; side < 2; ++side)
+                for (int i = 0; i <= 48; ++i) {
+                    const double q = M_PI / 2 - M_PI * i / 48 - side * M_PI;
+                    slot.pts.push_back(QPointF((side ? -8 : 8) + r * std::cos(q), r * std::sin(q)));
+                }
+            Drawing2D dd;
+            dd.items.push_back(slot);
+            wire::Settings t = wire::defaults(wire::Machine::Sodick);
+            t.sodickStyle = 1;
+            t.axes = wire::Axes::Step;
+            t.taperAngle = 1.5;
+            t.partHeight = 40;
+            t.landLen = 4;
+            CHECK(wire::setStepPlanes(t));
+            const QString nc = wire::post(wire::plan(dd, t, {}, nullptr, {{0, QPointF(0, 0)}}), t);
+            QStringList l;
+            for (const QString &x : nc.split(QStringLiteral(";\r\n"))) l << x.section(QLatin1Char(' '), 1);
+            const auto after = [&](const QStringList &want) {  // satırlar bu sırayla geçer
+                int at = -1;
+                for (const QString &w : want) {
+                    at = int(l.indexOf(w, at + 1));
+                    if (at < 0) { std::fprintf(stderr, "HATA yok: %s\n%s\n", qPrintable(w), qPrintable(nc)); return false; }
+                }
+                return true;
+            };
+            CHECK(after({"G90", "T94", "G54", "TP36.0", "TN0.0", "T91", "T84", "C000", "G42 G52 H000", "G01 X0.0 Y7.1", "C001", "H001", "A1.5", "H000", "A0.0", "G40 G50 G01 X0.0 Y0.0", "T85",
+                         "T90", "T91", "T84", "C000", "G42 H000", "G01 X0.0 Y7.15", "C001", "H001", "H000", "G40 G01 X0.0 Y0.0", "T85", "T90", "M02"}));
+            CHECK(nc.count(QStringLiteral("G54")) == 1 && nc::read(nc, nc::Dialect::Wire).issues.empty());
+            // STEP'ten gelen tam yaylarla kod fotoğraftakiyle satır satır aynı
+            Polyline2D ex = slot;
+            ex.exact = {{false, false, QPointF(8, r), {}}, {true, true, QPointF(8, -r), QPointF(8, 0)}, {false, false, QPointF(-8, -r), {}}, {true, true, QPointF(-8, r), QPointF(-8, 0)}};
+            dd.items = {ex};
+            QStringList want{"G01 X0.0 Y7.1", "C001", "H001", "A1.5", "G01 X8.0 Y7.1", "G02 X8.0 Y-7.1 I0.0 J-7.1", "G01 X-8.0 Y-7.1", "G02 X-8.0 Y7.1 I0.0 J7.1", "G01 X0.0 Y7.1", "H000", "A0.0", "G40 G50 G01 X0.0 Y0.0",
+                             "G01 X0.0 Y7.15", "G01 X8.0 Y7.15", "G02 X8.0 Y-7.15 I0.0 J-7.15", "G01 X-8.0 Y-7.15", "G02 X-8.0 Y7.15 I0.0 J7.15", "G01 X0.0 Y7.15"};
+            l.clear();
+            const QString en = wire::post(wire::plan(dd, t, {}, nullptr, {{0, QPointF(0, 0)}}), t);
+            for (const QString &x : en.split(QStringLiteral(";\r\n"))) l << x.section(QLatin1Char(' '), 1);
+            if (!after(want)) std::fprintf(stderr, "%s\n", qPrintable(en));
+            CHECK(after(want));
+            // Köşeli tam kontur: iki doğrunun köşesi yeniden kesişir
+            Polyline2D sq;
+            sq.closed = true;
+            sq.pts = {{-5, -5}, {5, -5}, {5, 5}, {-5, 5}, {-5, -5}};
+            sq.exact = {{false, false, {5, -5}, {}}, {false, false, {5, 5}, {}}, {false, false, {-5, 5}, {}}, {false, false, {-5, -5}, {}}};
+            dd.items = {sq};
+            const auto sc = wire::plan(dd, t);
+            CHECK(sc.size() == 2 && std::fabs(wire::cutLength({sc[0]}) - 39.6) < 1e-6 && std::fabs(wire::cutLength({sc[1]}) - 40) < 1e-6);
+            dd.items = {slot};
+            t.g54 = false;
+            CHECK(!wire::post(wire::plan(dd, t), t).contains(QStringLiteral("G54")));
         }
         // Veritabanını bilgisayarda bulma: kök sırası, alt klasör, büyük / küçük harf
         {
@@ -8420,6 +8479,7 @@ static void testWireEdm() {
             CHECK(rec.size() == 1);
             wire::Settings t = wire::defaults(wire::Machine::Sodick);
             t.sodickStyle = 1;
+            t.g54 = false;
             t.tp = 15;
             t.stopForCore = false;
             if (!rec.empty()) wire::applyRecipe(rec[0], t);

@@ -135,7 +135,7 @@ Program schedule(const std::vector<Cut> &cuts, const Settings &all) {
         const Cut &c = cuts[size_t(i)];
         const Settings &s = c.of(all);
         const int n = passes(i);
-        const bool keep = size_t(i) + 1 < cuts.size() && cuts[size_t(i) + 1].cont;
+        const bool keep = all.machine != Machine::Sodick && size_t(i) + 1 < cuts.size() && cuts[size_t(i) + 1].cont;
         const bool zigzag = n > 1 && c.comp && !c.xyuv() && c.rough.empty() && !c.cont && !c.relief && (c.open || s.alternate);
         for (int k = k0; k <= k1; ++k) {
             const bool back = zigzag && k % 2 == 0;
@@ -144,7 +144,7 @@ Program schedule(const std::vector<Cut> &cuts, const Settings &all) {
             r.pass = k;
             r.phase = phase;
             r.plain = !zigzag;
-            r.thread = k == k0 && !(c.cont && k == 1);
+            r.thread = k == k0 && !(c.cont && k == 1 && all.machine != Machine::Sodick);
             r.from = c.start;
             r.lead = c.lead;
             r.on = c.entry;
