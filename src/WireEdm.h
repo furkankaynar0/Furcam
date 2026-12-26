@@ -65,6 +65,7 @@ struct ContourSettings {
     Axes axes = Axes::Two;
     double taperAngle = 1.0;  // sabit konik açı (derece). Pozitif: kesilen şekil alttan geniş (matriste boşluk açısı)
     double landLen = 5.0;     // Step: düz ağzın boyu (mm)
+    double landGap = 0.05;    // Step: konik kesim ağızdan her yanda bu kadar küçük (Furkan'ın 14X30DD programı: 7.1 / 7.15), ağza değmez
     bool landBottom = false;  // Step: ağız parçanın altında (false: üstünde)
     // ---- Tutma bağı ----
     // Konturun sonunda bağ bırakılır: gece bütün konturlar bağa kadar kesilir, program durur (M00), bağlar gündüz kesilir.
@@ -111,6 +112,8 @@ struct Settings : ContourSettings {
     // Sodick program biçimi: 0 VZ300L örneği (34KLP2.nc: G54, G00 X0 Y0, N10 N20..),
     // 1 EdgeCAM 2026 örneği (par20.nc: N1 N2.., TP TN işlemin içinde, G54 yok). C ve H satırları ikisinde aynı
     int sodickStyle = 0;
+    // 1. biçimde de G54 yazılsın mı (EN66 ve 34KLP2 gibi G90, T94'ten sonra); 0. biçimde hep yazılır
+    bool g54 = true;
     // Sodick köşe stratejisi: kaba pasoda G104 X<değer> .. G105 (50x50 örneği: X1.0); 0 kapalı
     double corner = 0;
     // Sodick BSA (tel aşınma telafisi, 10X10 örneği): H satırlarından sonra QAIC(2,1,..), son T85'ten sonra G149G249

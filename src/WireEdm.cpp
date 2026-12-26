@@ -485,7 +485,7 @@ static std::vector<Cut> planBase(const Drawing2D &d, const Settings &s0, const s
             double t;
             QPointF q = closestOnSeg(v[i], v[(i + 1) % v.size()], g, &t);
             const double dd = dist(q, g);
-            if (dd < bd - 1e-9) { bd = dd; bi = i; bt = t; best = q; }
+            if (dd < bd - 1e-5) { bd = dd; bi = i; bt = t; best = q; }  // eşit uzaklıkta hep ilki: ağızlı matrisin iki kesimi aynı yandan girer
         }
         // Köşeden girmemek için kenarın ortasına yakın tut
         const QPointF a0 = v[bi], a1 = v[(bi + 1) % v.size()];
@@ -624,6 +624,58 @@ static std::vector<Cut> planBase(const Drawing2D &d, const Settings &s0, const s
 
 namespace {
 // Kapalı kontur d kadar büyütülür (eksi: küçültülür), köşeler keskin kalır
+// Tam yaylı konturun (STEP) ofseti: yaylar yay kalır. Köşede yalnız iki doğru kesiştirilir; başka köşe varsa false.
+bool growExact(Polyline2D &p, double d) {
+    const double side = p.signedArea() > 0 ? 1 : -1;
+    const size_t n = p.exact.size();
+    struct Piece { QPointF a, b; };
+    std::vector<Piece> o(n);
+    QPointF from = p.pts.front();
+    for (size_t i = 0; i < n; ++i) {
+        const PathSeg2D &s = p.exact[i];
+        if (s.arc) {
+            const double r = dist(from, s.center), k = r + ((s.cw == (side < 0)) ? d : -d);
+            if (r < 1e-6 || k < 1e-3) return false;
+            o[i] = {s.center + (from - s.center) * (k / r), s.center + (s.end - s.center) * (k / r)};
+        } else {
+            const QPointF v = s.end - from;
+            const double len = std::hypot(v.x(), v.y());
+            if (len < 1e-6) return false;
+            const QPointF out(v.y() / len * side * d, -v.x() / len * side * d);
+            o[i] = {from + out, s.end + out};
+        }
+        from = s.end;
+    }
+    if (dist(from, p.pts.front()) > 1e-4) return false;
+    for (size_t i = 0; i < n; ++i) {
+        const size_t j = (i + 1) % n;
+        if (dist(o[i].b, o[j].a) < 1e-4) {
+            o[j].a = o[i].b;
+            continue;
+        }
+        if (p.exact[i].arc || p.exact[j].arc) return false;
+        const QPointF u = o[i].b - o[i].a, w = o[j].b - o[j].a;
+        const double c = u.x() * w.y() - u.y() * w.x();
+        if (std::fabs(c) < 1e-9) return false;
+        const QPointF q = o[j].a - o[i].a, x = o[i].a + u * ((q.x() * w.y() - q.y() * w.x()) / c);
+        o[i].b = o[j].a = x;
+    }
+    std::vector<Seg> segs;
+    from = p.pts.front();
+    for (size_t i = 0; i < n; ++i) {
+        PathSeg2D &s = p.exact[i];
+        const QPointF was = s.end - from, now = o[i].b - o[i].a;
+        if (!s.arc && was.x() * now.x() + was.y() * now.y() <= 0) return false;  // kenar yok oldu
+        from = s.end;
+    }
+    for (size_t i = 0; i < n; ++i) {
+        p.exact[i].end = o[i].b;
+        segs.push_back(Seg{p.exact[i].arc, p.exact[i].cw, o[i].b, p.exact[i].center});
+    }
+    p.pts = tessellateSegs(o[0].a, segs, 0.01);
+    return true;
+}
+
 bool growItem(Polyline2D &p, double d) {
     if (p.isCircle) {
         p.diameter += 2 * d;
@@ -633,13 +685,26 @@ bool growItem(Polyline2D &p, double d) {
         for (int i = 0; i <= n; ++i) p.pts.emplace_back(p.center.x() + p.diameter / 2 * std::cos(2 * kPi * i / n), p.center.y() + p.diameter / 2 * std::sin(2 * kPi * i / n));
         return true;
     }
+    if (!p.exact.empty()) {
+        Polyline2D q = p;
+        if (growExact(q, d)) {
+            p = std::move(q);
+            return true;
+        }
+        p.exact.clear();  // eski yaylar yeni ölçüye uymaz, noktalardan yeniden uydurulur
+    }
+    const QPointF first = p.pts.front();
     Clipper2Lib::PathD in;
     for (const QPointF &q : p.pts) in.emplace_back(q.x(), q.y());
-    if (!Clipper2Lib::IsPositive(in)) std::reverse(in.begin(), in.end());
+    const bool flip = !Clipper2Lib::IsPositive(in);
+    if (flip) std::reverse(in.begin(), in.end());
     const Clipper2Lib::PathsD out = Clipper2Lib::InflatePaths({in}, d, Clipper2Lib::JoinType::Miter, Clipper2Lib::EndType::Polygon, 20.0, 5);
     if (out.size() != 1 || out[0].size() < 3) return false;
     p.pts.clear();
     for (const auto &q : out[0]) p.pts.emplace_back(q.x, q.y);
+    // Yön ve ilk nokta eskisi gibi kalsın: giriş yanı ağzınkiyle aynı seçilir
+    if (flip) std::reverse(p.pts.begin(), p.pts.end());
+    std::rotate(p.pts.begin(), std::min_element(p.pts.begin(), p.pts.end(), [&](QPointF a, QPointF b) { return dist(a, first) < dist(b, first); }), p.pts.end());
     p.pts.push_back(p.pts.front());
     return true;
 }
@@ -702,7 +767,7 @@ std::vector<Cut> plan(const Drawing2D &d, const Settings &all, const std::vector
         }
         if (s.noCore) note(QStringLiteral("Ağızlı kesimde pulsuz boşaltma yapılmaz."));
         const double zl = s.landBottom ? s.landLen : height - s.landLen, angle = s.landBottom ? -a : a;
-        const double grow = (zl - refPlane(s, height)) * std::tan(angle * kPi / 180);
+        const double grow = (zl - refPlane(s, height)) * std::tan(angle * kPi / 180) - std::max(0.0, s.landGap);
         Drawing2D one = d;
         std::vector<Cut> rel;
         if (c.item >= 0 && (std::fabs(grow) < 1e-9 || growItem(one.items[size_t(c.item)], grow))) {
@@ -908,6 +973,7 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
     };
     N(QStringLiteral("G90"));
     N(QStringLiteral("T94"));
+    if (ec && s.g54) N(QStringLiteral("G54"));
     if (!ec) {
         N(QStringLiteral("G54"));
         N(QStringLiteral("G00 X0.0 Y0.0"));
@@ -947,8 +1013,9 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
         N(QStringLiteral("(%1 PROFILING OF %2-CUT%3)").arg(mode, op).arg(k0));
         planes();
         aicFor(own, k0);
-        if (!c.cont || k0 > 1) threadAt(c.start);
-        const auto tilt = [&](int k) { return c.comp && !taper && !uv ? tiltOf(own, k) : 0.0; };
+        threadAt(c.start);  // ağızlı matriste de: konik kesimden sonra tel kesilir, aynı delikten yeniden takılır (14X30DD)
+        // Konik de böyle açılır: girişte dik, konturda A, çıkışta yine dik (14X30DD)
+        const auto tilt = [&](int k) { return taper ? c.taper : c.comp && !uv ? tiltOf(own, k) : 0.0; };
         if (k0 == 1) N(QStringLiteral("T84"));
         auto emitSegs = [&](const std::vector<Seg> &segs, QPointF p, bool contour = false) {
             if (contour) seg = -1;
@@ -987,7 +1054,7 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
             }
             if (uv) N(QStringLiteral("G74"));
             if (c.comp) N(QStringLiteral("%1 %2H%3").arg(c.rightComp ? QStringLiteral("G42") : QStringLiteral("G41"), tiltWord(tilt(k), own.cw), no(base)));
-            if (taper) N(taperCode(c.taper, false, own.cw));
+            else if (taper) N(tiltWord(c.taper, own.cw).trimmed());
             if (uv) lineUV(QString(), c.lower.front(), c.upper.front());
             else if (c.lead.empty()) N(QStringLiteral("G01 X%1 Y%2").arg(num(c.entry.x()), num(c.entry.y())));
             else emitSegs(c.lead, c.start);
@@ -1078,7 +1145,7 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
             N(QStringLiteral("(%1 PROFILING OF %2-CUT%3%4)").arg(taper ? QStringLiteral("TAPER") : QStringLiteral("2 AXIS"), techs.name(base, s)).arg(r.pass).arg(r.tab ? QStringLiteral(" TAB") : QString()));
             planes();
             aicFor(own, r.pass);
-            const double tilt = taper ? 0.0 : tiltOf(own, r.pass);
+            const double tilt = taper ? c.taper : tiltOf(own, r.pass);
             const bool tilted = std::fabs(tilt) > 1e-6;
             if (r.thread) {
                 threadAt(r.from);
@@ -1093,7 +1160,6 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
             };
             N(QStringLiteral("C%1").arg(no(base)));
             N(QStringLiteral("%1 %2H%3").arg(r.right ? QStringLiteral("G42") : QStringLiteral("G41"), tiltWord(tilt, r.cw), no(base)));
-            if (taper) N(taperCode(c.taper, false, r.cw));
             if (r.lead.empty()) N(QStringLiteral("G01 X%1 Y%2").arg(num(r.on.x()), num(r.on.y())));
             else path(r.lead, r.from);
             N(QStringLiteral("C%1").arg(no(base + r.pass)));
@@ -1340,7 +1406,7 @@ QJsonObject contourToJson(const ContourSettings &c) {
     return {{"kind", int(c.kind)}, {"cw", c.cw}, {"c0", c.condApproach}, {"c1", c.condCut}, {"e", c.eCode}, {"f", c.feed}, {"h0", c.offApproach}, {"off", c.offCut}, {"a", c.tiltCut}, {"aic", c.aic}, {"skims", skims},
             {"alternate", c.alternate}, {"core", c.stopForCore}, {"lead", c.leadLen}, {"angle", c.entryAngle}, {"leadArc", c.leadArc}, {"leadR", c.leadArcR},
             {"noCore", c.noCore}, {"noCoreDia", c.noCoreMaxDia}, {"noCoreStep", c.noCoreStep}, {"noCoreAllow", c.noCoreAllowance}, {"side", c.openSide},
-            {"axes", int(c.axes)}, {"taper", c.taperAngle}, {"land", c.landLen}, {"landBottom", c.landBottom}, {"tabs", c.tabs}, {"tabLen", c.tabLen}, {"tabSkims", c.tabSkims}};
+            {"axes", int(c.axes)}, {"taper", c.taperAngle}, {"land", c.landLen}, {"landGap", c.landGap}, {"landBottom", c.landBottom}, {"tabs", c.tabs}, {"tabLen", c.tabLen}, {"tabSkims", c.tabSkims}};
 }
 
 ContourSettings contourFromJson(const QJsonObject &o, const ContourSettings &base) {
@@ -1376,6 +1442,7 @@ ContourSettings contourFromJson(const QJsonObject &o, const ContourSettings &bas
     c.axes = Axes(std::clamp(o.value("axes").toInt(int(c.axes)), 0, 3));
     c.taperAngle = o.value("taper").toDouble(c.taperAngle);
     c.landLen = o.value("land").toDouble(c.landLen);
+    c.landGap = o.value("landGap").toDouble(c.landGap);
     c.landBottom = o.value("landBottom").toBool(c.landBottom);
     c.tabs = o.value("tabs").toBool(c.tabs);
     c.tabLen = o.value("tabLen").toDouble(c.tabLen);

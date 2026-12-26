@@ -128,7 +128,7 @@ private:
     QDoubleSpinBox *m_adj, *m_leadR, *m_noCoreDia, *m_noCoreStep;
     QComboBox *m_leadType, *m_order;
     QComboBox *m_axes, *m_uv;
-    QDoubleSpinBox *m_taper, *m_land;
+    QDoubleSpinBox *m_taper, *m_land, *m_landGap;
     QComboBox *m_landSide;
     std::map<QWidget *, QWidget *> m_axLabel;  // gizlenen satırların etiketleri
     QDoubleSpinBox *m_thick, *m_landTp;  // parça kalınlığı; ağızlı kesimde açının başladığı yer (Sodick TP)
@@ -146,7 +146,7 @@ private:
     QCheckBox *m_noCore;
     QCheckBox *m_tabs2, *m_tabSkims;   // tutma bağı
     QDoubleSpinBox *m_tabLen;
-    QCheckBox *m_alt, *m_taperFlip, *m_corner, *m_bsa;
+    QCheckBox *m_alt, *m_taperFlip, *m_corner, *m_bsa, *m_g54;
     QDoubleSpinBox *m_cornerX;
     QComboBox *m_dualFormat, *m_taperFormat, *m_sodickStyle;
     // Kontura özel ayarlar ve paso sırası

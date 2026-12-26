@@ -183,6 +183,7 @@ ContourDialog::ContourDialog(const Drawing2D &d, std::vector<int> items, const w
     m_axes = combo({QStringLiteral("Dik"), QStringLiteral("Konik"), QStringLiteral("Üst / alt farklı"), QStringLiteral("Ağız düz, altı konik")}, int(m_s.axes));
     m_taper = spin(-30, 30, 3, 0.25, m_s.taperAngle, QStringLiteral("°"));
     m_land = spin(0.5, 200, 2, 1, m_s.landLen, QStringLiteral(" mm"));
+    m_landGap = spin(0, 1, 3, 0.01, m_s.landGap, QStringLiteral(" mm"));
     m_landSide = combo({QStringLiteral("Üstte"), QStringLiteral("Altta")}, m_s.landBottom ? 1 : 0);
     const double thick = wire::partThickness(m_s);
     m_tp = spin(0, 1000, 2, 1, m_s.landBottom ? m_s.landLen : std::max(0.0, thick - m_s.landLen), QStringLiteral(" mm"));
@@ -201,7 +202,7 @@ ContourDialog::ContourDialog(const Drawing2D &d, std::vector<int> items, const w
     put(QStringLiteral("Kesim tipi"), m_kind);
     put(open ? QStringLiteral("Giriş uzunluğu") : QStringLiteral("Yön"), open ? static_cast<QWidget *>(m_lead) : m_dir);
     if (open) {
-        for (QWidget *w : std::initializer_list<QWidget *>{m_dir, m_leadType, m_leadR, m_angle, m_axes, m_taper, m_land, m_landSide, m_tp}) w->setParent(this), w->hide();
+        for (QWidget *w : std::initializer_list<QWidget *>{m_dir, m_leadType, m_leadR, m_angle, m_axes, m_taper, m_land, m_landGap, m_landSide, m_tp}) w->setParent(this), w->hide();
     } else {
         if (m_shape.isCircle) put(QStringLiteral("Giriş açısı"), m_angle);
         else put(QStringLiteral("Giriş uzunluğu"), m_lead);
@@ -212,6 +213,7 @@ ContourDialog::ContourDialog(const Drawing2D &d, std::vector<int> items, const w
         put(QStringLiteral("Duvar"), m_axes);
         put(QStringLiteral("Konik açı"), m_taper);
         put(QStringLiteral("Ağız boyu"), m_land);
+        put(QStringLiteral("Ağız payı"), m_landGap);
         put(QStringLiteral("Ağız yeri"), m_landSide);
         put(m_s.machine == wire::Machine::Sodick ? QStringLiteral("TP (tabladan)") : QStringLiteral("Açı başı (alttan)"), m_tp);
     }
@@ -358,6 +360,7 @@ void ContourDialog::refresh() {
     m_leadR->setEnabled(m_leadType->currentIndex() == 1);
     m_taper->setEnabled(axes == 1 || axes == 3);
     m_land->setEnabled(axes == 3);
+    m_landGap->setEnabled(axes == 3);
     m_landSide->setEnabled(axes == 3);
     m_tp->setEnabled(axes == 3);
     m_tabs->setEnabled(!open && comp && axes < 2 && !m_noCore->isChecked());
@@ -380,6 +383,7 @@ wire::ContourSettings ContourDialog::value() const {
     c.axes = wire::Axes(m_axes->currentIndex());
     c.taperAngle = m_taper->value();
     c.landLen = m_land->value();
+    c.landGap = m_landGap->value();
     c.landBottom = m_landSide->currentIndex() == 1;
     c.tabs = m_tabs->isChecked();
     c.tabLen = m_tabLen->value();

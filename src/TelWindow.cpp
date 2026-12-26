@@ -1481,7 +1481,7 @@ int TelWindow::selfTest() {
             check(s.machine == wire::Machine::Sodick, QStringLiteral("tezgah Sodick değil"));
             {
                 check(std::fabs(s.landLen - 5) < 1e-9 && s.tp == 45 && s.tn == 0 && m_wire->ncText().contains(QStringLiteral("TP45.0;")), QStringLiteral("TP 45: ağız 5 mm olmadı"));
-                check(m_wire->cuts().size() >= 2 && m_wire->cuts()[0].relief && std::fabs(wire::cutLength({m_wire->cuts()[0]}) - wire::cutLength({m_wire->cuts()[1]})) < 1e-6, QStringLiteral("TP 45: açılı ve dik kesim aynı ölçüde değil"));
+                check(m_wire->cuts().size() >= 2 && m_wire->cuts()[0].relief && std::fabs(wire::cutLength({m_wire->cuts()[0]}) - wire::cutLength({m_wire->cuts()[1]})) < 0.5, QStringLiteral("TP 45: açılı ve dik kesim aynı ölçüde değil"));
             }
             const QJsonObject st = m_wire->state();
             m_wire->restoreState(st);
@@ -1564,7 +1564,7 @@ int TelWindow::selfTest() {
             o["sodickStyle"] = 1;
             o["corner"] = true;
             m_wire->restoreState(o);
-            check(m_wire->ncText().contains(QStringLiteral("G104 X1.0;")) && m_wire->ncText().contains(QStringLiteral("N1 G90;")) && !m_wire->ncText().contains(QStringLiteral("G54")), QStringLiteral("EdgeCAM biçimi yazılmadı"));
+            check(m_wire->ncText().contains(QStringLiteral("G104 X1.0;")) && m_wire->ncText().contains(QStringLiteral("N1 G90;\r\nN2 T94;\r\nN3 G54;")), QStringLiteral("EdgeCAM biçimi yazılmadı"));
             m_wire->showSodick();
             for (int k = 0; k < 6; ++k) QCoreApplication::processEvents();
             dialogcheck::shoot(this, QStringLiteral("tel-kosul-alt"));
