@@ -342,7 +342,8 @@ Kesim değerleri malzemeye, tele, kalınlığa ve kafaların parçaya uzaklığ�
 - **Program biçimi:** G54'süz (varsayılan) ya da G54'lü yazılır. Üstteki C ve H satırları ikisinde aynıdır.
 - **Köşe stratejisi:** kaba pasoda G104 X yazar, çıkıştan sonra G105 ile kapatır.
 - **G54 yaz:** açıkken programın başına G54 yazılır.
-- **BSA (tel aşınma telafisi):** açınca QAIC satırı yazılır, kesim bitince G149G249 ile kapanır. Değerler tablodan gelir.
+- **Her göze FIG satırı:** her göz ve kesimin başına ( FIG-1  1ST ALL CIRCUMFERENCE) açıklaması yazılır. Tutma bağlı kesimde 1ST REMAINS, bağın kendisinde CUT yazar.
+- **BSA (tel aşınma telafisi):** açınca her kaba kesimde QAIC satırı yazılır, kesim bitince G149G249 ile kapanır. İnce pasolarda yazılmaz. Değerler tablodan gelir.
 - **A °:** dik kesimde açı telafisi, tablodan gelir. 0 ise yazılmaz.
 - **Mitsubishi FX30:** tablo FXG. Kafa durumu bu tabloda yazmaz, onun yerine koşul türünü (STD, ACU, SPD, MSP, FMC) satırdan seç. E, F ve H tablodan gelir.
 - Sodick'te süre tahmini de tablodaki kesim hızından hesaplanır.
@@ -403,7 +404,7 @@ Programdaki X0 Y0, tezgahta sıfırladığın yer olmalı.
 ! Bu sıra tezgahta henüz denenmedi. Önce kısa programla dene: {deneme}
 
 @ gece | W | Kesim | Gece çalıştırma ve tutma bağı | - | göbek bağ m00 gece otomatik
-**Tutma bağı** açıkken göbekler küçük bir bağla durur ve düşmez. Tezgah bütün konturları keser, M00 ile durur, bağlar en sona kalır.
+**Tutma bağı** açıkken göbekler küçük bir bağla durur ve düşmez. Tezgah bütün konturları keser, M00 ile durur, bağlar en sona kalır. Sodick'te her bağdan önce ve bağ kesilince durur. **Düşürme ofseti** bağ kesiminin ayrı H satırıdır, boş bırakılırsa kaba ofseti kullanılır.
 1 **Tutma bağı**'nı aç, bağ boyunu gir.
 2 İnce pasoların gece kesilmesini istiyorsan alttaki seçeneği aç.
 3 Sabah göbekleri tutarak bağları kestir.

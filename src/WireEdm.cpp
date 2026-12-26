@@ -286,6 +286,27 @@ std::vector<QPointF> startNear(std::vector<QPointF> up, QPointF e, bool cw) {
     return uc;
 }
 
+// Eşi belli noktalar (STEP yan yüzlerinden): yalnız giriş noktası araya katılır
+void pairKnown(Cut &c, const Polyline2D &pl, QPointF entry, bool cw) {
+    std::vector<QPointF> lo = pl.pts, up = pl.upper;
+    if ((area(lo) < 0) != cw) std::reverse(lo.begin(), lo.end()), std::reverse(up.begin(), up.end());
+    size_t at = 1;
+    double bt = 0, bd = std::numeric_limits<double>::max();
+    for (size_t i = 1; i < lo.size(); ++i) {
+        double t;
+        if (const double k = dist(closestOnSeg(lo[i - 1], lo[i], entry, &t), entry); k < bd - 1e-9) bd = k, at = i, bt = t;
+    }
+    const QPointF e = up[at - 1] + (up[at] - up[at - 1]) * bt;
+    const auto put = [&c](QPointF a, QPointF b) {
+        if (c.lower.empty() || dist(c.lower.back(), a) > 1e-5 || dist(c.upper.back(), b) > 1e-5) c.lower.push_back(a), c.upper.push_back(b);
+    };
+    put(entry, e);
+    const size_t n = lo.size() - 1;  // son nokta ilkin aynısı
+    for (size_t k = 0; k < n; ++k) put(lo[(at + k) % n], up[(at + k) % n]);
+    put(entry, e);
+    c.dual = fitDual(c.lower, c.upper, 0.012);
+}
+
 // Alt ve üst profil aynı sırada aynı tür parçalardan (doğru, yay) oluşuyorsa parça parça eşlenir: düz yüz düz, konik
 // köşe konik kalır. Uymuyorsa noktalar en yakın karşılıklarıyla eşlenir.
 void pairProfiles(Cut &c, const std::vector<QPointF> &lowerClosed, const std::vector<QPointF> &upper, bool cw, double tol, int shift) {
@@ -487,6 +508,24 @@ static std::vector<Cut> planBase(const Drawing2D &d, const Settings &s0, const s
             const double dd = dist(q, g);
             if (dd < bd - 1e-5) { bd = dd; bi = i; bt = t; best = q; }  // eşit uzaklıkta hep ilki: ağızlı matrisin iki kesimi aynı yandan girer
         }
+        // Delikten yaya giriliyorsa ve düz kenar da hemen hemen o kadar yakınsa düz kenardan gir (ERDKLP): iz ve bağ yeri kolay temizlenir
+        if (ov != starts.end() && dist(v[bi], v[(bi + 1) % v.size()]) < 1) {
+            const double limit = 1.1 * bd;
+            double sd = std::numeric_limits<double>::max();
+            const auto unit = [&](size_t i) {
+                const QPointF u = v[(i + 1) % v.size()] - v[i % v.size()];
+                const double l = std::hypot(u.x(), u.y());
+                return l > 0 ? u / l : QPointF();
+            };
+            const auto straight = [&](size_t i, size_t j) { return QPointF::dotProduct(unit(i % v.size()), unit(j % v.size())) > 1 - 1e-9; };
+            for (size_t i = 0; i < v.size(); ++i) {
+                double t;
+                if (dist(v[i], v[(i + 1) % v.size()]) < 1) continue;
+                const QPointF q = closestOnSeg(v[i], v[(i + 1) % v.size()], g, &t);
+                const double dd = dist(q, g);
+                if ((t > 0.05 || straight(i, i + v.size() - 1)) && (t < 0.95 || straight(i, i + 1)) && dd <= limit && dd < sd - 1e-5) { sd = dd; bi = i; bt = t; best = q; }
+            }
+        }
         // Köşeden girmemek için kenarın ortasına yakın tut
         const QPointF a0 = v[bi], a1 = v[(bi + 1) % v.size()];
         if (ov == starts.end() && dist(a0, a1) > 1e-6 && (bt < 0.1 || bt > 0.9)) {
@@ -535,7 +574,8 @@ static std::vector<Cut> planBase(const Drawing2D &d, const Settings &s0, const s
             // 4 eksen: alt ve üst profil eşlenik noktalarla, doğru parçaları
             std::vector<QPointF> lc{best};
             lc.insert(lc.end(), pts.begin(), pts.end());
-            pairProfiles(c, lc, pl.upper, s.cw, s.tolerance, pl.upperShift);
+            if (pl.paired && !pl.upperShift && pl.upper.size() == pl.pts.size()) pairKnown(c, pl, best, s.cw);
+            else pairProfiles(c, lc, pl.upper, s.cw, s.tolerance, pl.upperShift);
             if (c.xyuv()) {
                 for (size_t k = 1; k < c.lower.size(); ++k) c.segs.push_back(Seg{false, true, c.lower[k], {}});
                 cuts.push_back(std::move(c));
@@ -716,6 +756,31 @@ double partThickness(const Settings &s) {
     return h > 0.5 ? h : 20;
 }
 
+double uniformTaper(const Polyline2D &p, double height) {
+    if (!p.paired || p.upper.size() != p.pts.size() || p.pts.size() < 4 || height < 0.01) return 0;
+    double lo = 1e18, hi = 0;
+    for (size_t i = 1; i < p.pts.size(); ++i) {
+        const QPointF a = p.pts[i] - p.pts[i - 1], b = p.upper[i] - p.upper[i - 1];
+        const double la = std::hypot(a.x(), a.y()), lb = std::hypot(b.x(), b.y());
+        if (la < 1e-3 || lb < 1e-3) return 0;                                                   // sivri / yuvarlak köşe: konik değil
+        if (std::fabs(a.x() * b.y() - a.y() * b.x()) > 0.01 * la * lb + 0.006 * std::max(la, lb) || QPointF::dotProduct(a, b) < 0) return 0;  // burulmuş duvar
+        const QPointF m = (p.upper[i] + p.upper[i - 1] - p.pts[i] - p.pts[i - 1]) / 2;
+        const double d = (m.x() * a.y() - m.y() * a.x()) / la;  // gidişin sağına kayma
+        const double s = p.signedArea() > 0 ? d : -d;           // artı: üst dışarıda
+        lo = std::min(lo, s);
+        hi = i == 1 ? s : std::max(hi, s);
+    }
+    if (hi - lo > 0.008 || std::fabs(hi + lo) / 2 < 0.002) return 0;
+    const double deg = std::atan(-(hi + lo) / 2 / height) * 180 / kPi;
+    return std::round(deg * 1000) / 1000;
+}
+
+double maxTaper(const Cut &c, double height) {
+    double d = 0;
+    for (size_t i = 0; c.xyuv() && i < c.lower.size(); ++i) d = std::max(d, dist(c.lower[i], c.upper[i]));
+    return height > 0.01 ? std::atan(d / height) * 180 / kPi : 0;
+}
+
 double refPlane(const Settings &s, double height) {
     if (s.machine != Machine::Sodick) return 0.0;
     // İki düzlem parçanın iki yüzüyse alttaki parça altıdır; değilse parça tablada durur, TP tabladan ölçülür
@@ -746,12 +811,33 @@ int contourNo(const std::vector<Cut> &cuts, int cut) {
 int skimCount(const Cut &c, const Settings &s) { return c.comp && !c.relief ? int(c.of(s).skims.size()) : 0; }
 
 std::vector<Cut> plan(const Drawing2D &d, const Settings &all, const std::vector<int> &items, QStringList *notes, const std::map<int, QPointF> &starts) {
-    std::vector<Cut> base = planBase(d, all, items, notes, starts), out;
+    std::vector<Cut> out;
     const double height = partThickness(all);
     const auto note = [&](const QString &t) { if (notes && !notes->contains(t)) notes->push_back(t); };
+    // Sabit konik kesimde modelin açısı: kontur TP düzlemindeki ölçüsüyle alınır, açı modelden gelir
+    Drawing2D cone;
+    std::map<int, double> fromModel;
+    for (int i = 0; i < int(d.items.size()); ++i) {
+        const Polyline2D &p = d.items[size_t(i)];
+        if (p.upper.empty() || (!items.empty() && std::find(items.begin(), items.end(), i) == items.end()) || settingsFor(all, i).axes != Axes::Taper) continue;
+        const double a = uniformTaper(p, height);
+        if (a == 0) {
+            note(QStringLiteral("Kontur %1: açı her yerde aynı değil, sabit konik doğru kesmez. Duvarı 4 eksen seç.").arg(i + 1));
+            continue;
+        }
+        if (cone.items.empty()) cone = d;
+        Polyline2D &q = cone.items[size_t(i)];
+        const double t = refPlane(all, height) / height;
+        for (size_t k = 0; k < q.pts.size(); ++k) q.pts[k] += (p.upper[k] - p.pts[k]) * t;
+        q.upper.clear();
+        q.exact.clear();
+        fromModel[i] = a;
+        note(QStringLiteral("Kontur %1: konik açı modelden alındı, %2°.").arg(i + 1).arg(a, 0, 'g', 5));
+    }
+    std::vector<Cut> base = planBase(cone.items.empty() ? d : cone, all, items, notes, starts);
     for (Cut &c : base) {
         const Settings &s = c.of(all);
-        if (s.axes == Axes::Taper) c.taper = s.taperAngle;
+        if (s.axes == Axes::Taper) c.taper = fromModel.count(c.item) ? fromModel[c.item] : s.taperAngle;
         if (s.axes != Axes::Step || c.open) {
             out.push_back(std::move(c));
             continue;
@@ -889,7 +975,7 @@ struct Techs {
             auto it = std::find_if(list.begin(), list.end(), [&](const Tech &x) { return x.key == k; });
             if (it == list.end()) it = list.insert(list.end(), Tech{&q, k, false});
             it->comp |= comp;
-            stride = std::max(stride, int(q.skims.size()) + 2);
+            stride = std::max(stride, int(q.skims.size()) + 3);  // sonuncusu düşürmenin H'si
         };
         for (const Cut &c : cuts)
             if (keyOf(c.of(s)) == main) put(s, c.comp);
@@ -935,12 +1021,18 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
         for (size_t k = 0; techs.list[g].comp && k < q.skims.size(); ++k) L << QStringLiteral("C%1   =   %2").arg(no(b + int(k) + 2), condLine(q.skims[k].cond));
     }
     L << QStringLiteral("()");
+    const auto dropNo = [](int b, const Settings &q) { return b + int(q.skims.size()) + 2; };
+    const auto dropH = [&](const Settings &q) {
+        return ec && std::any_of(cuts.begin(), cuts.end(), [&](const Cut &c) { return c.of(s).tabs && canTab(c) && techs.base(c.of(s)) == techs.base(q); });
+    };
     for (size_t g = 0; g < techs.list.size(); ++g) {
         const Settings &q = *techs.list[g].s;
         const int b = int(g) * techs.stride;
         const QString name = techs.name(b, s);
         L << hLine(b, q.offApproach, name + QStringLiteral("-APPROACH")) << hLine(b + 1, q.offCut + s.offAdjust, name + QStringLiteral("-CUT1"));
         for (size_t k = 0; techs.list[g].comp && k < q.skims.size(); ++k) L << hLine(b + int(k) + 2, q.skims[k].off + s.offAdjust, QStringLiteral("%1-CUT%2").arg(name).arg(k + 2));
+        // Düşürmenin kendi H'si vardır (TRMN1: H003), tezgahta kaba ofsete dokunmadan değiştirilir
+        if (dropH(q)) L << hLine(dropNo(b, q), s.dropOff < 0 ? q.offCut + s.offAdjust : s.dropOff, name + QStringLiteral("-DROP"));
     }
     L << QStringLiteral("()");
     // BSA: ilk kesilecek konturun değerleri başta, değerleri farklı kontur gelince kabasından önce yenilenir
@@ -951,6 +1043,7 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
         if (!aicNow.isEmpty()) L << aicLine(aicNow);
     }
     const bool bsa = !aicNow.isEmpty();
+    const QString aicAll = s.aic.isEmpty() ? aicNow : s.aic;
     L << QStringLiteral("()");
     if (ec) {
         double total = 0;
@@ -968,8 +1061,10 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
     const auto planes = [&] {
         if (planesDone) return;
         planesDone = true;
-        N(QStringLiteral("TP%1").arg(num(s.tp)));
-        N(QStringLiteral("TN%1").arg(num(s.tn)));
+        // G74'te X Y alttaki (TN), U V üstteki (TP) düzlemdedir: EN66'da TP20.0 TN0.0
+        const bool upFirst = s.dualFormat == 1 && s.tp < s.tn && std::any_of(cuts.begin(), cuts.end(), [](const Cut &q) { return q.xyuv(); });
+        N(QStringLiteral("TP%1").arg(num(upFirst ? s.tn : s.tp)));
+        N(QStringLiteral("TN%1").arg(num(upFirst ? s.tp : s.tn)));
     };
     N(QStringLiteral("G90"));
     N(QStringLiteral("T94"));
@@ -997,9 +1092,30 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
     const auto tiltOf = [](const Settings &q, int k) { return k == 1 ? q.tiltCut : k >= 2 && size_t(k - 2) < q.skims.size() ? q.skims[size_t(k) - 2].tilt : 0.0; };
     const auto tiltWord = [](double a, bool cw) { return std::fabs(a) < 1e-6 ? QString() : taperCode(a, false, cw).section(QLatin1Char(' '), 0, 0) + QLatin1Char(' '); };
     const auto aicFor = [&](const Settings &q, int pass) {
-        if (!bsa || pass != 1 || q.aic.isEmpty() || q.aic == aicNow) return;
-        aicNow = q.aic;
-        N(aicLine(aicNow));
+        const QString v = q.aic.isEmpty() ? aicAll : q.aic;  // kendi değeri olmayan gözde programın değeri
+        if (!bsa || pass != 1 || v == aicNow) return;
+        aicNow = v;
+        L << aicLine(aicNow);
+    };
+    // BSA her kaba kesimde QAIC ve G29 ile açılır, su kapanınca G149G249 ile biter; ince pasolarda yoktur (10X10, TRMN1)
+    const auto aicOpen = [&](int pass) { if (bsa && pass == 1 && !aicNow.isEmpty()) N(QStringLiteral("G29")); };
+    const auto aicClose = [&] {
+        if (!bsa || aicNow.isEmpty()) return;
+        N(QStringLiteral("G149G249"));
+        aicNow.clear();
+    };
+    // Göz açıklaması; konik ve dik kesim ayrı FIG alır (14X30DD). İnce pasoların yazılışı (2ND, 3RD) örnekte yok, aynı kalıpla
+    // Bağlı kesim REMAINS, bağın kesilmesi sıra sayısı olmadan CUT (ERDKLP)
+    // Bağlı işte ince pasolar bağa kadar ileri geri kesilir: RECIPROCATE (TRMN1)
+    enum class Fig { Full, Remains, Cut };
+    const auto figure = [&](const Cut &c, int pass, Fig kind, bool tab = false) {
+        if (!s.figNotes) return;
+        if (tab && pass == 1) {
+            N(QStringLiteral("( FIG-%1  CUT)").arg(int(&c - cuts.data()) + 1));
+            return;
+        }
+        const QString nth = pass == 1 ? QStringLiteral("1ST") : pass == 2 ? QStringLiteral("2ND") : pass == 3 ? QStringLiteral("3RD") : QStringLiteral("%1TH").arg(pass);
+        N(QStringLiteral("( FIG-%1  %2 %3)").arg(int(&c - cuts.data()) + 1).arg(nth, kind == Fig::Full ? QStringLiteral("ALL CIRCUMFERENCE") : kind == Fig::Remains ? (pass == 1 ? QStringLiteral("REMAINS") : QStringLiteral("RECIPROCATE")) : QStringLiteral("CUT")));
     };
     // Bilinen biçim: konturun k0..k1 pasoları, tel arada kesilmez
     const auto whole = [&](const Cut &c, int k0, int k1, bool stop) {
@@ -1010,12 +1126,14 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
         seg = -1;
         const bool uv = c.xyuv(), dual = uv && s.dualFormat == 0;
         const QString mode = uv ? QStringLiteral("4 AXIS") : taper ? QStringLiteral("TAPER") : QStringLiteral("2 AXIS");
+        figure(c, k0, c.open ? Fig::Cut : Fig::Full);
         N(QStringLiteral("(%1 PROFILING OF %2-CUT%3)").arg(mode, op).arg(k0));
         planes();
         aicFor(own, k0);
         threadAt(c.start);  // ağızlı matriste de: konik kesimden sonra tel kesilir, aynı delikten yeniden takılır (14X30DD)
         // Konik de böyle açılır: girişte dik, konturda A, çıkışta yine dik (14X30DD)
         const auto tilt = [&](int k) { return taper ? c.taper : c.comp && !uv ? tiltOf(own, k) : 0.0; };
+        aicOpen(k0);
         if (k0 == 1) N(QStringLiteral("T84"));
         auto emitSegs = [&](const std::vector<Seg> &segs, QPointF p, bool contour = false) {
             if (contour) seg = -1;
@@ -1096,8 +1214,14 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
             QString pre = c.comp ? QStringLiteral("G40 ") : QString();
             if (taper || tilted) pre += QStringLiteral("G50 ");
             if (uv) {
-                lineUV(pre, end, end);
+                // EN66 gibi: önce tel dikilir, sonra telafi ve 4 eksen kapanır; telafi 0.01 mm'lik hareketle bırakılır
+                lineUV(QString(), end, end);
+                if (c.comp) N(QStringLiteral("G40"));
                 N(QStringLiteral("G75"));
+                if (c.comp) {
+                    N(QStringLiteral("G01 X%1 Y%2").arg(num(end.x()), num(end.y() - 0.01)));
+                    N(QStringLiteral("G01 X%1 Y%2").arg(num(end.x()), num(end.y())));
+                }
             } else {
                 N(QStringLiteral("%1G01 X%2 Y%3").arg(pre, num(end.x()), num(end.y())));
             }
@@ -1108,12 +1232,14 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
             if (k > k0) {
                 ++run;
                 seg = -1;
+                figure(c, k, c.open ? Fig::Cut : Fig::Full);
                 N(QStringLiteral("(%1 PROFILING OF %2-CUT%3)").arg(mode, op).arg(k));
             }
             approach(k);
             loop(k);
             if (k == 1) {
                 N(QStringLiteral("T85"));
+                aicClose();
                 if (stop) N(QStringLiteral("M00"));  // göbek düştü
             }
         }
@@ -1121,6 +1247,8 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
     {
         // İş sırası schedule()'dan; bağ bırakılamayan ve bağsız konturlar bilinen biçimde
         const Program pr = custom ? *custom : schedule(cuts, s);
+        // ERDKLP: her bağdan önce tel kesilir ve program durur (göbek tutulsun), bağ kesilince bir daha durur
+        const auto stopBefore = [&](const Run &r) { return ec && r.tab && r.thread && r.pass == 1 && r.stop && !r.custom; };
         for (int i = 0; i < int(pr.runs.size()); ++i) {
             const Run &r = pr.runs[size_t(i)];
             const Cut &c = cuts[size_t(r.cut)];
@@ -1129,9 +1257,11 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
             const bool taper = !taperCode(c.taper, false, r.cw).isEmpty();
             run = i;
             seg = -1;
+            // Tek gözde son ince paso tel takılıyken deliğe döner: bağ aynı telle kesilir (TRMN1)
+            const bool same = i > 0 && stopBefore(r) && pr.runs[size_t(i) - 1].cut == r.cut && dist(pr.runs[size_t(i) - 1].out, r.from) < 1e-6;
             if (pr.day > 0 && i == pr.day) {
-                N(QStringLiteral("T90"));
-                N(QStringLiteral("M00"));
+                if (!same) N(QStringLiteral("T90"));
+                if (!stopBefore(r)) N(QStringLiteral("M00"));
                 N(dayNote(pr));
                 first = true;
             }
@@ -1142,13 +1272,24 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
                 i = last;
                 continue;
             }
+            if (stopBefore(r) && !first && !same) {
+                N(QStringLiteral("T90"));
+                first = true;
+            }
+            // Bağın olduğu paso kontur bitmeden döner; göbek alındıktan sonraki ince pasolar tam turdur
+            const bool remains = own.tabs && r.phase == 0 && !r.tab && !r.custom && !c.open && canTab(c);
+            figure(c, r.pass, remains ? Fig::Remains : c.open || r.tab || r.custom ? Fig::Cut : Fig::Full, r.tab);
+            aicFor(own, r.pass);
+            if (stopBefore(r)) N(QStringLiteral("M00"));
             N(QStringLiteral("(%1 PROFILING OF %2-CUT%3%4)").arg(taper ? QStringLiteral("TAPER") : QStringLiteral("2 AXIS"), techs.name(base, s)).arg(r.pass).arg(r.tab ? QStringLiteral(" TAB") : QString()));
             planes();
             aicFor(own, r.pass);
             const double tilt = taper ? c.taper : tiltOf(own, r.pass);
             const bool tilted = std::fabs(tilt) > 1e-6;
             if (r.thread) {
-                threadAt(r.from);
+                if (same) first = false;
+                else threadAt(r.from);
+                aicOpen(r.pass);
                 if (r.pass == 1) N(QStringLiteral("T84"));  // basınçlı su yalnız kaba pasoda
             }
             const auto path = [&](const std::vector<Seg> &segs, QPointF p, bool contour = false) {
@@ -1158,12 +1299,13 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
                     p = sg.end;
                 }
             };
-            N(QStringLiteral("C%1").arg(no(base)));
+            const bool direct = ec && r.tab && r.pass == 1;  // giriş yolu zaten açık: kesim koşulu baştan (ERDKLP)
+            N(QStringLiteral("C%1").arg(no(base + (direct ? 1 : 0))));
             N(QStringLiteral("%1 %2H%3").arg(r.right ? QStringLiteral("G42") : QStringLiteral("G41"), tiltWord(tilt, r.cw), no(base)));
             if (r.lead.empty()) N(QStringLiteral("G01 X%1 Y%2").arg(num(r.on.x()), num(r.on.y())));
             else path(r.lead, r.from);
-            N(QStringLiteral("C%1").arg(no(base + r.pass)));
-            N(QStringLiteral("H%1").arg(no(base + r.pass)));
+            if (!direct) N(QStringLiteral("C%1").arg(no(base + r.pass)));
+            N(QStringLiteral("H%1").arg(no(direct && !r.custom && dropH(own) ? dropNo(base, own) : base + r.pass)));
             if (tilted) N(QStringLiteral("A%1").arg(num(std::fabs(tilt))));
             const bool corner = s.corner > 0 && r.pass == 1;
             if (corner) N(QStringLiteral("G104 X%1").arg(num(s.corner)));
@@ -1175,11 +1317,14 @@ QString postSodick(const std::vector<Cut> &cuts, const Settings &s, std::vector<
             if (tilted) N(QStringLiteral("A0.0"));
             N(QStringLiteral("G40 %1G01 X%2 Y%3").arg(taper || tilted ? QStringLiteral("G50 ") : QString(), num(r.out.x()), num(r.out.y())));
             if (corner) N(QStringLiteral("G105"));
-            if (r.pass == 1) N(QStringLiteral("T85"));
+            if (r.pass == 1) {
+                N(QStringLiteral("T85"));
+                aicClose();
+            }
             if (r.stop && !stopOnCut) N(QStringLiteral("M00"));
         }
     }
-    if (bsa) N(QStringLiteral("G149G249"));
+    aicClose();
     N(QStringLiteral("T90"));
     N(QStringLiteral("M02"));
     QString out;
@@ -1811,6 +1956,7 @@ QJsonObject drawingToJson(const Drawing2D &d) {
             o["dia"] = p.diameter;
         }
         if (!p.upper.empty()) o["upper"] = ptsJson(p.upper);
+        if (p.paired) o["paired"] = true;
         if (p.upperShift) o["upperShift"] = p.upperShift;
         if (!p.exact.empty()) {
             QJsonArray e;
@@ -1840,6 +1986,7 @@ Drawing2D drawingFromJson(const QJsonObject &o) {
         }
         p.upper = ptsFrom(it.value("upper"));
         p.upperShift = it.value("upperShift").toInt();
+        p.paired = it.value("paired").toBool() && p.upper.size() == p.pts.size();
         const QJsonArray e = it.value("exact").toArray();
         for (int i = 0; i + 4 < e.size(); i += 5)
             p.exact.push_back({e[i].toInt() > 1, e[i].toInt() == 2, QPointF(e[i + 1].toDouble(), e[i + 2].toDouble()), QPointF(e[i + 3].toDouble(), e[i + 4].toDouble())});

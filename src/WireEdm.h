@@ -114,6 +114,9 @@ struct Settings : ContourSettings {
     int sodickStyle = 0;
     // 1. biçimde de G54 yazılsın mı (EN66 ve 34KLP2 gibi G90, T94'ten sonra); 0. biçimde hep yazılır
     bool g54 = true;
+    // Her göz ve kesimden önce tezgahın kendi programındaki açıklama: ( FIG-1  1ST ALL CIRCUMFERENCE)
+    bool figNotes = false;
+    double dropOff = -1;      // Sodick: bağ kesiminin (düşürme) ofseti; negatif: kaba ofseti. Kendi H satırına yazılır
     // Sodick köşe stratejisi: kaba pasoda G104 X<değer> .. G105 (50x50 örneği: X1.0); 0 kapalı
     double corner = 0;
     // Sodick BSA (tel aşınma telafisi, 10X10 örneği): H satırlarından sonra QAIC(2,1,..), son T85'ten sonra G149G249
@@ -242,6 +245,10 @@ double refPlane(const Settings &s, double height);
 // Ağızlı kesimde Sodick düzlemleri: TP açının başladığı yer (tabladan), TN konik bölgenin öbür ucu.
 // Aynı programda konik ya da 4 eksen kontur varsa elle verilenler kalır (false)
 bool setStepPlanes(Settings &s);
+// Üst profili olan konturun duvarı her yerde aynı açıdaysa açı (derece, artı: şekil alttan geniş); değilse 0
+double uniformTaper(const Polyline2D &p, double height);
+// 4 eksen kesimde telin en büyük açısı (derece)
+double maxTaper(const Cut &c, double height);
 // Ayarlardan parça kalınlığı: STL / STEP yüksekliği, yoksa tezgah ayarındaki
 double partThickness(const Settings &s);
 

@@ -1184,14 +1184,16 @@ void testWireTabs() {
                         const std::vector<Cut> cuts = plan(d, s);
                         CHECK(cuts.size() == 2);
                         const Program pr = schedule(cuts, s);
-                        CHECK(pr.day == 2 * (night ? 1 + skims : 1) && int(pr.runs.size()) == pr.day + 2 * (1 + skims));
+                        // Erkekte parça bağla birlikte düşer: bütün ince pasolar önce, bağda tek paso
+                        const bool drops = kind == CutKind::Punch, before = night || drops;
+                        CHECK(pr.day == 2 * (before ? 1 + skims : 1) && int(pr.runs.size()) == pr.day + 2 * (drops ? 1 : 1 + skims));
                         std::map<int, double> rough;
                         for (size_t i = 0; i < pr.runs.size(); ++i) {
                             const Run &r = pr.runs[i];
                             const Polyline2D &pl = d.items[size_t(cuts[size_t(r.cut)].item)];
                             CHECK(r.thread == (i == 0 || pr.runs[i - 1].cutWire));
                             if (!r.thread) CHECK(QLineF(r.from, pr.runs[i - 1].out).length() < 1e-9);
-                            CHECK((int(i) < pr.day) == !(r.tab || (!night && r.pass > 1)) && r.release == (r.tab && r.pass == 1));
+                            CHECK((int(i) < pr.day) == !(r.tab || (!before && r.pass > 1)) && r.release == (r.tab && r.pass == 1));
                             for (const QPointF &p : tessellateSegs(r.on, r.segs, 0.01)) {
                                 double dd = 1e9;
                                 for (size_t k = 1; k < pl.pts.size(); ++k) {
@@ -4283,6 +4285,16 @@ static void testRelativeDepth() {
 #include <BRepPrimAPI_MakeSphere.hxx>
 #include <QElapsedTimer>
 #include <BRepPrimAPI_MakeCylinder.hxx>
+#include <BRepBuilderAPI_MakeEdge.hxx>
+#include <BRepBuilderAPI_MakeVertex.hxx>
+#include <BRepBuilderAPI_MakeWire.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
+#include <BRepOffsetAPI_ThruSections.hxx>
+#include <GC_MakeArcOfCircle.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopoDS_Edge.hxx>
+#include <TopoDS_Vertex.hxx>
+#include <TopoDS_Wire.hxx>
 #include <BRepPrimAPI_MakeCone.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include <BRep_Builder.hxx>
@@ -8387,6 +8399,18 @@ static void testWireEdm() {
             nc = wire::post(wire::plan(two, t), t);
             CHECK(nc.count(QStringLiteral("QAIC")) == 2 && nc.contains(QStringLiteral("QAIC(2,1,0.2000,001.0);")));
             CHECK(wire::contourFromJson(wire::contourToJson(t.own[1]), wire::ContourSettings()).aic == t.own[1].aic);
+            // Bütün gözlerde: kendi değeri olmayan göz programınkini alır; köşe de her gözde
+            t.own[1].aic.clear();
+            t.corner = 1;
+            nc = wire::post(wire::plan(two, t), t);
+            CHECK(nc.count(q) == 2 && nc.count(QStringLiteral("G149G249;")) == 2 && nc.count(QStringLiteral("G29;")) == 2);
+            CHECK(nc.count(QStringLiteral("G104 X1.0;")) == 2 && nc.count(QStringLiteral("G105;")) == 2);
+            // Kapalıyken hiçbiri yazılmaz
+            t.bsa = false;
+            t.corner = 0;
+            nc = wire::post(wire::plan(two, t), t);
+            for (const char *w : {"QAIC", "G149", "G249", "G29", "G104", "G105"}) CHECK(!nc.contains(QLatin1String(w)));
+            t.bsa = true;
             t.aic.clear();
             t.own.clear();
             nc = wire::post(wire::plan(a, t), t);
@@ -8446,8 +8470,156 @@ static void testWireEdm() {
             const auto sc = wire::plan(dd, t);
             CHECK(sc.size() == 2 && std::fabs(wire::cutLength({sc[0]}) - 39.6) < 1e-6 && std::fabs(wire::cutLength({sc[1]}) - 40) < 1e-6);
             dd.items = {slot};
+            // Her göz ve paso için FIG satırı, gerçek kesim sırasıyla
+            {
+                wire::Settings f = wire::defaults(wire::Machine::Sodick);
+                f.figNotes = true;
+                f.sequence = wire::Sequence::Phases;
+                f.skims = {{}, {}};
+                Drawing2D four;
+                for (int k = 0; k < 4; ++k) {
+                    Polyline2D q = slot;
+                    for (QPointF &x : q.pts) x += QPointF(50 * k, 0);
+                    four.items.push_back(q);
+                }
+                f.order = 1;
+                QStringList figs;
+                for (const QString &x : wire::post(wire::plan(four, f), f).split(QStringLiteral(";\r\n")))
+                    if (x.contains(QStringLiteral("FIG-"))) figs << x.section(QStringLiteral("FIG-"), 1).section(QLatin1Char(' '), 0, 2);
+                CHECK(figs == QStringList({"1  1ST", "2  1ST", "3  1ST", "4  1ST", "1  2ND", "1  3RD", "2  2ND", "2  3RD", "3  2ND", "3  3RD", "4  2ND", "4  3RD"}));
+                if (figs.size() != 12) std::fprintf(stderr, "%s\n", qPrintable(figs.join('|')));
+                t.figNotes = true;
+                const QString two = wire::post(wire::plan(dd, t), t);
+                CHECK(two.contains(QStringLiteral("( FIG-1  1ST ALL CIRCUMFERENCE);")) && two.contains(QStringLiteral("( FIG-2  1ST ALL CIRCUMFERENCE);")) && two.count(QStringLiteral("FIG-")) == 2);
+                t.figNotes = false;
+            }
             t.g54 = false;
             CHECK(!wire::post(wire::plan(dd, t), t).contains(QStringLiteral("G54")));
+        }
+        // İki pasolu, paylı, BSA'lı erkek: tezgahtaki TRMN1 programı
+        {
+            struct Move { int kind; double x, y, i, j; };  // 0 G01, 1 G02, 2 G03
+            const std::vector<std::pair<double, std::vector<Move>>> figs = {
+                {0, {{0, -4, -3.69, 0, 0}, {1, -8.2303, -5.4945, -2.5, 0}, {0, -32.2654, 17.5529, 0, 0}, {2, -32.4043, 17.6086, -0.1384, -0.1444}, {0, -35.8822, 17.6013, 0, 0}, {1, -36.0613, 18.1213, 0.0239, 0.299}, {0, -34.4755, 19.355, 0, 0}, {2, -34.4599, 19.6572, -0.1228, 0.1579}, {0, -51.3549, 35.8579, 0, 0}, {2, -51.701, 35.997, -0.3461, -0.3609}, {0, -76.5, 35.997, 0, 0}, {1, -79, 38.497, 0, 2.5}, {0, -79, 41.497, 0, 0}, {1, -76.5, 43.997, 2.5, 0}, {0, -6.5, 43.997, 0, 0}, {1, -4, 41.497, 0, -2.5}}},
+            };
+            Drawing2D d;
+            for (const auto &f : figs) {
+                Polyline2D p;
+                p.closed = true;
+                QPointF at(f.first - 4, 0);
+                p.pts.push_back(at);
+                std::vector<Move> path = f.second;
+                path.push_back({0, -4, 0, 0, 0});
+                for (const Move &m : path) {
+                    PathSeg2D q;
+                    q.arc = m.kind > 0;
+                    q.cw = m.kind == 1;
+                    q.end = QPointF(f.first + m.x, m.y);
+                    q.center = at + QPointF(m.i, m.j);
+                    if (q.arc) {
+                        const QPointF a = at - q.center, b = q.end - q.center;
+                        double t = std::atan2(a.x() * b.y() - a.y() * b.x(), a.x() * b.x() + a.y() * b.y());
+                        if (q.cw && t > 0) t -= 2 * M_PI;
+                        if (!q.cw && t < 0) t += 2 * M_PI;
+                        for (int k = 1; k < 40; ++k) {
+                            const double g = t * k / 40, c = std::cos(g), s = std::sin(g);
+                            p.pts.push_back(q.center + QPointF(a.x() * c - a.y() * s, a.x() * s + a.y() * c));
+                        }
+                    }
+                    if (&m != &path.back()) p.pts.push_back(q.end);
+                    p.exact.push_back(q);
+                    at = q.end;
+                }
+                d.items.push_back(p);
+            }
+            wire::Settings e = wire::defaults(wire::Machine::Sodick);
+            e.kind = wire::CutKind::Punch;
+            e.cw = false;
+            e.sodickStyle = 1;
+            e.figNotes = e.tabs = e.bsa = true;
+            e.tabLen = 35;
+            e.aic = QStringLiteral("0.1250,005.0,0.1700,0.0600,024.0,0007,0025,15,035");
+            e.skims = {wire::Pass{e.condCut, 1232, 4.0, 0.143}};
+            for (bool cw : {true, false}) {
+                e.cw = cw;
+                const QString nc = wire::post(wire::plan(d, e, {}, nullptr, {{0, QPointF(0, 0)}}), e);
+                const int a = nc.indexOf(QStringLiteral("( FIG-1  1ST REMAINS);")), b = nc.indexOf(QStringLiteral("( FIG-1  2ND RECIPROCATE);")), c = nc.indexOf(QStringLiteral("( FIG-1  CUT);"));
+                CHECK(a > 0 && b > a && c > b && nc.count(QStringLiteral("FIG-")) == 3);
+                const QString p1 = nc.mid(a, b - a), p2 = nc.mid(b, c - b), p3 = nc.mid(c);
+                CHECK(p1.contains(QStringLiteral("G29;")) && p1.indexOf(QStringLiteral("G149G249;")) > p1.indexOf(QStringLiteral("T85;")));
+                CHECK(!p2.contains(QStringLiteral("QAIC")) && !p2.contains(QStringLiteral("G29;")) && !p2.contains(QStringLiteral("T84")) && !p2.contains(QStringLiteral("T85")) && !p2.contains(QStringLiteral("G149")));
+                CHECK(p1.contains(QStringLiteral("G42 ")) != p2.contains(QStringLiteral("G42 ")) && p2.contains(QStringLiteral("G40 G01 X0.0 Y0.0;")));
+                CHECK(p3.contains(QStringLiteral("QAIC")) && p3.contains(QStringLiteral("G29;")) && p3.contains(QStringLiteral("H003;")) && p3.count(QStringLiteral("G149G249;")) == 1 && p3.count(QStringLiteral("M00")) == 2);
+                CHECK(!p3.contains(QStringLiteral("T91")) && nc.count(QStringLiteral("T90")) == 1);  // bağ aynı telle kesilir
+                CHECK(nc::read(nc, nc::Dialect::Wire).issues.empty());
+                if (qEnvironmentVariableIsSet("FURCAM_PRINT_TRMN")) printf("%s\n", qPrintable(nc));
+            }
+        }
+        // Paylı kesim: tezgahtaki ERDKLP programının ilk iki gözü. Önce paylı, sonra bütün paylar ters yönde
+        {
+        struct Move { int kind; double x, y, i, j; };  // 0 G01, 1 G02, 2 G03
+        const std::vector<std::pair<double, std::vector<Move>>> figs = {
+{0, {{0, -4, 3.75, 0, 0}, {1, -2, 5.75, 2, 0}, {0, 0.7127, 5.75, 0, 0}, {1, 1.0116, 5.4754, 0, -0.3}, {2, 7.4884, 5.4754, 3.2384, 0.2746}, {1, 7.7873, 5.75, 0.2989, -0.0254}, {0, 10.5, 5.75, 0, 0}, {1, 12.5, 3.75, 0, -2}, {0, 12.5, -3.75, 0, 0}, {1, 10.5, -5.75, -2, 0}, {0, 7.7873, -5.75, 0, 0}, {1, 7.4884, -5.4754, 0, 0.3}, {2, 1.0116, -5.4754, -3.2384, -0.2746}, {1, 0.7127, -5.75, -0.2989, 0.0254}, {0, -2, -5.75, 0, 0}, {1, -4, -3.75, 0, 2}}},
+{26.5, {{0, -4, 4.75, 0, 0}, {1, -2, 6.75, 2, 0}, {0, 0.7099, 6.75, 0, 0}, {1, 1.0092, 6.4698, 0, -0.3}, {2, 9.4908, 6.4698, 4.2408, 0.2802}, {1, 9.7901, 6.75, 0.2993, -0.0198}, {0, 12.5, 6.75, 0, 0}, {1, 14.5, 4.75, 0, -2}, {0, 14.5, -4.75, 0, 0}, {1, 12.5, -6.75, -2, 0}, {0, 9.7901, -6.75, 0, 0}, {1, 9.4908, -6.4698, 0, 0.3}, {2, 1.0092, -6.4698, -4.2408, -0.2802}, {1, 0.7099, -6.75, -0.2993, 0.0198}, {0, -2, -6.75, 0, 0}, {1, -4, -4.75, 0, 2}}},
+        };
+        Drawing2D d;
+        for (const auto &f : figs) {
+            Polyline2D p;
+            p.closed = true;
+            QPointF at(f.first - 4, 0);
+            p.pts.push_back(at);
+            std::vector<Move> path = f.second;
+            path.push_back({0, -4, 0, 0, 0});
+            for (const Move &m : path) {
+                PathSeg2D q;
+                q.arc = m.kind > 0;
+                q.cw = m.kind == 1;
+                q.end = QPointF(f.first + m.x, m.y);
+                q.center = at + QPointF(m.i, m.j);
+                if (q.arc) {
+                    const QPointF a = at - q.center, b = q.end - q.center;
+                    double t = std::atan2(a.x() * b.y() - a.y() * b.x(), a.x() * b.x() + a.y() * b.y());
+                    if (q.cw && t > 0) t -= 2 * M_PI;
+                    if (!q.cw && t < 0) t += 2 * M_PI;
+                    for (int k = 1; k < 40; ++k) {
+                        const double g = t * k / 40, c = std::cos(g), s = std::sin(g);
+                        p.pts.push_back(q.center + QPointF(a.x() * c - a.y() * s, a.x() * s + a.y() * c));
+                    }
+                }
+                if (&m != &path.back()) p.pts.push_back(q.end);
+                p.exact.push_back(q);
+                at = q.end;
+            }
+            d.items.push_back(p);
+        }
+            wire::Settings e = wire::defaults(wire::Machine::Sodick);
+            e.sodickStyle = 1;
+            e.figNotes = e.tabs = true;
+            e.tabLen = 1;
+            e.tp = 36;
+            const std::map<int, QPointF> holes{{0, QPointF(0, 0)}, {1, QPointF(26.5, 0)}};
+            const std::vector<wire::Cut> ec = wire::plan(d, e, {}, nullptr, holes);
+            CHECK(QLineF(ec[0].entry, QPointF(-4, 0)).length() < 1e-9);  // yay 3.90, düz kenar 4.00 uzakta: düz kenar
+            CHECK(ec.size() == 2 && wire::canTab(ec[0]) && wire::canTab(ec[1]));
+            const QString nc = wire::post(ec, e);
+            const int r1 = nc.indexOf(QStringLiteral("( FIG-1  1ST REMAINS);")), r2 = nc.indexOf(QStringLiteral("( FIG-2  1ST REMAINS);"));
+            const int c1 = nc.indexOf(QStringLiteral("( FIG-1  CUT);")), c2 = nc.indexOf(QStringLiteral("( FIG-2  CUT);"));
+            CHECK(r1 > 0 && r2 > r1 && c1 > r2 && c2 > c1 && nc.count(QStringLiteral("FIG-")) == 4 && !nc.contains(QStringLiteral("CIRCUMFERENCE")));
+            CHECK(!nc.left(c1).contains(QStringLiteral("M00")) && nc.count(QStringLiteral("M00")) == 4);  // her bağda kesmeden önce ve kesince
+            const QString rem = nc.mid(r2, c1 - r2), cut = nc.mid(c2);
+            CHECK(rem.contains(QStringLiteral("G42 H000")) && rem.contains(QStringLiteral("G01 X22.5 Y-1.0;")));
+            CHECK(rem.contains(QStringLiteral("G03 X35.9908 Y6.4698 I4.2408 J0.2802;")));
+            CHECK(cut.indexOf(QStringLiteral("M00")) < cut.indexOf(QStringLiteral("T91")) && nc.lastIndexOf(QStringLiteral("T90"), c2) > nc.lastIndexOf(QStringLiteral("T85"), c2));
+            CHECK(cut.contains(QStringLiteral("C001")) && !cut.contains(QStringLiteral("C000")) && cut.contains(QStringLiteral("G41 H000")));
+            CHECK(cut.contains(QStringLiteral("G01 X22.5 Y0.0;")) && cut.contains(QStringLiteral("G01 X22.5 Y-1.5;")));
+            // Düşürmenin kendi H satırı: varsayılan kaba ofseti, elle 0 yazılabilir
+            const auto hOf = [](const QString &nc, const char *h) { return nc.section(QStringLiteral("\r\n%1 ").arg(h), 1, 1).section(QLatin1Char('('), 0, 0).section(QLatin1Char('='), 1).simplified().remove(QLatin1Char(' ')).toDouble(); };
+            CHECK(cut.contains(QStringLiteral("H002")) && std::fabs(hOf(nc, "H002") - e.offCut) < 1e-9 && e.offCut > 0.05);
+            e.dropOff = 0;
+            CHECK(hOf(wire::post(ec, e), "H002") == 0 && std::fabs(hOf(wire::post(ec, e), "H001") - e.offCut) < 1e-9);
+            e.dropOff = -1;
+            e.stopForCore = false;
+            CHECK(wire::post(wire::plan(d, e, {}, nullptr, holes), e).count(QStringLiteral("M00")) == 1);
         }
         // Veritabanını bilgisayarda bulma: kök sırası, alt klasör, büyük / küçük harf
         {
@@ -9046,6 +9218,93 @@ void testWireStep() {
             CHECK(schedule(plan(d, s), s).day == 5);
         }
     }
+    // Karmaşık 3B duvar: altta R1.5 köşeli, üstte R2.5 köşeli ve 6 derece burulmuş şekil; yan yüzler düz çizgili (ruled)
+    {
+        const auto wire4 = [](double z, double w, double h, double r, double turnBy) {
+            BRepBuilderAPI_MakeWire mk;
+            const auto P = [&](double x, double y) {
+                const double c = std::cos(turnBy), s = std::sin(turnBy);
+                return gp_Pnt(x * c - y * s, x * s + y * c, z);
+            };
+            const double k = r * (1 - std::sqrt(0.5));
+            const double sx[4] = {1, 1, -1, -1}, sy[4] = {-1, 1, 1, -1};
+            for (int i = 0; i < 4; ++i) {  // köşe yayı, sonra kenar
+                const double x = sx[i] * w, y = sy[i] * h, nx = sx[(i + 1) % 4] * w, ny = sy[(i + 1) % 4] * h;
+                const bool up = i % 2 == 0;  // kenar Y boyunca
+                const gp_Pnt a = up ? P(x - sx[i] * r, y) : P(x, y - sy[i] * r), b = up ? P(x, y - sy[i] * r) : P(x - sx[i] * r, y), m = P(x - sx[i] * k, y - sy[i] * k);
+                mk.Add(BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(a, m, b).Value()).Edge());
+                const gp_Pnt e = up ? P(nx, ny - sy[(i + 1) % 4] * r) : P(nx - sx[(i + 1) % 4] * r, ny);
+                mk.Add(BRepBuilderAPI_MakeEdge(b, e).Edge());
+            }
+            return mk.Wire();
+        };
+        for (int kind = 0; kind < 2; ++kind) {  // 0: burulmuş, 1: her yerde 1.5 derece
+            const double grow = 20 * std::tan(1.5 * M_PI / 180);
+            BRepOffsetAPI_ThruSections loft(Standard_True, Standard_True);
+            loft.AddWire(wire4(0, 9, 7, 1.5, 0));
+            loft.AddWire(kind ? wire4(20, 9 + grow, 7 + grow, 1.5 + grow, 0) : wire4(20, 8, 6.5, 2.5, 6 * M_PI / 180));
+            loft.Build();
+            STEPControl_Writer w;
+            w.Transfer(loft.Shape(), STEPControl_AsIs);
+            const QString file = tmp.filePath(QStringLiteral("loft%1.step").arg(kind));
+            CHECK(w.Write(file.toUtf8().constData()) == IFSelect_RetDone);
+            Drawing2D d;
+            double h = 0;
+            QStringList notes;
+            CHECK(drawingFromCad(file, d, &h, &notes, nullptr));
+            CHECK(std::abs(h - 20) < 1e-3 && d.items.size() == 1 && d.items[0].paired && notes.isEmpty());
+            if (d.items.size() != 1 || !d.items[0].paired) {
+                std::fprintf(stderr, "loft %d: %d kontur, %s\n", kind, int(d.items.size()), qPrintable(notes.join('|')));
+                continue;
+            }
+            const Drawing2D back = drawingFromJson(drawingToJson(d));
+            Settings s = defaults(Machine::Sodick);
+            s.sodickStyle = 1;
+            s.kind = CutKind::Punch;
+            s.axes = Axes::Xyuv;
+            s.dualFormat = 1;
+            s.tp = 20;
+            s.tn = 0;
+            s.partHeight = h;
+            for (bool cw : {true, false}) {
+                s.cw = cw;
+                const std::vector<Cut> cuts = plan(d, s);
+                CHECK(cuts.size() == 1 && cuts[0].xyuv() && cuts[0].lower.size() < 90 && post(cuts, s) == post(plan(back, s), s));
+                // Tel boydan boya yüzün üstünde: her çift, çift arası dahil, modele uzaklığı
+                double off = 0;
+                for (size_t i = 1; i < cuts[0].lower.size(); ++i)
+                    for (double t : {0.0, 0.5})
+                        for (double z : {2.0, 10.0, 18.0}) {
+                            const QPointF a = cuts[0].lower[i - 1] * (1 - t) + cuts[0].lower[i] * t, b = cuts[0].upper[i - 1] * (1 - t) + cuts[0].upper[i] * t, p = a + (b - a) * (z / 20);
+                            BRepExtrema_DistShapeShape ds(BRepBuilderAPI_MakeVertex(gp_Pnt(p.x(), p.y(), z)).Vertex(), loft.Shape(), Extrema_ExtFlag_MIN);
+                            if (ds.InnerSolution()) off = std::max(off, BRepExtrema_DistShapeShape(BRepBuilderAPI_MakeVertex(gp_Pnt(p.x(), p.y(), z)).Vertex(), TopExp_Explorer(loft.Shape(), TopAbs_SHELL).Current(), Extrema_ExtFlag_MIN).Value());
+                            else off = std::max(off, ds.Value());
+                        }
+                if (off > 0.006) std::fprintf(stderr, "loft %d cw %d: tel yüzden %.4f mm ayrıldı\n", kind, cw, off);
+                CHECK(off <= 0.006);
+            }
+            const QString nc = post(plan(d, s), s);
+            if (qEnvironmentVariableIsSet("FURCAM_WIRE_DUMP")) std::fprintf(stderr, "%s\n", qPrintable(nc));
+            CHECK(nc.contains(QRegularExpression(QStringLiteral("TP20.0;\r\n\\S+ TN0.0;"))) && nc.contains(QRegularExpression(QStringLiteral(" G74;\r\n\\S+ G4[12] H000;\r\n\\S+ G01 X\\S+ Y\\S+ U\\S+ V\\S+;\r\n\\S+ C001;\r\n\\S+ H001;"))));
+            // EN66'nın sonu
+            CHECK(nc.contains(QRegularExpression(QStringLiteral(" H000;\r\n\\S+ G01 X\\S+ Y\\S+ U0.0 V0.0;\r\n\\S+ G40;\r\n\\S+ G75;\r\n\\S+ G01 X\\S+ Y\\S+;\r\n\\S+ G01 X\\S+ Y\\S+;\r\n\\S+ T85;"))));
+            CHECK(nc::read(nc, nc::Dialect::Wire).issues.empty());
+            Settings back2 = s;  // TP ile TN ters girilse de X Y altta
+            back2.tp = 0;
+            back2.tn = 20;
+            CHECK(post(plan(d, back2), back2) == nc);
+            // Sabit açı: konik kesimde açı modelden, ölçü TP düzleminden
+            const double a = uniformTaper(d.items[0], h);
+            CHECK(kind ? std::abs(a + 1.5) < 0.01 : a == 0);
+            s.axes = Axes::Taper;
+            s.taperAngle = 1;
+            notes.clear();
+            const std::vector<Cut> tc = plan(d, s, {}, &notes);
+            CHECK(tc.size() == 1 && notes.size() == 1 && std::abs(tc[0].taper - (kind ? a : 1)) < 1e-9);
+            if (kind) CHECK(std::abs(tc[0].start.x() * 0 + cutLength(tc) - (4 * (9 + 7 - 3) + 2 * M_PI * (1.5 + grow))) < 0.02);
+        }
+    }
+
 #endif
 }
 

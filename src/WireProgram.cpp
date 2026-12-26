@@ -129,6 +129,8 @@ Program schedule(const std::vector<Cut> &cuts, const Settings &all) {
     const int total = int(cuts.size());
     const auto passes = [&](int i) { return 1 + skimCount(cuts[size_t(i)], all); };
     const auto tabbed = [&](int i) { return cuts[size_t(i)].of(all).tabs && canTab(cuts[size_t(i)]); };
+    // Erkek parçada bağ kesilince parça düşer: ince pasolar bağdan önce biter, bağın yeri ince pasoya girmez (TRMN1)
+    const auto drops = [&](int i) { return cuts[size_t(i)].of(all).kind == CutKind::Punch; };
     const auto unattended = [&](int i) { return cuts[size_t(i)].open || !cuts[size_t(i)].rough.empty(); };  // göbek düşmez, gece kesilebilir
     // Konturun k0..k1 pasoları, tel arada kesilmez
     const auto part = [&](int i, int k0, int k1, int phase) {
@@ -262,7 +264,7 @@ Program schedule(const std::vector<Cut> &cuts, const Settings &all) {
         };
         for (int i : order(0)) {
             if (unattended(i)) full(i, 0);
-            else if (tabbed(i)) body(i, 1);
+            else if (tabbed(i)) body(i, drops(i) ? passes(i) : 1);
         }
         pr.day = int(pr.runs.size());
         for (int i : order(1)) {
@@ -271,7 +273,7 @@ Program schedule(const std::vector<Cut> &cuts, const Settings &all) {
             else part(i, 1, 1, 1);
         }
         for (int i : order(2))
-            if (!unattended(i) && passes(i) > 1) part(i, 2, passes(i), 2);
+            if (!unattended(i) && passes(i) > 1 && !(tabbed(i) && drops(i))) part(i, 2, passes(i), 2);
         if (pr.day == int(pr.runs.size())) pr.day = 0;  // başında durulacak iş yok
         finish();
         return pr;
@@ -283,12 +285,12 @@ Program schedule(const std::vector<Cut> &cuts, const Settings &all) {
     }
     // Gece: bağa kadar bütün pasolar. Gündüz: bağlar
     for (int i = 0; i < total; ++i) {
-        if (tabbed(i)) body(i, cuts[size_t(i)].of(all).tabSkims ? passes(i) : 1);
+        if (tabbed(i)) body(i, cuts[size_t(i)].of(all).tabSkims || drops(i) ? passes(i) : 1);
         else if (unattended(i)) full(i, 0);
     }
     pr.day = int(pr.runs.size());
     for (int i = 0; i < total; ++i) {
-        if (tabbed(i)) cutOff(i, passes(i) - 1);
+        if (tabbed(i)) cutOff(i, drops(i) ? 0 : passes(i) - 1);
         else if (!unattended(i)) full(i, 1);
     }
     finish();
