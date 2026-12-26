@@ -366,7 +366,7 @@ Her kontur kendi kesim tipini, yönünü, pasolarını, koşulunu ve tutma bağ�
 - Parçanın dış şeklini de kesmek istersen Unsurlar adımında işaretle ve kontur ayarından **Erkek** yap.
 
 @ ust-w | W | Kesim | Üstü altı farklı kesim: üst profil | - | 4 eksen iki çizim dxf alt üst eşleme uv
-1 Üst ve alt şekil tek DXF'te olsun. **Unsurlar > Üst + Alt Şekil**'e bas.
+1 Üst ve alt şekil tek DXF'te olsun. **Kesim > Üst + Alt Şekil**'e bas.
 2 Çizimde önce üstteki şekle, sonra alttakine tıkla.
 3 Parça kalınlığını yaz, **4 eksen yolunu çıkar**'a bas. U V kendiliğinden hesaplanır.
 - Şekiller yan yana çizilmişse üstteki altın ortasına taşınır. Üst üsteyse yerinde kalır.
