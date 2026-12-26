@@ -985,6 +985,7 @@ void WireDialog::setPartHeight(double h, bool hasUpper) {
     if (hasUpper) m_axes->setCurrentIndex(2);
     else if (m_axes->currentIndex() == 2) m_axes->setCurrentIndex(0);  // üst profil yok: XYUV anlamsız
     m_loading = false;
+    followThickness();  // koşul tablosundaki kalınlık da modeli izler
     syncLand(false);
     rebuild();
 }
