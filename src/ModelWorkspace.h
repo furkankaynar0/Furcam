@@ -30,7 +30,7 @@ public:
 
     // Komut şeridinin eylemleri
     QAction *toolAction(ModelView::Tool t) const { return m_toolActs.value(int(t)); }
-    enum Command { CExtrude, CCut, CRevolve, CSweep, CLoft, CHole, CFillet, CChamfer, CShell, CDraft, CPattern, CMirror, CCombine, CBlock, CCylinder, CRemoveFaces, CTransform, CMold, CStandard, CGear, CElectrode, CSketch, CommandCount };
+    enum Command { CExtrude, CCut, CRevolve, CSweep, CLoft, CHole, CFillet, CChamfer, CShell, CDraft, CPattern, CMirror, CCombine, CBlock, CCylinder, CRemoveFaces, CTransform, CMold, CStandard, CGear, CElectrode, CRefPlane, CHelix, CRib, CWrap, CSketch, CommandCount };
     QAction *command(Command c) const { return m_cmdActs.value(int(c)); }
     QAction *checkAction() const { return m_check; }     // Çıkma kontrolü (açık / kapalı)
     QAction *drawingAction() const { return m_drawing; } // Teknik resim
@@ -82,6 +82,8 @@ private:
     void refreshTree();
     // --- kabuk (ModelShell.cpp) ---
     enum Ctx { CtxFace, CtxEdge, CtxFeature, CtxPlane };
+    // Çizim, düzlem ve helis eğrisi: parçayı değiştirmez, göster / gizle ile çalışır
+    static bool isGuide(const ModelFeature &f) { return f.type == ModelFeature::SketchF || f.type == ModelFeature::RefPlane || (f.type == ModelFeature::Helix && f.num("wire") <= 0); }
     static QIcon featureIcon(const ModelFeature &f);
     bool sketchShown(const ModelFeature &f) const { return !f.off && f.flag("show", m_model.dependents(f.id).empty()); }
     QWidget *buildTabs();
@@ -129,6 +131,12 @@ private:
     void note(const QString &t, bool warn = false);
     QPushButton *button(const QString &t, const QString &icon, std::function<void()> fn);
     void refList(const char *key, bool face);
+    void refPlanePanel(ModelFeature &f);
+    void helixPanel(ModelFeature &f);
+    void wrapPanel(ModelFeature &f);
+    void baseCombo(const QString &label);     // temel düzlem: ana düzlemler, düzlem adımları, yüzey
+    bool setBase(int plane);                  // 0..2 ya da 100 + düzlem adımı
+    std::vector<int> planesBefore(int id) const;
     void sketchPanel();
     void planePanel();
     void sketchCombo(const char *key, const QString &label);

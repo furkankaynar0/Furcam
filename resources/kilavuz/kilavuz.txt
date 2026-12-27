@@ -221,6 +221,7 @@ Sonraki tahminler, tezgah kağıdı ve maliyet bu ölçümlere göre düzelir. B
 - Yüzeye ya da kenara tıklayınca küçük çubuk çıkar. **S** tuşu sık kullanılan komutları farenin yanına getirir.
 - Üstteki çubukta sığdır, alana yakınlaş, önceki görünüş, kesit, görünüş yönü ve ölç vardır.
 - **Ctrl+Z** geri alır, **Ctrl+Y** yineler.
+- **Düzlem**, **Kaburga**, **Yüzeye sar** ve **Helis**: {modelleme-ek}
 - STEP parça da açılıp düzenlenebilir.
 - **Çıkma kontrolü** kalıptan çıkmayacak yüzeyleri kırmızı gösterir.
 - **Kalıp ayır** parçadan alt ve üst blok yapar. Bölme yüzeyi düzdür. Yandan delik ya da cep varsa **Yan maça çıkar**'ı aç: {kalip-elemani}
@@ -228,6 +229,22 @@ Sonraki tahminler, tezgah kağıdı ve maliyet bu ölçümlere göre düzelir. B
 - **Elektrot** dalma erozyon için elektrot çıkarır: {elektrot}
 - **Dişli çark** modül ve diş sayısından düz dişli çizer: {disli}
 - **Teknik resim** ölçülü PDF ve DXF yazar.
+
+@ modelleme-ek | F | Modelleme | Düzlem, kaburga, yüzeye sar, helis | F6 | yardımcı düzlem açılı destek feder yazı silindir kabartma oyma yay vida diş spiral
+= Düzlem
+1 **Düzlem**'e bas, düz bir yüzeye tıkla ve uzaklığı yaz.
+2 Eğik düzlem için **Açılı**'yı seç: önce yüzeye, sonra döneceği kenara tıkla.
+3 Yeşil tikten sonra ağaçta düzleme bir kez tıkla, küçük çubuktan çizim aç.
+= Kaburga
+1 İki duvarı kesen düzleme, duvardan duvara tek bir çizgi çiz.
+2 **Kaburga**'ya bas, kalınlığı yaz. Çizginin altı parçaya kadar dolar. Yanlış taraf doluyorsa **Ters yön**'ü aç.
+= Yüzeye sar
+1 Silindirin eksenine paralel düzleme yazıyı ya da şekli çiz.
+2 **Yüzeye sar**'a bas, silindire tıkla. **Kabartma** dışarı çıkarır, **Oyma** içeri kazır.
+= Helis ve yay
+1 **Helis**'e bas; çap, adım ve tur sayısını yaz.
+2 Yay için **Yay teli yap**'ı aç, tel çapını yaz.
+3 Vida ya da helis kanal için yalnız eğri bırak, başladığı yere kesiti çiz. **Süpür**'de yol olarak helisi seç, **Çıkar**'a bas.
 
 @ kalip-elemani | F | Modelleme | Yan maça ve kalıp elemanları | F6 | sürgü yan maça kolon burç itici pim cıvata merkezleme kalıp ters açı
 = Yan maça (sürgü)

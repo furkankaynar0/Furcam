@@ -59,6 +59,16 @@ public:
     std::set<int> shownSketches;         // katı ekranında çizgileri görünen çizimler
     int planeSel = -1;                   // ağaçta seçili ana düzlem: 0 üst, 1 ön, 2 yan
     int planesShown = 0;                 // gösterilen ana düzlemler (bit)
+    // Düzlem adımları ve helis eğrileri; planePicked bunlarda 100 + adım numarası verir
+    struct RefShape {
+        int id = 0;
+        QString name;
+        bool plane = true, on = true;    // on: adımı gizli değil
+        Frame f;
+        std::vector<QVector3D> pts;
+    };
+    std::vector<RefShape> refShapes;
+    int refSel = 0;                      // seçili ya da düzenlenen düzlem / helis adımı
     void setDisplay(int style);          // 0 kenarlı gölgeli, 1 gölgeli, 2 tel kafes
     int display() const { return m_display; }
     void cut(int axis, double pos, bool flip);   // kesit; axis 0 kapatır
@@ -155,6 +165,8 @@ private:
     void paintPlanes(QPainter &p);
     void paintTriad(QPainter &p);
     QPolygonF planeShape(int i) const;
+    bool planeOn(int i) const;
+    int planeCode(int i) const { return i < 3 ? i : 100 + refShapes[size_t(i - 3)].id; }
     int planeAt(QPointF s) const;
     void closeEditor(bool take, bool focus = true);
     QWidget *m_editBox = nullptr;

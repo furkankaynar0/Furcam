@@ -169,6 +169,9 @@ void ModelView::refreshModel() {
         b.expand(fr.at(a).q());
         b.expand(fr.at(z).q());
     }
+    for (const RefShape &r : refShapes)
+        if (!r.plane && r.on)
+            for (const QVector3D &p : r.pts) b.expand(p);
     setFitBox(b);
     if (m_sketch) {
         const ModelFeature *f = m_model->find(m_sketch);
@@ -216,6 +219,9 @@ void ModelView::fitModel() {
     };
     for (const Triangle &t : m_mesh.triangles)
         for (const QVector3D &p : t.v) add(p);
+    for (const RefShape &r : refShapes)
+        if (!r.plane && r.on)
+            for (const QVector3D &p : r.pts) add(p);
     if (m_model) {
         std::set<int> ids = shownSketches;
         if (m_sketch) ids.insert(m_sketch);
@@ -1848,7 +1854,7 @@ void ModelView::mouseMoveEvent(QMouseEvent *e) {
         Viewer::mouseMoveEvent(e);
         if (!e->buttons()) {
             hoverSolid(pos);
-            const int k = planesShown && m_hFace < 0 ? planeAt(pos) : -1;
+            const int k = (planesShown || (m_pick == PickAny && !refShapes.empty())) && m_hFace < 0 ? planeAt(pos) : -1;
             if (k != m_hPlane) m_hPlane = k, update();
         }
         return;
@@ -1970,8 +1976,8 @@ void ModelView::mouseReleaseEvent(QMouseEvent *e) {
                 }
             hit = best;
         }
-        if (face < 0 && edge < 0 && planesShown) {
-            if (const int k = planeAt(pos); k >= 0) return emit planePicked(k);
+        if (face < 0 && edge < 0 && (planesShown || !refShapes.empty())) {
+            if (const int k = planeAt(pos); k >= 0) return emit planePicked(planeCode(k));
         }
         emit picked(edge >= 0 ? -1 : face, edge, hit.q(), add);
         return;
@@ -2105,7 +2111,7 @@ void ModelView::wheelEvent(QWheelEvent *e) {
 void ModelView::leaveEvent(QEvent *e) {
     Viewer::leaveEvent(e);
     m_hasCur = false;
-    m_hPt = m_hEnt = m_hCon = m_hEdge = m_hRegion = -1;
+    m_hPt = m_hEnt = m_hCon = m_hEdge = m_hRegion = m_hPlane = -1;
     if (m_hFace >= 0) {
         m_hFace = -1;
         refreshColors();
@@ -2630,13 +2636,20 @@ void ModelView::paintDims(QPainter &p) {
     }
 }
 
+// 0..2 ana düzlemler, 3.. düzlem adımları
+bool ModelView::planeOn(int i) const {
+    if (i < 3) return i == planeSel || (planesShown & (1 << i));
+    const RefShape &r = refShapes[size_t(i - 3)];
+    return r.plane && (r.on || r.id == refSel || planesShown == 7);
+}
 QPolygonF ModelView::planeShape(int i) const {
-    const Frame f = SolidModel::planeFrame(i, 0);
+    const Frame f = i < 3 ? SolidModel::planeFrame(i, 0) : refShapes[size_t(i - 3)].f;
     const Bounds b = m_model->mesh().bounds();
     QPointF a(-45, -45), z(45, 45);
     if (b.valid) {
         // Parçanın düzleme izdüşümü, biraz taşmış; sıfır noktası hep içinde
-        a = z = QPointF(0, 0);
+        if (i < 3) a = z = QPointF(0, 0);
+        else a = QPointF(1e300, 1e300), z = -a;
         for (int k = 0; k < 8; ++k) {
             const QPointF q = f.to2d({k & 1 ? b.max.x() : b.min.x(), k & 2 ? b.max.y() : b.min.y(), k & 4 ? b.max.z() : b.min.z()});
             a = {std::min(a.x(), q.x()), std::min(a.y(), q.y())};
@@ -2653,8 +2666,8 @@ QPolygonF ModelView::planeShape(int i) const {
 int ModelView::planeAt(QPointF s) const {
     // Önce kenarına yakın olan, sonra içi
     int in = -1;
-    for (int i = 0; i < 3; ++i) {
-        if (!(planesShown & (1 << i))) continue;
+    for (int i = 0; i < 3 + int(refShapes.size()); ++i) {
+        if (!planeOn(i)) continue;
         const QPolygonF g = planeShape(i);
         for (int k = 0; k < 4; ++k) {
             const QPointF a = g[k], ab = g[(k + 1) % 4] - a;
@@ -2667,9 +2680,22 @@ int ModelView::planeAt(QPointF s) const {
 }
 void ModelView::paintPlanes(QPainter &p) {
     static const char *n[] = {"Üst düzlem", "Ön düzlem", "Yan düzlem"};
-    for (int i = 0; i < 3; ++i) {
-        const bool sel = i == planeSel || i == m_hPlane;
-        if (!sel && !(planesShown & (1 << i))) continue;
+    for (const RefShape &r : refShapes) {
+        if (r.plane || (!r.on && r.id != refSel)) continue;
+        QPainterPath path;
+        for (size_t k = 0; k < r.pts.size(); ++k) {
+            const QPointF q = toScreen(Vec3{r.pts[k].x(), r.pts[k].y(), r.pts[k].z()});
+            if (k) path.lineTo(q);
+            else path.moveTo(q);
+        }
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(r.id == refSel ? accent() : dimInk(this), r.id == refSel ? 2.4 : 1.8));
+        p.drawPath(path);
+    }
+    for (int i = 0; i < 3 + int(refShapes.size()); ++i) {
+        if (i > 2 && !refShapes[size_t(i - 3)].plane) continue;
+        const bool sel = i == planeSel || i == m_hPlane || (i > 2 && refShapes[size_t(i - 3)].id == refSel);
+        if (!sel && !planeOn(i)) continue;
         const QPolygonF g = planeShape(i);
         QColor c = sel ? accent() : dimInk(this);
         p.setPen(QPen(c, sel ? 2 : 1.3));
@@ -2678,7 +2704,7 @@ void ModelView::paintPlanes(QPainter &p) {
         p.drawPolygon(g);
         p.setPen(sel ? ink(this) : dimInk(this));
         p.setFont(cond(14));
-        p.drawText(g[0] + QPointF(7, 18), QString::fromUtf8(n[i]));
+        p.drawText(g[0] + QPointF(7, 18), i < 3 ? QString::fromUtf8(n[i]) : refShapes[size_t(i - 3)].name);
     }
 }
 
