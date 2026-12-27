@@ -314,6 +314,9 @@ private:
     void restore(const State &s) {
         m_busy = true;
         const QPointer<QDialog> alive = m_d;
+        // Pencerelerde "seçili kutu elle değişti" kuralları var (yanındaki onay kutusunu ayarlar): geri alırken kutu seçili olmasın
+        const QPointer<QWidget> focus = m_d->focusWidget();
+        if (focus) focus->clearFocus();
         for (int pass = 0; pass < 6; ++pass) {
             restoreExtras(s);
             bool changed = false;
@@ -328,6 +331,7 @@ private:
             if (!changed) break;
         }
         restoreExtras(s);
+        if (focus && focus->isVisible() && focus->isEnabled()) focus->setFocus(Qt::OtherFocusReason);
         m_busy = false;
     }
 
@@ -464,6 +468,9 @@ namespace {
 // Kullanıcının yapabileceği bir değişiklik; yapılamıyorsa false
 bool change(QWidget *w) {
     if (!w->isEnabled()) return false;
+    // Farede olduğu gibi seçim değiştirilen alana geçer
+    if (QWidget *f = QApplication::focusWidget(); f && f != w) f->clearFocus();
+    if (w->isVisible() && w->focusPolicy() != Qt::NoFocus) w->setFocus(Qt::MouseFocusReason);
     const QVariant old = read(w);
     if (auto *s = qobject_cast<QSpinBox *>(w)) s->setValue(s->value() < s->maximum() ? s->value() + 1 : s->value() - 1);
     else if (auto *d = qobject_cast<QDoubleSpinBox *>(w)) d->setValue(d->value() + d->singleStep() <= d->maximum() ? d->value() + d->singleStep() : d->value() - d->singleStep());
