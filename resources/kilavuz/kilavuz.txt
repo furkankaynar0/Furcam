@@ -212,9 +212,15 @@ Sonraki tahminler, tezgah kağıdı ve maliyet bu ölçümlere göre düzelir. B
 @ modelleme | F | Modelleme | Parça çizme ve değiştirme | F6 | çizim katı yükselt kes delik radüs kalıp teknik resim
 [resim] f-model.jpg | Modelleme bölümü
 1 Üstteki **Modelleme** düğmesine bas.
-2 Düzlemi seçip çiz: çizgi, yay, daire, dikdörtgen, yazı. Ölçüye tıklayınca değiştirebilirsin.
-3 **Yükselt**, **Kes**, **Döndür** ile katı yap. Delik, radüs, pah ve eğim ekle.
+2 Düzlemi seçip çiz: çizgi, yay, daire, dikdörtgen, yazı. Ölçüye tıkla, yeni değeri yaz.
+3 **Yükselt**, **Kes**, **Döndür** ile katı yap. Delik, radüs, pah ve eğim ekle. Ayarlar solda açılır, yeşil tik onaylar, kırmızı çarpı vazgeçer.
 4 **Parçaya aktar** ile işleme bölümüne geçir.
+- Soldaki **Ağaç** yaptığın adımları gösterir. Bir tık seçer, çift tık düzenler, sağ tık diğer işleri açar.
+- Ağacın altındaki **geri alma çubuğunu** yukarı çekersen model o adıma geri sarılır, yeni adım oraya girer. Aşağı çekince model yine tamam olur.
+- **Ölçüler** sekmesinde bütün ölçüler tek listede durur, oradan da değişir.
+- Yüzeye ya da kenara tıklayınca küçük çubuk çıkar. **S** tuşu sık kullanılan komutları farenin yanına getirir.
+- Üstteki çubukta sığdır, alana yakınlaş, önceki görünüş, kesit, görünüş yönü ve ölç vardır.
+- **Ctrl+Z** geri alır, **Ctrl+Y** yineler.
 - STEP parça da açılıp düzenlenebilir.
 - **Çıkma kontrolü** kalıptan çıkmayacak yüzeyleri kırmızı gösterir.
 - **Kalıp ayır** parçadan alt ve üst blok yapar. Bölme yüzeyi düzdür. Yandan delik ya da cep varsa **Yan maça çıkar**'ı aç: {kalip-elemani}

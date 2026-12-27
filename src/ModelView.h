@@ -57,6 +57,14 @@ public:
     void setArrow(bool on, const Vec3 &o = {}, const Vec3 &dir = {}, double len = 0, const QString &text = QString());
     void setMarks(std::vector<Vec3> pts) { m_marks = std::move(pts); update(); }  // delik yerleri
     std::set<int> shownSketches;         // katı ekranında çizgileri görünen çizimler
+    int planeSel = -1;                   // ağaçta seçili ana düzlem: 0 üst, 1 ön, 2 yan
+    int planesShown = 0;                 // gösterilen ana düzlemler (bit)
+    void setDisplay(int style);          // 0 kenarlı gölgeli, 1 gölgeli, 2 tel kafes
+    int display() const { return m_display; }
+    void cut(int axis, double pos, bool flip);   // kesit; axis 0 kapatır
+    void remember();                     // önceki görünüş için kamerayı sakla
+    bool previousView();
+    void setZoomArea(bool on);
     void lookAt(const Frame &f);         // düzleme dik bak
 
     // ---- Çizim ----
@@ -98,6 +106,9 @@ signals:
     void message(const QString &text);
     void textEditRequested(int ent);
     void rightClicked(QPoint global);
+    void planePicked(int plane);
+    void cameraMoving();
+    void shortcutBox();                        // S: fare yanında komut kutusu
 
 public:
     QString prompt() const;
@@ -141,6 +152,17 @@ private:
     int regionAt(QPointF s) const;
     void hoverSolid(QPointF s);
     void paintSolid(QPainter &p);
+    void paintPlanes(QPainter &p);
+    void paintTriad(QPainter &p);
+    QPolygonF planeShape(int i) const;
+    int planeAt(QPointF s) const;
+    void closeEditor(bool take, bool focus = true);
+    QWidget *m_editBox = nullptr;
+    int m_hPlane = -1, m_display = 0;
+    struct Cam { QQuaternion rot; float scale; QVector3D target; };
+    std::vector<Cam> m_cams;
+    QElapsedTimer m_wheelAt;
+    bool m_zoomArea = false, m_zoomDrag = false;
     // --- çizim ---
     Snap snapAt(QPointF s) const;
     void applyTyped(Snap &c) const;

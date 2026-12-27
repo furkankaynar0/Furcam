@@ -203,6 +203,17 @@ const std::vector<BoltSize> &boltSizes() {
     return b;
 }
 
+const std::vector<std::pair<QString, double>> &SolidModel::materials() {
+    static const std::vector<std::pair<QString, double>> m = {{QStringLiteral("çelik"), 7.85}, {QStringLiteral("paslanmaz"), 7.95}, {QStringLiteral("alüminyum"), 2.7}, {QStringLiteral("pirinç"), 8.5}, {QStringLiteral("bakır"), 8.95},
+                                                              {QStringLiteral("dökme demir"), 7.2}, {QStringLiteral("grafit"), 1.8}, {QStringLiteral("plastik (POM)"), 1.41}};
+    return m;
+}
+double SolidModel::density() const {
+    for (const auto &m : materials())
+        if (m.first == material) return m.second;
+    return materials()[0].second;
+}
+
 int SolidModel::add(ModelFeature f, int at) {
     f.id = m_next++;
     if (f.name.isEmpty()) {
@@ -218,6 +229,7 @@ int SolidModel::add(ModelFeature f, int at) {
         }
     }
     const int id = f.id;
+    if (at < 0 && roll >= 0 && roll < int(features.size())) at = roll++;  // geri sarılmışken yeni adım çubuğun üstüne girer
     if (at < 0 || at > int(features.size())) features.push_back(std::move(f));
     else features.insert(features.begin() + at, std::move(f));
     return id;
@@ -235,6 +247,8 @@ int SolidModel::indexOf(int id) const {
 void SolidModel::remove(int id) {
     const int i = indexOf(id);
     if (i >= 0) features.erase(features.begin() + i);
+    if (i >= 0 && roll > i) --roll;
+    if (roll >= int(features.size())) roll = -1;
     if (upTo >= int(features.size())) upTo = -1;
 }
 std::vector<int> SolidModel::dependents(int id) const {
@@ -253,7 +267,10 @@ std::vector<int> SolidModel::dependents(int id) const {
 QJsonObject SolidModel::toJson() const {
     QJsonArray a;
     for (const auto &f : features) a.append(f.toJson());
-    return {{QStringLiteral("version"), 1}, {QStringLiteral("next"), m_next}, {QStringLiteral("features"), a}};
+    QJsonObject o{{QStringLiteral("version"), 1}, {QStringLiteral("next"), m_next}, {QStringLiteral("features"), a}};
+    if (roll >= 0) o[QStringLiteral("roll")] = roll;
+    if (!material.isEmpty()) o[QStringLiteral("material")] = material;
+    return o;
 }
 bool SolidModel::fromJson(const QJsonObject &o) {
     features.clear();
@@ -263,6 +280,9 @@ bool SolidModel::fromJson(const QJsonObject &o) {
         features.push_back(ModelFeature::fromJson(v.toObject()));
         m_next = std::max(m_next, features.back().id + 1);
     }
+    roll = o[QStringLiteral("roll")].toInt(-1);
+    if (roll >= int(features.size())) roll = -1;
+    material = o[QStringLiteral("material")].toString();
     return true;
 }
 
@@ -2276,7 +2296,7 @@ bool SolidModel::rebuild() {
     errors.clear();
     notes.clear();
     infos.clear();
-    const size_t n = upTo >= 0 ? std::min(features.size(), size_t(upTo) + 1) : features.size();
+    const size_t n = upTo >= 0 ? std::min(features.size(), size_t(upTo) + 1) : roll >= 0 ? std::min(features.size(), size_t(roll)) : features.size();
     QByteArray h;
     std::vector<State> old;
     old.swap(d->st);

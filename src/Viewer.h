@@ -229,6 +229,7 @@ protected:  // modelleme görünümü (ModelView) kamerayı ve seçimi kullanır
     std::unique_ptr<QOpenGLShaderProgram> m_depthProg, m_floorProg;
     QOpenGLVertexArrayObject m_edgeVao, m_floorVao;
     QOpenGLBuffer m_edgeVbo{QOpenGLBuffer::VertexBuffer}, m_floorVbo{QOpenGLBuffer::VertexBuffer};
+    bool m_noEdges = false;  // Modelleme: "Kenar çizgisiz"
     std::vector<QVector3D> m_edges;
     bool m_edgesDirty = false;
     bool m_shadowOk = false;

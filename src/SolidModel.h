@@ -100,6 +100,10 @@ public:
     static bool available();
 
     std::vector<ModelFeature> features;
+    int roll = -1;                 // geri alma çubuğu: yalnız ilk "roll" adım kurulur; -1 hepsi. Belgeyle saklanır
+    QString material;              // boş: çelik
+    double density() const;        // g/cm3
+    static const std::vector<std::pair<QString, double>> &materials();
     int upTo = -1;                 // yalnız bu sıraya kadarki adımlar kurulur (düzenlerken); -1 hepsi
 
     int add(ModelFeature f, int at = -1);  // adı boşsa "Yükselt 2" gibi verilir; numarasını döndürür

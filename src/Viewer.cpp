@@ -1172,7 +1172,7 @@ void Viewer::paintEdges(const QMatrix4x4 &mvp) {
         m_edgeVao.release();
         m_edgesDirty = false;
     }
-    if (m_edges.empty() || m_clipAxis > 0) return;  // kesitte kesilen taraftaki kenarlar havada kalmasın
+    if (m_edges.empty() || m_clipAxis > 0 || m_noEdges) return;  // kesitte kesilen taraftaki kenarlar havada kalmasın
     m_lineProg->bind();
     m_lineProg->setUniformValue("uMvp", mvp);
     m_edgeVao.bind();
