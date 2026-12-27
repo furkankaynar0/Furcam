@@ -5,7 +5,8 @@
 class QWidget;
 
 namespace dialogcheck {
-// Görünen parçalardan sığmayanlar: "pencere başlığı: parça (gereken / olan)"
+// Görünen parçalardan sığmayanlar: "pencere başlığı: parça (gereken / olan)". Pencerede Ctrl+Z / Ctrl+Y ile geri
+// alınamayan alanlar da listeye girer (dialogundo::check)
 QStringList clipped(QWidget *window);
 // Penceredeki görünür ve açık "Düzenle" düğmelerine basar, açılan pencereleri denetler ve kapatır.
 // shotDir doluysa her birinin görüntüsü oraya yazılır.

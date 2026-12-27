@@ -1,4 +1,5 @@
 #include "FixtureDialog.h"
+#include "DialogUndo.h"
 #include "Theme.h"
 
 #include <QCheckBox>
@@ -278,6 +279,13 @@ FixtureDialog::FixtureDialog(const Fixture &f, const Bounds &stock, QWidget *par
     del->setEnabled(false);
     load(f);
     resize(820, 600);
+    // Saklanan mengeneler
+    const auto saved = [] { return QSettings().value(QStringLiteral("mill/vises")).toByteArray(); };
+    dialogundo::addExtra(this, {saved, [saved] { return std::make_shared<const QByteArray>(saved()); }, [this](const void *p) {
+                                    const QString name = m_name->currentText();
+                                    QSettings().setValue(QStringLiteral("mill/vises"), *static_cast<const QByteArray *>(p));
+                                    refreshNames(name);
+                                }});
 }
 
 void FixtureDialog::refreshNames(const QString &select) {

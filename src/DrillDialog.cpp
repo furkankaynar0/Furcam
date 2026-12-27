@@ -292,6 +292,7 @@ DrillDialog::DrillDialog(const Operation &op, const MachiningContext &ctx, Mater
     m_picGun->hide();  // EdgeCAM'de bu sekmede resim yok
 
     finish(true, QStringLiteral("Delikler (model tipi Çizgi iken çizimdeki daireler)"));
+    keepExtra(m_x, [this] { refresh(); });
     refresh();
 }
 

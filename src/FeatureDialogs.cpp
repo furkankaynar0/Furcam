@@ -1,4 +1,5 @@
 #include "FeatureDialogs.h"
+#include "DialogUndo.h"
 #include "Pictograms.h"
 
 #include <QCheckBox>
@@ -94,6 +95,13 @@ FeatureFindDialog::FeatureFindDialog(const FeatureSearchOptions &opts, QWidget *
     });
     connect(bb, &QDialogButtonBox::rejected, this, &QDialog::reject);
     lay->addWidget(bb);
+    // Freze / delik seçenekleri ayrı pencerelerde girilir
+    dialogundo::keep(this, &m_opts, [this] {
+        const FeatureSearchOptions &o = m_opts;
+        QByteArray k;
+        for (bool b : {o.capPockets, o.contourPocket, o.contourIsland, o.island3D, o.throughHoles, o.blindHoles, o.radialHoles, o.groupSimilarHoles, o.mergeCoaxial}) k += b ? '1' : '0';
+        return k + QByteArray::number(double(o.maxHoleDiameter));
+    });
 }
 
 void FeatureFindDialog::collect() {

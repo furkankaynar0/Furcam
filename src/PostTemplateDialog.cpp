@@ -1,4 +1,5 @@
 #include "PostTemplateDialog.h"
+#include "DialogUndo.h"
 #include "Art.h"
 #include "Theme.h"
 
@@ -96,6 +97,28 @@ PostTemplateDialog::PostTemplateDialog(const PostTemplate &t, std::function<QStr
         refresh();
     });
     m_list->setCurrentRow(0);
+    m_edit->setProperty("fcKept", true);
+    dialogundo::addExtra(this, {[this] {
+                                    QByteArray k;
+                                    for (const QString &x : m_t.text) k += x.toUtf8() + '\0';
+                                    return k;
+                                },
+                                [this] { return std::make_shared<const PostTemplate>(m_t); },
+                                [this](const void *p) {
+                                    const PostTemplate old = m_t;
+                                    m_t = *static_cast<const PostTemplate *>(p);
+                                    int b = m_block;  // değişen bölüm açılır
+                                    for (int i = PostTemplate::Count; i-- > 0;)
+                                        if (m_t.text[size_t(i)] != old.text[size_t(i)]) b = i;
+                                    if (b != m_block) return select(b);
+                                    const QSignalBlocker quiet(m_edit);
+                                    const int at = m_edit->textCursor().position();
+                                    m_edit->setPlainText(m_t.text[size_t(b)]);
+                                    QTextCursor c = m_edit->textCursor();
+                                    c.setPosition(std::min(at, int(m_edit->document()->characterCount()) - 1));
+                                    m_edit->setTextCursor(c);
+                                    refresh();
+                                }});
 }
 
 void PostTemplateDialog::setText(const QString &text) { m_edit->setPlainText(text); }

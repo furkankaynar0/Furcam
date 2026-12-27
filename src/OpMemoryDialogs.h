@@ -28,6 +28,7 @@ public:
 
 private:
     void removeRow();
+    std::function<void()> m_fill;            // m_rows -> tablo
     QString m_program;
     std::vector<opmem::CutRecord> m_rows;
     std::function<bool(int)> m_live;

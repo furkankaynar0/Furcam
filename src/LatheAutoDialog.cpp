@@ -1,4 +1,5 @@
 #include "LatheAutoDialog.h"
+#include "DialogUndo.h"
 #include "LatheDialogs.h"
 
 #include <QCheckBox>
@@ -126,6 +127,12 @@ LatheAutoDialog::LatheAutoDialog(const AutoRules &rules, Planner planner, const 
     connect(m_ops, &QTableWidget::itemChanged, this, &LatheAutoDialog::refresh);
     resize(1240, 720);
     replan();
+    // Kural değişince liste gecikmeli kurulur: işaretler okunmadan önce kurulmuş olsun
+    dialogundo::addExtra(this, {[this] {
+                                    if (m_timer->isActive()) replan();
+                                    return QByteArray();
+                                },
+                                [] { return std::shared_ptr<const void>(); }, [](const void *) {}});
 }
 
 void LatheAutoDialog::replan() {

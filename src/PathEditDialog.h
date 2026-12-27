@@ -31,12 +31,10 @@ private:
     void fill();
     void refreshInfo();
     std::vector<int> selection() const;
-    void undoLast();
     void reset();
-    struct State { Toolpath path; std::vector<pathedit::Edit> edits; };
+    struct State { Toolpath path; std::vector<pathedit::Edit> edits; QByteArray key; };
     Toolpath m_path;
     std::vector<pathedit::Edit> m_edits;
-    std::vector<State> m_history;
     QByteArray m_key;
     std::vector<pathedit::Pass> m_passes;
     double m_stockTop, m_reach;

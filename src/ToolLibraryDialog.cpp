@@ -1,6 +1,10 @@
 #include "ToolLibraryDialog.h"
+#include "DialogUndo.h"
 #include "Art.h"
 #include "Theme.h"
+#include <QJsonObject>
+#include <QJsonDocument>
+#include <QJsonArray>
 #include <QFrame>
 #include <QLineEdit>
 #include <QScrollArea>
@@ -287,6 +291,7 @@ ToolLibraryDialog::ToolLibraryDialog(const ToolLibrary &lib, QWidget *parent, Mo
     refresh();
     if (preselect > 0) selectNumber(preselect);
     updateButtons();
+    keepLibrary();
 }
 
 void ToolLibraryDialog::markModified() {
@@ -294,6 +299,20 @@ void ToolLibraryDialog::markModified() {
     if (m_path.isEmpty()) return;
     QString err;
     if (!m_lib.save(m_path, &err)) QMessageBox::warning(this, QStringLiteral("Hata"), err);
+}
+
+// Depo pencere açıkken geri alınır; sekme, süzgeç ve arama adım sayılmaz
+void ToolLibraryDialog::keepLibrary() {
+    setProperty("fcOnlyKept", true);
+    dialogundo::keep(this, &m_lib, [this] {
+        QJsonArray a;
+        for (const Tool &t : m_lib.tools) a.append(t.toJson());
+        return QJsonDocument(a).toJson(QJsonDocument::Compact);
+    }, [this] {
+        markModified();
+        rebuildFilterButtons();
+        refresh();
+    });
 }
 
 void ToolLibraryDialog::setReadOnly(bool ro) {

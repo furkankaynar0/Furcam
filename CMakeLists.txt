@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.114.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.114.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -251,6 +251,8 @@ add_library(furcamui STATIC
   src/OpShell.h
   src/ViewCard.h
   src/DialogCheck.cpp
+  src/DialogUndo.cpp
+  src/DialogUndo.h
   src/DialogCheck.h
   src/SimUi.cpp
   src/SimUi.h

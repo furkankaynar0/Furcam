@@ -193,6 +193,10 @@ SlotDialog::SlotDialog(const Operation &op, const MachiningContext &ctx, Materia
     connect(m_short, &QButtonGroup::idClicked, this, &SlotDialog::refresh);
 
     finish(true, QStringLiteral("Kanal çizgileri (açık veya kapalı)"));
+    keepExtra(m_x, [this] {
+        updateTips();
+        refresh();
+    });
     updateTips();
     refresh();
 }

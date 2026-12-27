@@ -1,4 +1,5 @@
 #include "BackupMenu.h"
+#include "DialogUndo.h"
 #include "Theme.h"
 #include "BugReport.h"
 #include "CrashGuard.h"
@@ -23,6 +24,7 @@ int main(int argc, char *argv[]) {
     QSurfaceFormat::setDefaultFormat(fmt);
 
     QApplication app(argc, argv);
+    dialogundo::install();
     QApplication::setApplicationName(QStringLiteral("FurCAM"));
     QApplication::setOrganizationName(QStringLiteral("FurCAM"));
     QApplication::setApplicationDisplayName(QStringLiteral("FurCam Freze"));

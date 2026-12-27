@@ -1,4 +1,16 @@
 // Geri al / yinele, Del ile silme, işlem kısayolları ve soldaki "Kısayollar" sekmesi
+#include "CycleTime.h"
+#include "FeatureDialogs.h"
+#include "FixtureDialog.h"
+#include "PartLayoutDialog.h"
+#include "PhotoReliefDialog.h"
+#include "PostTemplateDialog.h"
+#include "SolidModel.h"
+#include "StrategyDialog.h"
+#include "TechDrawDialog.h"
+#include "ToolEditDialog.h"
+#include "ToolLibraryDialog.h"
+#include "TrialDialog.h"
 #include "MainWindow.h"
 #include "ModelWorkspace.h"
 #include "Ribbon.h"
@@ -6,6 +18,7 @@
 #include "Art.h"
 #include "Pictograms.h"
 #include "OpDialogBase.h"
+#include <QTableWidget>
 #include <QTimer>
 #include <QCoreApplication>
 #include <QFile>
@@ -29,6 +42,8 @@
 #include <QKeySequence>
 #include "ProjectIO.h"
 #include "UndoWatch.h"
+#include "DialogUndo.h"
+#include "PathEditDialog.h"
 #include <QCryptographicHash>
 #include <QDataStream>
 #include <QDateTime>
@@ -331,6 +346,7 @@ void MainWindow::restoreState(UndoState &s) {
 }
 
 void MainWindow::undo() {
+    if (m_pathEdit) return void(dialogundo::undo(m_pathEdit));  // yola 3B görünümden tıklanır: odak ana pencerededir
     if (modelActive()) return m_modeler->undo();
     if (m_simRunning || m_cancelFlag) return;
     if (m_undoWatch && (m_undoWatch->pending() || m_rebase)) settleUndo();
@@ -349,6 +365,7 @@ void MainWindow::undo() {
 }
 
 void MainWindow::redo() {
+    if (m_pathEdit) return void(dialogundo::redo(m_pathEdit));
     if (modelActive()) return m_modeler->redo();
     if (m_simRunning || m_cancelFlag) return;
     if (m_undoWatch && (m_undoWatch->pending() || m_rebase)) settleUndo();
@@ -418,7 +435,102 @@ void MainWindow::undoSelfTest(int &failures) {
     clearUndo();
 }
 
+void MainWindow::dialogUndoTest(int &failures) {
+    const auto report = [&failures](const QStringList &bad) {
+        failures += int(bad.size());
+        for (const QString &b : bad) fprintf(stderr, "SELFTEST pencerede geri al: %s\n", qPrintable(b));
+    };
+    const auto open = [&](QDialog &d) {
+        d.show();
+        for (int k = 0; k < 5; ++k) QCoreApplication::processEvents();
+        report(dialogundo::check(&d));
+    };
+    const auto press = [&](QDialog &d, const QString &text) {
+        QAbstractButton *b = nullptr;
+        for (QAbstractButton *x : d.findChildren<QAbstractButton *>())
+            if (x->isVisible() && x->text() == text) b = x;
+        if (!b) return report({d.windowTitle() + QStringLiteral(": düğme yok: ") + text});
+        report(dialogundo::checkAction(&d, text, [b] { b->click(); }));
+    };
+    {
+        StrategyDialog d(strat::RuleSet::defaults(), [](const strat::RuleSet &) { return strat::Plan(); }, this);
+        open(d);
+        for (int tab : {0, 1}) {
+            d.showTab(tab);
+            for (const char *t : {"+ Kural", "- Kural", "+ Adım", "- Adım"}) {
+                for (QTableWidget *w : d.findChildren<QTableWidget *>())
+                    if (w->isVisible() && w->currentRow() < 0) w->setCurrentCell(0, 0);
+                press(d, QString::fromUtf8(t));
+            }
+        }
+        d.showTab(0);
+        press(d, QStringLiteral("Aşağı"));
+        report(dialogundo::checkAction(&d, QStringLiteral("tablodaki kutu"), [&d] {
+            for (QDoubleSpinBox *s : d.findChildren<QDoubleSpinBox *>())
+                if (s->isVisible()) return s->setValue(s->value() + 3);
+        }));
+    }
+    {
+        PostTemplateDialog d(m_postTpl, [this](const PostTemplate &t) { return postPreview(t); }, this);
+        open(d);
+        for (int b = 0; b < PostTemplate::Count; ++b)
+            report(dialogundo::checkAction(&d, PostTemplate::title(b), [&d, b] {
+                d.select(b);
+                d.setText(QStringLiteral("(SINAMA)"));
+            }));
+    }
+    {
+        FixtureDialog d(machine::Fixture(), Bounds{QVector3D(0, 0, 0), QVector3D(100, 80, 30), true}, this);
+        open(d);
+    }
+    {
+        PartLayoutDialog d(PartLayout(), QVector3D(100, 80, 30), 20, [](const PartLayout &) { return PartLayoutDialog::Info(); }, this);
+        open(d);
+    }
+    {
+        PhotoReliefDialog d(m_tools, QString(), this);
+        open(d);
+    }
+    {
+        FeatureFindDialog d(m_featOpts, this);
+        open(d);
+    }
+    {
+        trial::Dialog d(trial::Program::Mill, trial::Machine(), this);
+        open(d);
+        report(dialogundo::checkAction(&d, QStringLiteral("sonuç işareti"), [&d] {
+            const QString id = trial::items(trial::Program::Mill).front()->id;
+            d.select(id);
+            d.mark(trial::result(id).state == trial::State::Works ? trial::State::Problem : trial::State::Works);
+        }));
+    }
+    {
+        cycle::Dialog d(QStringLiteral("freze"), QStringLiteral("DENEME"), [](const cycle::Settings &) { return cycle::Estimate{600, 30}; }, this);
+        open(d);
+        report(dialogundo::checkAction(&d, QStringLiteral("ölçüm ekleme"), [&d] {
+            d.findChild<QLineEdit *>(QStringLiteral("olculen"))->setText(QStringLiteral("14:30"));
+            d.findChild<QPushButton *>(QStringLiteral("olcumEkle"))->click();
+        }));
+    }
+    {
+        ToolLibraryDialog d(ToolLibrary::defaults(), this);
+        open(d);
+        d.selectNumber(d.library().tools.front().number);
+        press(d, d.library().tools.front().favorite ? QStringLiteral("Sık Kullanılanlardan Çıkar") : QStringLiteral("Sık Kullanılanlara Ekle"));
+    }
+    if (SolidModel::available()) {
+        SolidModel m;
+        techdraw::Dialog d(m, QStringLiteral("DENEME"), QString(), this);
+        open(d);
+    }
+}
+
 void MainWindow::updateUndoActions() {
+    if (m_pathEdit) {
+        for (QAction *a : {m_aUndo, m_aRedo})
+            if (a) a->setEnabled(true);
+        return;
+    }
     if (modelActive()) {
         for (auto &k : {std::pair{m_aUndo, m_modeler->canUndo()}, std::pair{m_aRedo, m_modeler->canRedo()}})
             if (k.first) k.first->setEnabled(k.second);

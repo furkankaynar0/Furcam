@@ -1,4 +1,5 @@
 // Freze: işlem şablonları, saklanan kesme değerleri, tezgah başı kağıdı
+#include "DialogUndo.h"
 #include "Guide.h"
 #include "TrialDialog.h"
 #include "BugReport.h"
@@ -508,6 +509,7 @@ void MainWindow::extrasSelfTest(int &failures) {
         view(cl, QStringLiteral("kesme-degerlerim"));
         cl.accept();
         check(opmem::cuts().size() == 1 && opmem::cuts()[0].rpm == 2345 && opmem::cuts()[0].feed == 1111, "liste değeri bozdu");
+        dialogUndoTest(failures);
         computeOp(o);
     }
     // Şablon: aynı parçaya uygulanınca aynı NC, başka parçada unsurlar yeniden eşleşir
@@ -596,7 +598,18 @@ void MainWindow::extrasSelfTest(int &failures) {
                 check(std::count(hot.begin(), hot.end(), 1) > 0, "tıklayınca paso seçilmedi");
                 m_pathEdit->selectPasses({1});
                 dialogcheck::shoot(m_pathEdit, QStringLiteral("yolu-duzelt"));
-                for (const QString &b : dialogcheck::clipped(m_pathEdit)) check(false, "yolu düzelt kesik yazı");
+                for (const QString &b : dialogcheck::clipped(m_pathEdit)) check(false, qPrintable(QStringLiteral("yolu düzelt: ") + b));
+                const size_t passes = pathedit::passes(m_pathEdit->path()).size();
+                for (const QString &b : dialogundo::checkAction(m_pathEdit, QStringLiteral("paso silme"), [this] {
+                         m_pathEdit->selectPasses({1});
+                         m_pathEdit->findChild<QPushButton *>(QStringLiteral("deletePass"))->click();
+                     }))
+                    check(false, qPrintable(b));
+                redo();  // ana penceredeki tuş da açık olan yolu düzeltir
+                check(pathedit::passes(m_pathEdit->path()).size() == passes - 1, "yolu düzelt: ana pencereden yinele");
+                undo();
+                check(pathedit::passes(m_pathEdit->path()).size() == passes, "yolu düzelt: ana pencereden geri al");
+                m_pathEdit->selectPasses({1});
                 m_pathEdit->findChild<QPushButton *>(QStringLiteral("deletePass"))->click();
                 m_pathEdit->accept();
                 QCoreApplication::processEvents();
@@ -821,6 +834,7 @@ void MainWindow::editPath(int index) {
         PathEditDialog *d = m_pathEdit;
         m_pathEdit = nullptr;
         m_pathEditOp = -1;
+        updateUndoActions();
         m_viewer->setRayPick(false);
         // Pencere açıkken işlem değiştiyse düzeltme başka yola yazılmaz
         const bool same = idx < int(m_ops.size()) && pathedit::key(m_ops[size_t(idx)].path) == key;
@@ -842,6 +856,7 @@ void MainWindow::editPath(int index) {
     });
     m_pathEdit->move(mapToGlobal(QPoint(width() - m_pathEdit->width() - 24, 170)));
     m_pathEdit->show();
+    updateUndoActions();
     refreshOverlay();
 }
 

@@ -1,4 +1,5 @@
 #include "StrategyDialog.h"
+#include "DialogUndo.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -391,6 +392,14 @@ StrategyDialog::StrategyDialog(const RuleSet &rules, Planner planner, QWidget *p
     fillHoleRules();
     fillMillRules();
     fillOptions();
+    for (QTableWidget *t : {m_holeRules, m_holeSteps, m_millRules, m_millSteps}) t->setProperty("fcKept", true);
+    dialogundo::keep(this, &m_rules, [this] { return m_rules.toJson(); }, [this] {
+        m_holeCur = std::min(std::max(m_holeCur, 0), int(m_rules.holes.size()) - 1);
+        m_millCur = std::min(std::max(m_millCur, 0), int(m_rules.mills.size()) - 1);
+        fillHoleRules();
+        fillMillRules();
+        fillOptions();
+    }, [this] { readAll(); });
 }
 
 void StrategyDialog::showTab(int i) { m_tabs->setCurrentIndex(i); }

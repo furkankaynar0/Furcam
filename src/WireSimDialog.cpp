@@ -1,4 +1,5 @@
 #include "WireSimDialog.h"
+#include "DialogUndo.h"
 #include "Art.h"
 #include "MachineParts.h"
 #include "NcPanel.h"
@@ -319,6 +320,18 @@ WireSimDialog::WireSimDialog(const Drawing2D &d, std::vector<wire::Cut> cuts, co
     });
     connect(m_height, &QDoubleSpinBox::valueChanged, this, [this](double h) { rebuild(h); });
     fillClamps();
+    for (QWidget *w : std::initializer_list<QWidget *>{m_bar, m_play, m_speed, m_glassBtn, m_solidBtn, m_passBtn, m_angleBtn, m_headBtn, m_followBtn, m_stopBtn, m_linesBox, m_clampBtn})
+        w->setProperty("fcNoUndo", true);  // görünüm ve oynatma adım sayılmaz
+    m_table->setProperty("fcKept", true);
+    dialogundo::keep(this, &m_s.clamps, [this] {
+        QByteArray k;
+        for (const wire::Clamp &c : m_s.clamps)
+            for (double v : {c.at.x(), c.at.y(), c.w, c.d, c.h, c.below ? 1.0 : 0.0}) k += QByteArray::number(v, 'g', 9) + ' ';
+        return k;
+    }, [this] {
+        fillClamps();
+        clampsChanged();
+    });
     rebuild(m_height->value());
     m_view->setMeshGlass(kGlass);
     look(0);

@@ -221,6 +221,10 @@ FloorDialog::FloorDialog(const Operation &op, const MachiningContext &ctx, Mater
     connect(m_short, &QButtonGroup::idClicked, this, &FloorDialog::refresh);
 
     finish(true, QStringLiteral("Çizgi (model tipi Çizgi iken işleme sınırı olan kapalı çizimler)"));
+    keepExtra(m_x, [this] {
+        updateTips();
+        refresh();
+    });
     updateTips();
     refresh();
 }

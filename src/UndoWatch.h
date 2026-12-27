@@ -1,6 +1,8 @@
 #pragma once
 // Geri al: kullanıcının fare / klavye işlerinden sonra "bir şey değişti mi" denetimini başlatır. Değişiklik yapan her
 // yere kayıt satırı koymak yerine iş, olaydan sonra önceki haliyle karşılaştırılır; hiçbir ayar unutulmaz.
+#include "DialogUndo.h"
+
 #include <QAbstractSpinBox>
 #include <QApplication>
 #include <QEvent>
@@ -40,7 +42,7 @@ protected:
         case QEvent::Drop: touch(); break;
         case QEvent::ShortcutOverride:
             // Sayı kutusu odaktayken Ctrl+Z kutunun yazısını değil, programdaki son işi geri alır
-            if (auto *k = static_cast<QKeyEvent *>(e); (k->matches(QKeySequence::Undo) || k->matches(QKeySequence::Redo)) && !QApplication::activeModalWidget() && ours(o)) {
+            if (auto *k = static_cast<QKeyEvent *>(e); dialogundo::keyOf(k) != dialogundo::Key::None && !QApplication::activeModalWidget() && ours(o)) {
                 e->ignore();
                 return true;
             }

@@ -1,4 +1,5 @@
 #include "PhotoReliefDialog.h"
+#include "DialogUndo.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -234,6 +235,12 @@ PhotoReliefDialog::PhotoReliefDialog(const ToolLibrary &lib, const QString &imag
     if (lastMode > 0 && lastMode < m_mode->count()) m_mode->setCurrentIndex(lastMode);
     if (!imagePath.isEmpty()) loadImage(imagePath);
     sync();
+    dialogundo::keep(this, &m_s, [this] { return m_s.path.toUtf8(); }, [this] {  // başka fotoğraf seçimi
+        m_path->setText(QFileInfo(m_s.path).fileName());
+        m_path->setToolTip(m_s.path);
+        heightFromWidth();
+        sync();
+    });
     connect(this, &QDialog::accepted, this, [this] { QSettings().setValue(QStringLiteral("relief/mode"), m_mode->currentIndex()); });
 }
 

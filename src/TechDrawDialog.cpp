@@ -204,10 +204,14 @@ void Dialog::setSection(int kind) { m_section->setCurrentIndex(kind); }
 void Dialog::sectionRange() {
     const int k = m_section->currentIndex();
     m_at->setEnabled(k > 0);
-    if (!k) return;
+    const QSignalBlocker block(m_at);
+    if (!k) {  // kesitsiz: açılıştaki hali
+        m_at->setRange(-1e5, 1e5);
+        m_at->setValue(0);
+        return;
+    }
     const Bounds b = m_model.exactBounds();
     const int a = k == 1 ? 1 : k == 2 ? 0 : 2;
-    const QSignalBlocker block(m_at);
     m_at->setRange(double(b.min[a]) + 0.01, double(b.max[a]) - 0.01);
     m_at->setValue(double(b.min[a] + b.max[a]) / 2);
 }

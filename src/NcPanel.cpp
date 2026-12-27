@@ -78,6 +78,7 @@ private:
 
 NcView::NcView(QWidget *parent) : QPlainTextEdit(parent), m_gutter(new Gutter(this)) {
     setReadOnly(true);
+    setProperty("fcNoUndo", true);  // kod düzenlenirken yazı kutusunun kendi geri alı
     setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     setLineWrapMode(NoWrap);
     setFont(art::mono(10));

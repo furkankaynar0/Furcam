@@ -79,6 +79,7 @@ OpShell::OpShell(const QIcon &picture, const QString &title, const QString &tool
     h->addWidget(m_title);
     h->addWidget(t, 1);
     m_search = new QLineEdit;
+    m_search->setProperty("fcNoUndo", true);
     m_search->setObjectName(QStringLiteral("opSearch"));
     m_search->setPlaceholderText(QStringLiteral("Ayar ara"));
     m_search->setFixedWidth(160);
@@ -156,6 +157,7 @@ void OpShell::build(const QStringList &pages, bool warning) {
     for (Section &s : m_sections) {
         auto *b = new QToolButton;
         b->setCheckable(true);
+        b->setProperty("fcNoUndo", true);
         b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         b->setIconSize(QSize(18, 18));

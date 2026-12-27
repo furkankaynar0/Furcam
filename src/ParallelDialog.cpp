@@ -285,6 +285,10 @@ ParallelDialog::ParallelDialog(const Operation &op, const MachiningContext &ctx,
     connect(m_short, &QButtonGroup::idClicked, this, &ParallelDialog::refresh);
 
     finish(true, QStringLiteral("Sınır (kapalı çizimler; seçilirse yalnız içleri işlenir)"));
+    keepExtra(m_x, [this] {
+        updateTips();
+        refresh();
+    });
     updateTips();
     refresh();
 }

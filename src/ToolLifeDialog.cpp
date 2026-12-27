@@ -1,4 +1,5 @@
 #include "ToolLifeDialog.h"
+#include "DialogUndo.h"
 #include "Art.h"
 #include "Theme.h"
 
@@ -122,6 +123,11 @@ ToolLifeDialog::ToolLifeDialog(std::vector<toollife::Use> uses, const QString &n
     });
     m_others->setChecked(m_uses.empty());
     fill();
+    m_table->setProperty("fcKept", true);
+    dialogundo::addExtra(this, {[] { return toollife::state(); }, [] { return std::make_shared<const QByteArray>(toollife::state()); }, [this](const void *p) {
+                                    toollife::restore(*static_cast<const QByteArray *>(p));
+                                    fill();
+                                }});
 }
 
 void ToolLifeDialog::addParts(int n) {

@@ -41,6 +41,7 @@ public:
 
 private:
     void refresh();
+    void keepLibrary();
     void markModified();  // değişikliği hemen dosyaya yazar (yol verilmişse)
     void rebuildFilterButtons();
     std::vector<Col> columnsFor(ToolCategory c) const;

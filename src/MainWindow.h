@@ -503,6 +503,7 @@ public:
     const std::vector<KeyInfo> &shortcutList() const { return m_keys; }
 
     void undoSelfTest(int &failures);
+    void dialogUndoTest(int &failures);  // açılan pencerelerde Ctrl+Z / Ctrl+Y
     void settleUndo();     // son yerleşmiş hale göre değişiklik varsa geçmişe yazar
 private:
     void restoreState(UndoState &s);
