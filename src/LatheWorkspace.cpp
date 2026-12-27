@@ -343,7 +343,7 @@ void LatheView::paintEvent(QPaintEvent *) {
     for (int oi = 0; oi < int(m_job->ops.size()); ++oi) {
         const Operation &op = m_job->ops[oi];
         if (!m_allPaths && oi != m_sel) continue;
-        if (m_limOp >= 0 && oi > m_limOp) break;
+        if (m_limOp >= 0 && (oi > m_limOp || !m_simPaths)) break;
         const bool selected = oi == m_sel || m_sel < 0;
         const int alpha = selected ? 255 : 70;
         const int nm = (m_limOp == oi && m_limMove >= 0) ? std::min<int>(int(op.moves.size()), m_limMove + 1) : int(op.moves.size());
@@ -577,6 +577,18 @@ LatheWorkspace::LatheWorkspace(QWidget *parent) : QWidget(parent) {
             m_3dMeshDirty = true;
             viewsChanged(true);
         });
+        m_simPathBtn = new QToolButton;
+        m_simPathBtn->setText(QStringLiteral("Takım yolu"));
+        m_simPathBtn->setCheckable(true);
+        m_simPathBtn->setChecked(QSettings().value(QStringLiteral("lathe/simPath"), true).toBool());
+        m_simPathBtn->setToolTip(QStringLiteral("Açık: takım yolu çizgileri simülasyonda görünür.\nKapalı: yalnız parça, takım ve tezgah görünür."));
+        m_view->setSimPaths(m_simPathBtn->isChecked());
+        connect(m_simPathBtn, &QToolButton::toggled, this, [this](bool on) {
+            QSettings().setValue(QStringLiteral("lathe/simPath"), on);
+            m_view->setSimPaths(on);
+            viewsChanged(false);
+        });
+        bl->addWidget(m_simPathBtn);
         bl->addWidget(m_simMachineBtn);
         bl->addWidget(closeBtn);
         v->addWidget(bar);
@@ -2536,7 +2548,7 @@ void LatheWorkspace::rebuild3DOverlay() {
     };
     const int limOp = m_simOn ? m_simOp : -1, limMove = m_simOn ? m_simMove : -1;
     for (int oi = 0; oi < int(m_job.ops.size()); ++oi) {
-        if (limOp >= 0 && oi > limOp) break;
+        if (limOp >= 0 && (oi > limOp || (m_simPathBtn && !m_simPathBtn->isChecked()))) break;
         const Operation &op = m_job.ops[size_t(oi)];
         const bool sel = m_sel < 0 || oi == m_sel;
         const int nm = (limOp == oi && limMove >= 0) ? std::min<int>(int(op.moves.size()), limMove + 1) : int(op.moves.size());

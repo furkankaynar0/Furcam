@@ -47,6 +47,7 @@ public:
     void setTool(const lathe::Tool *t, double z, double r, double c = 0);  // t = nullptr: gizle
     void setPathLimit(int op, int move) { m_limOp = op; m_limMove = move; update(); }
     void setShowAllPaths(bool on) { m_allPaths = on; update(); }
+    void setSimPaths(bool on) { m_simPaths = on; update(); }  // simülasyonda takım yolu çizgileri
     // Seçili unsurun (z, r) yolu vurgulanır (boş: yok)
     void setHighlight(const lathe::Poly &p) { m_hl = p; update(); }
     void setBackground(const QColor &top, const QColor &bottom) { m_top = top; m_bottom = bottom; update(); }
@@ -73,6 +74,7 @@ private:
     lathe::Tool m_toolCopy;
     double m_tz = 0, m_tr = 0, m_tc = 0;
     int m_sel = -1, m_limOp = -1, m_limMove = -1;
+    bool m_simPaths = true;
     bool m_allPaths = true;
     double m_s = 4, m_ox = 0, m_oy = 0;
     bool m_fitted = false;
@@ -323,6 +325,7 @@ private:
     int m_simOp = -1, m_simMove = -1;
     // Tezgah görünümü (SMEC SL2500BM: ayna, taret, Akko kalemleri) ve oynatma ara kaydı
     QToolButton *m_simMachineBtn = nullptr;
+    QToolButton *m_simPathBtn = nullptr;
     std::shared_ptr<lathe::SimCache> m_simCache;
     // C ekseni frezenin kaldırdığı hacim ve çubuk çekme
     lathe::MilledStock m_milled;

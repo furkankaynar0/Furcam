@@ -1544,7 +1544,8 @@ void MainWindow::refreshOverlay() {
             }
         }
     // Takım yolları: seçili işlem parlak, diğerleri soluk
-    for (int k = 0; k < static_cast<int>(m_ops.size()) && !m_faces.on; ++k) {  // yüzey seçerken yollar yüzeyleri örtmesin
+    const bool paths = !m_faces.on && !(m_showingSim && m_simPath && !m_simPath->isChecked());  // yüzey seçerken yollar yüzeyleri örtmesin
+    for (int k = 0; paths && k < static_cast<int>(m_ops.size()); ++k) {
         const Operation &op = m_ops[static_cast<size_t>(k)];
         if (!layerOn(QStringLiteral("tool:%1").arg(op.p.toolNumber))) continue;
         const bool selected = m_pathEdit ? k == m_pathEditOp : (m_selectedOp < 0) || k == m_selectedOp;

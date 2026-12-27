@@ -162,6 +162,7 @@ Plakadan parça keserken dipte birkaç yer kesilmeden kalır, parça boşa çık
 - **Kesit:** parçayı keserek içini gösterir.
 - **Kalan talaş:** sona gider, kalan malzemeyi mavi, oyulan yeri kırmızı gösterir.
 - **Mengene** düğmesi mengeneyi gizler. Kapalıyken mengene çarpışması kontrol edilmez.
+- **Takım yolu** düğmesi yol çizgilerini gizler ya da gösterir.
 
 @ hassas | F | Simülasyon | Takım izini ve ince kalan malzemeyi görme | - | hassas bölge iz yüzde birlik ayrıntı küçük
 [resim] hassas.jpg | Hassas bölge: küre takımın bıraktığı izler
@@ -304,7 +305,7 @@ Sonraki tahminler, tezgah kağıdı ve maliyet bu ölçümlere göre düzelir. B
 1 **Simüle et**'e bas.
 2 Alttaki çubukta işlem işlem ilerle ya da oynat.
 3 Uyarı kutusu çarpışmayı, parçaya dalmayı ve hızlı hareketle talaşa girmeyi yazar.
-**Tezgah** düğmesi tezgahı gizler. **2D Kesit** talaşın kesitini en açık gösteren görünümdür.
+**Tezgah** düğmesi tezgahı, **Takım yolu** düğmesi yol çizgilerini gizler. **2D Kesit** talaşın kesitini en açık gösteren görünümdür.
 
 @ nc-t | T | NC Kod | Kodu oluşturma ve kaydetme | T5 | fanuc g kod kaydet kontrol karşılaştır
 1 **NC Kod Oluştur** ile Fanuc kodu panele gelir.

@@ -374,6 +374,7 @@ private:
     void simApplyMachine(bool on, bool keepView = false);
     void simBuildMachine();  // tezgahı etkin bağlamanın mengenesine göre kurar
     class QCheckBox *m_simVise = nullptr;
+    class QCheckBox *m_simPath = nullptr;  // simülasyonda takım yolu çizgileri
     QStringList simMachineHits(const std::vector<const Operation *> &list) const;
     QProgressDialog *m_progressDlg = nullptr;  // yeniden kullanılan ilerleme penceresi
     std::atomic<bool> *m_cancelFlag = nullptr;
