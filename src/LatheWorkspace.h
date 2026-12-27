@@ -49,6 +49,7 @@ public:
     void setShowAllPaths(bool on) { m_allPaths = on; update(); }
     // Seçili unsurun (z, r) yolu vurgulanır (boş: yok)
     void setHighlight(const lathe::Poly &p) { m_hl = p; update(); }
+    void setBackground(const QColor &top, const QColor &bottom) { m_top = top; m_bottom = bottom; update(); }
     void fit();
 
 protected:
@@ -61,6 +62,7 @@ protected:
     void resizeEvent(QResizeEvent *) override;
 
 private:
+    QColor m_top, m_bottom;  // arka plan
     QPointF toScreen(double z, double r) const { return QPointF(m_ox + z * m_s, m_oy - r * m_s); }
     QPointF toWorld(const QPointF &p) const { return QPointF((p.x() - m_ox) / m_s, (m_oy - p.y()) / m_s); }
     const lathe::Job *m_job = nullptr;

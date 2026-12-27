@@ -1,5 +1,10 @@
 #include <cstdio>
+#include <QAbstractSlider>
+#include <QAbstractSpinBox>
 #include <QAction>
+#include <QComboBox>
+#include <QScrollBar>
+#include <QWheelEvent>
 #include <QLabel>
 #include <QFormLayout>
 #include <QCheckBox>
@@ -180,7 +185,7 @@ std::vector<Theme> buildThemes() {
 }
 
 // Bütün pencerelerin ortak stili
-QString appStyle(const Theme &t) {
+QString appStyle(const RibbonColors &colors) {
     return ribbonFill(QStringLiteral(R"(
 QToolTip { background: @tip; color: white; border: none; padding: 5px 8px; }
 QStatusBar { background: @page; border-top: 1px solid @border; color: @dim; }
@@ -288,9 +293,83 @@ QSlider::sub-page:horizontal { background: @accentBright; border-radius: 3px; }
 QSlider::handle:horizontal { background: @field; border: 3px solid @accent; width: 11px; height: 11px; margin: -6px 0; border-radius: 8px; }
 QProgressBar { background: @bg; border: none; border-radius: 6px; text-align: center; min-height: 14px; color: @text; }
 QProgressBar::chunk { background: @accentBright; border-radius: 6px; }
-)"), t.ribbon);
+)"), colors);
 }
+
+// Ana ekranların sade görünümü: ortak stilin üstüne gelir (küçük köşe, düz yüzey, altı çizili sekme, onay kutusu)
+QString flatStyle(const RibbonColors &colors) {
+    return appStyle(colors) + ribbonFill(QStringLiteral(R"(
+QToolButton[sectionHead="true"], QToolButton[sectionHead="true"]:checked { border-radius: 3px; font-size: 14px; }
+QPushButton { background: @field; border-radius: 3px; }
+QPushButton#ok, QDialogButtonBox QPushButton#ok, QDialogButtonBox QPushButton:default { background: @accent; }
+QToolButton, QLineEdit, QAbstractSpinBox, QComboBox, QPlainTextEdit, QTextEdit, QTextBrowser, QAbstractItemView { border-radius: 3px; }
+QToolButton:pressed, QToolButton:checked { border-color: transparent; }
+QCheckBox::indicator, QGroupBox::indicator { border-radius: 2px; }
+QCheckBox[fcSwitch="true"] { min-height: 22px; }
+QCheckBox[fcSwitch="true"]::indicator { width: 15px; height: 15px; border: 1px solid @tick; border-radius: 2px; background: @field; image: none; }
+QCheckBox[fcSwitch="true"]::indicator:checked { background: @accent; border-color: @accent; image: url(:/ikon/onay.png); }
+QCheckBox[fcSwitch="true"]::indicator:disabled { background: @bg; border-color: @border; }
+QGroupBox, QTabWidget::pane { border-radius: 3px; }
+QTabBar::tab { padding: 6px 12px 5px 12px; margin: 0 2px 0 0; border: none; border-bottom: 2px solid transparent; border-radius: 0; font-family: '@ui'; font-weight: normal; }
+QTabBar::tab:selected { background: transparent; color: @text; border-bottom: 2px solid @accent; }
+QProgressBar, QProgressBar::chunk { border-radius: 3px; }
+)").replace(QStringLiteral("@ui"), art::uiFont().family()), colors);
+}
+
+constexpr char kFlat[] = "fcFlat", kFlatExtra[] = "fcFlatExtra";
+void dressFlat(QWidget *w) {
+    const RibbonColors c = flatColors();
+    w->setPalette(makePalette(c, c.page, currentTheme().dark));
+    w->setStyleSheet(flatStyle(c) + w->property(kFlatExtra).toString());
+}
+
+// Fare tekerleği hiçbir değeri değiştirmez: olay kutuya değil arkasındaki panele gider, panel kayar
+class WheelGuard : public QObject {
+public:
+    using QObject::QObject;
+    bool eventFilter(QObject *o, QEvent *e) override {
+        if (e->type() != QEvent::Wheel) return false;
+        const bool value = qobject_cast<QAbstractSpinBox *>(o) || qobject_cast<QComboBox *>(o) || (qobject_cast<QAbstractSlider *>(o) && !qobject_cast<QScrollBar *>(o));
+        if (value) e->ignore();
+        return value;
+    }
+};
 }  // namespace
+
+RibbonColors flatColors() {
+    RibbonColors c = currentTheme().ribbon;
+    if (g_current != 0) return c;  // öteki temaların kendi renkleri kalır
+    c.bar = c.page = QColor(0xF5F6F7);
+    c.bg = QColor(0xE9EBED);
+    c.border = QColor(0xCBD0D4);
+    c.text = QColor(0x1D2327);
+    c.dim = QColor(0x59636B);
+    if (g_module == AppModule::Mill) c.accentSoft = QColor(0xF7E6DC);
+    return c;
+}
+
+std::pair<QColor, QColor> flatView() {
+    if (g_current != 0) return {currentTheme().view1, currentTheme().view2};
+    return {QColor(0xE4E7E9), QColor(0xD3D8DC)};
+}
+
+QFont flatFont() {
+    QFont f = art::uiFont();
+    f.setPointSizeF(9.75);
+    return f;
+}
+
+void makeFlat(QWidget *w, const QString &extra) {
+    w->setProperty(kFlat, true);
+    w->setProperty(kFlatExtra, extra);
+    w->setFont(flatFont());
+    dressFlat(w);
+}
+
+void refreshFlat(QWidget *window) {
+    for (QWidget *w : window->findChildren<QWidget *>())
+        if (w->property(kFlat).toBool()) dressFlat(w);
+}
 
 #ifdef Q_OS_WIN
 namespace {
@@ -429,6 +508,31 @@ void makeSwitch(QCheckBox *c) {
     c->updateGeometry();
 }
 
+int wheelSelfTest(QWidget *window) {
+    int bad = 0, count = 0;
+    const auto turn = [](QWidget *w, int delta) {
+        const QPointF at = w->rect().center();
+        QWheelEvent e(at, w->mapToGlobal(at), QPoint(), QPoint(0, delta), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(w, &e);
+        return e.isAccepted();  // kabul edilmeyen olay Qt'de üstteki panele geçer, panel kayar
+    };
+    const auto check = [&](QWidget *w, auto value) {
+        const auto was = value();
+        w->setFocus();  // yazarken de değişmemeli
+        const bool eaten = turn(w, 120) | turn(w, -240);
+        ++count;
+        if (value() == was && !eaten) return;
+        ++bad;
+        fprintf(stderr, "tekerlek kutuda kaldı: %s %s\n", w->metaObject()->className(), qPrintable(w->toolTip().left(60)));
+    };
+    for (auto *s : window->findChildren<QAbstractSpinBox *>()) check(s, [s] { return s->text(); });
+    for (auto *c : window->findChildren<QComboBox *>()) check(c, [c] { return c->currentIndex(); });
+    for (auto *s : window->findChildren<QAbstractSlider *>())
+        if (!qobject_cast<QScrollBar *>(s)) check(s, [s] { return s->value(); });
+    fprintf(stderr, "tekerlek: %d kutu, %d hata\n", count, bad);
+    return bad;
+}
+
 void openForShot(QWidget *w) {
     const QString name = qEnvironmentVariable("FURCAM_POP");
     if (name.isEmpty()) return;
@@ -509,9 +613,11 @@ void applyAppTheme(const Theme &t) {
 #endif
     static auto *dresser = new DialogDresser(qApp);
     qApp->installEventFilter(dresser);
+    static auto *wheel = new WheelGuard(qApp);
+    qApp->installEventFilter(wheel);
     qApp->setStyleSheet(QString());
     QApplication::setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
     QApplication::setFont(art::uiFont());
     QApplication::setPalette(t.palette);
-    qApp->setStyleSheet(appStyle(t));
+    qApp->setStyleSheet(appStyle(t.ribbon));
 }

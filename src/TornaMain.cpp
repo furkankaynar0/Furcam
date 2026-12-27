@@ -47,7 +47,7 @@ int main(int argc, char *argv[]) {
 
     // Komut satırı: FurCamTorna.exe parca.tcam | parca.step | cizim.dxf | --lathe-demo [sim oranı] [sol sekme]
     if (args.size() >= 2 && args[1] == QLatin1String("--selftest")) {
-        const int r = w.selfTest();
+        const int r = w.selfTest() + wheelSelfTest(&w);
         return r;
     }
     if (args.size() >= 2 && args[1] == QLatin1String("--lathe-demo")) {

@@ -66,6 +66,7 @@ QDockWidget *makeDock(QMainWindow *w, const QString &title, const QString &name,
     dock->setObjectName(name);
     dock->setWidget(content);
     dock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
+    makeFlat(dock);
     return dock;
 }
 
@@ -129,6 +130,7 @@ TornaWindow::TornaWindow(QWidget *parent) : QMainWindow(parent) {
         m_cadSuffix = s;
     };
     new UndoWatch(this, [this] { m_lathe->settleUndo(); });
+    makeFlat(statusBar());
     buildGuard();
     buildRibbon();
     updateUndoActions();
@@ -168,8 +170,16 @@ void TornaWindow::raisePanel(int panel) {
     }
 }
 
+// Simülasyon kendi zeminini korur, öteki adımlar sade zeminde
+void TornaWindow::paintBackground() {
+    const bool sim = m_ribbon->currentPage() == PageSim;
+    const auto [top, bottom] = sim ? std::pair{currentTheme().view1, currentTheme().view2} : flatView();
+    m_lathe->setViewColors(top, bottom);
+}
+
 void TornaWindow::onRibbonPage(int page) {
     updateSteps();
+    paintBackground();
     if (m_syncPage || page == PageFile) return;
     // sekmenin paneli öne gelir; o sekmeye ait bir panel zaten öndeyse o kalır (ör. AYAR'da Takımlar)
     const int cur = m_lathe->currentPanel();
@@ -554,8 +564,9 @@ void TornaWindow::applyTheme(int index) {
     m_theme = index;
     const Theme &t = list[size_t(index)];
     applyAppTheme(t);
-    m_ribbon->setColors(t.ribbon);
-    m_lathe->setViewColors(t.view1, t.view2);
+    m_ribbon->setColors(flatColors());
+    refreshFlat(this);
+    paintBackground();
     QSettings().setValue(QStringLiteral("ui/theme"), index);
     for (QWidget *w : findChildren<QWidget *>())
         if (!w->styleSheet().isEmpty()) w->setStyleSheet(w->styleSheet());

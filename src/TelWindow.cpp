@@ -109,6 +109,7 @@ TelWindow::TelWindow(QWidget *parent) : QMainWindow(parent) {
     cl->setContentsMargins(0, 0, 0, 0);
     setCentralWidget(m_center);
 
+    makeFlat(statusBar());
     buildGuard();
     buildRibbon();
     connect(m_ribbon, &Ribbon::pageChanged, this, &TelWindow::onRibbonPage);
@@ -150,7 +151,8 @@ void TelWindow::applyTheme(int index) {
     if (index < 0 || index >= static_cast<int>(list.size())) index = 0;
     const Theme &t = list[size_t(index)];
     applyAppTheme(t);
-    m_ribbon->setColors(t.ribbon);
+    m_ribbon->setColors(flatColors());
+    refreshFlat(this);
     for (QWidget *w : findChildren<QWidget *>())
         if (!w->styleSheet().isEmpty()) w->setStyleSheet(w->styleSheet());
 }
@@ -885,7 +887,7 @@ int TelWindow::selfTest() {
     };
     const auto pump = [](int n = 6) { for (int k = 0; k < n; ++k) QCoreApplication::processEvents(); };
     loadSample();
-    int fails = 0;
+    int fails = wheelSelfTest(this);
     auto check = [&](bool ok, const QString &what) {
         if (!ok) {
             ++fails;

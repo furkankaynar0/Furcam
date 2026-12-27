@@ -5,6 +5,7 @@
 #include "ModelWorkspace.h"
 #include "ProjectGuard.h"
 #include "Ribbon.h"
+#include "Theme.h"
 #include "RibbonIcons.h"
 #include "TestParts.h"
 #include "Viewer.h"
@@ -42,6 +43,7 @@ QDockWidget *panelDock(QMainWindow *w, const QString &title, const QString &name
     dock->setObjectName(name);
     dock->setWidget(content);
     dock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable | QDockWidget::DockWidgetClosable);
+    makeFlat(dock);
     return dock;
 }
 

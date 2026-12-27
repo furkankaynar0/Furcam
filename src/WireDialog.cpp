@@ -85,7 +85,7 @@ protected:
         const QRectF card = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
         g.setPen(QPen(c.border, 1));
         g.setBrush(c.field);
-        g.drawRoundedRect(card, 8, 8);
+        g.drawRoundedRect(card, 3, 3);
         const double top = card.top() + 34, bot = card.bottom() - 16, l = card.left() + 14, r = card.right() - 70, mid = (l + r) / 2, half = 30;
         const double land = s.land > 0 ? std::clamp(s.land / s.h, 0.08, 0.9) * (bot - top) : 0;
         const double lean = s.angle == 0 ? 0 : (s.angle > 0 ? 1 : -1) * std::clamp(8 + std::fabs(s.angle) * 2.5, 9.0, 22.0);  // göze görünsün diye abartılı
@@ -317,8 +317,9 @@ protected:
         g.setRenderHint(QPainter::Antialiasing);
         const Theme &th = currentTheme();
         QLinearGradient bg(0, 0, 0, height());
-        bg.setColorAt(0, th.view1);
-        bg.setColorAt(1, th.view2);
+        const auto [top, bottom] = flatView();
+        bg.setColorAt(0, top);
+        bg.setColorAt(1, bottom);
         g.fillRect(rect(), bg);
         const QColor ink = th.ribbon.text, dimInk = th.ribbon.dim;
         QPointF mn, mx;
@@ -545,7 +546,7 @@ protected:
         if (box.bottom() > height() - 4) box.moveBottom(at.y() - 14);
         g.setPen(QPen(m_guide.bad ? red : c.border, 1));
         g.setBrush(c.field);
-        g.drawRoundedRect(box, 5, 5);
+        g.drawRoundedRect(box, 3, 3);
         g.setPen(m_guide.bad ? red : c.text);
         g.drawText(box, Qt::AlignCenter, m_guide.text);
     }
@@ -579,7 +580,7 @@ protected:
         const QSizeF s = doc.size();
         g.setPen(QPen(c.border, 1));
         g.setBrush(c.field);
-        g.drawRoundedRect(QRectF(QPointF(12, 12), s + QSizeF(16, 10)), 10, 10);
+        g.drawRoundedRect(QRectF(QPointF(12, 12), s + QSizeF(16, 10)), 3, 3);
         g.translate(20, 17);
         doc.drawContents(&g);
         g.resetTransform();
@@ -1007,6 +1008,7 @@ WireDialog::WireDialog(const Drawing2D &drawing, QWidget *parent) : QDialog(pare
     connect(bb, &QDialogButtonBox::rejected, this, &QDialog::reject);
     right->addWidget(bb);
     root->addLayout(right, 1);
+    for (QWidget *w : std::initializer_list<QWidget *>{tabs, m_cutBar, m_preview, m_ncPanel, m_info, bb}) makeFlat(w);
 
     loadSettings();
     if (m_name->text().isEmpty()) m_name->setText(m_drawing.name.isEmpty() ? QStringLiteral("FURCAM") : QFileInfo(m_drawing.name).baseName().toUpper());

@@ -42,6 +42,7 @@ private:
     void buildLathePage();     // AYAR, UNSURLAR, İŞLEME, NC KOD (FurCam Freze düzeni)
     void buildQuickAccess();
     void onRibbonPage(int page);
+    void paintBackground();
     void raisePanel(int panel);
     QMenu *makeThemeMenu();
     void applyTheme(int index);

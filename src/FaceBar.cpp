@@ -1,6 +1,7 @@
 #include "FaceBar.h"
 #include "Art.h"
 #include "SurfaceSelect.h"
+#include "Theme.h"
 
 #include <QButtonGroup>
 #include <QDoubleSpinBox>
@@ -27,8 +28,8 @@ QIcon dot(const QVector3D &c) {
 
 FaceBar::FaceBar(QWidget *view) : QFrame(view) {
     setObjectName(QStringLiteral("faceBar"));
-    setStyleSheet(QStringLiteral("#faceBar { background: palette(button); border: 1px solid palette(mid); border-radius: 11px; }"
-                                 "#faceBar QToolButton { padding: 5px 10px; border: 1px solid palette(mid); border-radius: 6px; }"
+    makeFlat(this, QStringLiteral("#faceBar { background: palette(button); border: 1px solid palette(mid); border-radius: 3px; }"
+                                 "#faceBar QToolButton { padding: 5px 10px; border: 1px solid palette(mid); border-radius: 3px; }"
                                  "#faceBar QToolButton:checked { background: palette(base); border: 2px solid palette(highlight); font-weight: bold; }"));
     auto *v = new QVBoxLayout(this);
     v->setContentsMargins(14, 8, 12, 10);

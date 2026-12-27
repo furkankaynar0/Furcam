@@ -141,6 +141,7 @@ QDockWidget *makeDock(QMainWindow *w, const QString &title, const QString &name,
     dock->setObjectName(name);
     dock->setWidget(content);
     dock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
+    makeFlat(dock);
     return dock;
 }
 }  // namespace
@@ -315,6 +316,8 @@ void MainWindow::buildMenus() {
     vt->setIconSize(QSize(21, 21));
     vt->setMovable(false);
     addToolBar(Qt::RightToolBarArea, vt);
+    makeFlat(vt);
+    makeFlat(statusBar());
     struct V { QString name; Viewer::View v; QString key; Cmd icon; };
     for (const V &v : {V{QStringLiteral("İzometrik"), Viewer::View::Iso, QStringLiteral("0"), Cmd::ViewIso},
                        V{QStringLiteral("Üst"), Viewer::View::Top, QStringLiteral("1"), Cmd::ViewTop},
@@ -772,8 +775,16 @@ void MainWindow::buildMenus() {
 
 void MainWindow::showRibbonPage(int page) { m_ribbon->setCurrentPage(page); }
 
+// Simülasyon kendi zeminini korur, öteki adımlar sade zeminde
+void MainWindow::paintBackground() {
+    const bool sim = m_ribbon->currentPage() == PageSim;
+    const auto [top, bottom] = sim ? std::pair{currentTheme().view1, currentTheme().view2} : flatView();
+    m_viewer->setBackground(top, bottom);
+}
+
 void MainWindow::onRibbonPage(int page) {
     if (!m_setupDock) return;
+    paintBackground();
     if (page == PageModel) {
         // Modelleme kendi panelleriyle tam ekran çalışır
         for (QDockWidget *o : {m_setupDock, m_featDock, m_opsDock, m_ncDock})
@@ -889,7 +900,7 @@ void MainWindow::buildSetupPanel() {
         v->setSpacing(6);
         auto *head = new QHBoxLayout;
         auto *title = new QLabel(QStringLiteral("İşlemler"));
-        title->setStyleSheet(QStringLiteral("font-family: '%1'; font-weight: bold; font-size: 19px;").arg(art::condensed()));
+        title->setStyleSheet(QStringLiteral("font-family: '%1'; font-weight: bold; font-size: 15px;").arg(art::condensed()));
         head->addWidget(title);
         head->addStretch(1);
         m_opsTime = new QLabel;
@@ -914,7 +925,7 @@ void MainWindow::buildSetupPanel() {
         auto *add = new QPushButton(art::line(QStringLiteral("plus")), QStringLiteral("Depodan takım ekle"));
         add->setToolTip(QStringLiteral("Takım deposundan takım seç ve T numarasını ver. Yeni işlemler bu takımın altına gelir."));
         add->setAutoDefault(false);
-        add->setStyleSheet(QStringLiteral("QPushButton { background: transparent; border: 1px dashed palette(dark); padding: 5px; } QPushButton:hover { background: palette(highlight); }"));
+        add->setStyleSheet(QStringLiteral("QPushButton { background: transparent; border: 1px solid palette(mid); padding: 5px; } QPushButton:hover { background: palette(highlight); }"));
         connect(add, &QPushButton::clicked, this, &MainWindow::pickToolFromStore);
         v->addWidget(add);
         m_opsFoot = new QLabel;
@@ -1463,8 +1474,9 @@ void MainWindow::applyTheme(int index) {
     m_theme = index;
     const Theme &t = list[size_t(index)];
     applyAppTheme(t);
-    m_ribbon->setColors(t.ribbon);
-    m_viewer->setBackground(t.view1, t.view2);
+    m_ribbon->setColors(flatColors());
+    refreshFlat(this);
+    paintBackground();
     if (m_modeler) m_modeler->applyColors();
     refreshOverlay();
     QSettings().setValue(QStringLiteral("ui/theme"), index);
