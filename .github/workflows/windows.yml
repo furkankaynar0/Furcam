@@ -126,14 +126,16 @@ jobs:
           "ZIP=dist/FurCAM-$name-windows-x64.zip" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Arayüz akışı sınaması (FurCam Freze)
+        id: freze
         shell: pwsh
         run: |
           # Kullanıcı akışını paketlenmiş exe ile çalıştırır (yazılım OpenGL). Çökerse crash.log yazdırılır.
           $env:QT_OPENGL = 'software'
           Copy-Item build/FurCamFreze.pdb dist/FurCAM/ -ErrorAction SilentlyContinue
-          $p = Start-Process -FilePath dist/FurCAM/FurCamFreze.exe -ArgumentList '--selftest' -PassThru
+          $p = Start-Process -FilePath dist/FurCAM/FurCamFreze.exe -ArgumentList '--selftest' -PassThru -RedirectStandardError sinama-Freze.txt
           if (-not $p.WaitForExit(600000)) { $p.Kill(); Write-Host 'ZAMAN AŞIMI' }
           Write-Host "Çıkış kodu: $($p.ExitCode)"
+          if (Test-Path sinama-Freze.txt) { Get-Content sinama-Freze.txt }  # bulunan hatalar
           $dir = Join-Path $env:LOCALAPPDATA 'FurCAM\FurCAM'
           if (Test-Path "$dir\last-session.log") { Write-Host '--- last-session.log'; Get-Content -Encoding UTF8 "$dir\last-session.log" }
           if (Test-Path "$dir\crash.log") { Write-Host '--- crash.log'; Get-Content -Encoding UTF8 "$dir\crash.log" }
@@ -141,13 +143,16 @@ jobs:
           if ($p.ExitCode -ne 0) { exit 1 }
 
       - name: Arayüz akışı sınaması (FurCam Torna, .tcam kaydet / aç)
+        id: torna
+        if: ${{ success() || steps.freze.outcome == 'failure' }}  # üç programın hataları tek seferde görünsün
         shell: pwsh
         run: |
           $env:QT_OPENGL = 'software'
           Copy-Item build/FurCamTorna.pdb dist/FurCAM/ -ErrorAction SilentlyContinue
-          $p = Start-Process -FilePath dist/FurCAM/FurCamTorna.exe -ArgumentList '--selftest' -PassThru
+          $p = Start-Process -FilePath dist/FurCAM/FurCamTorna.exe -ArgumentList '--selftest' -PassThru -RedirectStandardError sinama-Torna.txt
           if (-not $p.WaitForExit(300000)) { $p.Kill(); Write-Host 'ZAMAN AŞIMI' }
           Write-Host "Çıkış kodu: $($p.ExitCode)"
+          if (Test-Path sinama-Torna.txt) { Get-Content sinama-Torna.txt }  # bulunan hatalar
           $dir = Join-Path $env:LOCALAPPDATA 'FurCAM\FurCAM'
           if (Test-Path "$dir\torna-last-session.log") { Write-Host '--- torna-last-session.log'; Get-Content -Encoding UTF8 "$dir\torna-last-session.log" }
           if (Test-Path "$dir\torna-crash.log") { Write-Host '--- torna-crash.log'; Get-Content -Encoding UTF8 "$dir\torna-crash.log" }
@@ -155,12 +160,14 @@ jobs:
           if ($p.ExitCode -ne 0) { exit 1 }
 
       - name: Arayüz akışı sınaması (FurCam Tel Erozyon, unsur ağacı)
+        if: ${{ success() || steps.freze.outcome == 'failure' || steps.torna.outcome == 'failure' }}
         shell: pwsh
         run: |
           $env:QT_OPENGL = 'software'
-          $p = Start-Process -FilePath dist/FurCAM/FurCamTel.exe -ArgumentList '--selftest' -PassThru
+          $p = Start-Process -FilePath dist/FurCAM/FurCamTel.exe -ArgumentList '--selftest' -PassThru -RedirectStandardError sinama-Tel.txt
           if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Host 'ZAMAN AŞIMI' }
           Write-Host "Çıkış kodu: $($p.ExitCode)"
+          if (Test-Path sinama-Tel.txt) { Get-Content sinama-Tel.txt }  # bulunan hatalar
           if ($p.ExitCode -ne 0) { exit 1 }
 
       - name: Tel koşul veritabanı aktarma sınaması (32 bit PowerShell, Jet)
