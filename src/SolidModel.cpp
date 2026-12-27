@@ -18,6 +18,11 @@
 //            face ya da plane+offset, pts [[x,y]]
 //  Electrode faces[] (kıvılcım yüzeyleri), side (yana taşma), ext (uzatma), base, bm (tabanın payı), bh (yüksekliği), fin / rough (tek yönde boşluk),
 //            which 0 finiş / 1 kaba / 2 ikisi, out 0 parçanın üstünde / 1 işlemeye hazır (yüzü yukarı)
+//  RefPlane  kind 0 paralel / 1 açılı / 2 üç nokta; temeli plane+offset, face ya da pf; edge (kenar) ya da hinge 1 X / 2 Y, angle, rev, pts3 [[x,y,z]]
+//  Helix     sketch (daire) ya da düzlem + cx, cy, dia; pitch, turns, taper, a0, left, rev, wire (0: yalnız eğri, artı: yay teli çapı), op
+//  Rib       sketch (açık çizgi), t, side 0 ortada / 1 / 2, rev
+//  Wrap      sketch, regions[] (boş: hepsi), face (silindir), t, op 0 kabartma / 1 oyma, rev (arka yüz)
+//  Her düzlem seçiminde pf: düzlem adımının numarası (plane yerine geçer)
 //  Gear      mod, teeth, pa, shift, play, inner, width, bore, key, x, y, z, axis, phase, op
 #include "SolidModel.h"
 #include "DraftCheck.h"
@@ -60,6 +65,7 @@
 #include <BRepFilletAPI_MakeChamfer.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepGProp.hxx>
+#include <BRepFill.hxx>
 #include <BRepLib.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepOffsetAPI_DraftAngle.hxx>
@@ -80,8 +86,15 @@
 #include <GCPnts_QuasiUniformDeflection.hxx>
 #include <GProp_GProps.hxx>
 #include <GeomAPI_Interpolate.hxx>
+#include <Geom2dConvert.hxx>
+#include <Geom2d_BSplineCurve.hxx>
+#include <Geom2d_Line.hxx>
+#include <Geom2d_TrimmedCurve.hxx>
+#include <GeomAPI.hxx>
 #include <Geom_BSplineCurve.hxx>
 #include <Geom_Circle.hxx>
+#include <Geom_ConicalSurface.hxx>
+#include <Geom_CylindricalSurface.hxx>
 #include <Geom_Plane.hxx>
 #include <IFSelect_ReturnStatus.hxx>
 #include <IntCurvesFace_ShapeIntersector.hxx>
@@ -90,6 +103,7 @@
 #include <Precision.hxx>
 #include <STEPControl_Reader.hxx>
 #include <STEPControl_Writer.hxx>
+#include <ShapeFix_Face.hxx>
 #include <Standard_Failure.hxx>
 #include <TColStd_Array1OfInteger.hxx>
 #include <TColStd_Array1OfReal.hxx>
@@ -160,7 +174,7 @@ ModelFeature ModelFeature::fromJson(const QJsonObject &o) {
 
 QString ModelFeature::typeName(Type t) {
     static const char *n[] = {"Çizim", "Yükselt", "Döndür", "Süpür", "Geçiş", "Delik", "Radüs", "Pah", "Kabuk", "Eğim", "Çoğalt", "Aynala", "Birleştir",
-                              "Taşı / Ölçekle", "Blok", "Silindir", "STEP parça", "Yüzey sil", "Kalıp", "Kalıp elemanı", "Dişli", "Elektrot"};
+                              "Taşı / Ölçekle", "Blok", "Silindir", "STEP parça", "Yüzey sil", "Kalıp", "Kalıp elemanı", "Dişli", "Elektrot", "Düzlem", "Helis", "Kaburga", "Yüzeye sar"};
     return QString::fromUtf8(n[t]);
 }
 
@@ -256,7 +270,7 @@ std::vector<int> SolidModel::dependents(int id) const {
     const QString tag = QStringLiteral("f%1:").arg(id);
     for (const auto &f : features) {
         if (f.id == id) continue;
-        bool dep = f.integer("sketch") == id || f.integer("path") == id || f.integer("src") == id;
+        bool dep = f.integer("sketch") == id || f.integer("path") == id || f.integer("src") == id || f.integer("pf") == id;
         for (const auto &v : f.p.value(QStringLiteral("sketches")).toArray()) dep = dep || v.toInt() == id;
         if (!dep) dep = QJsonDocument(f.p).toJson(QJsonDocument::Compact).contains(tag.toUtf8());
         if (dep) o.push_back(f.id);
@@ -364,6 +378,9 @@ struct State {
     Body body;
     std::vector<ToolBody> tools;   // Çoğalt / Aynala bunları yeniden uygular
     QString error, note, info;
+    TopoDS_Edge curve;             // helis
+    gp_Dir curveAxis;
+    std::vector<QVector3D> curvePts;
 };
 
 // Adsız kalan yüzeylere sırayla ad verir
@@ -1242,7 +1259,67 @@ struct SolidModel::Impl {
         return o;
     }
 
+    // Düzlem adımı: temel düzleme paralel, bir kenar çevresinde açılı ya da üç noktadan
+    bool planeOf(const ModelFeature &f, const Body &b, Frame &out) const {
+        const int kind = f.integer("kind");
+        if (kind == 2) {
+            const QJsonArray a = f.p.value(QStringLiteral("pts3")).toArray();
+            if (a.size() < 3) return false;
+            Vec3 q[3];
+            for (int i = 0; i < 3; ++i) {
+                const QJsonArray c = a[i].toArray();
+                q[i] = {c[0].toDouble(), c[1].toDouble(), c[2].toDouble()};
+            }
+            ModelFace s;
+            Vec3 n = (q[1] - q[0]).cross(q[2] - q[0]);
+            if (n.length() < 1e-6) return false;
+            n = n * (1 / n.length());
+            if (n.z < -1e-9 || (std::abs(n.z) <= 1e-9 && n.x + n.y * 1e-3 < 0)) n = n * -1;
+            s.normal = n;
+            s.center = (q[0] + q[1] + q[2]) * (1 / 3.0);
+            out = SolidModel::faceFrame(s);
+        } else if (!baseFrame(f, b, out)) return false;
+        if (kind == 1) {
+            Vec3 p = out.o, d = f.integer("hinge", 1) == 2 ? out.y : out.x;
+            const QJsonObject e = f.p.value(QStringLiteral("edge")).toObject();
+            if (!e.isEmpty()) {
+                int miss = 0;
+                const auto l = b.s.IsNull() ? std::vector<TopoDS_Edge>() : findEdges(b, {ModelRef::fromJson(e)}, miss);
+                if (l.empty()) return false;
+                BRepAdaptor_Curve c(l[0]);
+                if (c.GetType() != GeomAbs_Line) return false;
+                p = U(c.Line().Location());
+                d = U(c.Line().Direction());
+                const Vec3 flat = d - out.n * d.dot(out.n);  // kenar düzleme eğikse izdüşümü çevresinde döner
+                if (flat.length() < 1e-6) return false;
+                d = flat * (1 / flat.length());
+            }
+            const double a = f.num("angle", 45) * M_PI / 180, co = std::cos(a), si = std::sin(a);
+            auto rot = [&](const Vec3 &v) { return v * co + d.cross(v) * si + d * (d.dot(v) * (1 - co)); };
+            out.x = rot(out.x);
+            out.y = rot(out.y);
+            out.n = rot(out.n);
+            out.o = out.o - out.n * (out.o - p).dot(out.n);
+        }
+        if (f.flag("rev")) {
+            out.x = out.x * -1;
+            out.n = out.n * -1;
+        }
+        return true;
+    }
+
     bool frameFor(const ModelFeature &f, const Body &b, Frame &out) const {
+        return f.type == ModelFeature::RefPlane ? planeOf(f, b, out) : baseFrame(f, b, out);
+    }
+    bool baseFrame(const ModelFeature &f, const Body &b, Frame &out) const {
+        if (const int pf = f.integer("pf")) {
+            const int k = m->indexOf(pf), me = m->indexOf(f.id);
+            if (k < 0 || (me >= 0 && k >= me) || k > int(st.size())) return false;
+            const ModelFeature &r = m->features[size_t(k)];
+            if (r.type != ModelFeature::RefPlane || r.off || !planeOf(r, k > 0 ? st[size_t(k - 1)].body : Body(), out)) return false;
+            out.o = out.o + out.n * f.num("offset");
+            return true;
+        }
         const QJsonValue v = f.p.value(QStringLiteral("face"));
         if (v.isObject() && !v.toObject().isEmpty()) {
             if (b.s.IsNull()) return false;
@@ -1357,6 +1434,256 @@ struct SolidModel::Impl {
         }
         Q_UNUSED(f)
         return b;
+    }
+
+    // Çizimin açık ucu: yer ve dışa doğru yön
+    static std::pair<QPointF, QPointF> endOf(const TopoDS_Wire &w, bool last) {
+        TopoDS_Vertex a, b;
+        TopExp::Vertices(w, a, b);
+        const TopoDS_Vertex v = last ? b : a;
+        for (TopExp_Explorer ex(w, TopAbs_EDGE); ex.More(); ex.Next()) {
+            const TopoDS_Edge e = TopoDS::Edge(ex.Current());
+            TopoDS_Vertex p, q;
+            TopExp::Vertices(e, p, q);
+            if (!p.IsSame(v) && !q.IsSame(v)) continue;
+            BRepAdaptor_Curve c(e);
+            gp_Pnt at;
+            gp_Vec t;
+            c.D1(p.IsSame(v) ? c.FirstParameter() : c.LastParameter(), at, t);
+            if (p.IsSame(v)) t.Reverse();
+            if (t.Magnitude() < 1e-9) break;
+            t.Normalize();
+            return {{at.X(), at.Y()}, {t.X(), t.Y()}};
+        }
+        stop("Kaburga çizgisi okunamadı.");
+    }
+
+    // Kaburga: çizgi iki ucundan uzatılır, parçaya doğru doldurulur, gövdeyle çizgi arasında kapanan yer kalır
+    Body rib(const ModelFeature &f, const Sketch &s, const Frame &fr, const Body &in, const QString &tag) const {
+        const double t = f.num("t", 5);
+        if (t <= 0) stop("Kaburga kalınlığı sıfırdan büyük olmalı.");
+        int first = 0, open = 0;
+        for (const auto &e : s.ents)
+            if (!Sketch::reserved(e.first) && !e.second.construction && e.second.type != SkEntity::Text) {
+                ++open;
+                if (!first) first = e.first;
+            }
+        if (!first) stop("Kaburga çizimi boş. Duvardan duvara bir çizgi çizin.");
+        const std::vector<int> ch = s.chain(first);
+        if (int(ch.size()) != open) stop("Kaburga çiziminde uç uca bağlı tek bir çizgi olmalı.");
+        BRepBuilderAPI_MakeWire mw;
+        for (int e : ch) {
+            mw.Add(edgeOf(s, s.ents.at(e)));
+            if (!mw.IsDone()) stop("Kaburga çizgileri uç uca bağlı değil.");
+        }
+        const TopoDS_Wire line = mw.Wire();
+        if (BRep_Tool::IsClosed(line)) stop("Kaburga çizgisi açık olmalı. Kapalı şekil için Yükselt kullanın.");
+        const auto a = endOf(line, false), b = endOf(line, true);
+        Bnd_Box bb;
+        BRepBndLib::Add(in.s, bb);
+        BRepBndLib::Add(BRepBuilderAPI_Transform(line, frameTrsf(fr), Standard_True).Shape(), bb);
+        double q[6];
+        bb.Get(q[0], q[1], q[2], q[3], q[4], q[5]);
+        const Vec3 lo{q[0], q[1], q[2]}, hi{q[3], q[4], q[5]};
+        const double L = 3 * (hi - lo).length() + 10;
+        // Doldurma yönü: çizgiye dik, parçanın ortasına doğru
+        const QPointF ab = b.first - a.first;
+        const double len = std::hypot(ab.x(), ab.y());
+        if (len < 1e-6) stop("Kaburga çizgisi açık olmalı.");
+        QPointF d(-ab.y() / len, ab.x() / len);
+        GProp_GProps g;
+        BRepGProp::VolumeProperties(in.s, g);
+        const QPointF mid = fr.to2d(U(g.CentreOfMass())) - (a.first + b.first) / 2;
+        if ((mid.x() * d.x() + mid.y() * d.y() < 0) != f.flag("rev")) d = -d;
+        auto P2 = [](QPointF p) { return gp_Pnt(p.x(), p.y(), 0); };
+        // Uç doldurma yönünün tersine bakıyorsa uzatılmaz, oradan düz iner
+        auto ext = [&](const std::pair<QPointF, QPointF> &e) { return e.second.x() * d.x() + e.second.y() * d.y() < -0.5 ? e.first : e.first + e.second * L; };
+        const QPointF ea = ext(a), eb = ext(b);
+        BRepBuilderAPI_MakeWire full(line);
+        auto seg = [&](QPointF p, QPointF r) {
+            if (std::hypot(p.x() - r.x(), p.y() - r.y()) > 1e-7) full.Add(BRepBuilderAPI_MakeEdge(P2(p), P2(r)).Edge());
+        };
+        const QPointF da = ea + d * 2 * L, db = eb + d * 2 * L;
+        seg(b.first, eb);
+        seg(eb, db);
+        seg(db, da);
+        seg(da, ea);
+        seg(ea, a.first);
+        if (!full.IsDone()) stop("Bu çizgiden kaburga kurulamadı.");
+        BRepBuilderAPI_MakeFace mf(gp_Pln(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), full.Wire(), Standard_True);
+        if (!mf.IsDone()) stop("Bu çizgiden kaburga kurulamadı.");
+        RegionFace r;
+        r.face = mf.Face();
+        if (!BRepCheck_Analyzer(r.face).IsValid()) stop("Çizginin uçları uzatılınca kendini kesiyor. Uçları duvara kadar çizin.");
+        TopTools_IndexedMapOfShape em;
+        TopExp::MapShapes(r.face, TopAbs_EDGE, em);
+        for (int i = 1; i <= em.Extent(); ++i) r.edgeEnt.push_back(i);
+        const int side = f.integer("side");
+        const Body slab = prism(f, r, fr, side == 1 ? 0 : side == 2 ? -t : -t / 2, t, 0, tag);
+        Body cut = boolean(slab, in, 1);
+        std::vector<TopoDS_Shape> parts;
+        solidsOf(cut.s, parts);
+        BRep_Builder bl;
+        TopoDS_Compound keep;
+        bl.MakeCompound(keep);
+        int n = 0;
+        bool leak = false;
+        const TopoDS_Shape prof = BRepBuilderAPI_Transform(line, frameTrsf(fr), Standard_True).Shape();
+        for (const auto &p : parts) {
+            // Parçanın dışında kalan çizgi ucuna yalnız değen parçalar sayılmaz: çizgiyle ortak boy aranır
+            BRepAlgoAPI_Common cm(prof, p);
+            GProp_GProps lp;
+            if (cm.IsDone()) BRepGProp::LinearProperties(cm.Shape(), lp);
+            if (lp.Mass() < 1e-4) continue;
+            if (diagonal(p) > 0.8 * L) {
+                leak = true;
+                continue;
+            }
+            bl.Add(keep, p);
+            ++n;
+        }
+        if (!n) stop(leak ? "Kaburga parçaya kapanmıyor. Yönü ters çevirin ya da çizginin uçlarını duvarlara uzatın." : "Çizgi parçanın içinde kalıyor. Kaburga çizgisi duvarların dışındaki boşlukta olmalı.");
+        cut.s = keep;
+        return cut;
+    }
+
+    // Bölgeyi silindire sarar: çizimde sağa gidiş yay boyu olur, ölçüler bozulmaz
+    Body wrap(const ModelFeature &f, const Sketch &s, const Frame &fr, const Body &in, const QString &tag) const {
+        const double t = f.num("t", 1);
+        if (t <= 0) stop("Derinlik sıfırdan büyük olmalı.");
+        const TopoDS_Face tf = findFace(in, ModelRef::fromJson(f.p.value(QStringLiteral("face")).toObject()));
+        if (tf.IsNull()) stop("Sarılacak silindir yüzeyi seçin.");
+        const ModelFace fi = faceInfo(tf);
+        if (fi.kind != ModelFace::Cylinder) stop("Yalnız silindir yüzeye sarılır.");
+        const gp_Cylinder cy = BRepAdaptor_Surface(tf).Cylinder();
+        const Vec3 A = U(cy.Axis().Location()), ax = U(cy.Axis().Direction());
+        const double R = cy.Radius();
+        if (std::abs(ax.dot(fr.n)) > 1e-6) stop("Çizim düzlemi silindirin eksenine paralel olmalı.");
+        const bool cut = f.integer("op") == ModelFeature::Cut;
+        const bool out = cut == fi.concave;  // malzeme büyüyen yarıçapa doğru mu işlenir
+        if (!out && t >= R - 1e-3) stop("Derinlik silindirin yarıçapından küçük olmalı.");
+        const double over = std::min(0.2, t / 2);
+        const double r0 = out ? R - over : R - t, r1 = out ? R + t : R + over;
+        // Çizim düzleminin baktığı yüz; ters çevrilince arkası. Yazı iki yüzde de dışarıdan düz okunur
+        const double off = (fr.o - A).dot(fr.n);
+        Vec3 er = fr.n * (off < -1e-6 ? -1 : 1);
+        if (f.flag("rev")) er = er * -1;
+        const Vec3 et = ax.cross(er);
+        const Vec3 w = fr.o - A;
+        const double s0 = w.dot(et), sx = fr.x.dot(et), sy = fr.y.dot(et), z0 = w.dot(ax), zx = fr.x.dot(ax), zy = fr.y.dot(ax);
+        const double flip = er.dot(fr.n) < 0 ? -1 : 1;
+        auto map = [&](const gp_Pnt2d &p) { return gp_Pnt2d(M_PI + flip * (s0 + p.X() * sx + p.Y() * sy) / R, z0 + p.X() * zx + p.Y() * zy); };
+        const gp_Ax3 pos(P(A), D(ax), D(er * -1));  // dikiş arkada kalsın
+        const Handle(Geom_CylindricalSurface) sf[2] = {new Geom_CylindricalSurface(pos, r0), new Geom_CylindricalSurface(pos, r1)};
+        const gp_Pln xy(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1));
+        std::vector<const RegionFace *> rg;
+        if (f.p.value(QStringLiteral("regions")).toArray().isEmpty()) {
+            for (const auto &x : regions(s)) rg.push_back(&x);
+            if (rg.empty()) stop("Çizimde kapalı bölge yok. Çizgilerin uçlarının birleştiğine bakın.");
+        } else rg = pickRegions(f, s);
+        BRep_Builder bl;
+        std::vector<Body> v;
+        for (const auto *r : rg) {
+            BRepBuilderAPI_Sewing sew(1e-3);
+            TopoDS_Wire outer[2];
+            std::vector<TopoDS_Wire> holes[2];
+            const TopoDS_Wire ow = BRepTools::OuterWire(r->face);
+            for (TopExp_Explorer wx(r->face, TopAbs_WIRE); wx.More(); wx.Next()) {
+                BRepBuilderAPI_MakeWire mk[2];
+                for (BRepTools_WireExplorer ex(TopoDS::Wire(wx.Current()), r->face); ex.More(); ex.Next()) {
+                    double u0, u1;
+                    const Handle(Geom_Curve) c3 = BRep_Tool::Curve(ex.Current(), u0, u1);
+                    Handle(Geom2d_Curve) c2 = GeomAPI::To2d(c3, xy);
+                    if (c2.IsNull()) stop("Çizim okunamadı.");
+                    double lo = u0, hi = u1;
+                    if (Handle(Geom2d_Line)::DownCast(c2)) {
+                        const gp_Pnt2d a = map(c2->Value(u0)), b = map(c2->Value(u1));
+                        c2 = new Geom2d_Line(a, gp_Dir2d(gp_Vec2d(a, b)));
+                        lo = 0;
+                        hi = a.Distance(b);
+                    } else {
+                        const Handle(Geom2d_BSplineCurve) bs = Geom2dConvert::CurveToBSplineCurve(new Geom2d_TrimmedCurve(c2, u0, u1));
+                        for (int k = 1; k <= bs->NbPoles(); ++k) bs->SetPole(k, map(bs->Pole(k)));
+                        c2 = bs;
+                        lo = bs->FirstParameter();
+                        hi = bs->LastParameter();
+                    }
+                    for (const double u : {lo, (lo + hi) / 2, hi})
+                        if (c2->Value(u).X() < 0.02 || c2->Value(u).X() > 2 * M_PI - 0.02) stop("Çizim silindirin çevresinden uzun.");
+                    TopoDS_Edge e[2];
+                    for (int k = 0; k < 2; ++k) {
+                        e[k] = BRepBuilderAPI_MakeEdge(c2, sf[k], lo, hi).Edge();
+                        BRepLib::BuildCurves3d(e[k], 1e-5);
+                        if (ex.Current().Orientation() == TopAbs_REVERSED) e[k].Reverse();
+                        mk[k].Add(e[k]);
+                        if (!mk[k].IsDone()) stop("Çizim yüzeye sarılamadı.");
+                    }
+                    sew.Add(BRepFill::Face(TopoDS::Edge(e[0].Oriented(TopAbs_FORWARD)), TopoDS::Edge(e[1].Oriented(TopAbs_FORWARD))));
+                }
+                for (int k = 0; k < 2; ++k)
+                    if (wx.Current().IsSame(ow)) outer[k] = mk[k].Wire();
+                    else holes[k].push_back(mk[k].Wire());
+            }
+            for (int k = 0; k < 2; ++k) {
+                BRepBuilderAPI_MakeFace mf(sf[k], outer[k], Standard_True);
+                for (const auto &h : holes[k]) mf.Add(h);
+                if (!mf.IsDone()) stop("Çizim yüzeye sarılamadı.");
+                ShapeFix_Face fix(mf.Face());
+                fix.FixOrientation();
+                sew.Add(fix.Face());
+            }
+            sew.Perform();
+            Body b;
+            for (TopExp_Explorer ex(sew.SewedShape(), TopAbs_SHELL); ex.More(); ex.Next()) {
+                const TopoDS_Shell sh = TopoDS::Shell(ex.Current());
+                if (!BRep_Tool::IsClosed(sh)) continue;
+                b.s = BRepBuilderAPI_MakeSolid(sh).Solid();
+                break;
+            }
+            if (b.s.IsNull()) stop("Çizim yüzeye sarılamadı.");
+            orient(b.s);
+            const double want = r->info.area * t;
+            if (std::abs(volumeOf(b.s)) < 0.3 * want) stop("Çizim yüzeye sarılamadı.");
+            nameRest(b, rg.size() > 1 ? tag + QStringLiteral("r%1:").arg(v.size()) : tag);
+            v.push_back(b);
+        }
+        return join(v);
+    }
+
+    // Helis eğrisi. Dönüş: başlangıç noktası ve teğeti
+    void helix(const ModelFeature &f, size_t i, const Body &in, State &out, gp_Pnt &p0, gp_Vec &t0) const {
+        Frame fr;
+        double R = f.num("dia", 20) / 2;
+        QPointF c(f.num("cx"), f.num("cy"));
+        if (f.integer("sketch")) {
+            const ModelFeature &s = sketchAt(f.integer("sketch"), i, fr);
+            const SkEntity *best = nullptr;
+            for (const auto &e : s.sketch.ents)
+                if (!Sketch::reserved(e.first) && e.second.type == SkEntity::Circle && (!best || (best->construction && !e.second.construction))) best = &e.second;
+            if (!best) stop("Seçili çizimde daire yok. Helis dairenin çevresinde döner.");
+            R = best->r;
+            c = s.sketch.at(best->p[0]);
+        } else if (!frameFor(f, in, fr)) stop("Helisin bağlı olduğu düzlem artık yok. Düzlemi yeniden seçin.");
+        const double pitch = f.num("pitch", 5), turns = f.num("turns", 5), taper = f.num("taper") * M_PI / 180;
+        if (R <= 1e-3) stop("Helis çapı sıfırdan büyük olmalı.");
+        if (pitch <= 1e-3 || turns <= 1e-3) stop("Adım ve tur sayısı sıfırdan büyük olmalı.");
+        if (turns > 200) stop("En fazla 200 tur.");
+        if (std::abs(taper) > 1.4) stop("Koniklik açısı 80 dereceden küçük olmalı.");
+        if (R + pitch * turns * std::tan(taper) < 1e-2) stop("Koniklik helisi ortada birleştiriyor. Açıyı ya da turu azaltın.");
+        const double a0 = f.num("a0") * M_PI / 180;
+        const Vec3 up = f.flag("rev") ? fr.n * -1 : fr.n, x = fr.x * std::cos(a0) + fr.y * std::sin(a0);
+        const gp_Ax3 pos(P(fr.at(c)), D(up), D(x));
+        const double du = (f.flag("left") ? -1 : 1) * 2 * M_PI, dv = std::abs(taper) > 1e-9 ? pitch / std::cos(taper) : pitch, one = std::hypot(du, dv);
+        Handle(Geom_Surface) sf;
+        if (std::abs(taper) > 1e-9) sf = new Geom_ConicalSurface(pos, taper, R);
+        else sf = new Geom_CylindricalSurface(pos, R);
+        out.curve = BRepBuilderAPI_MakeEdge(new Geom2d_Line(gp_Pnt2d(0, 0), gp_Dir2d(du, dv)), sf, 0, one * turns).Edge();
+        if (!BRepLib::BuildCurves3d(out.curve, 1e-5, GeomAbs_C1, 14, 2000)) stop("Helis kurulamadı.");
+        out.curveAxis = pos.Direction();
+        BRepAdaptor_Curve ac(out.curve);
+        ac.D1(ac.FirstParameter(), p0, t0);
+        const int n = int(std::ceil(turns * 48));
+        for (int k = 0; k <= n; ++k) out.curvePts.push_back(U(ac.Value(ac.FirstParameter() + (ac.LastParameter() - ac.FirstParameter()) * k / n)).q());
     }
 
     // Katının yönünü düzeltir (dışa bakan yüzeyler)
@@ -1491,20 +1818,27 @@ struct SolidModel::Impl {
         case ModelFeature::Sweep: {
             Frame fr, fp;
             const ModelFeature &s = sketchAt(f.integer("sketch"), i, fr);
-            const ModelFeature &pth = sketchAt(f.integer("path"), i, fp);
-            if (s.id == pth.id) stop("Kesit ve yol ayrı çizimler olmalı.");
+            const int pi = m->indexOf(f.integer("path"));
+            const bool helical = pi >= 0 && pi < int(i) && m->features[size_t(pi)].type == ModelFeature::Helix;
+            if (helical && st[size_t(pi)].curve.IsNull()) stop("Yol olarak seçilen helis kurulamamış.");
+            if (!helical) sketchAt(f.integer("path"), i, fp);
+            if (s.id == f.integer("path")) stop("Kesit ve yol ayrı çizimler olmalı.");
             const auto rg = pickRegions(f, s.sketch);
-            int first = 0;
-            for (const auto &e : pth.sketch.ents)
-                if (!Sketch::reserved(e.first) && !e.second.construction && e.second.type != SkEntity::Text) {
-                    first = e.first;
-                    break;
-                }
-            if (!first) stop("Yol çizimi boş.");
             BRepBuilderAPI_MakeWire mw;
-            for (int e : pth.sketch.chain(first)) {
-                mw.Add(TopoDS::Edge(BRepBuilderAPI_Transform(edgeOf(pth.sketch, pth.sketch.ents.at(e)), frameTrsf(fp), Standard_True).Shape()));
-                if (!mw.IsDone()) stop("Yol çizgileri uç uca bağlı değil.");
+            if (helical) mw.Add(st[size_t(pi)].curve);
+            else {
+                const Sketch &ps = m->features[size_t(pi)].sketch;
+                int first = 0;
+                for (const auto &e : ps.ents)
+                    if (!Sketch::reserved(e.first) && !e.second.construction && e.second.type != SkEntity::Text) {
+                        first = e.first;
+                        break;
+                    }
+                if (!first) stop("Yol çizimi boş.");
+                for (int e : ps.chain(first)) {
+                    mw.Add(TopoDS::Edge(BRepBuilderAPI_Transform(edgeOf(ps, ps.ents.at(e)), frameTrsf(fp), Standard_True).Shape()));
+                    if (!mw.IsDone()) stop("Yol çizgileri uç uca bağlı değil.");
+                }
             }
             std::vector<Body> v;
             for (const auto *r : rg) {
@@ -1512,7 +1846,8 @@ struct SolidModel::Impl {
                 const TopoDS_Wire ow = BRepTools::OuterWire(face);
                 auto pipe = [&](const TopoDS_Wire &w) {
                     BRepOffsetAPI_MakePipeShell ps(mw.Wire());
-                    ps.SetTransitionMode(BRepBuilderAPI_RightCorner);
+                    if (helical) ps.SetMode(st[size_t(pi)].curveAxis);
+                    else ps.SetTransitionMode(BRepBuilderAPI_RightCorner);
                     ps.Add(w);
                     if (!ps.IsReady()) stop("Kesit yola uymuyor.");
                     ps.Build();
@@ -1529,6 +1864,48 @@ struct SolidModel::Impl {
                 v.push_back(b);
             }
             use(join(v));
+            break;
+        }
+        case ModelFeature::RefPlane: {
+            Frame fr;
+            if (!planeOf(f, in, fr)) {
+                const int k = f.integer("kind");
+                stop(k == 2 ? "Bir doğru üstünde olmayan üç nokta seçin." : k == 1 ? "Düzlemin döneceği düz kenar ya da temel düzlem bulunamadı." : "Düzlemin bağlı olduğu yüzey ya da düzlem artık yok.");
+            }
+            break;
+        }
+        case ModelFeature::Helix: {
+            gp_Pnt p0;
+            gp_Vec t0;
+            helix(f, i, in, out, p0, t0);
+            const double wire = f.num("wire");
+            if (wire <= 0) break;
+            const double pitch = f.num("pitch", 5);
+            if (wire >= pitch * 0.999) stop("Tel çapı adımdan küçük olmalı, yoksa sarımlar birbirine girer.");
+            BRepOffsetAPI_MakePipeShell ps(BRepBuilderAPI_MakeWire(out.curve).Wire());
+            ps.SetMode(out.curveAxis);
+            ps.Add(BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(gp_Circ(gp_Ax2(p0, gp_Dir(t0)), wire / 2)).Edge()).Wire());
+            ps.Build();
+            if (!ps.IsDone() || !ps.MakeSolid()) stop("Yay kurulamadı. Tel çapı helise göre büyük olabilir.");
+            Body b;
+            b.s = ps.Shape();
+            orient(b.s);
+            nameRest(b, tag);
+            use(b);
+            break;
+        }
+        case ModelFeature::Rib: {
+            needBody();
+            Frame fr;
+            const ModelFeature &s = sketchAt(f.integer("sketch"), i, fr);
+            use(rib(f, s.sketch, fr, in, tag));
+            break;
+        }
+        case ModelFeature::Wrap: {
+            needBody();
+            Frame fr;
+            const ModelFeature &s = sketchAt(f.integer("sketch"), i, fr);
+            use(wrap(f, s.sketch, fr, in, tag));
             break;
         }
         case ModelFeature::Loft: {
@@ -2515,6 +2892,11 @@ bool SolidModel::frame(const ModelFeature &f, Frame &out) const {
     return d->frameFor(f, *b, out);
 }
 
+std::vector<QVector3D> SolidModel::curve(int id) const {
+    const int i = indexOf(id);
+    return i >= 0 && i < int(d->st.size()) ? d->st[size_t(i)].curvePts : std::vector<QVector3D>();
+}
+
 bool SolidModel::saveStep(const QString &path, QString *error) const {
     auto bad = [&](const QString &m) {
         if (error) *error = m;
@@ -2545,6 +2927,7 @@ int SolidModel::edgeIndex(const ModelRef &) const { return -1; }
 std::vector<int> SolidModel::pocketFaces(int) const { return {}; }
 double SolidModel::distance(const ModelRef &, bool, const ModelRef &, bool) const { return -1; }
 std::vector<SketchRegion> SolidModel::regions(const Sketch &) const { return {}; }
+std::vector<QVector3D> SolidModel::curve(int) const { return {}; }
 bool SolidModel::frame(const ModelFeature &, Frame &) const { return false; }
 bool SolidModel::saveStep(const QString &, QString *e) const {
     if (e) *e = QStringLiteral("OpenCASCADE yok");

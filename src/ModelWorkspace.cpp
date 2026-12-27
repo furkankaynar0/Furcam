@@ -135,6 +135,10 @@ const char *pictureOf(const MF &f) {
     case MF::Standard: return "m_eleman";
     case MF::Gear: return "m_disli";
     case MF::Electrode: return "m_elektrot";
+    case MF::RefPlane: return "m_duzlem";
+    case MF::Helix: return "m_helis";
+    case MF::Rib: return "m_kaburga";
+    case MF::Wrap: return "m_sar2";
     case MF::TypeCount: break;
     }
     return "m_blok";
@@ -404,6 +408,10 @@ ModelWorkspace::ModelWorkspace(QWidget *parent) : QWidget(parent) {
         {CStandard, "m_eleman", "Kalıp elemanı", "Kolon, burç, itici, cıvata, merkezleme pimi: deliğini açar, gövdesini koyar"},
         {CGear, "m_disli", "Dişli çark", "Modül ve diş sayısıyla düz dişli; Tel Erozyon için DXF"},
         {CElectrode, "m_elektrot", "Elektrot", "Dalma erozyon için: cebe tıkla, kaba ve finiş elektrotu boşluğuyla çıksın"},
+        {CRefPlane, "m_duzlem", "Düzlem", "Yardımcı düzlem: yüzeye paralel, açılı ya da üç noktadan. Üstüne çizim açılır"},
+        {CHelix, "m_helis", "Helis", "Helis eğrisi: yay yap ya da Süpür'de yol olarak kullan (vida, kanal)"},
+        {CRib, "m_kaburga", "Kaburga", "İki duvar arasına bir çizgi çiz, destek duvarı kendiliğinden dolsun"},
+        {CWrap, "m_sar2", "Yüzeye sar", "Yazıyı ya da şekli silindirin üstüne sar: kabartma ya da oyma"},
     };
     for (const CA &a : ca) {
         auto *q = new QAction(art::picture(tr8(a.icon)), tr8(a.name), this);
@@ -416,7 +424,7 @@ ModelWorkspace::ModelWorkspace(QWidget *parent) : QWidget(parent) {
     {
         auto *q = new QAction(art::picture(QStringLiteral("m_cizim3")), tr8("Çizim"), this);
         q->setToolTip(tr8("Yeni çizim: düzlemi ya da düz bir yüzeyi seç, çiz"));
-        connect(q, &QAction::triggered, this, &ModelWorkspace::newSketch);
+        connect(q, &QAction::triggered, this, [this] { newSketch(true); });
         m_cmdActs[int(CSketch)] = q;
     }
     m_check = new QAction(art::picture(QStringLiteral("m_cikma")), tr8("Çıkma kontrolü"), this);
@@ -464,7 +472,20 @@ ModelWorkspace::ModelWorkspace(QWidget *parent) : QWidget(parent) {
         emit message(t);
     });
     connect(m_view, &ModelView::planePicked, this, [this](int i) {
-        if (m_choosing) QTimer::singleShot(0, this, [this, i] { setPlane(i); });
+        if (m_choosing) return QTimer::singleShot(0, this, [this, i] { setPlane(i); });
+        const MF *f = cur();
+        if (f && (f->type == MF::RefPlane || f->type == MF::Helix)) {
+            if (setBase(i)) buildPanel();
+            return;
+        }
+        if (f || i < 100) return;
+        m_view->selection.clear();
+        m_view->planeSel = -1;
+        m_mark = m_view->refSel = i - 100;
+        m_view->refreshColors();
+        refreshTree();
+        refreshCard();
+        showContext(m_view->mapTo(this, m_view->mapFromGlobal(QCursor::pos())), CtxFeature);
     });
     connect(m_view, &ModelView::cameraMoving, this, &ModelWorkspace::hideContext);
     connect(m_view, &ModelView::shortcutBox, this, [this] { showShortcuts(QCursor::pos()); });
@@ -751,6 +772,24 @@ void ModelWorkspace::refreshView() {
         for (const auto &v : f->p[QStringLiteral("sketches")].toArray()) vis.insert(v.toInt());
     }
     m_view->shownSketches = vis;
+    // Düzlemler ve helis eğrileri
+    m_view->refShapes.clear();
+    // Düzlem adımında temel henüz bir yüzey değilse seçilebilecek düzlemler de görünür
+    if (const MF *f = cur(); f && f->type != MF::SketchF) m_view->planesShown = f->type == MF::RefPlane && f->integer("kind") != 2 && !f->p.contains(QStringLiteral("face")) ? 7 : 0;
+    const int stop = m_model.upTo >= 0 ? m_model.upTo + 1 : m_model.roll >= 0 ? m_model.roll : int(m_model.features.size());
+    const int path = cur() ? cur()->integer("path") : 0;
+    for (int i = 0; i < std::min(stop, int(m_model.features.size())); ++i) {
+        const MF &f = m_model.features[size_t(i)];
+        if ((f.type != MF::RefPlane && f.type != MF::Helix) || f.off || m_model.errors.count(f.id)) continue;
+        ModelView::RefShape r;
+        r.id = f.id;
+        r.name = f.name;
+        r.plane = f.type == MF::RefPlane;
+        r.on = (isGuide(f) && sketchShown(f)) || f.id == m_edit || f.id == path;
+        if (r.plane ? !m_model.frame(f, r.f) : (r.pts = m_model.curve(f.id)).empty()) continue;
+        m_view->refShapes.push_back(std::move(r));
+    }
+    m_view->refSel = m_edit ? m_edit : m_mark;
     refreshCheck();
     m_view->refreshModel();
 }
@@ -781,7 +820,7 @@ QString ModelWorkspace::subtitle(const MF &f) const {
         int d = 0;
         for (const auto &c : f.sketch.cons) d += c.isDimension();
         static const char *pl[] = {"Üst düzlem", "Ön düzlem", "Yan düzlem"};
-        const QString p = f.p.contains(QStringLiteral("face")) ? tr8("Yüzeyde") : tr8(pl[std::clamp(f.integer("plane"), 0, 2)]);
+        const QString p = f.p.contains(QStringLiteral("face")) ? tr8("Yüzeyde") : m_model.find(f.integer("pf")) ? m_model.find(f.integer("pf"))->name : tr8(pl[std::clamp(f.integer("plane"), 0, 2)]);
         if (f.id == m_view->sketchId()) return p + tr8(", çiziliyor");
         return p + (d ? tr8(", %1 ölçü").arg(d) : tr8(", ölçüsüz"));
     }
@@ -816,6 +855,19 @@ QString ModelWorkspace::subtitle(const MF &f) const {
         if (f.type == MF::Mirror) return n;
         return n + QStringLiteral(", ") + (f.flag("round") ? tr8("daire boyunca %1").arg(f.integer("n", 4)) : QStringLiteral("%1 × %2").arg(f.integer("nx", 2)).arg(f.integer("ny", 1)));
     }
+    case MF::RefPlane: {
+        if (f.integer("kind") == 2) return tr8("Üç noktadan");
+        static const char *pl[] = {"Üst", "Ön", "Yan"};
+        const MF *b = m_model.find(f.integer("pf"));
+        const QString base = f.p.contains(QStringLiteral("face")) ? tr8("Yüzey") : b ? b->name : tr8(pl[std::clamp(f.integer("plane"), 0, 2)]);
+        return base + QStringLiteral(", ") + (f.integer("kind") == 1 ? num(f.num("angle", 45)) + QStringLiteral("°") : mm(f.num("offset")));
+    }
+    case MF::Helix: {
+        const MF *s = m_model.find(f.integer("sketch"));
+        return (s ? s->name : QStringLiteral("Ø") + num(f.num("dia", 20))) + tr8(", adım %1, %2 tur").arg(num(f.num("pitch", 5)), num(f.num("turns", 5)));
+    }
+    case MF::Rib: return sk() + QStringLiteral(", ") + mm(f.num("t", 5));
+    case MF::Wrap: return sk() + (f.integer("op") == MF::Cut ? tr8(", oyma ") : tr8(", kabartma ")) + mm(f.num("t", 1));
     case MF::Combine: return tr8(f.integer("op") == 0 ? "Tek gövde" : f.integer("op") == 1 ? "Son gövde çıkarıldı" : "Ortak kısım");
     case MF::Transform: return std::abs(f.num("scale", 100) - 100) > 1e-9 ? tr8("Ölçek %") + num(f.num("scale", 100), 4) : QStringLiteral("X%1 Y%2 Z%3").arg(num(f.num("dx")), num(f.num("dy")), num(f.num("dz")));
     case MF::Block: return QStringLiteral("%1 × %2 × %3 mm").arg(num(f.num("w", 100)), num(f.num("d", 60)), num(f.num("h", 30)));
@@ -864,7 +916,7 @@ void ModelWorkspace::featureMenu(int id, const QPoint &g) {
         if (m_edit == id) m_title->setText(t);
     });
     if (m_edit != id) {
-        m.addAction(f->type == MF::SketchF ? (sketchShown(*f) ? tr8("Gizle") : tr8("Göster")) : f->off ? tr8("Adımı aç") : tr8("Adımı kapat"), this, [this, id] { toggleFeature(id); });
+        m.addAction(isGuide(*f) ? (sketchShown(*f) ? tr8("Gizle") : tr8("Göster")) : f->off ? tr8("Adımı aç") : tr8("Adımı kapat"), this, [this, id] { toggleFeature(id); });
         m.addAction(tr8("Buraya kadar geri sar"), this, [this, id] { rollTo(m_model.indexOf(id) + 1); });
         if (m_model.roll >= 0) m.addAction(tr8("Sona al"), this, [this] { rollTo(-1); });
     }
@@ -941,10 +993,28 @@ void ModelWorkspace::start(Command c) {
     for (const auto &x : m_model.features)
         if ((m_model.roll < 0 || m_model.indexOf(x.id) < m_model.roll) && x.type == MF::SketchF && (m_model.dependents(x.id).empty() || !sk || !m_model.dependents(sk).empty())) sk = x.id;
     if (markType && markType->type == MF::SketchF) sk = m_mark;  // ağaçta seçili çizim
-    if (c <= CLoft && !sk) {
+    if ((c == CRib || c == CWrap) && !solid) return emit message(tr8("Önce bir parça gerekiyor: çizip Yükselt'e bas ya da Blok ekle."));
+    if (c == CRib) {  // kaburganın çizgisi açık olur
+        const MF *m = m_model.find(m_mark);
+        if (!m || m->type != MF::SketchF) {
+            sk = 0;
+            for (const auto &x : m_model.features)
+                if ((m_model.roll < 0 || m_model.indexOf(x.id) < m_model.roll) && x.type == MF::SketchF && !x.sketch.empty() && m_model.dependents(x.id).empty() && m_model.regions(x.sketch).empty()) sk = x.id;
+        }
+    }
+    if (c == CWrap && !(markType && markType->type == MF::SketchF)) {
+        sk = 0;
+        for (const auto &x : m_model.features)
+            if ((m_model.roll < 0 || m_model.indexOf(x.id) < m_model.roll) && x.type == MF::SketchF && m_model.dependents(x.id).empty() && !m_model.regions(x.sketch).empty()) sk = x.id;
+    }
+    if ((c <= CLoft || c == CRib || c == CWrap) && !sk) {
         m_pending = c;
         emit message(tr8("Önce çizim gerekiyor: şekli çiz, bitince \"%1\" açılacak.").arg(m_cmdActs[int(c)]->text()));
-        newSketch();
+        if (c == CRib || c == CWrap) {
+            // Düzlem seçimi: kaburgada iki duvarı kesen, sarmada silindirin karşısındaki düzlem
+            m_view->selection.clear();
+            newSketch(true);
+        } else newSketch();
         return;
     }
     if (((c >= CHole && c <= CCombine) || c == CRemoveFaces || c == CTransform || c == CMold || c == CStandard || c == CElectrode) && !solid) {
@@ -977,6 +1047,7 @@ void ModelWorkspace::start(Command c) {
         int prof = 0, path = 0;
         for (const auto &x : m_model.features)
             if (x.type == MF::SketchF && !x.sketch.empty()) (m_model.regions(x.sketch).empty() ? path : prof) = x.id;
+            else if (x.type == MF::Helix && x.num("wire") <= 0) path = x.id;
         f.p = {{QStringLiteral("sketch"), prof ? prof : sk}, {QStringLiteral("path"), path}, {QStringLiteral("op"), op}};
         break;
     }
@@ -1025,7 +1096,7 @@ void ModelWorkspace::start(Command c) {
         f.type = c == CPattern ? MF::Pattern : MF::Mirror;
         int src = 0;
         for (const auto &x : m_model.features)
-            if (x.type == MF::Extrude || x.type == MF::Revolve || x.type == MF::Hole || x.type == MF::Sweep || x.type == MF::Loft || x.type == MF::Block || x.type == MF::Cylinder || x.type == MF::Standard || x.type == MF::Gear) src = x.id;
+            if (x.type == MF::Extrude || x.type == MF::Revolve || x.type == MF::Hole || x.type == MF::Sweep || x.type == MF::Loft || x.type == MF::Block || x.type == MF::Cylinder || x.type == MF::Standard || x.type == MF::Gear || x.type == MF::Rib || x.type == MF::Wrap || (x.type == MF::Helix && x.num("wire") > 0)) src = x.id;
         f.p = {{QStringLiteral("src"), src}};
         if (c == CPattern)
             for (const auto &k : {std::pair<const char *, double>{"nx", 2}, {"ny", 1}, {"nz", 1}, {"dx", 30}, {"dy", 30}, {"dz", 30}, {"n", 4}, {"angle", 360}, {"axis", 2}}) f.p[tr8(k.first)] = k.second;
@@ -1080,9 +1151,50 @@ void ModelWorkspace::start(Command c) {
         f.setRefs("faces", r);
         break;
     }
+    case CRefPlane: {
+        f.type = MF::RefPlane;
+        f.p = {{QStringLiteral("kind"), 0}, {QStringLiteral("plane"), std::max(0, m_view->planeSel)}, {QStringLiteral("offset"), 20}, {QStringLiteral("angle"), 45}};
+        if (markType && markType->type == MF::RefPlane) f.p[QStringLiteral("pf")] = m_mark;
+        for (const auto &s : sel) {
+            const int k = s.face ? m_model.faceIndex(s.ref) : m_model.edgeIndex(s.ref);
+            if (k < 0) continue;
+            if (s.face && m_model.faces()[size_t(k)].kind == ModelFace::Plane) f.p[QStringLiteral("face")] = s.ref.toJson();
+            if (!s.face && m_model.edges()[size_t(k)].kind == ModelEdge::Line) f.p[QStringLiteral("edge")] = s.ref.toJson();
+        }
+        if (f.p.contains(QStringLiteral("edge")) && f.p.contains(QStringLiteral("face"))) f.p[QStringLiteral("kind")] = 1, f.p[QStringLiteral("offset")] = 0;
+        else f.p.remove(QStringLiteral("edge"));
+        break;
+    }
+    case CHelix: {
+        f.type = MF::Helix;
+        f.p = {{QStringLiteral("dia"), 20}, {QStringLiteral("pitch"), 5}, {QStringLiteral("turns"), 5}, {QStringLiteral("op"), solid ? int(MF::NewBody) : op}};
+        if (m_view->planeSel >= 0) f.p[QStringLiteral("plane")] = m_view->planeSel;
+        if (markType && markType->type == MF::RefPlane) f.p[QStringLiteral("pf")] = m_mark;
+        // Yalnız daire çizilmişse helis onun çevresinde döner
+        for (const auto &x : m_model.features) {
+            if (x.type != MF::SketchF || (x.id != m_mark && !m_model.dependents(x.id).empty())) continue;
+            int circles = 0, other = 0;
+            for (const auto &e : x.sketch.ents)
+                if (!Sketch::reserved(e.first)) ++(e.second.type == SkEntity::Circle ? circles : other);
+            if (circles == 1 && !other) f.p[QStringLiteral("sketch")] = x.id;
+        }
+        break;
+    }
+    case CRib: f.type = MF::Rib; f.p = {{QStringLiteral("sketch"), sk}, {QStringLiteral("t"), 5}, {QStringLiteral("side"), 0}}; break;
+    case CWrap: {
+        f.type = MF::Wrap;
+        f.p = {{QStringLiteral("sketch"), sk}, {QStringLiteral("t"), 1}, {QStringLiteral("op"), op}};
+        int only = -1, n = 0;
+        for (size_t k = 0; k < m_model.faces().size(); ++k)
+            if (m_model.faces()[k].kind == ModelFace::Cylinder) only = int(k), ++n;
+        if (sel.size() == 1 && sel[0].face) f.p[QStringLiteral("face")] = sel[0].ref.toJson();
+        else if (n == 1) f.p[QStringLiteral("face")] = m_model.faces()[size_t(only)].ref.toJson();
+        break;
+    }
     case CSketch:
     case CommandCount: return;
     }
+    m_view->planeSel = -1;
     const QJsonObject before = m_model.toJson();
     const int id = m_model.add(f);
     m_before = before;
@@ -1162,6 +1274,10 @@ void ModelWorkspace::newSketch(bool ask) {
         f.p[QStringLiteral("plane")] = m_view->planeSel;
         ready = true;
     }
+    if (const MF *r = m_model.find(m_mark); r && r->type == MF::RefPlane) {
+        f.p[QStringLiteral("pf")] = m_mark;
+        ready = true;
+    }
     m_view->planeSel = -1;
     hideContext();
     if (m_view->selection.size() == 1 && m_view->selection[0].face) {
@@ -1209,12 +1325,39 @@ void ModelWorkspace::setPlane(int plane) {
         refreshCard();
         return;
     }
-    f->p.remove(QStringLiteral("face"));
-    f->p[QStringLiteral("plane")] = plane;
+    if (!setBase(plane)) return;
     const bool fresh = f->sketch.empty();
     beginSketchEdit(f->id);
     if (!m_isNew || !fresh) commit(tr8("Çizim düzlemi"));
     if (fresh) m_view->setTool(ModelView::Line);
+}
+
+std::vector<int> ModelWorkspace::planesBefore(int id) const {
+    std::vector<int> o;
+    for (const auto &f : m_model.features) {
+        if (f.id == id) break;
+        if (f.type == MF::RefPlane && !f.off) o.push_back(f.id);
+    }
+    return o;
+}
+
+bool ModelWorkspace::setBase(int plane) {
+    MF *f = cur();
+    if (!f) return false;
+    if (plane >= 100) {
+        const auto l = planesBefore(f->id);
+        if (std::find(l.begin(), l.end(), plane - 100) == l.end()) {
+            note(tr8("Bu düzlem ağaçta bu adımdan sonra geliyor."), true);
+            return false;
+        }
+        f->p[QStringLiteral("pf")] = plane - 100;
+    } else {
+        f->p.remove(QStringLiteral("pf"));
+        f->p[QStringLiteral("plane")] = plane;
+    }
+    f->p.remove(QStringLiteral("face"));
+    if (f->type != MF::SketchF) rebuildSoon();
+    return true;
 }
 
 bool ModelWorkspace::accept() {
@@ -1363,6 +1506,9 @@ void ModelWorkspace::refreshPick() {
         case MF::Draft:
         case MF::Electrode:
         case MF::RemoveFaces: p = ModelView::PickFaces; break;
+        case MF::RefPlane: p = f->integer("kind") == 1 ? ModelView::PickAny : ModelView::PickFaces; break;
+        case MF::Helix:
+        case MF::Wrap: p = ModelView::PickFaces; break;
         case MF::Fillet:
         case MF::Chamfer: p = ModelView::PickEdges; break;
         default: p = ModelView::PickNone;
@@ -1465,6 +1611,7 @@ void ModelWorkspace::onPicked(int face, int edge, QVector3D p, bool add) {
         const ModelFace &k = m_model.faces()[size_t(face)];
         if (k.kind != ModelFace::Plane) return note(tr8("Çizim için düz bir yüzey seç."), true);
         f->p[QStringLiteral("face")] = k.ref.toJson();
+        f->p.remove(QStringLiteral("pf"));
         f->p[QStringLiteral("offset")] = 0;
         const bool fresh = f->sketch.empty();
         beginSketchEdit(f->id);
@@ -1527,6 +1674,58 @@ void ModelWorkspace::onPicked(int face, int edge, QVector3D p, bool add) {
     case MF::Standard:
         if (face >= 0) addHole(face, p);
         break;
+    case MF::RefPlane: {
+        const int kind = f->integer("kind");
+        if (kind == 2) {
+            if (face < 0) return;
+            QJsonArray a = f->p[QStringLiteral("pts3")].toArray();
+            if (a.size() >= 3) a = QJsonArray();
+            QJsonArray q;
+            for (float v : {p.x(), p.y(), p.z()}) q.append(std::round(double(v) * 1e4) / 1e4);
+            a.append(q);
+            f->p[QStringLiteral("pts3")] = a;
+        } else if (edge >= 0) {
+            const ModelEdge &e = m_model.edges()[size_t(edge)];
+            if (e.kind != ModelEdge::Line) return note(tr8("Düzlem düz bir kenarın çevresinde döner."), true);
+            f->p[QStringLiteral("edge")] = e.ref.toJson();
+        } else if (face >= 0) {
+            const ModelFace &k = m_model.faces()[size_t(face)];
+            if (k.kind != ModelFace::Plane) return note(tr8("Düz bir yüzeye tıkla."), true);
+            f->p[QStringLiteral("face")] = k.ref.toJson();
+            f->p.remove(QStringLiteral("pf"));
+        } else return;
+        rebuildSoon();
+        buildPanel();
+        break;
+    }
+    case MF::Helix: {
+        if (face < 0 || f->integer("sketch")) return;
+        const ModelFace &k = m_model.faces()[size_t(face)];
+        if (k.ref.key.startsWith(own)) return;
+        if (k.kind != ModelFace::Plane) return note(tr8("Helisin başlayacağı düz yüzeye tıkla."), true);
+        f->p[QStringLiteral("face")] = k.ref.toJson();
+        f->p.remove(QStringLiteral("pf"));
+        // Daireye tıklandıysa merkezine oturur
+        Frame fr;
+        if (m_model.frame(*f, fr)) {
+            const QPointF q = fr.to2d({p.x(), p.y(), p.z()});
+            for (const ModelEdge &e : m_model.edges())
+                if (e.kind == ModelEdge::Circle && (e.center.q() - p).length() < 1e-3f) f->p[QStringLiteral("cx")] = std::round(q.x() * 1e3) / 1e3, f->p[QStringLiteral("cy")] = std::round(q.y() * 1e3) / 1e3;
+        }
+        rebuildSoon();
+        buildPanel();
+        break;
+    }
+    case MF::Wrap: {
+        if (face < 0) return;
+        const ModelFace &k = m_model.faces()[size_t(face)];
+        if (k.ref.key.startsWith(own)) return note(tr8("Bu yüzeyi bu adımın kendisi oluşturdu."), true);
+        if (k.kind != ModelFace::Cylinder) return note(tr8("Silindir bir yüzeye tıkla."), true);
+        f->p[QStringLiteral("face")] = k.ref.toJson();
+        rebuildSoon();
+        buildPanel();
+        break;
+    }
     default: break;
     }
 }
@@ -1729,6 +1928,17 @@ void ModelWorkspace::buildPanel() {
             sketchCombo("sketch", tr8("Kesit"));
             sketchCombo("path", tr8("Yol"));
             break;
+        case MF::RefPlane: refPlanePanel(*f); break;
+        case MF::Helix: helixPanel(*f); break;
+        case MF::Wrap: wrapPanel(*f); break;
+        case MF::Rib:
+            section(tr8("Çizgi"));
+            sketchCombo("sketch", tr8("Çizim"));
+            section(tr8("Kaburga"));
+            param(tr8("Kalınlık"), "t", 5, tr8("mm"));
+            combo(tr8("Kalınlık yönü"), {tr8("İki yana eşit"), tr8("Bir yana"), tr8("Öbür yana")}, f->integer("side"), [this](int i) { setParam("side", i); });
+            toggle(tr8("Ters yön"), f->flag("rev"), [this](bool b) { setParam("rev", b); }, tr8("Çizginin öbür tarafını doldurur"));
+            break;
         case MF::Loft: {
             opSeg();
             section(tr8("Çizimler (sırayla)"));
@@ -1907,7 +2117,12 @@ void ModelWorkspace::buildPanel() {
 
 void ModelWorkspace::sketchCombo(const char *key, const QString &label) {
     QStringList l;
-    const auto ids = sketchesBefore(m_edit);
+    auto ids = sketchesBefore(m_edit);
+    if (qstrcmp(key, "path") == 0)  // helis de yol olur
+        for (const auto &x : m_model.features) {
+            if (x.id == m_edit) break;
+            if (x.type == MF::Helix) ids.push_back(x.id);
+        }
     int at = -1;
     for (size_t i = 0; i < ids.size(); ++i) {
         l << m_model.find(ids[i])->name;
@@ -1920,7 +2135,7 @@ void ModelWorkspace::sketchCombo(const char *key, const QString &label) {
         if (qstrcmp(key, "sketch") == 0) {
             f->p[QStringLiteral("regions")] = QJsonArray();
             const auto rg = m_model.regions(m_model.find(ids[size_t(i)])->sketch);
-            if (!rg.empty()) f->p[QStringLiteral("regions")] = QJsonArray{rg[0].toJson()};
+            if (!rg.empty() && f->type != MF::Wrap && f->type != MF::Rib) f->p[QStringLiteral("regions")] = QJsonArray{rg[0].toJson()};
         }
         rebuild();
         refreshRegions();
@@ -1956,6 +2171,126 @@ void ModelWorkspace::refList(const char *key, bool face) {
         rebuildSoon();
         QTimer::singleShot(0, this, &ModelWorkspace::buildPanel);
     });
+}
+
+void ModelWorkspace::baseCombo(const QString &label) {
+    const MF *f = cur();
+    QStringList l{tr8("Üst düzlem"), tr8("Ön düzlem"), tr8("Yan düzlem")};
+    std::vector<int> code{0, 1, 2};
+    int at = f->integer("plane");
+    for (int id : planesBefore(m_edit)) {
+        if (id == f->integer("pf")) at = int(code.size());
+        code.push_back(100 + id);
+        l << m_model.find(id)->name;
+    }
+    if (f->p.contains(QStringLiteral("face"))) {
+        at = int(code.size());
+        code.push_back(-1);
+        l << faceText(ModelRef::fromJson(f->p[QStringLiteral("face")].toObject()));
+    }
+    combo(label, l, at, [this, code](int i) {
+        if (i < 0 || i >= int(code.size()) || code[size_t(i)] < 0) return;
+        if (setBase(code[size_t(i)])) QTimer::singleShot(0, this, &ModelWorkspace::buildPanel);
+    }, tr8("Modelde düz bir yüzeye ya da düzleme tıklayarak da seçilir"));
+}
+
+void ModelWorkspace::refPlanePanel(MF &f) {
+    const int kind = f.integer("kind");
+    segments({tr8("Paralel"), tr8("Açılı"), tr8("Üç nokta")}, kind, [this](int i) {
+        setParam("kind", i, true);
+        if (i == 1) setParam("offset", 0);
+        refreshPick();
+    });
+    if (kind == 2) {
+        section(tr8("Noktalar"));
+        const QJsonArray a = f.p[QStringLiteral("pts3")].toArray();
+        const char *ax[] = {"X", "Y", "Z"};
+        for (int i = 0; i < a.size(); ++i)
+            for (int k = 0; k < 3; ++k)
+                number(tr8("%1. nokta %2").arg(i + 1).arg(tr8(ax[k])), a[i].toArray()[k].toDouble(), tr8("mm"), [this, i, k](double v) {
+                    QJsonArray a = cur()->p[QStringLiteral("pts3")].toArray(), q = a[i].toArray();
+                    q[k] = v;
+                    a[i] = q;
+                    setParam("pts3", a);
+                });
+        if (!a.isEmpty()) button(tr8("Noktaları temizle"), QStringLiteral("eraser"), [this] { setParam("pts3", QJsonArray(), true); });
+    } else {
+        section(tr8("Temel"));
+        baseCombo(tr8("Düzlem"));
+        if (kind == 0) param(tr8("Uzaklık"), "offset", 0, tr8("mm"));
+        else {
+            const QJsonObject e = f.p[QStringLiteral("edge")].toObject();
+            QStringList l{tr8("Düzlemin X ekseni"), tr8("Düzlemin Y ekseni")};
+            if (!e.isEmpty()) l << edgeText(ModelRef::fromJson(e));
+            combo(tr8("Çevresinde"), l, !e.isEmpty() ? 2 : f.integer("hinge", 1) - 1, [this](int i) {
+                if (i > 1) return;
+                cur()->p.remove(QStringLiteral("edge"));
+                setParam("hinge", i + 1, true);
+            }, tr8("Modelde düz bir kenara tıklayarak da seçilir"));
+            param(tr8("Açı"), "angle", 45, QStringLiteral("°"));
+        }
+    }
+    toggle(tr8("Yüzünü ters çevir"), f.flag("rev"), [this](bool b) { setParam("rev", b); }, tr8("Çizimin öne bakan yüzü değişir"));
+}
+
+void ModelWorkspace::helixPanel(MF &f) {
+    section(tr8("Yeri"));
+    QStringList l{tr8("Ölçüyle")};
+    std::vector<int> ids{0};
+    int at = 0;
+    for (int s : sketchesBefore(m_edit)) {
+        const auto &en = m_model.find(s)->sketch.ents;
+        if (std::none_of(en.begin(), en.end(), [](const auto &e) { return !Sketch::reserved(e.first) && e.second.type == SkEntity::Circle; })) continue;
+        if (s == f.integer("sketch")) at = int(ids.size());
+        ids.push_back(s);
+        l << m_model.find(s)->name;
+    }
+    combo(tr8("Daire"), l, at, [this, ids](int i) {
+        setParam("sketch", ids[size_t(std::max(0, i))], true);
+        refreshPick();
+    }, tr8("Çizimdeki dairenin çevresinde ya da ölçü yazarak"));
+    if (!at) {
+        baseCombo(tr8("Düzlem"));
+        param(tr8("Çap"), "dia", 20, tr8("mm"));
+        param(tr8("Merkez X"), "cx", 0, tr8("mm"));
+        param(tr8("Merkez Y"), "cy", 0, tr8("mm"));
+    }
+    section(tr8("Helis"));
+    param(tr8("Adım"), "pitch", 5, tr8("mm"), tr8("Bir turda ilerleme"));
+    param(tr8("Tur sayısı"), "turns", 5, QString());
+    number(tr8("Boy"), f.num("pitch", 5) * f.num("turns", 5), tr8("mm"), [this](double v) {
+        const double p = cur()->num("pitch", 5);
+        if (v > 0 && p > 0) setParam("turns", v / p, true);
+    }, tr8("Yazınca tur sayısı buna göre değişir"));
+    param(tr8("Başlangıç açısı"), "a0", 0, QStringLiteral("°"));
+    param(tr8("Koniklik"), "taper", 0, QStringLiteral("°"), tr8("Artı: yukarı doğru genişler"));
+    toggle(tr8("Sol sarım"), f.flag("left"), [this](bool b) { setParam("left", b); });
+    toggle(tr8("Ters yön"), f.flag("rev"), [this](bool b) { setParam("rev", b); });
+    section(tr8("Yay"));
+    const bool wire = f.num("wire") > 0;
+    toggle(tr8("Yay teli yap"), wire, [this](bool b) {
+        const double w = std::max(0.1, std::round(cur()->num("pitch", 5) * 4) / 10);
+        setParam("wire", b ? w : 0.0, true);
+    }, tr8("Kapalıyken yalnız eğri: Süpür komutunda yol olarak seçilir"));
+    if (wire) {
+        param(tr8("Tel çapı"), "wire", 2, tr8("mm"));
+        segments({tr8("Ekle"), tr8("Çıkar"), tr8("Yeni gövde")}, f.integer("op"), [this](int i) { setParam("op", i, true); });
+    }
+}
+
+void ModelWorkspace::wrapPanel(MF &f) {
+    const bool cut = f.integer("op") == MF::Cut;
+    segments({tr8("Kabartma"), tr8("Oyma")}, cut ? 1 : 0, [this](int i) { setParam("op", i, true); });
+    section(tr8("Sarılacak şekil"));
+    sketchCombo("sketch", tr8("Çizim"));
+    section(tr8("Silindir"));
+    const QJsonObject k = f.p[QStringLiteral("face")].toObject();
+    auto *l = new QLabel(k.isEmpty() ? tr8("Modelde silindir yüzeye tıkla") : faceText(ModelRef::fromJson(k)));
+    l->setObjectName(QStringLiteral("modelLabel"));
+    m_form->addWidget(l);
+    section(tr8("Ölçü"));
+    param(cut ? tr8("Derinlik") : tr8("Yükseklik"), "t", 1, tr8("mm"));
+    toggle(tr8("Arka yüze"), f.flag("rev"), [this](bool b) { setParam("rev", b); }, tr8("Silindirin öbür tarafına sarar"));
 }
 
 void ModelWorkspace::extrudePanel(MF &f) {
@@ -2304,7 +2639,7 @@ void ModelWorkspace::patternPanel(MF &f) {
     ids.push_back(0);
     for (const auto &x : m_model.features) {
         if (x.id == f.id) break;
-        if (x.type == MF::Extrude || x.type == MF::Revolve || x.type == MF::Hole || x.type == MF::Sweep || x.type == MF::Loft || x.type == MF::Block || x.type == MF::Cylinder || x.type == MF::Pattern || x.type == MF::Mirror || x.type == MF::Import || x.type == MF::Standard || x.type == MF::Gear) {
+        if (x.type == MF::Extrude || x.type == MF::Revolve || x.type == MF::Hole || x.type == MF::Sweep || x.type == MF::Loft || x.type == MF::Block || x.type == MF::Cylinder || x.type == MF::Pattern || x.type == MF::Mirror || x.type == MF::Import || x.type == MF::Standard || x.type == MF::Gear || x.type == MF::Rib || x.type == MF::Wrap || (x.type == MF::Helix && x.num("wire") > 0)) {
             l << x.name;
             ids.push_back(x.id);
         }
@@ -2351,7 +2686,7 @@ void ModelWorkspace::sketchPanel() {
         h->setContentsMargins(0, 0, 0, 0);
         h->setSpacing(6);
         const bool face = f.p.contains(QStringLiteral("face"));
-        const int at = m_choosing ? -1 : face ? 3 : f.integer("plane");
+        const int at = m_choosing ? -1 : face ? 3 : f.integer("pf") ? 4 : f.integer("plane");
         const char *n[] = {"Üst", "Ön", "Yan", "Yüzey"};
         for (int i = 0; i < 4; ++i) {
             auto *b = new QPushButton(tr8(n[i]));
@@ -2363,6 +2698,18 @@ void ModelWorkspace::sketchPanel() {
             h->addWidget(b, 1);
         }
         m_form->addWidget(w);
+    }
+    if (const auto pl = planesBefore(f.id); !pl.empty()) {
+        QStringList l{tr8("Ana düzlem ya da yüzey")};
+        int at = 0;
+        for (int id : pl) {
+            if (id == f.integer("pf") && !f.p.contains(QStringLiteral("face"))) at = int(l.size());
+            l << m_model.find(id)->name;
+        }
+        combo(tr8("Düzlem adımı"), l, at, [this, pl](int i) {
+            const int p = i > 0 ? 100 + pl[size_t(i - 1)] : 0;
+            QTimer::singleShot(0, this, [this, p] { setPlane(p); });
+        });
     }
     if (m_choosing) return;
     number(tr8("Düzlem kayması"), f.num("offset"), tr8("mm"), [this](double v) {
@@ -2505,7 +2852,9 @@ void ModelWorkspace::refreshDims() {
     static const std::map<int, std::vector<K>> keys = {
         {MF::Extrude, {{"h", "Yükseklik", "mm", 10}, {"draft", "Eğim açısı", "°", 0}}}, {MF::Revolve, {{"angle", "Açı", "°", 360}}}, {MF::Hole, {{"dia", "Çap", "mm", 10}, {"depth", "Derinlik", "mm", 20}}},
         {MF::Shell, {{"t", "Et kalınlığı", "mm", 3}}}, {MF::Draft, {{"angle", "Açı", "°", 1}}}, {MF::Block, {{"w", "En (X)", "mm", 100}, {"d", "Boy (Y)", "mm", 60}, {"h", "Yükseklik (Z)", "mm", 30}}},
-        {MF::Cylinder, {{"dia", "Çap", "mm", 50}, {"h", "Boy", "mm", 40}}}};
+        {MF::Cylinder, {{"dia", "Çap", "mm", 50}, {"h", "Boy", "mm", 40}}},
+        {MF::RefPlane, {{"offset", "Uzaklık", "mm", 0}, {"angle", "Açı", "°", 45}}}, {MF::Helix, {{"dia", "Çap", "mm", 20}, {"pitch", "Adım", "mm", 5}, {"turns", "Tur sayısı", "", 5}, {"wire", "Tel çapı", "mm", 0}}},
+        {MF::Rib, {{"t", "Kalınlık", "mm", 5}}}, {MF::Wrap, {{"t", "Derinlik", "mm", 1}}}};
     for (const auto &f : m_model.features) {
         const int id = f.id;
         if (f.type == MF::SketchF) {
@@ -2532,6 +2881,8 @@ void ModelWorkspace::refreshDims() {
             if (f.type == MF::Extrude && k.key == QByteArray("h") && f.integer("end") != 0) continue;
             if (f.type == MF::Extrude && k.key == QByteArray("draft") && f.num("draft") == 0) continue;
             if (f.type == MF::Hole && k.key == QByteArray("depth") && f.flag("through")) continue;
+            if (f.type == MF::RefPlane && f.integer("kind") != (k.key == QByteArray("angle") ? 1 : 0)) continue;
+            if (f.type == MF::Helix && ((k.key == QByteArray("dia") && f.integer("sketch")) || (k.key == QByteArray("wire") && f.num("wire") <= 0))) continue;
             if (!head) section(f.name);
             head = true;
             const bool deep = f.type == MF::Extrude && k.key == QByteArray("h") && f.integer("op") == MF::Cut;
@@ -2572,7 +2923,8 @@ void ModelWorkspace::refreshNote() {
     if (e != m_model.errors.end() && !m_timer->isActive()) {
         // Henüz seçim yapılmadıysa hata değil, ne yapılacağı yazılır
         const bool empty = ((f->type == MF::Fillet || f->type == MF::Chamfer) && f->p[QStringLiteral("items")].toArray().isEmpty()) || ((f->type == MF::Hole || f->type == MF::Standard) && f->p[QStringLiteral("pts")].toArray().isEmpty()) ||
-                           ((f->type == MF::Shell || f->type == MF::Draft || f->type == MF::RemoveFaces || f->type == MF::Electrode) && f->refs("faces").empty()) || m_pickTo;
+                           ((f->type == MF::Shell || f->type == MF::Draft || f->type == MF::RemoveFaces || f->type == MF::Electrode) && f->refs("faces").empty()) || m_pickTo ||
+                           (f->type == MF::Wrap && !f->p.contains(QStringLiteral("face"))) || (f->type == MF::RefPlane && f->integer("kind") == 2 && f->p[QStringLiteral("pts3")].toArray().size() < 3);
         if (!empty) return note(e->second, true);
     }
     if (const auto w = m_model.notes.find(f->id); w != m_model.notes.end()) return note(w->second, true);
@@ -2591,6 +2943,13 @@ void ModelWorkspace::refreshNote() {
         return note(tr8("En küçük radüs R%1: iç köşedeyse son paso için en fazla Ø%2 küre takım gerekir.").arg(num(r, 2), num(2 * r, 2)));
     }
     case MF::Chamfer: return note(tr8("Modelde kenarlara tıkla. 45° pah açılır."));
+    case MF::RefPlane: {
+        const int k = f->integer("kind");
+        return note(k == 0 ? tr8("Düz bir yüzeye ya da düzleme tıkla, uzaklığı yaz.") : k == 1 ? tr8("Önce düz bir yüzeye, sonra döneceği kenara tıkla.") : tr8("Köşelere ya da daire merkezlerine tıkla: %1 / 3 nokta. Noktalar sonradan parçayla birlikte kaymaz.").arg(f->p[QStringLiteral("pts3")].toArray().size()));
+    }
+    case MF::Helix: return note(f->num("wire") > 0 ? tr8("Tel çapı adımdan küçük olmalı.") : tr8("Eğriyi Süpür komutunda Yol olarak seç. Kesiti eğrinin başladığı yere çiz."));
+    case MF::Rib: return note(tr8("Çizgi duvarlara tam değmese de olur, kendiliğinden uzar. Boş tarafı doldurmuyorsa Ters yön'ü aç."));
+    case MF::Wrap: return note(f->p.contains(QStringLiteral("face")) ? tr8("Çizimdeki genişlik silindirin çevresinde aynı kalır.") : tr8("Sarılacak silindir yüzeye tıkla."));
     case MF::Shell: return note(tr8("Açık kalacak yüzeylere tıkla; içi verilen et kalınlığı kalacak kadar boşalır."));
     case MF::Draft: return note(tr8("Eğim verilecek dik duvarlara tıkla."));
     case MF::RemoveFaces: return note(tr8("Kapatılacak deliğin, cebin ya da radüsün içine tıkla; bütün yüzeyleri birlikte seçilir."));
@@ -2825,6 +3184,53 @@ void ModelWorkspace::buildCover() {
 }
 
 void ModelWorkspace::buildDemo(int stage) {
+    if (stage >= 13 && stage <= 16) {  // 13 kaburga, 14 yüzeye sar, 15 yay, 16 açılı düzlem; pencere açık kalır
+        load({});
+        const auto put = [&](Command c, std::initializer_list<std::pair<const char *, double>> v) {
+            start(c);
+            for (const auto &k : v) cur()->p[tr8(k.first)] = k.second;
+            rebuild();
+            buildPanel();
+        };
+        const auto sketch = [&](int plane, auto draw) {
+            m_view->planeSel = plane;
+            newSketch();
+            draw(m_model.find(m_edit)->sketch);
+            m_view->sketchReset();
+            accept();
+        };
+        if (stage == 15) put(CHelix, {{"dia", 30}, {"pitch", 7}, {"turns", 7}, {"wire", 3.5}});
+        else {
+            put(CBlock, {{"w", 130}, {"d", 80}, {"h", 14}});
+            accept();
+            put(CCylinder, {{"dia", 50}, {"h", 56}, {"x", -25}, {"z", 14}});
+            accept();
+            sketch(1, [](Sketch &k) { k.addLine({6, 56}, {44, 20}); });
+            put(CRib, {{"t", 8}});
+            if (stage > 13) {
+                accept();
+                sketch(1, [](Sketch &k) { k.addText(k.addPoint({-42, 38}), QStringLiteral("FURCAM"), 8); });
+                put(CWrap, {{"t", 1.2}});
+                for (const ModelFace &x : m_model.faces())
+                    if (x.kind == ModelFace::Cylinder && std::abs(x.radius - 25) < 1e-6) cur()->p[QStringLiteral("face")] = x.ref.toJson();
+                rebuild();
+                buildPanel();
+            }
+            if (stage == 16) {
+                accept();
+                put(CRefPlane, {{"kind", 1}, {"angle", 40}});
+                for (const ModelFace &x : m_model.faces())
+                    if (x.kind == ModelFace::Plane && x.normal.z > 0.99 && std::abs(x.center.z - 14) < 1e-6) cur()->p[QStringLiteral("face")] = x.ref.toJson();
+                for (const ModelEdge &x : m_model.edges())
+                    if (x.kind == ModelEdge::Line && std::abs(x.ref.p.x - 65) < 1e-6 && std::abs(x.ref.p.z - 14) < 1e-6) cur()->p[QStringLiteral("edge")] = x.ref.toJson();
+                rebuild();
+                buildPanel();
+            }
+        }
+        m_view->setView(Viewer::View::Iso);
+        m_view->fitModel();
+        return;
+    }
     if (stage == 8) {  // sabit plaka: kolonlar, iticiler, cıvatalar
         load({});
         const auto put = [&](Command c, moldparts::Kind k, int size, double z, std::initializer_list<QPointF> at, std::initializer_list<std::pair<const char *, double>> more) {
@@ -3202,6 +3608,27 @@ bool ModelWorkspace::selfTest(QString *why) {
     if (std::abs(m_model.exactBounds().size().x() - 188) > 0.05) return bad(tr8("geri al"));
     redo();
     if (std::abs(m_model.exactBounds().size().x() - 218) > 0.05) return bad(tr8("yinele"));
+    // Kaburga, yüzeye sar, yay, düzlem: kurulur, geri alınır, yinelenir; düzleme çizim açılır
+    for (int k = 13; k <= 16; ++k) {
+        const QJsonObject was = m_model.toJson();
+        buildDemo(k);
+        const auto err = [&] { return m_model.errors.empty() ? QString() : m_model.errors.begin()->second; };
+        if (!accept() || !m_model.errors.empty() || m_model.bodyCount() != 1) return bad(tr8("yeni komut %1: %2 gövde %3").arg(k).arg(m_model.bodyCount()).arg(err()));
+        const double v = m_model.volume();
+        const size_t n = m_model.features.size();
+        undo();
+        if (m_model.features.size() != n - 1 || (k < 16 && std::abs(m_model.volume() - v) < 1)) return bad(tr8("yeni komut %1: geri al").arg(k));
+        redo();
+        if (m_model.features.size() != n || std::abs(m_model.volume() - v) > 1e-3) return bad(tr8("yeni komut %1: yinele").arg(k));
+        if (k == 16) {
+            const int pl = m_model.features.back().id;
+            m_mark = pl;
+            newSketch();
+            if (!isSketching() || cur()->integer("pf") != pl || std::abs(std::abs(m_view->frame().n.z) - std::cos(40 * M_PI / 180)) > 1e-6) return bad(tr8("düzleme çizim"));
+            cancel();
+        }
+        load(was);
+    }
     // Geri alma çubuğu, malzeme ve ölçü listesi: hepsi geri alınıp yinelenir
     {
         const int all = int(m_model.features.size());
@@ -3224,6 +3651,19 @@ bool ModelWorkspace::selfTest(QString *why) {
         setTab(0);
     }
     // Pencereler: hepsi açılıp Vazgeç ile iz bırakmadan kapanır
+    {   // Kaburga ve Yüzeye sar boşta duran çizim ister
+        m_view->planeSel = 1;
+        newSketch();
+        m_model.find(m_edit)->sketch.addLine({0, 60}, {20, 40});
+        m_view->sketchReset();
+        accept();
+        m_view->planeSel = 1;
+        newSketch();
+        m_model.find(m_edit)->sketch.addCircle(m_model.find(m_edit)->sketch.addPoint({0, 10}), 4);
+        m_view->sketchReset();
+        accept();
+        load(m_model.toJson());
+    }
     const QJsonObject doc = m_model.toJson();
     for (int c = 0; c < CSketch; ++c) {
         start(Command(c));
