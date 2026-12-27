@@ -47,7 +47,8 @@ void MainWindow::buildModelPage() {
     k->addCard(m_modeler->command(W::CSketch));
     k->addSeparator();
     const std::vector<std::vector<W::Command>> cards = {{W::CExtrude, W::CCut, W::CRevolve, W::CSweep, W::CLoft},
-                                                        {W::CHole, W::CFillet, W::CChamfer, W::CShell, W::CDraft},
+                                                        {W::CHole, W::CFillet, W::CChamfer, W::CShell, W::CDraft, W::CRib, W::CWrap},
+                                                        {W::CRefPlane, W::CHelix},
                                                         {W::CPattern, W::CMirror, W::CCombine},
                                                         {W::CBlock, W::CCylinder, W::CRemoveFaces, W::CTransform}};
     for (size_t i = 0; i < cards.size(); ++i) {

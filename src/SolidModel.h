@@ -44,7 +44,8 @@ struct ModelRef {
 struct ModelFeature {
     enum Type {
         SketchF, Extrude, Revolve, Sweep, Loft, Hole, Fillet, Chamfer, Shell, Draft, Pattern, Mirror, Combine, Transform,
-        Block, Cylinder, Import, RemoveFaces, Mold, Standard, Gear, Electrode, TypeCount
+        Block, Cylinder, Import, RemoveFaces, Mold, Standard, Gear, Electrode,
+        RefPlane, Helix, Rib, Wrap, TypeCount
     };
     enum Op { Add, Cut, NewBody };
     int id = 0;
@@ -139,6 +140,7 @@ public:
 
     std::vector<SketchRegion> regions(const Sketch &s) const;
     bool frame(const ModelFeature &f, Frame &out) const;    // çizimin / deliğin düzlemi
+    std::vector<QVector3D> curve(int id) const;             // helis eğrisi (ekran için); yoksa boş
     static Frame planeFrame(int plane, double offset);      // 0 üst, 1 ön, 2 yan
     static Frame faceFrame(const ModelFace &f);
 

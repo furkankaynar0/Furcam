@@ -201,6 +201,7 @@ QWidget *ModelWorkspace::buildPanelBar() {
 }
 
 void ModelWorkspace::refreshTree() {
+    m_view->refSel = m_edit ? m_edit : m_mark;
     if (!m_tree) return;
     const int scroll = m_treeScroll ? m_treeScroll->verticalScrollBar()->value() : 0;
     while (QLayoutItem *i = m_tree->takeAt(0)) {
@@ -286,18 +287,19 @@ void ModelWorkspace::refreshTree() {
         m_tree->addWidget(b);
     };
     auto add = [&](const MF &f, int level) {
-        const bool sk = f.type == MF::SketchF, err = m_model.errors.count(f.id) > 0;
+        const bool sk = f.type == MF::SketchF, guide = isGuide(f), err = m_model.errors.count(f.id) > 0;
         const int at = m_model.indexOf(f.id), id = f.id;
         QString name = f.name;
         if (sk && !f.sketch.empty() && f.sketch.freedom() > 0) name.prepend(QStringLiteral("(-) "));
         auto *w = put(new TreeRow(err ? art::line(QStringLiteral("triangle-alert"), currentTheme().ribbon.warn) : featureIcon(f), name, subtitle(f), level,
-                                  !under.count(id) ? TreeRow::None : m_shut.count(id) ? TreeRow::Plus : TreeRow::Minus, id == m_edit || id == m_mark, at >= stop || (sk ? !sketchShown(f) : f.off), err));
+                                  !under.count(id) ? TreeRow::None : m_shut.count(id) ? TreeRow::Plus : TreeRow::Minus, id == m_edit || id == m_mark, at >= stop || (guide ? !sketchShown(f) : f.off), err));
         w->setToolTip(err ? subtitle(f) : f.sketch.empty() || !name.startsWith(QStringLiteral("(-)")) ? tr8("Tıkla: seç. Çift tıkla: düzenle. Sağ tık: diğer işler") : tr8("(-): çizimin ölçüsü eksik. Çift tıkla: düzenle"));
         w->onClick = [this, id] {
             if (m_edit) return;
             m_view->selection.clear();
             m_view->planeSel = -1;
             m_mark = id;
+            m_view->refSel = id;
             m_view->setAccentFeature(id);
             showContext(mapFromGlobal(QCursor::pos()), CtxFeature);
             QTimer::singleShot(0, this, [this] {
@@ -363,11 +365,11 @@ void ModelWorkspace::toggleFeature(int id) {
     MF *f = m_model.find(id);
     if (!f) return;
     hideContext();
-    const bool sk = f->type == MF::SketchF;
+    const bool sk = isGuide(*f);
     if (sk) f->p[QStringLiteral("show")] = !sketchShown(*f);
     else f->off = !f->off;
     rebuild();
-    commit(sk ? tr8("Çizimi göster / gizle") : tr8("Adımı aç / kapat"));
+    commit(sk ? tr8("Göster / gizle") : tr8("Adımı aç / kapat"));
     refreshTree();
 }
 
@@ -406,7 +408,9 @@ void ModelWorkspace::orient(int i) {
     } else {  // dik bak: seçili yüzey, düzlem ya da açık çizim
         Frame f;
         if (isSketching()) f = m_view->frame();
-        else if (m_view->planeSel >= 0) f = SolidModel::planeFrame(m_view->planeSel, 0);
+        else if (const MF *r = m_model.find(m_mark); r && r->type == MF::RefPlane) {
+            if (!m_model.frame(*r, f)) return;
+        } else if (m_view->planeSel >= 0) f = SolidModel::planeFrame(m_view->planeSel, 0);
         else if (m_view->selection.size() == 1 && m_view->selection[0].face) {
             const int k = m_model.faceIndex(m_view->selection[0].ref);
             if (k < 0 || m_model.faces()[size_t(k)].kind != ModelFace::Plane) return emit message(tr8("Dik bakmak için düz bir yüzey seç."));
@@ -501,7 +505,7 @@ void ModelWorkspace::buildShell() {
         if (!isSketching() && !m_edit) {
             m.addSeparator();
             for (const auto &f : m_model.features)
-                if (f.type == MF::SketchF) item(f.name, sketchShown(f), [this, id = f.id](bool) { toggleFeature(id); });
+                if (isGuide(f)) item(f.name, sketchShown(f), [this, id = f.id](bool) { toggleFeature(id); });
         }
         m.exec(below(b));
     });
@@ -663,11 +667,15 @@ void ModelWorkspace::showContext(QPoint at, Ctx what) {
         add(line("m_cizim"), tr8("Bu düzleme çizim aç"), [this] { newSketch(); });
         add(line("crosshair"), tr8("Düzleme dik bak"), [this] { orient(7); });
     }
+    if (f && what == CtxFeature && f->type == MF::RefPlane) {
+        add(line("m_cizim"), tr8("Bu düzleme çizim aç"), [this] { newSketch(); });
+        add(line("crosshair"), tr8("Düzleme dik bak"), [this] { orient(7); });
+    }
     if (f && what != CtxPlane) {
         add(line("pencil"), tr8("Düzenle: %1").arg(f->name), [this, id] { if (m_model.find(id)) edit(id, false); });
         if (const int s = f->integer("sketch"); s && m_model.find(s)) add(line("pencil-ruler"), tr8("Çizimini düzenle: %1").arg(m_model.find(s)->name), [this, s] { if (m_model.find(s)) edit(s, false); });
         if (what == CtxFeature) {
-            add(line("eye"), f->type == MF::SketchF ? (sketchShown(*f) ? tr8("Çizimi gizle") : tr8("Çizimi göster")) : f->off ? tr8("Adımı aç") : tr8("Adımı kapat (modelde yok sayılır)"), [this, id] { toggleFeature(id); });
+            add(line("eye"), isGuide(*f) ? (sketchShown(*f) ? tr8("Gizle") : tr8("Göster")) : f->off ? tr8("Adımı aç") : tr8("Adımı kapat (modelde yok sayılır)"), [this, id] { toggleFeature(id); });
             add(line("arrow-up"), tr8("Buraya kadar geri sar"), [this, id] { rollTo(m_model.indexOf(id) + 1); });
             add(line("trash-2"), tr8("Sil"), [this, id] {
                 m_mark = 0;

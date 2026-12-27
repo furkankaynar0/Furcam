@@ -1126,6 +1126,161 @@ static void testDrawing() {
     }
 }
 
+// Düzlem, helis, kaburga, yüzeye sar
+static void testWorks() {
+    if (!SolidModel::available()) return;
+    using MF = ModelFeature;
+    auto near = [](double a, double b, double tol) { return std::abs(a - b) <= tol; };
+    auto refOf = [](const SolidModel &m, auto ok) {
+        for (const auto &f : m.faces())
+            if (ok(f)) return f.ref.toJson();
+        return QJsonObject();
+    };
+    auto rect = [](Sketch &s, double x, double y, double w, double h) {
+        const int a = s.addPoint({x, y}), b = s.addPoint({x + w, y}), c = s.addPoint({x + w, y + h}), d = s.addPoint({x, y + h});
+        s.addLine(a, b), s.addLine(b, c), s.addLine(c, d), s.addLine(d, a);
+    };
+    auto why = [](const SolidModel &m) { return m.errors.empty() ? std::string() : m.errors.begin()->second.toStdString(); };
+    // ---- Düzlem ----
+    {
+        SolidModel m;
+        m.add(feat(MF::Block, {{"w", 60}, {"d", 40}, {"h", 20}}));
+        CHECK(m.rebuild());
+        MF pl = feat(MF::RefPlane, {{"kind", 0}, {"offset", 15}});
+        pl.p[QStringLiteral("face")] = refOf(m, [](const ModelFace &f) { return f.normal.z > 0.99; });
+        const int p1 = m.add(pl);
+        MF sk = feat(MF::SketchF, {{"pf", p1}});
+        rect(sk.sketch, -5, -5, 10, 10);
+        const int s1 = m.add(sk);
+        m.add(feat(MF::Extrude, {{"sketch", s1}, {"h", 5}, {"op", MF::NewBody}}));
+        CHECK(m.rebuild());
+        CHECK(m.bodyCount() == 2 && near(m.exactBounds().max.z(), 40, 1e-3));
+        m.features[0].p[QStringLiteral("h")] = 30;   // blok uzayınca düzlem ve şekil birlikte kalkar
+        CHECK(m.rebuild() && near(m.exactBounds().max.z(), 50, 1e-3));
+        // Üst kenardan 30 derece
+        MF an = feat(MF::RefPlane, {{"kind", 1}, {"angle", 30}});
+        an.p[QStringLiteral("face")] = refOf(m, [](const ModelFace &f) { return f.normal.z > 0.99 && f.area > 1000; });
+        for (const auto &e : m.edges())
+            if (e.kind == ModelEdge::Line && near(e.ref.p.z, 30, 1e-6) && near(e.ref.p.x, 30, 1e-6)) an.p[QStringLiteral("edge")] = e.ref.toJson();
+        CHECK(an.p.contains(QStringLiteral("edge")));
+        const int p2 = m.add(an);
+        CHECK(m.rebuild());
+        Frame fr;
+        CHECK(m.frame(*m.find(p2), fr));
+        CHECK(near(std::abs(fr.n.z), std::cos(30 * M_PI / 180), 1e-9) && near((Vec3{30, 7, 30} - fr.o).dot(fr.n), 0, 1e-6));
+        CHECK(near(fr.x.cross(fr.y).dot(fr.n), 1, 1e-9));
+        // Üç nokta
+        QJsonArray pts;
+        for (const Vec3 &v : {Vec3{0, 0, 0}, Vec3{10, 0, 10}, Vec3{0, 10, 0}}) {
+            QJsonArray q;
+            q.append(v.x), q.append(v.y), q.append(v.z);
+            pts.append(q);
+        }
+        MF tri = feat(MF::RefPlane, {{"kind", 2}});
+        tri.p[QStringLiteral("pts3")] = pts;
+        const int p3 = m.add(tri);
+        CHECK(m.rebuild() && m.frame(*m.find(p3), fr) && near(fr.n.z, std::sqrt(0.5), 1e-9) && near((Vec3{10, 0, 10} - fr.o).dot(fr.n), 0, 1e-9));
+        CHECK(near(fr.x.cross(fr.y).dot(fr.n), 1, 1e-9));
+        SolidModel b;
+        CHECK(b.fromJson(m.toJson()) && b.rebuild() && near(b.volume(), m.volume(), 1e-6));
+        CHECK(m.dependents(p1).size() == 1);
+        m.remove(p1);
+        CHECK(!m.rebuild() && m.errors.count(s1));
+    }
+    // ---- Helis, yay, helis boyunca süpürme ----
+    {
+        SolidModel m;
+        const int h = m.add(feat(MF::Helix, {{"dia", 30}, {"pitch", 8}, {"turns", 6}, {"wire", 4}}));
+        const bool ok = m.rebuild();
+        if (!ok) std::fprintf(stderr, "yay: %s\n", why(m).c_str());
+        CHECK(ok);
+        const double len = 6 * std::hypot(M_PI * 30, 8), v = len * M_PI * 4;
+        std::printf("yay: %.1f, beklenen %.1f mm3\n", m.volume(), v);
+        CHECK(near(m.volume(), v, v * 0.005));
+        CHECK(m.curve(h).size() > 200 && near(m.curve(h).back().z(), 48, 1e-3));
+        m.features[0].p[QStringLiteral("left")] = true;
+        CHECK(m.rebuild() && near(m.volume(), v, v * 0.005));
+        const auto lc = m.curve(h);
+        CHECK(lc[6].y() < 0);  // sol sarım: saat yönünde
+        m.features[0].p[QStringLiteral("taper")] = 10;
+        CHECK(m.rebuild() && near(std::hypot(m.curve(h).back().x(), m.curve(h).back().y()), 15 + 48 * std::tan(10 * M_PI / 180), 1e-3));
+        m.features[0].p[QStringLiteral("wire")] = 9;
+        CHECK(!m.rebuild());
+        // Vida: silindirden helis boyunca üçgen kesit çıkar
+        SolidModel t;
+        t.add(feat(MF::Cylinder, {{"dia", 20}, {"h", 40}}));
+        MF ci = feat(MF::SketchF, {{"plane", 0}, {"offset", 10}});
+        ci.sketch.addCircle(ci.sketch.addPoint({0, 0}), 10);
+        const int cs = t.add(ci);
+        const int hx = t.add(feat(MF::Helix, {{"sketch", cs}, {"pitch", 5}, {"turns", 4}}));
+        MF se = feat(MF::SketchF, {{"plane", 1}});
+        const int a = se.sketch.addPoint({10.5, 8.5}), b = se.sketch.addPoint({10.5, 11.5}), c = se.sketch.addPoint({8, 10});
+        se.sketch.addLine(a, b), se.sketch.addLine(b, c), se.sketch.addLine(c, a);
+        const int ss = t.add(se);
+        CHECK(t.rebuild());
+        const double before = t.volume();
+        t.add(feat(MF::Sweep, {{"sketch", ss}, {"path", hx}, {"op", MF::Cut}}));
+        const bool cut = t.rebuild();
+        if (!cut) std::fprintf(stderr, "diş: %s\n", why(t).c_str());
+        std::printf("helis boyunca kes: %.1f -> %.1f\n", before, t.volume());
+        CHECK(cut && t.volume() < before - 300 && t.volume() > before - 1000);
+    }
+    // ---- Kaburga ----
+    {
+        SolidModel m;
+        m.add(feat(MF::Block, {{"w", 60}, {"d", 30}, {"h", 10}, {"ref", 0}}));
+        m.add(feat(MF::Block, {{"w", 10}, {"d", 30}, {"h", 50}, {"ref", 0}, {"op", MF::Add}}));
+        CHECK(m.rebuild());
+        const double v0 = m.volume();
+        const Bounds b0 = m.exactBounds();
+        MF sk = feat(MF::SketchF, {{"plane", 1}, {"offset", -(b0.min.y() + b0.max.y()) / 2}});
+        // Duvarın önünden tabanın üstüne eğik çizgi; uçlar duvara değmese de uzar
+        const double wx = b0.min.x() + 10;
+        sk.sketch.addLine({wx + 5, 35}, {wx + 25, 15});
+        const int s1 = m.add(sk);
+        const int r = m.add(feat(MF::Rib, {{"sketch", s1}, {"t", 6}}));
+        const bool ok = m.rebuild();
+        if (!ok) std::fprintf(stderr, "kaburga: %s\n", why(m).c_str());
+        std::printf("kaburga: %.2f, beklenen %.2f\n", m.volume() - v0, 30 * 30 / 2.0 * 6);
+        CHECK(ok && near(m.volume() - v0, 30 * 30 / 2.0 * 6, 0.5) && m.bodyCount() == 1);
+        m.find(r)->p[QStringLiteral("rev")] = true;
+        CHECK(!m.rebuild() && m.errors.count(r));
+        m.find(r)->p[QStringLiteral("rev")] = false;
+        m.find(r)->p[QStringLiteral("side")] = 1;
+        CHECK(m.rebuild() && near(m.volume() - v0, 2700, 0.5));
+        // Yaylı kaburga
+        Sketch &q = m.find(s1)->sketch;
+        q = Sketch();
+        q.addArc(q.addPoint({wx + 30, 40}), q.addPoint({wx, 40}), q.addPoint({wx + 30, 10}));
+        const bool arc = m.rebuild();
+        std::printf("yay kaburga: %.2f %s\n", m.volume() - v0, why(m).c_str());
+        CHECK(arc && near(m.volume() - v0, (900 - 900 * M_PI / 4) * 6, 1));
+    }
+    // ---- Yüzeye sar ----
+    for (int k = 0; k < 6; ++k) {
+        SolidModel m;
+        const bool bore = k == 4, text = k == 5;
+        m.add(feat(MF::Cylinder, {{"dia", bore ? 70 : 40}, {"h", 60}}));
+        if (bore) m.add(feat(MF::Cylinder, {{"dia", 40}, {"h", 60}, {"op", MF::Cut}}));
+        CHECK(m.rebuild());
+        const double v0 = m.volume();
+        MF sk = feat(MF::SketchF, {{"plane", 1}, {"offset", k == 1 ? 25 : 0}});
+        if (text) sk.sketch.addText(sk.sketch.addPoint({-18, 25}), QStringLiteral("FC 8"), 12);
+        else rect(sk.sketch, -8, 20, 20, 10);
+        const int s1 = m.add(sk);
+        const int op = k == 2 || k == 4 || k == 5 ? MF::Cut : MF::Add;
+        MF w = feat(MF::Wrap, {{"sketch", s1}, {"t", 1.5}, {"op", op}, {"rev", k == 3}});
+        w.p[QStringLiteral("face")] = refOf(m, [](const ModelFace &f) { return f.kind == ModelFace::Cylinder && std::abs(f.radius - 20) < 1e-6; });
+        m.add(w);
+        const bool ok = m.rebuild();
+        const double R = 20, o = op == MF::Add || bore ? R + 1.5 : R - 1.5, want = 200 / R * std::abs(o * o - R * R) / 2;
+        std::printf("sar %d: %d %.3f, beklenen %.3f, gövde %d %s\n", k, int(ok), m.volume() - v0, want, m.bodyCount(), why(m).c_str());
+        CHECK(ok && m.bodyCount() == 1);
+        if (!text) CHECK(near(std::abs(m.volume() - v0), want, 0.5));
+        else CHECK(m.volume() < v0 - 100);
+    }
+}
+
 int main(int argc, char **argv) {
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", "offscreen");
     QGuiApplication app(argc, argv);
@@ -1133,6 +1288,7 @@ int main(int argc, char **argv) {
     if (QFontDatabase::addApplicationFont(QStringLiteral(FURCAM_TEST_FONT)) < 0) std::fprintf(stderr, "yazı tipi yüklenemedi: %s\n", FURCAM_TEST_FONT);
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V098")) return testElectrode(), g_fail != 0;
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V097")) return testMoldParts(), g_fail != 0;
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_V115")) return testWorks(), g_fail != 0;
     testExpression();
     testSolver();
     testTangentArm();
@@ -1144,6 +1300,7 @@ int main(int argc, char **argv) {
     testMoldParts();
     testElectrode();
     testDrawing();
+    testWorks();
     if (g_fail) std::fprintf(stderr, "%d hata\n", g_fail);
     else std::printf("Modelleme testleri tamam\n");
     return g_fail ? 1 : 0;
