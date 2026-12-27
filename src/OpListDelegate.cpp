@@ -31,8 +31,8 @@ QString shortTime(double seconds) {
 
 QSize OpListDelegate::sizeHint(const QStyleOptionViewItem &opt, const QModelIndex &ix) const {
     switch (ix.data(oplist::RoleKind).toInt()) {
-    case oplist::Tool: return {120, 32};
-    case oplist::Op: return {120, 38};
+    case oplist::Tool: return {120, 27};
+    case oplist::Op: return {120, 27};
     case oplist::Hint: {
         const int w = opt.widget ? opt.widget->width() - 24 : 220;
         return {120, QFontMetrics(opt.font).boundingRect(0, 0, w, 400, Qt::TextWordWrap, ix.data().toString()).height() + 14};
@@ -47,7 +47,7 @@ void OpListDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const Q
         QStyledItemDelegate::paint(p, opt, ix);
         return;
     }
-    const RibbonColors &c = currentTheme().ribbon;
+    const RibbonColors c = flatColors();
     const bool hover = opt.state & QStyle::State_MouseOver, on = opt.state & QStyle::State_Selected;
     const QString text = ix.data().toString(), tag = ix.data(oplist::RoleTag).toString();
     const QIcon icon = qvariant_cast<QIcon>(ix.data(Qt::DecorationRole));
@@ -63,40 +63,35 @@ void OpListDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const Q
         p->drawText(r.adjusted(8, 6, -8, -6), Qt::TextWordWrap | Qt::AlignTop, text);
     } else if (kind == oplist::Tool) {
         const bool active = ix.data(oplist::RoleActive).toBool();
-        r.adjust(2, 3, -2, -1);
+        r.adjust(0, 0, 0, -1);
+        p->setPen(QPen(c.border, 1));
+        p->drawLine(QPointF(opt.rect.left(), opt.rect.top() + 0.5), QPointF(opt.rect.right(), opt.rect.top() + 0.5));
         if (active || hover || on) {
             p->setPen(Qt::NoPen);
             p->setBrush(active ? c.accentSoft : c.bg);
-            p->drawRoundedRect(r, 6, 6);
+            p->drawRect(r);
         }
-        icon.paint(p, QRect(r.left() + 4, r.top() + 2, 22, r.height() - 4));
-        f.setPixelSize(16);
+        icon.paint(p, QRect(r.left() + 4, r.top() + 4, 18, r.height() - 6));
+        f = opt.font;
+        f.setBold(true);
+        f.setPixelSize(13);
         p->setFont(f);
-        p->setPen(c.accent);
-        const int tw = p->fontMetrics().horizontalAdvance(tag);
+        p->setPen(c.text);
+        const int tw = std::max(26, p->fontMetrics().horizontalAdvance(tag));
         p->drawText(QRect(r.left() + 31, r.top(), tw + 2, r.height()), Qt::AlignVCenter, tag);
-        f.setPixelSize(14);
+        f.setPixelSize(13);
         p->setFont(f);
         p->setPen(c.text);
         const QRect tr(r.left() + 31 + tw + 8, r.top(), r.right() - r.left() - 41 - tw, r.height());
         p->drawText(tr, Qt::AlignVCenter, p->fontMetrics().elidedText(text, Qt::ElideRight, tr.width()));
     } else {
         const int state = ix.data(oplist::RoleState).toInt();
-        r.adjust(12, 2, -2, -2);
-        p->setPen(on ? QPen(c.accentBright, 2) : QPen(hover ? c.dim : c.border, 1));
-        // Yüzeyden hafif kalkık kart: altta ince gölge
-        const QRectF card = QRectF(r).adjusted(0.5, 0.5, -0.5, -1.5);
-        const QPen edge = p->pen();
         p->setPen(Qt::NoPen);
-        p->setBrush(QColor(12, 24, 34, currentTheme().dark ? 90 : 26));
-        p->drawRoundedRect(card.translated(0, 1.5), 7, 7);
-        p->setPen(edge);
-        QLinearGradient face(card.topLeft(), card.bottomLeft());
-        face.setColorAt(0, on ? c.accentSoft : c.field);
-        face.setColorAt(1, on ? c.accentSoft : c.bg);
-        p->setBrush(face);
-        p->drawRoundedRect(card, 7, 7);
-        icon.paint(p, QRect(r.left() + 5, r.top() + 2, 38, r.height() - 5));
+        if (on || hover) {
+            p->setBrush(on ? c.accentSoft : c.bg);
+            p->drawRect(r);
+        }
+        icon.paint(p, QRect(r.left() + 30, r.top() + 4, 28, r.height() - 8));
         // Sağ: süre; hesaplanmadıysa ya da uyarı varsa rozet
         QFont small = opt.font;
         small.setPixelSize(13);
@@ -111,10 +106,12 @@ void OpListDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const Q
             art::line(QStringLiteral("triangle-alert"), c.warn).paint(p, QRect(right - 16, r.center().y() - 7, 16, 16));
             right -= 21;
         }
-        f.setPixelSize(14);
+        f = opt.font;
+        f.setPixelSize(13);
+        f.setBold(on);
         p->setFont(f);
         p->setPen(state == oplist::Dirty || state == oplist::Waiting ? c.dim : c.text);
-        const QRect tr(r.left() + 51, r.top(), right - r.left() - 51, r.height());
+        const QRect tr(r.left() + 64, r.top(), right - r.left() - 64, r.height());
         p->drawText(tr, Qt::AlignVCenter, p->fontMetrics().elidedText(tag + QLatin1Char(' ') + text, Qt::ElideRight, tr.width()));
     }
     p->restore();

@@ -60,7 +60,7 @@ private:
     QString m_title;
     QHBoxLayout *m_row = nullptr;
     QVBoxLayout *m_smallCol = nullptr;
-    int m_smallCount = 0, m_smallRows = 3, m_cardWidth = 112;
+    int m_smallCount = 0, m_smallRows = 3, m_cardWidth = 94;
     QList<Entry> m_entries;
 };
 

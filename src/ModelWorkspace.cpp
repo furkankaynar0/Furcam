@@ -49,7 +49,7 @@ QString num(double v, int dec = 3) {
 }
 QString tr8(const char *s) { return QString::fromUtf8(s); }
 
-// Sayı kutusu: işlem yazılabilir (120/2+5), ok tuşları ve tekerlek birer artırır, birim sağda durur
+// Sayı kutusu: işlem yazılabilir (120/2+5), ok tuşları birer artırır, birim sağda durur
 class NumEdit : public QLineEdit {
 public:
     NumEdit(double v, QString unit, std::function<void(double)> set) : m_unit(std::move(unit)), m_set(std::move(set)), m_v(v) {
@@ -88,11 +88,6 @@ protected:
         if (e->key() == Qt::Key_Up) return bump(1);
         if (e->key() == Qt::Key_Down) return bump(-1);
         QLineEdit::keyPressEvent(e);
-    }
-    void wheelEvent(QWheelEvent *e) override {
-        if (!hasFocus()) return e->ignore();  // panel kaysın
-        bump(e->angleDelta().y() > 0 ? 1 : -1);
-        e->accept();
     }
     void focusInEvent(QFocusEvent *e) override {
         QLineEdit::focusInEvent(e);
@@ -601,9 +596,9 @@ void ModelWorkspace::applyColors() {
 #modelSide { background: @page; border-right: 1px solid @border; }
 #modelTree { background: transparent; }
 #modelSide QScrollArea { background: transparent; border: none; }
-#modelHead { font-family: '@cond'; font-weight: bold; font-size: 18px; color: @text; }
+#modelHead { font-family: '@cond'; font-weight: bold; font-size: 15px; color: @text; }
 #modelDim { color: @dim; }
-QPushButton#modelNew { background: transparent; border: 1px dashed @tick; border-radius: 8px; color: @dim; font-weight: bold; min-height: 34px; }
+QPushButton#modelNew { background: transparent; border: 1px solid @border; border-radius: 3px; color: @dim; font-weight: bold; min-height: 34px; }
 QPushButton#modelNew:hover { border-color: @accentBright; color: @text; background: @accentSoft; }
 #modelPanel { background: @page; border: 1px solid @control; border-radius: 12px; }
 #modelPanelHead { background: @head; border-top-left-radius: 11px; border-top-right-radius: 11px; }
@@ -1691,7 +1686,6 @@ void ModelWorkspace::combo(const QString &label, const QStringList &items, int a
     c->setCurrentIndex(at);
     c->setFixedSize(label.isEmpty() ? 282 : 150, 30);
     c->setFocusPolicy(Qt::StrongFocus);
-    c->installEventFilter(this);  // tekerlek paneli kaydırsın, değeri değiştirmesin
     connect(c, qOverload<int>(&QComboBox::activated), this, [set](int i) { set(i); });
     if (label.isEmpty()) m_form->addWidget(c);
     else row(label, c, tip);
@@ -2763,10 +2757,6 @@ bool ModelWorkspace::eventFilter(QObject *o, QEvent *e) {
         placePanel();
         if (m_checkPanel) m_checkPanel->move(m_view->width() - m_checkPanel->width() - 16, 14);
     });
-    if (e->type() == QEvent::Wheel && qobject_cast<QComboBox *>(o)) {
-        e->ignore();
-        return true;
-    }
     return QWidget::eventFilter(o, e);
 }
 

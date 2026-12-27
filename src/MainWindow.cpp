@@ -841,6 +841,8 @@ int MainWindow::selfTest() {
     m_tools = m_depot;  // sınama işlemleri T1, T2, T3 kullanır
     int failures = 0;
     auto step = [&](const QString &what) { CrashGuard::breadcrumb(QStringLiteral("SELFTEST ") + what); };
+    step(QStringLiteral("fare tekerleği"));
+    failures += wheelSelfTest(this);
     if (qEnvironmentVariable("FURCAM_SELFTEST_ONLY") == QLatin1String("yenile")) {
         reviseSelfTest(failures);
         faceSelfTest(failures);

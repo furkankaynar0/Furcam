@@ -1,5 +1,6 @@
 #include "Ribbon.h"
 #include "Art.h"
+#include "Theme.h"
 
 #include <QAbstractItemView>
 #include <QAbstractButton>
@@ -30,7 +31,7 @@
 #include <functional>
 
 namespace {
-constexpr int kTopHeight = 48, kBandHeight = 92;
+constexpr int kTopHeight = 42, kBandHeight = 84;
 constexpr int kRoleAction = Qt::UserRole + 1, kRoleFold = Qt::UserRole + 2;
 
 QColor mix(const QColor &a, const QColor &b, double t) {
@@ -42,36 +43,35 @@ QString ribbonStyle() {
 #ribbonRoot { background: @bar; }
 #ribbonTop { background: @bar; border-bottom: 1px solid @border; }
 #ribbonBand { background: @page; border-bottom: 1px solid @border; }
-#ribbonModule { color: @accent; font-family: '@cond'; font-weight: bold; font-size: 20px; }
+#ribbonModule { color: @text; font-weight: bold; font-size: 14px; }
 #ribbonFile { color: @dim; }
-QToolButton#ribbonFileBtn { padding: 5px 20px 5px 9px; font-weight: bold; }
+QToolButton#ribbonFileBtn { padding: 5px 20px 5px 9px; }
 QToolButton#ribbonFileBtn::menu-indicator { subcontrol-position: center right; right: 6px; }
-#ribbonSteps { background: @bg; border-radius: 10px; }
-QLineEdit#ribbonSearch { background: @bg; border: 1px solid transparent; border-radius: 8px; min-height: 26px; }
+#ribbonSteps { background: transparent; }
+QLineEdit#ribbonSearch { background: @field; border: 1px solid @border; border-radius: 3px; min-height: 26px; }
 QLineEdit#ribbonSearch:focus { background: @field; border-color: @accentBright; }
 QToolBar#quickAccess { border: none; background: transparent; spacing: 2px; padding: 0; }
 #ribbonGroupSep { background: @border; }
-QToolButton#ribbonLarge { font-family: '@cond'; font-size: 13px; border: 1px solid transparent; border-radius: 8px; padding: 5px 6px 2px 6px; color: @text; }
-QToolButton#ribbonSmall { border: 1px solid transparent; border-radius: 6px; padding: 1px 6px; color: @text; font-size: 13px; }
+QToolButton#ribbonLarge { font-family: '@cond'; font-size: 13px; border: 1px solid transparent; border-radius: 3px; padding: 5px 6px 2px 6px; color: @text; }
+QToolButton#ribbonSmall { border: 1px solid transparent; border-radius: 3px; padding: 1px 6px; color: @text; font-size: 13px; }
 QToolButton#ribbonLarge:hover, QToolButton#ribbonSmall:hover { background: @accentSoft; border-color: @accentSoft; }
 QToolButton#ribbonLarge:pressed, QToolButton#ribbonSmall:pressed, QToolButton#ribbonLarge:checked, QToolButton#ribbonSmall:checked { background: @accentSoft; border-color: @accentBright; }
 QToolButton#ribbonLarge:disabled, QToolButton#ribbonSmall:disabled { color: @disabled; background: transparent; }
-QToolButton#ribbonCard { font-family: '@cond'; font-weight: bold; font-size: 13px; color: @text; border: 1px solid @border; border-radius: 9px; padding: 1px 1px 3px 1px;
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @card1, stop:0.67 @card2, stop:0.68 @field, stop:1 @field); }
-QToolButton#ribbonCard:hover { border: 2px solid @accentBright; padding: 0 0 2px 0; }
-QToolButton#ribbonCard:pressed { border: 2px solid @accent; padding: 0 0 2px 0; }
+QToolButton#ribbonCard { font-size: 12px; color: @text; border: 1px solid transparent; border-radius: 2px; padding: 2px 1px 3px 1px; background: transparent; }
+QToolButton#ribbonCard:hover { background: @field; border-color: @border; }
+QToolButton#ribbonCard:pressed { background: @accentSoft; }
 QToolButton#ribbonCard::menu-indicator { subcontrol-position: top right; top: 5px; right: 5px; }
-QPushButton#ribbonCat { background: @bg; color: @dim; border: none; border-radius: 7px; font-family: '@cond'; font-weight: bold; font-size: 14px; padding: 0 4px; min-height: 0; }
-QPushButton#ribbonCat:hover { color: @text; background: @accentSoft; }
-QPushButton#ribbonCat:checked { background: @sel; color: @selText; }
-QToolButton#ribbonSide { background: @field; border: 1px solid @border; border-radius: 8px; padding: 3px 12px; font-weight: bold; color: @text; }
+QPushButton#ribbonCat { background: transparent; color: @dim; border: 1px solid transparent; border-radius: 2px; font-size: 13px; padding: 0 4px; min-height: 0; }
+QPushButton#ribbonCat:hover { color: @text; background: @bg; }
+QPushButton#ribbonCat:checked { background: @field; border-color: @border; color: @accent; font-weight: bold; }
+QToolButton#ribbonSide { background: @field; border: 1px solid @border; border-radius: 3px; padding: 3px 12px; color: @text; }
 QToolButton#ribbonSide:hover { border-color: @accentBright; background: @accentSoft; }
-QToolButton#ribbonBig { background: @accent; border: 1px solid @accent; border-radius: 9px; padding: 3px 18px; font-weight: bold; font-size: 14px; color: @onAccent; }
+QToolButton#ribbonBig { background: @accent; border: 1px solid @accent; border-radius: 3px; padding: 3px 18px; font-weight: bold; font-size: 14px; color: @onAccent; }
 QToolButton#ribbonBig:hover { background: @accentBright; border-color: @accentBright; }
 QToolButton#ribbonBig:disabled { background: @bg; border-color: @border; color: @disabled; }
-QToolButton#ribbonMode { background: @field; border: 1px solid @border; border-radius: 10px; padding: 0 14px 0 9px; font-family: '@cond'; font-weight: bold; font-size: 15px; color: @text; }
-QToolButton#ribbonMode:hover { border-color: @accentBright; background: @accentSoft; }
-QToolButton#ribbonMode:checked { background: @accent; border-color: @accent; color: @onAccent; }
+QToolButton#ribbonMode { background: transparent; border: none; border-radius: 0; padding: 0 12px 0 8px; font-size: 13px; color: @dim; }
+QToolButton#ribbonMode:hover { color: @text; }
+QToolButton#ribbonMode:checked { background: transparent; color: @text; border-bottom: 2px solid @accent; }
 QToolButton#ribbonArrow { border: none; background: transparent; }
 QToolButton#ribbonArrow:hover { background: @bg; }
 QScrollArea#ribbonScroll, QWidget#ribbonScrollBody { background: transparent; border: none; }
@@ -195,11 +195,11 @@ QString ribbonFill(QString st, const RibbonColors &c) {
 }
 
 // ============================================================================================
-// Adım düğmesi: yuvarlak numara (bitince onay işareti) + ad
+// Adım düğmesi: düz sekme, seçilinin altı çizili; biten adımın yanında küçük onay işareti
 // ============================================================================================
 class StepButton : public QAbstractButton {
 public:
-    StepButton(int number, const QString &text) : m_number(number) {
+    explicit StepButton(const QString &text) {
         setText(text);
         setCheckable(true);
         setFocusPolicy(Qt::NoFocus);
@@ -216,7 +216,7 @@ public:
         updateGeometry();
         update();
     }
-    QSize sizeHint() const override { return {QFontMetrics(textFont()).horizontalAdvance(text()) + 46, 32}; }
+    QSize sizeHint() const override { return {QFontMetrics(textFont(true)).horizontalAdvance(text()) + 40, 42}; }
     QSize minimumSizeHint() const override { return sizeHint(); }
 
 protected:
@@ -224,44 +224,28 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
         const bool on = isChecked();
-        if (on || underMouse()) {
-            p.setPen(Qt::NoPen);
-            p.setBrush(on ? m_c.sel : m_c.accentSoft);
-            p.drawRoundedRect(rect(), 8, 8);
+        const QFont f = textFont(on);
+        const int w = QFontMetrics(f).horizontalAdvance(text());
+        const QRect t((width() - w) / 2, 0, w + 2, height());
+        p.setFont(f);
+        p.setPen(on || underMouse() ? m_c.text : m_c.dim);
+        p.drawText(t, Qt::AlignVCenter | Qt::AlignLeft, text());
+        if (m_done && !on) {  // biten adım: yazının sağında küçük onay
+            p.setPen(QPen(m_c.ok, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            const QPointF c(t.right() + 8, height() / 2.0);
+            p.drawPolyline(QPolygonF({c + QPointF(-3.4, 0.2), c + QPointF(-1.0, 2.6), c + QPointF(3.4, -2.6)}));
         }
-        const QRectF circle(7, height() / 2.0 - 10, 20, 20);
-        const QColor ink = on ? m_c.selText : m_c.dim;
-        if (m_done && !on) {
-            p.setPen(QPen(m_c.ok, 1.5));
-            p.setBrush(Qt::NoBrush);
-            p.drawEllipse(circle);
-            p.setPen(QPen(m_c.ok, 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-            const QPointF c = circle.center();
-            p.drawPolyline(QPolygonF({c + QPointF(-4.2, 0.2), c + QPointF(-1.2, 3.2), c + QPointF(4.2, -3.2)}));
-        } else {
-            p.setPen(on ? Qt::NoPen : QPen(m_c.dim, 1.4));
-            p.setBrush(on ? QBrush(m_c.accentBright) : QBrush(Qt::NoBrush));
-            p.drawEllipse(circle);
-            QFont f = textFont();
-            f.setPixelSize(13);
-            p.setFont(f);
-            p.setPen(on ? QColor(0x15242F) : ink);
-            p.drawText(circle, Qt::AlignCenter, QString::number(m_number));
-        }
-        p.setFont(textFont());
-        p.setPen(ink);
-        p.drawText(rect().adjusted(34, 0, -6, 0), Qt::AlignVCenter | Qt::AlignLeft, text());
+        if (on) p.fillRect(QRect(6, height() - 3, width() - 12, 2), m_c.accent);
     }
 
 private:
-    static QFont textFont() {
-        QFont f(art::condensed());
-        f.setPixelSize(15);
-        f.setBold(true);
+    static QFont textFont(bool on) {
+        QFont f = art::uiFont();
+        f.setPixelSize(13);
+        f.setBold(on);
         return f;
     }
     RibbonColors m_c;
-    int m_number;
     bool m_done = false;
 };
 
@@ -302,7 +286,7 @@ QToolButton *RibbonGroup::addLarge(QAction *a, const QString &label, QMenu *menu
     b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
     b->setIconSize(QSize(26, 26));
     b->setMinimumWidth(66);
-    b->setFixedHeight(76);
+    b->setFixedHeight(70);
     m_row->addWidget(b);
     return b;
 }
@@ -328,11 +312,11 @@ QToolButton *RibbonGroup::addSmall(QAction *a, QMenu *menu) {
 
 QToolButton *RibbonGroup::addCard(QAction *a, const QString &label, QMenu *menu) {
     m_smallCol = nullptr;
-    m_row->setSpacing(8);
+    m_row->setSpacing(2);
     QToolButton *b = make(a, QStringLiteral("ribbonCard"), label, menu);
     b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-    b->setIconSize(QSize(std::min(100, m_cardWidth - 6), 48));
-    b->setFixedSize(m_cardWidth, 74);
+    b->setIconSize(QSize(std::min(100, m_cardWidth - 6), 44));
+    b->setFixedSize(m_cardWidth, 70);
     b->setCursor(Qt::PointingHandCursor);
     m_row->addWidget(b);
     return b;
@@ -385,7 +369,7 @@ RibbonGroup *RibbonPage::addTab(const QString &title) {
         auto *w = new QWidget;
         m_cats = new QGridLayout(w);
         m_cats->setContentsMargins(0, 0, 0, 0);
-        m_cats->setSpacing(4);
+        m_cats->setSpacing(2);
         m_catButtons = new QButtonGroup(this);
         m_catButtons->setExclusive(true);
         m_tabStack = new QStackedWidget;
@@ -401,7 +385,7 @@ RibbonGroup *RibbonPage::addTab(const QString &title) {
     b->setCheckable(true);
     b->setFocusPolicy(Qt::NoFocus);
     b->setAutoDefault(false);
-    b->setFixedSize(74, 35);
+    b->setFixedSize(66, 31);
     b->setCursor(Qt::PointingHandCursor);
     m_cats->addWidget(b, i / m_tabCols, i % m_tabCols);
     m_catButtons->addButton(b, i);
@@ -439,7 +423,7 @@ void RibbonPage::addSide(QAction *a, const QString &label, bool big) {
     b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     b->setIconSize(QSize(17, 17));
     b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    b->setFixedHeight(big ? 44 : 33);
+    b->setFixedHeight(big ? 40 : 30);
     const QString text = QLatin1Char(' ') + (label.isEmpty() ? a->text() : label);  // simge ile yazı arasında boşluk
     b->setText(text);
     connect(a, &QAction::changed, b, [b, text] { b->setText(text); });
@@ -458,6 +442,7 @@ Ribbon::Ribbon(QWidget *parent) : QWidget(parent) {
     setObjectName(QStringLiteral("ribbonRoot"));
     setAttribute(Qt::WA_StyledBackground, true);
     art::loadFonts();
+    setFont(flatFont());
     auto *v = new QVBoxLayout(this);
     v->setContentsMargins(0, 0, 0, 0);
     v->setSpacing(0);
@@ -502,7 +487,7 @@ Ribbon::Ribbon(QWidget *parent) : QWidget(parent) {
     m_steps->setObjectName(QStringLiteral("ribbonSteps"));
     m_steps->setAttribute(Qt::WA_StyledBackground, true);
     m_stepRow = new QHBoxLayout(m_steps);
-    m_stepRow->setContentsMargins(4, 3, 4, 3);
+    m_stepRow->setContentsMargins(0, 0, 0, 0);
     m_stepRow->setSpacing(3);
     h->addWidget(m_steps, 0, Qt::AlignVCenter);
     m_topRow = h;
@@ -567,7 +552,7 @@ Ribbon::Ribbon(QWidget *parent) : QWidget(parent) {
 
 void Ribbon::setModuleName(const QString &name) {
     m_module->setText(name);
-    m_logo->setPixmap(window()->windowIcon().pixmap(QSize(28, 28), devicePixelRatioF()));
+    m_logo->setPixmap(window()->windowIcon().pixmap(QSize(20, 20), devicePixelRatioF()));
 }
 
 void Ribbon::setFileName(const QString &name) {
@@ -584,7 +569,7 @@ RibbonPage *Ribbon::addPage(const QString &title) {
         m_stepButtons.push_back(nullptr);
         return p;
     }
-    auto *b = new StepButton(i, title);
+    auto *b = new StepButton(title);
     m_stepRow->addWidget(b);
     m_stepButtons.push_back(b);
     connect(b, &QAbstractButton::clicked, this, [this, i] {
@@ -604,11 +589,11 @@ RibbonPage *Ribbon::addModePage(const QString &title, const QIcon &icon, const Q
     m_mode->setObjectName(QStringLiteral("ribbonMode"));
     m_mode->setText(QLatin1Char(' ') + title);
     m_mode->setIcon(icon);
-    m_mode->setIconSize(QSize(21, 21));
+    m_mode->setIconSize(QSize(17, 17));
     m_mode->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     m_mode->setToolTip(tip);
     m_mode->setCheckable(true);
-    m_mode->setFixedHeight(36);
+    m_mode->setFixedHeight(42);
     m_mode->setFocusPolicy(Qt::NoFocus);
     m_mode->setCursor(Qt::PointingHandCursor);
     m_topRow->insertWidget(m_topRow->indexOf(m_steps), m_mode, 0, Qt::AlignVCenter);

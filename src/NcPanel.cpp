@@ -209,7 +209,7 @@ NcPanel::NcPanel(QWidget *parent) : QWidget(parent) {
     head->setContentsMargins(12, 8, 8, 4);
     head->setSpacing(6);
     m_title = new QLabel(QStringLiteral("NC Kod"));
-    m_title->setStyleSheet(QStringLiteral("font-family: '%1'; font-weight: bold; font-size: 18px;").arg(art::condensed()));
+    m_title->setStyleSheet(QStringLiteral("font-family: '%1'; font-weight: bold; font-size: 15px;").arg(art::condensed()));
     m_control = new QLabel;
     m_control->setStyleSheet(QStringLiteral("color: palette(dark);"));
     head->addWidget(m_title);

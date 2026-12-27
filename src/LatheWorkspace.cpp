@@ -86,7 +86,7 @@ QLabel *infoBox() {
     l->setWordWrap(true);
     l->setTextInteractionFlags(Qt::TextSelectableByMouse);
     l->setAlignment(Qt::AlignTop | Qt::AlignLeft);
-    l->setStyleSheet(QStringLiteral("QLabel { background: palette(alternate-base); border-radius: 8px; padding: 8px 10px; }"));
+    l->setStyleSheet(QStringLiteral("QLabel { background: palette(alternate-base); border-radius: 3px; padding: 8px 10px; }"));
     return l;
 }
 
@@ -184,8 +184,8 @@ void LatheView::paintEvent(QPaintEvent *) {
     const Theme &th = currentTheme();
     const bool dark = th.dark;
     QLinearGradient bg(0, 0, 0, height());
-    bg.setColorAt(0, th.view1);
-    bg.setColorAt(1, th.view2);
+    bg.setColorAt(0, m_top.isValid() ? m_top : th.view1);
+    bg.setColorAt(1, m_bottom.isValid() ? m_bottom : th.view2);
     p.fillRect(rect(), bg);
     const QColor textC = th.ribbon.text;
     if (!m_job) return;
@@ -453,6 +453,7 @@ LatheWorkspace::LatheWorkspace(QWidget *parent) : QWidget(parent) {
         v->setSpacing(0);
         // görünüm çubuğu: 2D / 3D ve 3D görünüm yönleri
         auto *vbar = new QWidget;
+        makeFlat(vbar);
         auto *vb = new QHBoxLayout(vbar);
         vb->setContentsMargins(6, 3, 6, 3);
         m_b2d = new QToolButton;
@@ -713,7 +714,7 @@ QWidget *LatheWorkspace::buildOpsTab() {
     auto *head = new QHBoxLayout(m_opsHeader);
     head->setContentsMargins(12, 9, 10, 3);
     auto *title = new QLabel(QStringLiteral("İşlemler"));
-    title->setStyleSheet(QStringLiteral("font-family: '%1'; font-weight: bold; font-size: 19px;").arg(art::condensed()));
+    title->setStyleSheet(QStringLiteral("font-family: '%1'; font-weight: bold; font-size: 15px;").arg(art::condensed()));
     head->addWidget(title);
     head->addStretch(1);
     m_opsTime = new QLabel;
@@ -728,7 +729,7 @@ QWidget *LatheWorkspace::buildOpsTab() {
     auto *add = new QPushButton(art::line(QStringLiteral("plus")), QStringLiteral("Depodan takım ekle"));
     add->setToolTip(QStringLiteral("Takım deposundan takım seç ve T numarasını ver. Yeni işlemler bu takımın altına gelir."));
     add->setAutoDefault(false);
-    add->setStyleSheet(QStringLiteral("QPushButton { background: transparent; border: 1px dashed palette(dark); padding: 5px; } QPushButton:hover { background: palette(highlight); }"));
+    add->setStyleSheet(QStringLiteral("QPushButton { background: transparent; border: 1px solid palette(mid); padding: 5px; } QPushButton:hover { background: palette(highlight); }"));
     connect(add, &QPushButton::clicked, this, [this] { addFromLibrary(); });
     v->addWidget(add);
     m_opsFoot = new QLabel;
@@ -1197,7 +1198,7 @@ void LatheWorkspace::updateCard() {
 
 void LatheWorkspace::setViewColors(const QColor &top, const QColor &bottom) {
     if (m_view3d) m_view3d->setBackground(top, bottom);
-    if (m_view) m_view->update();
+    if (m_view) m_view->setBackground(top, bottom);
 }
 
 void LatheWorkspace::closeSimulation() { closeSim(); }
@@ -2651,7 +2652,7 @@ QWidget *LatheWorkspace::buildSetupPanel() {
 
     // Ayar başlığı
     auto *band = new QLabel(QStringLiteral("  Ayar"));
-    band->setStyleSheet(QStringLiteral("background: palette(window); font-family: '%1'; font-weight: bold; font-size: 16px; padding: 4px;").arg(art::condensed()));
+    band->setStyleSheet(QStringLiteral("background: palette(window); font-family: '%1'; font-weight: bold; font-size: 14px; padding: 4px;").arg(art::condensed()));
     v->addWidget(band);
     auto *partHdr = new QWidget;
     auto *ph = new QHBoxLayout(partHdr);

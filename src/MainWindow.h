@@ -342,6 +342,7 @@ private:
     void updateWindowTitle();
     // Simülasyon oynatma (MainWindowSim.cpp)
     void buildSimBar();
+    void paintBackground();
     bool prepareSimOps(bool uptoSelected, std::vector<const Operation *> &list, double &res);
     void simTick();
     void simSeek(double s, bool forceMesh);

@@ -10,14 +10,14 @@
 
 ViewCard::ViewCard(QWidget *view) : QFrame(view) {
     setObjectName(QStringLiteral("viewCard"));
-    setStyleSheet(QStringLiteral("#viewCard { background: palette(button); border: 1px solid palette(mid); border-radius: 11px; }"));
+    makeFlat(this, QStringLiteral("#viewCard { background: palette(button); border: 1px solid palette(mid); border-radius: 3px; }"));
     auto *h = new QHBoxLayout(this);
     h->setContentsMargins(14, 8, 10, 8);
     h->setSpacing(12);
     m_warn = new QLabel;
     h->addWidget(m_warn);
     m_title = new QLabel;
-    m_title->setStyleSheet(QStringLiteral("font-family: '%1'; font-weight: bold; font-size: 17px;").arg(art::condensed()));
+    m_title->setStyleSheet(QStringLiteral("font-family: '%1'; font-weight: bold; font-size: 14px;").arg(art::condensed()));
     h->addWidget(m_title);
     m_values = new QLabel;
     m_values->setTextFormat(Qt::RichText);
