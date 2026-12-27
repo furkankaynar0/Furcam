@@ -3,7 +3,10 @@
 #include "Theme.h"
 
 #include <QKeyEvent>
+#include <QFrame>
+#include <QLabel>
 #include <QLineEdit>
+#include <QPushButton>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -151,8 +154,9 @@ void ModelView::refreshModel() {
     // Kenar çizgileri
     std::vector<Segment> seg;
     const QVector3D col = lightBackground() ? QVector3D(0.13f, 0.2f, 0.26f) : QVector3D(0.05f, 0.07f, 0.09f);
-    for (const ModelEdge &e : m_model->edges())
-        for (size_t i = 0; i + 1 < e.pts.size(); ++i) seg.push_back({e.pts[i], e.pts[i + 1], col});
+    if (m_display != 1 && m_clipAxis == 0)
+        for (const ModelEdge &e : m_model->edges())
+            for (size_t i = 0; i + 1 < e.pts.size(); ++i) seg.push_back({e.pts[i], e.pts[i + 1], col});
     m_overlay = seg;
     m_gridStep = 0;
     // Sahne sınırı: parça ve görünen çizimler
@@ -515,7 +519,7 @@ QString ModelView::prompt() const {
     const size_t n = m_clicks.size();
     auto T = [](const char *s) { return QString::fromUtf8(s); };
     switch (m_tool) {
-    case Select: return T("Seç, sürükle; ölçüye çift tıkla değiştir");
+    case Select: return T("Seç, sürükle; değiştirmek için ölçüye tıkla");
     case Line: return n ? T("Çizgi: noktaya tıkla ya da boy ve açı yaz") : T("Çizgi: ilk noktaya tıkla");
     case Arc: return n == 0 ? T("Yay: baş noktaya tıkla") : n == 1 ? T("Yay: son noktaya tıkla") : T("Yay: ortasından bir yere tıkla ya da R yaz");
     case Circle: return n ? T("Daire: kenarına tıkla ya da çap yaz") : T("Daire: merkeze tıkla");
@@ -1534,26 +1538,48 @@ void ModelView::openEditor(int id, QRectF r) {
     m_editor->setAlignment(Qt::AlignCenter);
     m_editor->setFont(cond(15));
     m_editor->setStyleSheet(QStringLiteral("QLineEdit { border: 2px solid %1; border-radius: 6px; background: white; color: #15242f; padding: 0; min-height: 0; }").arg(accent().name()));
-    m_editor->setGeometry(QRect(int(r.center().x()) - 45, int(r.center().y()) - 14, 90, 28));
+    if (m_editBox) m_editBox->deleteLater();
+    auto *f = new QFrame(this);
+    m_editBox = f;
+    const RibbonColors &rc = currentTheme().ribbon;
+    f->setStyleSheet(QStringLiteral("QFrame { background: %1; border: 1px solid %2; border-radius: 4px; } QLabel { border: none; color: %3; } QPushButton { border: none; background: transparent; padding: 0; min-height: 0; } QPushButton:hover { background: %4; border-radius: 3px; }")
+                         .arg(rc.page.name(), rc.disabled.name(), rc.text.name(), rc.accentSoft.name()));
+    const QSize bs(222, 76);
+    const QPoint o(std::clamp(int(r.center().x()) + 26, 4, std::max(4, width() - bs.width() - 4)), std::clamp(int(r.center().y()) - 20, 4, std::max(4, height() - bs.height() - 4)));
+    f->setGeometry(QRect(o, bs));
+    auto *head = new QLabel(QStringLiteral("Değiştir"), f), *name = new QLabel(c->name, f);
+    head->setGeometry(10, 5, 90, 24);
+    name->setGeometry(106, 40, 110, 24);
+    head->setFont(cond(15));
+    name->setFont(cond(14, false));
+    const struct { const char *ic, *tip; QColor col; int todo; } bt[] = {{"trash-2", "Ölçüyü sil", rc.text, 2}, {"check", "Tamam (Enter)", kOk, 1}, {"x", "Vazgeç (Esc)", QColor(0xC6, 0x28, 0x28), 0}};
+    for (int i = 0; i < 3; ++i) {
+        auto *b = new QPushButton(art::line(QString::fromUtf8(bt[i].ic), bt[i].col), QString(), f);
+        b->setToolTip(QString::fromUtf8(bt[i].tip));
+        b->setIconSize(QSize(18, 18));
+        b->setFocusPolicy(Qt::NoFocus);
+        b->setGeometry(130 + i * 29, 4, 28, 26);
+        connect(b, &QPushButton::clicked, this, [this, todo = bt[i].todo, id] {
+            closeEditor(todo == 1);
+            if (todo != 2) return;
+            if (Sketch *k = sketch(); k && k->constraint(id)) {
+                k->removeConstraint(id);
+                selCons.clear();
+                commit(QStringLiteral("Ölçü silindi"));
+            }
+        });
+    }
+    f->show();
+    m_editor->setGeometry(o.x() + 9, o.y() + 37, 90, 30);
+    m_editor->raise();
     m_editor->installEventFilter(this);
     m_editor->show();
     m_editor->setFocus();
     m_editor->selectAll();
 }
 
-bool ModelView::eventFilter(QObject *o, QEvent *e) {
-    if (o != m_editor || !m_editor) return Viewer::eventFilter(o, e);
-    if (e->type() == QEvent::ShortcutOverride) {
-        e->accept();
-        return true;
-    }
-    bool take = false, close = false;
-    if (e->type() == QEvent::KeyPress) {
-        const int k = static_cast<QKeyEvent *>(e)->key();
-        if (k == Qt::Key_Return || k == Qt::Key_Enter || k == Qt::Key_Tab) take = close = true;
-        if (k == Qt::Key_Escape) close = true;
-    } else if (e->type() == QEvent::FocusOut) take = close = true;
-    if (!close) return Viewer::eventFilter(o, e);
+void ModelView::closeEditor(bool take, bool focus) {
+    if (!m_editor) return;
     QLineEdit *ed = m_editor;
     const int id = m_editCon;
     m_editor = nullptr;
@@ -1570,8 +1596,25 @@ bool ModelView::eventFilter(QObject *o, QEvent *e) {
     }
     ed->hide();
     ed->deleteLater();
-    if (e->type() != QEvent::FocusOut) setFocus();
+    if (m_editBox) m_editBox->deleteLater(), m_editBox = nullptr;
+    if (focus) setFocus();
     update();
+}
+bool ModelView::eventFilter(QObject *o, QEvent *e) {
+    if (o != m_editor || !m_editor) return Viewer::eventFilter(o, e);
+    if (e->type() == QEvent::ShortcutOverride) {
+        e->accept();
+        return true;
+    }
+    bool take = false, close = false;
+    if (e->type() == QEvent::KeyPress) {
+        const int k = static_cast<QKeyEvent *>(e)->key();
+        if (k == Qt::Key_Return || k == Qt::Key_Enter || k == Qt::Key_Tab) take = close = true;
+        if (k == Qt::Key_Escape) close = true;
+    } else if (e->type() == QEvent::FocusOut) take = close = true;
+    if (!close) return Viewer::eventFilter(o, e);
+    const bool key = e->type() != QEvent::FocusOut;
+    closeEditor(take, key);
     return e->type() == QEvent::KeyPress;
 }
 
@@ -1738,6 +1781,13 @@ void ModelView::mousePressEvent(QMouseEvent *e) {
     if (measuring()) return Viewer::mousePressEvent(e);
     setFocus();
     const QPointF pos = e->position();
+    if (m_zoomArea) {
+        if (e->button() != Qt::LeftButton) return setZoomArea(false);
+        m_zoomDrag = true;
+        m_boxA = m_boxB = pos;
+        return;
+    }
+    remember();
     m_lastPos = m_pressPos = pos.toPoint();
     m_dragged = false;
     m_pressed = true;
@@ -1777,6 +1827,11 @@ void ModelView::mousePressEvent(QMouseEvent *e) {
 void ModelView::mouseMoveEvent(QMouseEvent *e) {
     if (measuring()) return Viewer::mouseMoveEvent(e);
     const QPointF pos = e->position();
+    if (m_zoomArea) {
+        m_boxB = pos;
+        return update();
+    }
+    if (e->buttons() && (pos.toPoint() - m_pressPos).manhattanLength() > 4) emit cameraMoving();
     if (!m_sketch) {
         if (m_arrowDrag && (e->buttons() & Qt::LeftButton)) {
             // Ok boyunca: ekrandaki izdüşümden
@@ -1791,7 +1846,11 @@ void ModelView::mouseMoveEvent(QMouseEvent *e) {
             return;
         }
         Viewer::mouseMoveEvent(e);
-        if (!e->buttons()) hoverSolid(pos);
+        if (!e->buttons()) {
+            hoverSolid(pos);
+            const int k = planesShown && m_hFace < 0 ? planeAt(pos) : -1;
+            if (k != m_hPlane) m_hPlane = k, update();
+        }
         return;
     }
     if (!e->buttons()) {
@@ -1847,6 +1906,20 @@ void ModelView::mouseReleaseEvent(QMouseEvent *e) {
     if (measuring()) return Viewer::mouseReleaseEvent(e);
     const QPointF pos = e->position();
     const bool add = e->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier);
+    if (m_zoomArea) {
+        const QRectF r = QRectF(m_boxA, pos).normalized();
+        if (!m_zoomDrag) return;
+        setZoomArea(false);
+        if (r.width() < 6 || r.height() < 6) return;
+        remember();
+        const QPointF d = r.center() - QPointF(width() / 2.0, height() / 2.0);
+        const QMatrix4x4 v = viewMatrix();
+        const float k = float(mmPerPx());
+        m_target += QVector3D(v(0, 0), v(0, 1), v(0, 2)) * float(d.x()) * k;
+        m_target -= QVector3D(v(1, 0), v(1, 1), v(1, 2)) * float(d.y()) * k;
+        m_scale *= float(std::max(r.width() / std::max(1, width()), r.height() / std::max(1, height())));
+        return update();
+    }
     if (!m_pressed) return;
     m_pressed = false;
     if (!m_sketch) {
@@ -1896,6 +1969,9 @@ void ModelView::mouseReleaseEvent(QMouseEvent *e) {
                     }
                 }
             hit = best;
+        }
+        if (face < 0 && edge < 0 && planesShown) {
+            if (const int k = planeAt(pos); k >= 0) return emit planePicked(k);
         }
         emit picked(edge >= 0 ? -1 : face, edge, hit.q(), add);
         return;
@@ -1963,8 +2039,16 @@ void ModelView::mouseReleaseEvent(QMouseEvent *e) {
     auto flip = [&](std::set<int> &st, int id) {
         if (!st.erase(id)) st.insert(id);
     };
-    if (m_hCon >= 0) flip(selCons, m_hCon);
-    else if (m_hPt >= 0) flip(selPts, m_hPt);
+    if (m_hCon >= 0) {
+        flip(selCons, m_hCon);
+        const SkConstraint *c = s->constraint(m_hCon);
+        if (d == DragLabel && !add && c && c->isDimension())  // ölçüye tıklayınca değiştirme kutusu
+            for (const auto &l : m_labels)
+                if (l.first == m_hCon) {
+                    openEditor(m_hCon, l.second);
+                    break;
+                }
+    } else if (m_hPt >= 0) flip(selPts, m_hPt);
     else if (m_hEnt >= 0) flip(selEnts, m_hEnt);
     emit selectionChanged();
     update();
@@ -2004,6 +2088,9 @@ void ModelView::mouseDoubleClickEvent(QMouseEvent *e) {
 
 void ModelView::wheelEvent(QWheelEvent *e) {
     // İmlecin altındaki nokta yerinde kalır
+    if (!m_wheelAt.isValid() || m_wheelAt.elapsed() > 700) remember();
+    m_wheelAt.start();
+    emit cameraMoving();
     const double k0 = mmPerPx();
     Viewer::wheelEvent(e);
     const double k1 = mmPerPx();
@@ -2094,8 +2181,9 @@ void ModelView::keyPressEvent(QKeyEvent *e) {
         updatePreview();
         return;
     }
+    if (!ctrl && k == Qt::Key_S) return emit shortcutBox();
     if (!ctrl) {
-        static const std::map<int, Tool> keys = {{Qt::Key_S, Select}, {Qt::Key_L, Line}, {Qt::Key_A, Arc}, {Qt::Key_C, Circle}, {Qt::Key_R, Rect}, {Qt::Key_P, Polygon}, {Qt::Key_K, Slot},
+        static const std::map<int, Tool> keys = {{Qt::Key_L, Line}, {Qt::Key_A, Arc}, {Qt::Key_C, Circle}, {Qt::Key_R, Rect}, {Qt::Key_P, Polygon}, {Qt::Key_K, Slot},
                                                  {Qt::Key_E, Spline}, {Qt::Key_T, Trim}, {Qt::Key_U, Extend}, {Qt::Key_Q, Fillet}, {Qt::Key_O, Offset}, {Qt::Key_D, Dim}, {Qt::Key_G, Construction}};
         const auto it = keys.find(k);
         if (it != keys.end()) return setTool(it->second);
@@ -2144,6 +2232,12 @@ void ModelView::paintTop() {
     p.setRenderHint(QPainter::Antialiasing);
     if (m_sketch) paintSketch(p);
     else paintSolid(p);
+    paintTriad(p);
+    if (m_zoomDrag) {
+        p.setPen(QPen(accent(), 1.4, Qt::DashLine));
+        p.setBrush(Qt::NoBrush);
+        p.drawRect(QRectF(m_boxA, m_boxB).normalized());
+    }
 }
 
 void ModelView::drawEnt(QPainter &p, const Sketch &s, int id) const {
@@ -2344,7 +2438,7 @@ void ModelView::paintDims(QPainter &p) {
     m_labels.clear();
     m_badges.clear();
     auto S = [&](QPointF q) { return toScreen(m_frame.at(q)); };
-    const QColor blue = dimInk(this);
+    const QColor blue = ink(this);
     auto thin = [&](QPointF a, QPointF b) {
         p.setPen(QPen(blue, 1));
         p.drawLine(a, b);
@@ -2453,7 +2547,13 @@ void ModelView::paintDims(QPainter &p) {
         }
         const bool sel = selCons.count(c.id) > 0, hot = c.id == m_hCon;
         const QColor bc = sel || hot || ghost ? accent() : kDim;
-        const QRectF r = pill(p, L, t, Qt::white, bc, ghost ? currentTheme().ribbon.accent : kDim, 14);
+        p.setFont(cond(16, false));
+        const double tw = QFontMetricsF(p.font()).horizontalAdvance(t) + 8;
+        const QRectF r(L.x() - tw / 2, L.y() - 10, tw, 20);
+        QColor bk = currentTheme().view2;
+        p.fillRect(r, bk);
+        p.setPen(sel || hot || ghost ? bc : blue);
+        p.drawText(r, Qt::AlignCenter, t);
         if (!ghost) m_labels.push_back({c.id, r.adjusted(-2, -2, 2, 2)});
     };
     // Bağ işaretleri
@@ -2530,6 +2630,109 @@ void ModelView::paintDims(QPainter &p) {
     }
 }
 
+QPolygonF ModelView::planeShape(int i) const {
+    const Frame f = SolidModel::planeFrame(i, 0);
+    const Bounds b = m_model->mesh().bounds();
+    QPointF a(-45, -45), z(45, 45);
+    if (b.valid) {
+        // Parçanın düzleme izdüşümü, biraz taşmış; sıfır noktası hep içinde
+        a = z = QPointF(0, 0);
+        for (int k = 0; k < 8; ++k) {
+            const QPointF q = f.to2d({k & 1 ? b.max.x() : b.min.x(), k & 2 ? b.max.y() : b.min.y(), k & 4 ? b.max.z() : b.min.z()});
+            a = {std::min(a.x(), q.x()), std::min(a.y(), q.y())};
+            z = {std::max(z.x(), q.x()), std::max(z.y(), q.y())};
+        }
+        const double m = 0.1 * std::max(z.x() - a.x(), z.y() - a.y()) + 1;
+        a -= QPointF(m, m);
+        z += QPointF(m, m);
+    }
+    QPolygonF g;
+    for (QPointF q : {QPointF(a.x(), z.y()), QPointF(z.x(), z.y()), QPointF(z.x(), a.y()), QPointF(a.x(), a.y())}) g << toScreen(f.at(q));
+    return g;
+}
+int ModelView::planeAt(QPointF s) const {
+    // Önce kenarına yakın olan, sonra içi
+    int in = -1;
+    for (int i = 0; i < 3; ++i) {
+        if (!(planesShown & (1 << i))) continue;
+        const QPolygonF g = planeShape(i);
+        for (int k = 0; k < 4; ++k) {
+            const QPointF a = g[k], ab = g[(k + 1) % 4] - a;
+            const double t = std::clamp(dot(s - a, ab) / std::max(1e-9, dot(ab, ab)), 0.0, 1.0);
+            if (len(a + ab * t - s) < 8) return i;
+        }
+        if (in < 0 && g.containsPoint(s, Qt::OddEvenFill)) in = i;
+    }
+    return in;
+}
+void ModelView::paintPlanes(QPainter &p) {
+    static const char *n[] = {"Üst düzlem", "Ön düzlem", "Yan düzlem"};
+    for (int i = 0; i < 3; ++i) {
+        const bool sel = i == planeSel || i == m_hPlane;
+        if (!sel && !(planesShown & (1 << i))) continue;
+        const QPolygonF g = planeShape(i);
+        QColor c = sel ? accent() : dimInk(this);
+        p.setPen(QPen(c, sel ? 2 : 1.3));
+        c.setAlpha(sel ? 38 : 16);
+        p.setBrush(c);
+        p.drawPolygon(g);
+        p.setPen(sel ? ink(this) : dimInk(this));
+        p.setFont(cond(14));
+        p.drawText(g[0] + QPointF(7, 18), QString::fromUtf8(n[i]));
+    }
+}
+
+// Köşedeki eksen işareti
+void ModelView::paintTriad(QPainter &p) {
+    const QPointF o(46, height() - 96), b0 = toScreen(Vec3());
+    const struct { Vec3 d; QColor c; const char *n; } ax[] = {{{1, 0, 0}, QColor(0xC6, 0x28, 0x28), "X"}, {{0, 1, 0}, QColor(0x1B, 0x7F, 0x4B), "Y"}, {{0, 0, 1}, dimInk(this), "Z"}};
+    for (const auto &x : ax) {
+        const QPointF d = (toScreen(x.d * (100 * mmPerPx())) - b0) * 0.34;
+        if (len(d) < 6) continue;
+        p.setPen(QPen(x.c, 2.4, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(o, o + d);
+        arrowHead(p, o + d + unit(d) * 6, d, x.c, 9);
+        p.setFont(cond(14));
+        p.setPen(x.c);
+        p.drawText(QRectF(o + d + unit(d) * 15 - QPointF(8, 8), QSizeF(16, 16)), Qt::AlignCenter, QLatin1String(x.n));
+    }
+}
+
+// ---- Görünüş ----
+void ModelView::setDisplay(int style) {
+    m_display = std::clamp(style, 0, 2);
+    m_noEdges = m_display == 1;
+    setMeshVisible(m_display != 2);
+    refreshModel();
+}
+void ModelView::cut(int axis, double pos, bool flip) {
+    setSection(axis, pos, flip);
+    refreshModel();
+}
+void ModelView::remember() {
+    if (!m_cams.empty() && m_cams.back().rot == m_rot && qFuzzyCompare(m_cams.back().scale, m_scale) && m_cams.back().target == m_target) return;
+    m_cams.push_back({m_rot, m_scale, m_target});
+    if (m_cams.size() > 40) m_cams.erase(m_cams.begin());
+}
+bool ModelView::previousView() {
+    while (!m_cams.empty()) {
+        const Cam c = m_cams.back();
+        m_cams.pop_back();
+        if (c.rot == m_rot && qFuzzyCompare(c.scale, m_scale) && c.target == m_target) continue;
+        m_rot = c.rot, m_scale = c.scale, m_target = c.target;
+        update();
+        return true;
+    }
+    return false;
+}
+void ModelView::setZoomArea(bool on) {
+    m_zoomArea = on;
+    m_zoomDrag = false;
+    if (on) setCursor(Qt::CrossCursor);
+    else unsetCursor();
+    update();
+}
+
 void ModelView::paintSolid(QPainter &p) {
     // Görünen çizimler
     for (const auto &f : m_model->features) {
@@ -2589,6 +2792,7 @@ void ModelView::paintSolid(QPainter &p) {
         p.drawLine(c - QPointF(9, 0), c + QPointF(9, 0));
         p.drawLine(c - QPointF(0, 9), c + QPointF(0, 9));
     }
+    paintPlanes(p);
     if (m_arrow) {
         const QColor c = currentTheme().ribbon.accent;
         const QPointF a = toScreen(m_arrowO), b = toScreen(m_arrowO + m_arrowD * m_arrowL);

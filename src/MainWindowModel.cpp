@@ -15,6 +15,7 @@
 #include <QStatusBar>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QToolBar>
 
 namespace {
 constexpr int kPageSetup = 1, kPageModel = 6;
@@ -41,8 +42,10 @@ void MainWindow::buildModelPage() {
         for (V::Tool t : sets[i]) c->addSmall(m_modeler->toolAction(t));
     }
     RibbonGroup *k = pg->addTab(QStringLiteral("Katı"));
-    k->setCardWidth(82);
+    k->setCardWidth(74);
     using W = ModelWorkspace;
+    k->addCard(m_modeler->command(W::CSketch));
+    k->addSeparator();
     const std::vector<std::vector<W::Command>> cards = {{W::CExtrude, W::CCut, W::CRevolve, W::CSweep, W::CLoft},
                                                         {W::CHole, W::CFillet, W::CChamfer, W::CShell, W::CDraft},
                                                         {W::CPattern, W::CMirror, W::CCombine},
@@ -66,6 +69,11 @@ void MainWindow::buildModelPage() {
 
     connect(m_modeler, &ModelWorkspace::sketchModeChanged, this, [this, pg](bool on) {
         if (on || pg->currentTab() == 0) pg->setCurrentTab(on ? 0 : 1);  // Kalıp sekmesi açıksa orada kalır
+    });
+    // Modelleme'nin görünüş çubuğu kendi ekranının üstünde: sağdaki genel çubuk o sırada gizlenir
+    if (m_aMeasure) m_modeler->addViewAction(m_aMeasure);
+    connect(m_centerStack, &QStackedWidget::currentChanged, this, [this] {
+        if (auto *vt = findChild<QToolBar *>(QStringLiteral("viewToolbar"))) vt->setVisible(!modelActive());
     });
     connect(m_modeler, &ModelWorkspace::message, this, [this](const QString &t) { statusBar()->showMessage(t, 7000); });
     connect(m_modeler, &ModelWorkspace::changed, this, [this] {

@@ -19,6 +19,7 @@ class QLabel;
 class QLineEdit;
 class QPushButton;
 class QScrollArea;
+class QSlider;
 class QTimer;
 class QVBoxLayout;
 
@@ -34,6 +35,7 @@ public:
     QAction *checkAction() const { return m_check; }     // Çıkma kontrolü (açık / kapalı)
     QAction *drawingAction() const { return m_drawing; } // Teknik resim
     QAction *finishAction() const { return m_finish; }
+    void addViewAction(QAction *a);                     // görünüş çubuğuna (Ölç)
 
     ModelView *view() const { return m_view; }
     SolidModel &model() { return m_model; }
@@ -51,7 +53,7 @@ public:
     void redo();
     void deleteKey();
     void start(Command c);
-    void newSketch();
+    void newSketch(bool ask = false);  // ask: boşken de düzlemi sor
     bool accept();                            // açık pencereyi Tamam ile kapatır
     void cancel();
     bool importFile(const QString &path);
@@ -78,6 +80,25 @@ private:
     void rebuild(bool fit = false);
     void rebuildSoon();
     void refreshTree();
+    // --- kabuk (ModelShell.cpp) ---
+    enum Ctx { CtxFace, CtxEdge, CtxFeature, CtxPlane };
+    static QIcon featureIcon(const ModelFeature &f);
+    bool sketchShown(const ModelFeature &f) const { return !f.off && f.flag("show", m_model.dependents(f.id).empty()); }
+    QWidget *buildTabs();
+    QWidget *buildPanelBar();
+    void buildShell();
+    void placeShell();
+    void setTab(int t);
+    void refreshDims();
+    void toggleFeature(int id);
+    void rollTo(int n);                       // ilk n adım; -1 hepsi
+    void rollToEnd();
+    void showContext(QPoint at, Ctx what);
+    void hideContext();
+    void showShortcuts(QPoint global);
+    void orient(int i);
+    void applyCut();
+    int owner(const ModelRef &r) const;       // yüzeyi / kenarı oluşturan adım
     void refreshCard();
     void buildCheck();                        // ModelCheck.cpp
     void refreshCheck();
@@ -146,7 +167,19 @@ private:
     QLabel *m_file = nullptr;
     QVBoxLayout *m_tree = nullptr;
     QWidget *m_treeBody = nullptr;
-    QPushButton *m_new = nullptr, *m_import = nullptr, *m_save = nullptr;
+    QWidget *m_treePage = nullptr;
+    QScrollArea *m_dimPage = nullptr, *m_treeScroll = nullptr;
+    QPushButton *m_fly = nullptr;
+    QFrame *m_ctx = nullptr, *m_cutBox = nullptr;
+    QSlider *m_cutPos = nullptr;
+    int m_tab = 0, m_cutAxis = 0;        // 0 ağaç, 1 ayar, 2 ölçüler
+    bool m_cutFlip = false;
+    QFrame *m_heads = nullptr, *m_corner = nullptr;
+    QPushButton *m_tabs[3] = {};
+    std::vector<std::pair<QWidget *, int>> m_rows;
+    std::set<int> m_shut;
+    int m_mark = 0;                      // ağaçta seçili adım
+    QPushButton *m_import = nullptr, *m_save = nullptr;
 
     // Sağ pencere
     QFrame *m_panel = nullptr;

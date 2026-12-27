@@ -15,6 +15,9 @@
     <file>ikon/log-in.png</file>
     <file>ikon/shield-check.png</file>
     <file>ikon/box.png</file>
+    <file>ikon/check.png</file>
+    <file>ikon/list-tree.png</file>
+    <file>ikon/zoom-in.png</file>
     <file>ikon/calculator.png</file>
     <file>ikon/chevron-down.png</file>
     <file>ikon/chevron-left.png</file>
@@ -218,6 +221,11 @@
     <file>resim/m_gecis.png</file>
     <file>resim/m_kabuk.png</file>
     <file>resim/m_kes.png</file>
+    <file>resim/m_cizim3.png</file>
+    <file>resim/m_kaburga.png</file>
+    <file>resim/m_helis.png</file>
+    <file>resim/m_sar2.png</file>
+    <file>resim/m_duzlem.png</file>
     <file>resim/m_pah.png</file>
     <file>resim/m_radus.png</file>
     <file>resim/m_silindir.png</file>
