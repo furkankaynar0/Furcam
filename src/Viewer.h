@@ -13,11 +13,15 @@
 #include <QOpenGLVertexArrayObject>
 #include <QOpenGLWidget>
 #include <QPoint>
+#include <QElapsedTimer>
+#include <QTimer>
 #include <memory>
 #include <vector>
 
-// 3D görüntüleyici: model (gölgeli), ham parça (tel kafes), G54 eksenleri ve zemin ızgarası.
+// 3D görüntüleyici: model (gölgeli), ham parça (tel kafes) ve G54 eksenleri.
 // Fare: sol tuş döndür, orta/sağ tuş kaydır, tekerlek yakınlaştır.
+class QAction;
+class QMenu;
 class QPainter;
 
 class Viewer : public QOpenGLWidget, protected QOpenGLFunctions {
@@ -51,7 +55,7 @@ public:
     // Sıfır eksenlerini göster / gizle (Katmanlar)
     void setAxesVisible(bool v);
     void setOverlay(std::vector<Segment> segs);
-    // Arka plan geçişi (tema): üst ve alt renk. Izgara rengi de buna uyar.
+    // Arka plan geçişi (tema): üst ve alt renk.
     void setBackground(const QColor &top, const QColor &bottom);
     bool lightBackground() const { return m_bgBottom.lightnessF() > 0.45f; }
     // Simülasyon için hareketli takım + tutucu modeli (uç noktası orijinde). Boş ağ = gizle.
@@ -68,10 +72,14 @@ public:
     void setPartHide(int i, bool fromBack, bool fromBelow);
     void setPartLiquid(int i, bool on);  // açık: yarı saydam çizilir, gölge düşürmez
     void setPartGlass(int i, float glass);  // 0 dolu, 1 görünmez: iki yüzü de saydam çizilir, gölge düşürmez
+    struct Real { int kind = 0; QVector3D envMin, envMax, stockMin, stockMax; float stockR = 0; };
+    void setReal(const Real &r) { m_real = r; update(); }  // malzeme: 1 freze kütüğü, 2 torna parçası, 4 tel parçası, 0 düz model
+    static bool realOn();                           // ayar "view/real"
+    static QAction *makeRealAction(QMenu *menu);  // ayar menüsü: gerçekçi görünümü aç / kapat
     void setMeshGlass(float glass);         // model cam gibi: içindeki çizgi ve parçalar görünür
     void setPartShadow(int i, bool on);  // kapalı: gölge düşürmez (kabin duvarları)
     int partCount() const { return int(m_parts.size()); }
-    // Ağı değiştirir ama kamera / ızgara sınırlarını korur (oynatma sırasında)
+    // Ağı değiştirir ama kamera sınırlarını korur (oynatma sırasında)
     void replaceMesh(const Mesh &mesh);
     static constexpr QVector3D kMeshColor{0.75f, 0.775f, 0.80f};
     void setFaceColors(std::vector<QVector3D> colors);  // üçgen başına renk (yüzey seçimi); boş: modelin kendi rengi
@@ -88,7 +96,7 @@ public:
     void setRayPick(bool on) { m_rayPick = on; }
     // Görünümün üstünde gösterilen yönerge (boş = yok)
     void setHint(const QString &text);
-    // Torna görünümü: açık arka plan, ızgara ve G54 eksenleri yok; sol altta X / Z eksen işareti,
+    // Torna görünümü: açık arka plan, G54 eksenleri yok; sol altta X / Z eksen işareti,
     // sıfır noktasında torna eksenleri (dünya X = torna Z, dünya Z = torna X)
     void setLatheMode(bool on);
     // Parçalar varken de paralel bakış (ölçü doğru görünür); kapalı: perspektif
@@ -145,7 +153,6 @@ protected:
     void resizeEvent(QResizeEvent *e) override;
 
 protected:  // modelleme görünümü (ModelView) kamerayı ve seçimi kullanır
-    bool m_gridOn = true;
     struct LineVertex {
         QVector3D pos;
         QVector3D color;
@@ -230,6 +237,21 @@ protected:  // modelleme görünümü (ModelView) kamerayı ve seçimi kullanır
     QVector3D m_lightDir{-0.36f, -0.26f, 0.9f};
     Bounds m_fitBox;
     float m_glass = 0;
+    Real m_real;
+    std::unique_ptr<QOpenGLShaderProgram> m_realProg, m_aoProg;
+    GLuint m_aoFbo = 0, m_aoTex = 0, m_zFbo = 0, m_zTex = 0;
+    int m_aoW = 0, m_aoH = 0;
+    QOpenGLVertexArrayObject m_quadVao;
+    void paintAo(const QMatrix4x4 &mvp, const QMatrix4x4 &view);
+    void paintScene();
+    GLuint m_mapC = 0, m_mapN = 0, m_rawSampler = 0;
+    bool m_realReady = false, m_texOk = false;  // yüklenebildi / kullanılıyor
+    bool m_quick = false;
+    QElapsedTimer m_sincePaint;
+    QTimer m_settle;
+    bool loadMaterials();
+    float m_shadowSoft = 1;
+    int partKind() const { return m_parts.empty() && m_real.kind < 3 ? 3 : m_real.kind ? m_real.kind : 3; }
     bool m_parallel = false, m_zoomCursor = false;
     std::vector<Label> m_labels;
     QWidget *m_labelLayer = nullptr;
@@ -254,6 +276,6 @@ protected:  // modelleme görünümü (ModelView) kamerayı ve seçimi kullanır
     QOpenGLBuffer m_meshVbo{QOpenGLBuffer::VertexBuffer};
     QOpenGLBuffer m_lineVbo{QOpenGLBuffer::VertexBuffer}, m_bgVbo{QOpenGLBuffer::VertexBuffer};
     int m_meshVertexCount = 0;
-    int m_lineVertexCount = 0, m_gridVertexCount = 0;
+    int m_lineVertexCount = 0;
     std::vector<std::pair<int, int>> m_boldRuns;  // çizgi arabelleğinde 2, 3 ... piksel kalınların yeri (başlangıç, sayı)
 };

@@ -1,6 +1,12 @@
 #include "Viewer.h"
+#include "RealShaders.h"
 
+#include <QAction>
 #include <QApplication>
+#include <QGenericMatrix>
+#include <QImage>
+#include <QMenu>
+#include <QSettings>
 #include <QMouseEvent>
 #include <QOpenGLContext>
 #include <QOpenGLExtraFunctions>
@@ -266,6 +272,9 @@ Viewer::Viewer(QWidget *parent) : QOpenGLWidget(parent) {
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
     setMinimumSize(400, 300);
+    m_settle.setSingleShot(true);
+    m_settle.setInterval(200);
+    connect(&m_settle, &QTimer::timeout, this, qOverload<>(&QWidget::update));
 }
 
 Viewer::~Viewer() {
@@ -283,6 +292,12 @@ Viewer::~Viewer() {
     m_edgeVao.destroy();
     if (m_shadowFbo) glDeleteFramebuffers(1, &m_shadowFbo);
     if (m_shadowTex) glDeleteTextures(1, &m_shadowTex);
+    for (GLuint *f : {&m_aoFbo, &m_zFbo})
+        if (*f) glDeleteFramebuffers(1, f);
+    for (GLuint *t : {&m_aoTex, &m_zTex, &m_mapC, &m_mapN})
+        if (*t) glDeleteTextures(1, t);
+    if (m_rawSampler) context()->extraFunctions()->glDeleteSamplers(1, &m_rawSampler);
+    m_quadVao.destroy();
     doneCurrent();
 }
 
@@ -680,6 +695,92 @@ void Viewer::fitAll() {
     update();
 }
 
+namespace {
+constexpr int kMaterials = 10, kMaterialSize = 512;
+
+// Malzeme kaplaması i: renk + pürüzlülük (alfa) ya da normal + iz yönü (alfa). 0 ve 7 (boya) düzdür, dosyası yoktur.
+QImage materialImage(int i, bool normal) {
+    const auto load = [i](const char *what, QImage::Format f) {
+        return QImage(QStringLiteral(":/kaplama/%1_%2").arg(i).arg(QLatin1String(what))).convertToFormat(f);
+    };
+    if (i == 0 || i == 7) {
+        QImage flat(kMaterialSize, kMaterialSize, QImage::Format_RGBA8888);
+        flat.fill(normal ? QColor(128, 128, 255) : QColor(128, 128, 128));
+        return flat;
+    }
+    QImage im = load(normal ? "normal.jpg" : "renk.jpg", QImage::Format_RGBA8888);
+    const QImage alpha = !normal ? load("puruz.jpg", QImage::Format_Grayscale8) : i == 2 ? load("yon.png", QImage::Format_Grayscale8) : QImage();
+    if (im.width() != kMaterialSize || im.height() != kMaterialSize || (!normal && alpha.size() != im.size())) return {};
+    if (alpha.size() == im.size())
+        for (int y = 0; y < im.height(); ++y) {
+            uchar *d = im.scanLine(y);
+            const uchar *a = alpha.constScanLine(y);
+            for (int k = 0; k < im.width(); ++k) d[4 * k + 3] = a[k];
+        }
+    return im;
+}
+
+// Ekran kartı yoksa (yazılımla çizim) gerçekçi görünüm yavaş kalır: kullanıcı açmadıkça kapalıdır
+bool softwareGpu() {
+    const QString gpu = qApp->property("furcamGpu").toString();
+    for (const char *k : {"llvmpipe", "softpipe", "GDI Generic", "Basic Render", "SwiftShader"})
+        if (gpu.contains(QLatin1String(k), Qt::CaseInsensitive)) return true;
+    return false;
+}
+}  // namespace
+
+bool Viewer::realOn() {
+    const QVariant v = QSettings().value(QStringLiteral("view/real"));
+    return v.isValid() ? v.toBool() : !softwareGpu();
+}
+
+QAction *Viewer::makeRealAction(QMenu *menu) {
+    auto *a = new QAction(QStringLiteral("Gerçekçi 3B görünüm"), menu);
+    a->setCheckable(true);
+    a->setToolTip(QStringLiteral("Metal yansıması, malzeme dokusu, yumuşak gölge. 3B ekran ağır dönüyorsa kapatın."));
+    // Ekran kartı ilk 3B görünüm açılınca bilinir: işaret menü açılırken tazelenir
+    connect(menu, &QMenu::aboutToShow, a, [a] { a->setChecked(realOn()); });
+    connect(a, &QAction::triggered, a, [](bool on) {
+        QSettings().setValue(QStringLiteral("view/real"), on);
+        for (QWidget *w : QApplication::allWidgets())
+            if (auto *v = qobject_cast<Viewer *>(w)) v->m_texOk = on && v->m_realReady, v->update();
+    });
+    menu->addAction(a);
+    return a;
+}
+
+bool Viewer::loadMaterials() {
+    static const std::vector<QImage> images = [] {  // her görünüm kendi ekran kartı kopyasını yükler, dosyalar bir kez açılır
+        std::vector<QImage> r;
+        for (const bool normal : {false, true})
+            for (int i = 0; i < kMaterials; ++i) r.push_back(materialImage(i, normal));
+        return r;
+    }();
+    if (std::any_of(images.begin(), images.end(), [](const QImage &im) { return im.isNull(); })) return false;
+    auto *x = context()->extraFunctions();
+    for (int k = 0; k < 2; ++k) {
+        GLuint &t = k ? m_mapN : m_mapC;
+        glGenTextures(1, &t);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, t);
+        x->glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, kMaterialSize, kMaterialSize, kMaterials, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        for (int i = 0; i < kMaterials; ++i)
+            x->glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, i, kMaterialSize, kMaterialSize, 1, GL_RGBA, GL_UNSIGNED_BYTE, images[size_t(k * kMaterials + i)].constBits());
+        glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        if (context()->hasExtension(QByteArrayLiteral("GL_EXT_texture_filter_anisotropic"))) glTexParameterf(GL_TEXTURE_2D_ARRAY, 0x84FE, 8.0f);
+    }
+    glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+    // Gölge haritasının ham derinliği (karşılaştırmasız): gölge kenarının genişliği bundan bulunur
+    x->glGenSamplers(1, &m_rawSampler);
+    x->glSamplerParameteri(m_rawSampler, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    x->glSamplerParameteri(m_rawSampler, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    x->glSamplerParameteri(m_rawSampler, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    x->glSamplerParameteri(m_rawSampler, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    x->glSamplerParameteri(m_rawSampler, GL_TEXTURE_COMPARE_MODE, GL_NONE);
+    return true;
+}
+
 void Viewer::initializeGL() {
     initializeOpenGLFunctions();
     if (const auto *gpu = reinterpret_cast<const char *>(glGetString(GL_RENDERER))) qApp->setProperty("furcamGpu", QString::fromLatin1(gpu));  // hata bildirimi
@@ -690,6 +791,18 @@ void Viewer::initializeGL() {
     m_meshProg->addShaderFromSourceCode(QOpenGLShader::Vertex, kMeshVs);
     m_meshProg->addShaderFromSourceCode(QOpenGLShader::Fragment, kMeshFs);
     m_meshProg->link();
+
+    m_realProg = std::make_unique<QOpenGLShaderProgram>();
+    m_realProg->addShaderFromSourceCode(QOpenGLShader::Vertex, kMeshVs);
+    m_realProg->addShaderFromSourceCode(QOpenGLShader::Fragment, kRealFs);
+    m_realProg->link();
+    m_aoProg = std::make_unique<QOpenGLShaderProgram>();
+    m_aoProg->addShaderFromSourceCode(QOpenGLShader::Vertex, kQuadVs);
+    m_aoProg->addShaderFromSourceCode(QOpenGLShader::Fragment, kAoFs);
+    m_aoProg->link();
+    m_quadVao.create();
+    m_realReady = m_realProg->isLinked() && m_aoProg->isLinked() && loadMaterials();
+    m_texOk = m_realReady && realOn();
 
     m_depthProg = std::make_unique<QOpenGLShaderProgram>();
     m_depthProg->addShaderFromSourceCode(QOpenGLShader::Vertex, kDepthVs);
@@ -757,21 +870,7 @@ void Viewer::rebuildLines() {
         v.push_back({b, c});
     };
 
-    // Zemin ızgarası (Z = model alt seviyesi), 10 mm aralık
     const Bounds sb = sceneBounds();
-    const float step = 10.0f;
-    const float ext = std::ceil(std::max(sb.size().x(), sb.size().y()) * 0.75f / step + 2) * step;
-    const QVector3D c = sb.center();
-    const float gz = sb.min.z();
-    const float gx0 = std::floor((c.x() - ext) / step) * step, gy0 = std::floor((c.y() - ext) / step) * step;
-    const QVector3D bg(m_bgBottom.redF(), m_bgBottom.greenF(), m_bgBottom.blueF());
-    const QVector3D grid = lightBackground() ? bg * 0.945f : bg * 1.35f + QVector3D(0.03f, 0.03f, 0.03f);
-    if (m_gridOn && !m_lathe && m_parts.empty()) {  // tezgah gösterilirken zemin ızgarası yok (tabla var)
-        for (float x = gx0; x <= c.x() + ext; x += step) line({x, gy0, gz}, {x, c.y() + ext, gz}, grid);
-        for (float y = gy0; y <= c.y() + ext; y += step) line({gx0, y, gz}, {c.x() + ext, y, gz}, grid);
-    }
-
-    m_gridVertexCount = int(v.size());
     const size_t stockFrom = v.size();
 
     // Ham parça tel kafes
@@ -911,7 +1010,9 @@ void Viewer::setBackground(const QColor &top, const QColor &bottom) {
 
 // Tüm ekranı kaplayan iki üçgen, yukarıdan aşağı renk geçişi
 void Viewer::paintBackground() {
-    const QVector3D t(m_bgTop.redF(), m_bgTop.greenF(), m_bgTop.blueF()), b(m_bgBottom.redF(), m_bgBottom.greenF(), m_bgBottom.blueF());
+    const bool dim = m_texOk && lightBackground() && m_real.kind > 0 && m_real.kind < 3 && !m_parts.empty();
+    const bool studio = m_texOk && !dim && lightBackground() && m_meshVertexCount > 0;
+    const QVector3D t = studio ? QVector3D(0.73f, 0.775f, 0.82f) : dim ? QVector3D(0.80f, 0.815f, 0.83f) : QVector3D(m_bgTop.redF(), m_bgTop.greenF(), m_bgTop.blueF()), b = studio ? QVector3D(0.965f, 0.97f, 0.975f) : dim ? QVector3D(0.52f, 0.54f, 0.56f) : QVector3D(m_bgBottom.redF(), m_bgBottom.greenF(), m_bgBottom.blueF());
     const LineVertex v[6] = {{{-1, -1, 0}, b}, {{1, -1, 0}, b}, {{1, 1, 0}, t}, {{-1, -1, 0}, b}, {{1, 1, 0}, t}, {{-1, 1, 0}, t}};
     if (!m_bgVao.isCreated()) m_bgVao.create();
     if (!m_bgVbo.isCreated()) m_bgVbo.create();
@@ -967,6 +1068,7 @@ bool Viewer::paintShadow() {
     lv.lookAt(c + m_lightDir * back, c, QVector3D(0, 1, 0));
     lp.ortho(-r, r, -r, r, machine ? 100.0f : r * 1.0f, machine ? 8000.0f : r * 5.5f);
     m_shadowXf = lp * lv;
+    m_shadowSoft = (machine ? 7900.0f : r * 4.5f) * (machine ? 0.075f : 0.10f) / (2.0f * r);  // ışık kaynağının genişliği
     glBindFramebuffer(GL_FRAMEBUFFER, m_shadowFbo);
     glViewport(0, 0, 2048, 2048);
     glClear(GL_DEPTH_BUFFER_BIT);
@@ -1079,7 +1181,95 @@ void Viewer::paintEdges(const QMatrix4x4 &mvp) {
     m_lineProg->release();
 }
 
+void Viewer::paintAo(const QMatrix4x4 &mvp, const QMatrix4x4 &view) {
+    const qreal dpr = devicePixelRatioF();
+    const int w = int(std::lround(width() * dpr)), h = int(std::lround(height() * dpr));
+    if (w != m_aoW || h != m_aoH) {
+        if (!m_aoTex) { glGenTextures(1, &m_aoTex); glGenTextures(1, &m_zTex); glGenFramebuffers(1, &m_aoFbo); glGenFramebuffers(1, &m_zFbo); }
+        glBindTexture(GL_TEXTURE_2D, m_zTex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, w, h, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+        for (GLuint t : {m_zTex, m_aoTex}) {
+            glBindTexture(GL_TEXTURE_2D, t);
+            if (t == m_aoTex) glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, w, h, 0, GL_RED, GL_UNSIGNED_BYTE, nullptr);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, m_zFbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, m_zTex, 0);
+        const GLenum none = GL_NONE;
+        context()->extraFunctions()->glDrawBuffers(1, &none);
+        glBindFramebuffer(GL_FRAMEBUFFER, m_aoFbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_aoTex, 0);
+        m_aoW = w, m_aoH = h;
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, m_zFbo);
+    glViewport(0, 0, w, h);
+    glClear(GL_DEPTH_BUFFER_BIT);
+    m_depthProg->bind();
+    m_depthProg->setUniformValue("uShadow", mvp);
+    m_depthProg->setUniformValue("uOffset", QVector3D());
+    m_depthProg->setUniformValue("uModel", QMatrix4x4());
+    m_depthProg->setUniformValue("uClipOn", m_clipAxis > 0 ? 1 : 0);
+    if (m_clipAxis > 0) m_depthProg->setUniformValue("uClip", clipPlane());
+    if (m_meshVisible && m_glass <= 0) {
+        m_meshVao.bind();
+        glDrawArrays(GL_TRIANGLES, 0, m_meshVertexCount);
+        m_meshVao.release();
+    }
+    m_depthProg->setUniformValue("uClipOn", 0);
+    glEnable(GL_CULL_FACE);
+    const bool back = view(2, 1) > 0.12f, below = view(2, 2) < -0.12f;
+    for (auto &p : m_parts) {
+        if (p->count <= 0 || !p->visible || p->liquid || p->glass > 0 || (p->hideBack && back) || (p->hideBelow && below)) continue;
+        m_depthProg->setUniformValue("uModel", p->xf);
+        p->vao.bind();
+        glDrawArrays(GL_TRIANGLES, 0, p->count);
+        p->vao.release();
+    }
+    glDisable(GL_CULL_FACE);
+    if (m_toolVertexCount > 0) {
+        m_depthProg->setUniformValue("uModel", m_toolXf);
+        m_depthProg->setUniformValue("uOffset", m_toolPos);
+        m_toolVao.bind();
+        glDrawArrays(GL_TRIANGLES, 0, m_toolVertexCount);
+        m_toolVao.release();
+    }
+    m_depthProg->release();
+    glBindFramebuffer(GL_FRAMEBUFFER, m_aoFbo);
+    glDisable(GL_DEPTH_TEST);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, m_zTex);
+    m_aoProg->bind();
+    m_aoProg->setUniformValue("uDepth", 0);
+    m_aoProg->setUniformValue("uProj", projMatrix());
+    m_aoProg->setUniformValue("uInv", projMatrix().inverted());
+    m_aoProg->setUniformValue("uRadius", std::clamp(m_scale * 0.22f, 10.0f, 170.0f));
+    m_quadVao.bind();
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    m_quadVao.release();
+    m_aoProg->release();
+    glEnable(GL_DEPTH_TEST);
+    glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
+    glViewport(0, 0, w, h);
+}
+
 void Viewer::paintGL() {
+    const bool real = m_texOk && m_meshVertexCount >= 0;
+    if (!real) return paintScene();
+    // Dönerken / oynatırken gölge daha az örnekle çizilir, görüntü durunca tam kalitede yenilenir
+    m_quick = m_sincePaint.isValid() && m_sincePaint.elapsed() < 120;
+    std::swap(m_meshProg, m_realProg);
+    paintScene();
+    std::swap(m_meshProg, m_realProg);
+    context()->extraFunctions()->glBindSampler(4, 0);
+    m_sincePaint.start();
+    if (m_quick) m_settle.start();
+}
+
+void Viewer::paintScene() {
+    const bool real = m_texOk && m_meshVertexCount >= 0;
     glEnable(GL_DEPTH_TEST);  // QPainter (yakalama işareti) durumu değiştirebilir
     glDisable(GL_BLEND);
     glClearColor(m_bgBottom.redF(), m_bgBottom.greenF(), m_bgBottom.blueF(), 1.0f);
@@ -1103,16 +1293,88 @@ void Viewer::paintGL() {
     const QMatrix4x4 view = viewMatrix();
     const QMatrix4x4 mvp = projMatrix() * view;
     const bool shaded = paintShadow();
+    QVector3D e0 = m_real.envMin, e1 = m_real.envMax;  // yansıma ortamının sınırı
+    if (real) {
+        paintAo(mvp, view);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, m_aoTex);
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, m_mapC);
+        glActiveTexture(GL_TEXTURE3);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, m_mapN);
+        glActiveTexture(GL_TEXTURE4);
+        glBindTexture(GL_TEXTURE_2D, m_shadowTex);
+        context()->extraFunctions()->glBindSampler(4, m_rawSampler);
+    }
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, m_shadowTex);
-    if (shaded && !m_lathe && m_parts.empty() && view(2, 2) > 0.02f) paintFloor(mvp);  // alttan bakışta zemin parçayı örtmesin
+    const bool mirrored = real && m_parts.empty() && m_copies.empty() && m_meshVisible && m_glass <= 0 && m_clipAxis == 0 && m_meshVertexCount > 0 && view(2, 2) > 0.02f && lightBackground();
+    if (!mirrored && shaded && !m_lathe && m_parts.empty() && view(2, 2) > 0.02f) paintFloor(mvp);  // alttan bakışta zemin parçayı örtmesin
     m_meshProg->bind();
     m_meshProg->setUniformValue("uShadow", m_shadowXf);
     m_meshProg->setUniformValue("uShadowOn", shaded ? 1 : 0);
     m_meshProg->setUniformValue("uShadowMap", 0);
     m_meshProg->setUniformValue("uTexel", 1.0f / 2048.0f);
     m_meshProg->setUniformValue("uLightDir", m_lightDir);
+    if (real) {
+        m_meshProg->setUniformValue("uAo", 1);
+        m_meshProg->setUniformValue("uScreen", QVector2D(float(m_aoW), float(m_aoH)));
+        m_meshProg->setUniformValue("uEye", view.inverted().map(QVector3D()));
+        if (!m_real.kind || m_real.kind > 2 || m_parts.empty()) {  // kabin yoksa parçanın çevresinde ışıklı oda
+            const Bounds mb = m_mesh.bounds();
+            const QVector3D c = mb.valid ? mb.center() : QVector3D();
+            const float k = std::max(20.0f, mb.valid ? mb.size().length() : 50.0f) * 1.6f;
+            e0 = c - QVector3D(k * 1.3f, k, k * 0.8f), e1 = c + QVector3D(k * 1.3f, k, k);
+        }
+        m_meshProg->setUniformValue("uEnvMin", e0);
+        m_meshProg->setUniformValue("uEnvMax", e1);
+        m_meshProg->setUniformValue("uStockMin", m_real.stockMin);
+        m_meshProg->setUniformValue("uStockMax", m_real.stockMax);
+        m_meshProg->setUniformValue("uStockR", m_real.stockR);
+        m_meshProg->setUniformValue("uPart", partKind());
+        m_meshProg->setUniformValue("uRot", QMatrix3x3());
+        m_meshProg->setUniformValue("uMapC", 2);
+        m_meshProg->setUniformValue("uMapN", 3);
+        m_meshProg->setUniformValue("uShadowRaw", 4);
+        m_meshProg->setUniformValue("uOrtho", m_parts.empty() || m_parallel ? 1 : 0);
+        m_meshProg->setUniformValue("uFront", QVector3D(view(2, 0), view(2, 1), view(2, 2)));
+        m_meshProg->setUniformValue("uSoft", m_shadowSoft);
+        m_meshProg->setUniformValue("uTaps", m_quick ? 12 : 40);
+        m_meshProg->setUniformValue("uFade", 0.0f);
+        m_meshProg->setUniformValue("uGlass", 0.0f);
+        m_meshProg->setUniformValue("uMirror", 0);
+    }
+    if (mirrored) {  // parlak zeminde parçanın yansıması
+        const Bounds mb = m_mesh.bounds();
+        const float fz = std::min(mb.min.z(), sceneBounds().min.z()) - 0.02f;
+        QMatrix4x4 mir;
+        mir.translate(0, 0, 2 * fz);
+        mir.scale(1, 1, -1);
+        m_meshProg->setUniformValue("uMirror", 1);
+        m_meshProg->setUniformValue("uFloorZ", fz);
+        m_meshProg->setUniformValue("uMirrorH", std::max(mb.size().z() * 1.25f, 0.18f * mb.size().length()));
+        m_meshProg->setUniformValue("uMvp", mvp);
+        m_meshProg->setUniformValue("uView", view);
+        m_meshProg->setUniformValue("uOffset", QVector3D());
+        m_meshProg->setUniformValue("uModel", mir);
+        m_meshProg->setUniformValue("uClipOn", 0);
+        m_meshVao.bind();
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        glDrawArrays(GL_TRIANGLES, 0, m_meshVertexCount);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glDepthFunc(GL_LEQUAL);
+        glEnable(GL_BLEND);
+        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE);
+        glDrawArrays(GL_TRIANGLES, 0, m_meshVertexCount);
+        glDisable(GL_BLEND);
+        glDepthFunc(GL_LESS);
+        glClear(GL_DEPTH_BUFFER_BIT);
+        m_meshVao.release();
+        m_meshProg->setUniformValue("uMirror", 0);
+        m_meshProg->setUniformValue("uModel", QMatrix4x4());
+    }
     m_meshProg->release();
+    if (mirrored && shaded) paintFloor(mvp);
 
     if (m_meshVertexCount > 0 && m_meshVisible && m_glass > 0) paintEdges(mvp);  // gövdesi en son
     if (m_meshVertexCount > 0 && m_meshVisible && m_glass <= 0) {
@@ -1131,7 +1393,8 @@ void Viewer::paintGL() {
         m_meshVao.release();
         m_meshProg->setUniformValue("uClipOn", 0);
         m_meshProg->release();
-        paintEdges(mvp);
+        if (real) { m_meshProg->bind(); m_meshProg->setUniformValue("uPart", 0); m_meshProg->release(); }
+        if (!real || m_parts.empty() || m_real.kind == 3 || m_real.kind == 4) paintEdges(mvp);
         if (m_parts.empty() && m_clipAxis == 0)
             for (const QVector3D &d : m_copies) {
                 QMatrix4x4 shift;
@@ -1139,6 +1402,11 @@ void Viewer::paintGL() {
                 m_meshProg->bind();
                 m_meshProg->setUniformValue("uShadowOn", 0);
                 m_meshProg->setUniformValue("uModel", shift);
+                if (real) {  // her kopya aynı ışığı alır
+                    m_meshProg->setUniformValue("uPart", partKind());
+                    m_meshProg->setUniformValue("uEnvMin", e0 + d);
+                    m_meshProg->setUniformValue("uEnvMax", e1 + d);
+                }
                 m_meshVao.bind();
                 glEnable(GL_POLYGON_OFFSET_FILL);
                 glDrawArrays(GL_TRIANGLES, 0, m_meshVertexCount);
@@ -1146,6 +1414,11 @@ void Viewer::paintGL() {
                 m_meshVao.release();
                 m_meshProg->setUniformValue("uModel", QMatrix4x4());
                 m_meshProg->setUniformValue("uShadowOn", shaded ? 1 : 0);
+                if (real) {
+                    m_meshProg->setUniformValue("uPart", 0);
+                    m_meshProg->setUniformValue("uEnvMin", e0);
+                    m_meshProg->setUniformValue("uEnvMax", e1);
+                }
                 m_meshProg->release();
                 paintEdges(mvp * shift);
             }
@@ -1158,6 +1431,8 @@ void Viewer::paintGL() {
         m_meshProg->setUniformValue("uClipOn", 0);
         m_meshProg->setUniformValue("uOffset", m_toolPos);
         m_meshProg->setUniformValue("uModel", m_toolXf);
+        m_meshProg->setUniformValue("uRot", m_toolXf.normalMatrix());
+        if (real) m_meshProg->setUniformValue("uPart", 0);
         m_toolVao.bind();
         glDrawArrays(GL_TRIANGLES, 0, m_toolVertexCount);
         m_toolVao.release();
@@ -1184,6 +1459,7 @@ void Viewer::paintGL() {
                 const float fade = std::max(p->hideBack ? back : 0.0f, p->hideBelow ? below : 0.0f);
                 if (fade >= 1.0f) continue;
                 m_meshProg->setUniformValue("uModel", p->xf);
+                m_meshProg->setUniformValue("uRot", p->xf.normalMatrix());
                 m_meshProg->setUniformValue("uFade", fade);
                 p->vao.bind();
                 glDrawArrays(GL_TRIANGLES, 0, p->count);
@@ -1201,8 +1477,7 @@ void Viewer::paintGL() {
         m_lineProg->bind();
         m_lineProg->setUniformValue("uMvp", mvp);
         m_lineVao.bind();
-        const int first = view(2, 2) < 0 ? m_gridVertexCount : 0;  // alttan bakışta ızgara parçayı örtmesin
-        glDrawArrays(GL_LINES, first, m_lineVertexCount - first);
+        glDrawArrays(GL_LINES, 0, m_lineVertexCount);
         // Kalın çizgi: 1 piksellik çizgi, kalınlığı kadar kaydırılıp yeniden çizilir (çekirdek profilde glLineWidth yok)
         for (size_t i = 0; i < m_boldRuns.size(); ++i) {
             const auto [from, count] = m_boldRuns[i];
@@ -1233,6 +1508,7 @@ void Viewer::paintGL() {
             if (p->count <= 0 || !p->visible || p->glass <= 0) continue;
             m_meshProg->setUniformValue("uGlass", p->glass);
             m_meshProg->setUniformValue("uModel", p->xf);
+            m_meshProg->setUniformValue("uRot", p->xf.normalMatrix());
             p->vao.bind();
             glDrawArrays(GL_TRIANGLES, 0, p->count);
             p->vao.release();
@@ -1240,6 +1516,7 @@ void Viewer::paintGL() {
         if (glassMesh) {
             m_meshProg->setUniformValue("uGlass", m_glass);
             m_meshProg->setUniformValue("uModel", QMatrix4x4());
+            if (real) m_meshProg->setUniformValue("uPart", partKind());
             m_meshVao.bind();
             glDrawArrays(GL_TRIANGLES, 0, m_meshVertexCount);
             m_meshVao.release();

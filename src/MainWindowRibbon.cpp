@@ -280,6 +280,7 @@ void MainWindow::buildMenus() {
         auto *gm = new QMenu(gear);
         QAction *themeSub = gm->addAction(art::line(QStringLiteral("palette")), QStringLiteral("Tema"));
         themeSub->setMenu(makeThemeMenu());
+        Viewer::makeRealAction(gm);
         QAction *winSub = gm->addAction(art::line(QStringLiteral("panel-left")), QStringLiteral("Pencereler"));
         winSub->setMenu(makeWindowsMenu());
         gm->addMenu(m_guard->makeMenu(gear));

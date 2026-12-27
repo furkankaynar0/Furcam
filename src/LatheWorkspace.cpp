@@ -182,7 +182,6 @@ void LatheView::paintEvent(QPaintEvent *) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     const Theme &th = currentTheme();
-    const bool dark = th.dark;
     QLinearGradient bg(0, 0, 0, height());
     bg.setColorAt(0, m_top.isValid() ? m_top : th.view1);
     bg.setColorAt(1, m_bottom.isValid() ? m_bottom : th.view2);
@@ -192,17 +191,6 @@ void LatheView::paintEvent(QPaintEvent *) {
     auto S = [this](double z, double r) { return toScreen(z, r); };
     const Stock &st = m_job->stock;
     const Profile &pr = m_job->profile;
-
-    // ızgara
-    {
-        double step = 10;
-        while (step * m_s < 40) step *= 2;
-        while (step * m_s > 160) step /= 2;
-        p.setPen(QPen(dark ? th.view1.lighter(118) : th.view2.lighter(107), 1));
-        const QPointF w0 = toWorld(QPointF(0, height())), w1 = toWorld(QPointF(width(), 0));
-        for (double z = std::floor(w0.x() / step) * step; z <= w1.x(); z += step) p.drawLine(S(z, w0.y()), S(z, w1.y()));
-        for (double r = std::floor(w0.y() / step) * step; r <= w1.y(); r += step) p.drawLine(S(w0.x(), r), S(w1.x(), r));
-    }
 
     // Yuvarlak metal görünümü: ışık üstten gelir; üst ve alt kenarlar koyulaşır, parlak şerit eksenin üstündedir
     auto cylinder = [&](double r, const QColor &c, int alpha = 255) {
@@ -2455,6 +2443,13 @@ void LatheWorkspace::updateMachine3D() {
         m_machine3d = std::make_shared<LatheMachineHolder>();
         m_machine3d->m = machine::buildLathe(m_job.stock, m_job.tools, st);
         m_view3d->setParts(m_machine3d->m.parts);
+        {
+            const float x0 = float(m_job.stock.faceAllow - m_job.stock.length - 169);
+            Viewer::Real R;
+            R.kind = 2, R.stockR = float(m_job.stock.diameter / 2);
+            R.envMin = QVector3D(x0, -640, -520), R.envMax = QVector3D(x0 + 1700, 728, 760);
+            m_view3d->setReal(R);
+        }
         m_view3d->setPartShadow(machine::LatheMachine::Cabin, false);
         m_view3d->setPartHide(machine::LatheMachine::Bed, true, true);
         m_view3d->setPartHide(machine::LatheMachine::Carriage, true, true);
@@ -2462,6 +2457,12 @@ void LatheWorkspace::updateMachine3D() {
         m_view3d->setPartLiquid(machine::LatheMachine::Coolant, true);
         if (m_simTool) m_view3d->setPartMesh(machine::LatheMachine::Coolant, machine::latheCoolant(*m_simTool));
         m_view3d->setFitBox(m_machine3d->m.fit);
+        if (const float zr = float(qEnvironmentVariableIntValue("FURCAM_SIMZOOM")); zr > 0) {
+            Bounds b;
+            b.expand(QVector3D(-zr - 25, -zr, -zr * 0.8f));
+            b.expand(QVector3D(zr - 25, zr, zr * 0.8f));
+            m_view3d->setFitBox(b);
+        }
         m_view3d->fitAll();
         m_machineShown = true;
         m_machineStation = st;

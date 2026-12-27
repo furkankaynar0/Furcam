@@ -918,5 +918,31 @@ Mesh SimPlayback::stockMesh(double maxCells) const {
         if (cutDepth < 0.01f) return QVector3D(0.50f, 0.515f, 0.54f);  // dokunulmamış: mat ham çelik
         return QVector3D(0.80f, 0.86f, 0.93f);                      // işlenmiş yüzey: parlak metal
     };
-    return ::stockMesh(st, &dev, colOf, maxCells, &d->voids);
+    Mesh m = ::stockMesh(st, &dev, colOf, maxCells, &d->voids);
+    // Dik duvarlar: yön, çevredeki yükseklik eğiminden alınır; ızgara basamakları duvarda pürüz gibi görünmez
+    const double hx = st.nx > 1 ? st.xAt(1) - st.xAt(0) : 1, hy = st.ny > 1 ? st.yAt(1) - st.yAt(0) : 1;
+    m.vnormals.resize(m.triangles.size() * 3);
+    constexpr int W = 4;
+    for (size_t k = 0; k < m.triangles.size(); ++k) {
+        const auto &t = m.triangles[k];
+        const QVector3D fn = QVector3D::crossProduct(t.v[1] - t.v[0], t.v[2] - t.v[0]).normalized();
+        for (int c = 0; c < 3; ++c) {
+            QVector3D n = fn;
+            if (std::abs(fn.z()) < 0.6f) {
+                const int i = int(std::lround((t.v[c].x() - st.xAt(0)) / hx)), j = int(std::lround((t.v[c].y() - st.yAt(0)) / hy));
+                if (i > W && j > W && i < st.nx - 1 - W && j < st.ny - 1 - W) {
+                    double gx = 0, gy = 0;
+                    for (int b = -W; b <= W; ++b)
+                        for (int a = -W; a <= W; ++a) {
+                            const double z = st.at(i + a, j + b);
+                            gx += a * z, gy += b * z;
+                        }
+                    const QVector3D g(float(-gx), float(-gy), 0);
+                    if (g.length() > 1e-3f && QVector3D::dotProduct(g.normalized(), fn) > 0.2f) n = g.normalized();
+                }
+            }
+            m.vnormals[k * 3 + size_t(c)] = n;
+        }
+    }
+    return m;
 }

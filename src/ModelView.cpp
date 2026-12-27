@@ -364,7 +364,6 @@ Sketch *ModelView::sketch() const {
 
 void ModelView::beginSketch(int id) {
     m_sketch = id;
-    m_gridOn = false;
     setAxesVisible(false);
     const ModelFeature *f = m_model->find(id);
     if (f) m_model->frame(*f, m_frame);
@@ -400,7 +399,6 @@ void ModelView::endSketch() {
     m_editor = nullptr;
     m_editCon = 0;
     m_sketch = 0;
-    m_gridOn = true;
     setAxesVisible(true);
     m_clicks.clear();
     m_hasPreview = false;
@@ -2119,22 +2117,9 @@ void ModelView::paintGrid() {
     m_gridStep = st;
     m_gridAt = c;
     m_gridExt = ext * 1.5;
-    const double big = std::pow(10.0, std::ceil(std::log10(st) + 0.01));
     std::vector<Segment> g;
-    const QVector3D bg(m_bgBottom.redF(), m_bgBottom.greenF(), m_bgBottom.blueF());
-    const QVector3D minor = lightBackground() ? bg * 0.93f : bg * 1.3f + QVector3D(0.02f, 0.02f, 0.02f), major = lightBackground() ? bg * 0.85f : bg * 1.7f + QVector3D(0.05f, 0.05f, 0.05f);
     const double e = m_gridExt;
     auto line = [&](QPointF a, QPointF b, const QVector3D &col) { g.push_back({m_frame.at(a).q(), m_frame.at(b).q(), col}); };
-    for (int pass = 0; pass < 2; ++pass)
-        for (int ax = 0; ax < 2; ++ax) {
-            const double o = ax ? c.y() : c.x();
-            for (double v = std::floor((o - e) / st) * st; v <= o + e; v += st) {
-                const bool M = std::abs(v / big - std::round(v / big)) < 1e-6;
-                if (M != (pass == 1) || std::abs(v) < st * 1e-3) continue;
-                if (ax) line({c.x() - e, v}, {c.x() + e, v}, M ? major : minor);
-                else line({v, c.y() - e}, {v, c.y() + e}, M ? major : minor);
-            }
-        }
     line({c.x() - e, 0}, {c.x() + e, 0}, {0.80f, 0.33f, 0.36f});
     line({0, c.y() - e}, {0, c.y() + e}, {0.25f, 0.60f, 0.42f});
     const QVector3D col(0.35f, 0.42f, 0.48f);
