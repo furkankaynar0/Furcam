@@ -38,6 +38,7 @@ Hazır bir plakanın üstünde denemek için aşağıdaki **Örnek işi aç** d�
 - **Seç:** unsura tıkla. Ctrl ya da Shift ile birden çok seçilir, boş yere tıklayınca seçim kalkar.
 - **Hazır görünümler:** sağ kenardaki düğmeler: izometrik, üst, ön, sağ, sığdır.
 - **Ölç:** sağ kenardaki cetvel ya da **M** tuşu. İki nokta, iki yüzey arası, delik çapı, radüs, açı ve et kalınlığı ölçülür.
+- **Gerçekçi 3B görünüm:** metal yansıması, malzeme dokusu ve yumuşak gölge. 3B ekran ağır dönüyorsa dişli menüsünden kapat.
 = Komut bulamıyorsan
 Sağ üstteki **Komut ara** kutusuna adının bir kısmını yaz. Bütün kısayol tuşları dişli menüsündeki **Kısayol tuşları** listesindedir.
 = Yanlış yaptıysan

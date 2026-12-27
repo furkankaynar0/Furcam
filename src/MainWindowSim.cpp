@@ -615,6 +615,14 @@ void MainWindow::simApplyMachine(bool on, bool keepView) {
     if (on && m_simMachine) {
         std::vector<Mesh> parts = m_simMachine->m.parts;
         m_viewer->setParts(std::move(parts));
+        {
+            Viewer::Real R;
+            const Bounds sb = context().stock;
+            const QVector3D c = m_simMachine->m.tableCenter;
+            R.kind = 1, R.stockMin = sb.min, R.stockMax = sb.max;
+            R.envMin = c + QVector3D(-1290, -800, -330), R.envMax = c + QVector3D(1290, 640, 1180);
+            m_viewer->setReal(R);
+        }
         m_viewer->setPartShadow(machine::MillMachine::Cabin, false);
         m_viewer->setPartHide(machine::MillMachine::Column, true, false);
         m_viewer->setPartHide(machine::MillMachine::Frame, false, true);

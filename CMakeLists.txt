@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.112.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.113.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -317,9 +317,9 @@ target_link_libraries(furcamui PUBLIC furcamcore Qt6::Widgets Qt6::OpenGL Qt6::O
 target_compile_definitions(furcamui PUBLIC FURCAM_VERSION="${PROJECT_VERSION}")
 
 # Programlar: tek kurulum hepsini kurar (installer/FurCAM.iss)
-add_executable(FurCamFreze WIN32 src/main.cpp resources/furcam.qrc)
-add_executable(FurCamTorna WIN32 src/TornaMain.cpp resources/furcam.qrc)
-add_executable(FurCamTel WIN32 src/TelMain.cpp resources/furcam.qrc)
+add_executable(FurCamFreze WIN32 src/main.cpp resources/furcam.qrc resources/kaplama.qrc)
+add_executable(FurCamTorna WIN32 src/TornaMain.cpp resources/furcam.qrc resources/kaplama.qrc)
+add_executable(FurCamTel WIN32 src/TelMain.cpp resources/furcam.qrc resources/kaplama.qrc)
 # Gömülü koşul tablosu: dosya varsa programa girer. Depo ve sürümler herkese açıkken dosya depoya KONMAZ (.gitignore).
 if(EXISTS ${CMAKE_SOURCE_DIR}/resources/ozel/tel-kosul-sodick.csv)
   qt_add_resources(FurCamTel ozel PREFIX /ozel BASE resources/ozel FILES resources/ozel/tel-kosul-sodick.csv)

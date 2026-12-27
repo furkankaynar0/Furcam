@@ -1,0 +1,30 @@
+<!DOCTYPE RCC>
+<RCC version="1.0">
+  <qresource prefix="/">
+    <file>kaplama/1_normal.jpg</file>
+    <file>kaplama/1_puruz.jpg</file>
+    <file>kaplama/1_renk.jpg</file>
+    <file>kaplama/2_normal.jpg</file>
+    <file>kaplama/2_puruz.jpg</file>
+    <file>kaplama/2_renk.jpg</file>
+    <file>kaplama/2_yon.png</file>
+    <file>kaplama/3_normal.jpg</file>
+    <file>kaplama/3_puruz.jpg</file>
+    <file>kaplama/3_renk.jpg</file>
+    <file>kaplama/4_normal.jpg</file>
+    <file>kaplama/4_puruz.jpg</file>
+    <file>kaplama/4_renk.jpg</file>
+    <file>kaplama/5_normal.jpg</file>
+    <file>kaplama/5_puruz.jpg</file>
+    <file>kaplama/5_renk.jpg</file>
+    <file>kaplama/6_normal.jpg</file>
+    <file>kaplama/6_puruz.jpg</file>
+    <file>kaplama/6_renk.jpg</file>
+    <file>kaplama/8_normal.jpg</file>
+    <file>kaplama/8_puruz.jpg</file>
+    <file>kaplama/8_renk.jpg</file>
+    <file>kaplama/9_normal.jpg</file>
+    <file>kaplama/9_puruz.jpg</file>
+    <file>kaplama/9_renk.jpg</file>
+  </qresource>
+</RCC>

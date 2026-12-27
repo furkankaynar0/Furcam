@@ -23,6 +23,7 @@
 #include "RibbonIcons.h"
 #include "Art.h"
 #include "Theme.h"
+#include "Viewer.h"
 
 #include <QAction>
 #include <QApplication>
@@ -243,6 +244,7 @@ void TornaWindow::buildQuickAccess() {
     auto *gm = new QMenu(gear);
     QAction *themeSub = gm->addAction(art::line(QStringLiteral("palette")), QStringLiteral("Tema"));
     themeSub->setMenu(makeThemeMenu());
+    Viewer::makeRealAction(gm);
     QMenu *panels = gm->addMenu(art::line(QStringLiteral("panel-left")), QStringLiteral("Paneller"));
     const std::pair<int, QString> ps[] = {{LatheWorkspace::PanelSetup, QStringLiteral("Parça")}, {LatheWorkspace::PanelFeatures, QStringLiteral("Unsurlar")},
                                           {LatheWorkspace::PanelOps, QStringLiteral("İşlemler")}, {LatheWorkspace::PanelTools, QStringLiteral("Programdaki takımlar")},

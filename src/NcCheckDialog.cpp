@@ -308,7 +308,7 @@ void NcCheckDialog::setCode(const QString &code, const QString &name) {
     if (m_s.dialect == nc::Dialect::Wire) {  // sahnede parça yok: kesim yoluna sığdır
         Bounds b;
         for (const nc::Step &s : m_prog.steps) { b.expand(view(s, false)); b.expand(view(s, true)); }
-        if (b.valid) b.expand(b.min - QVector3D(0, 0, 1));  // ızgara kutunun altında çizilir: yolla çakışmasın
+        if (b.valid) b.expand(b.min - QVector3D(0, 0, 1));  // düz yolda kutunun yüksekliği sıfır kalmasın
         if (b.valid) m_view->setFitBox(b);
     }
     m_view->fitAll();

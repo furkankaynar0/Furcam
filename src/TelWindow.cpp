@@ -347,6 +347,7 @@ void TelWindow::buildRibbon() {
             QSettings().setValue(QStringLiteral("ui/theme"), i);
             applyTheme(i);
         });
+    Viewer::makeRealAction(tm);
     tm->addSeparator();
     tm->addMenu(m_guard->makeMenu(tm));
     tm->addMenu(backup::makeMenu(this, tm));

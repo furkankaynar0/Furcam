@@ -125,7 +125,8 @@ Mesh toolAssemblyMesh(const Tool &t, int n) {
                 if (u < 0) u += 1;
                 const bool groove = u > 0.62;
                 const double r = groove ? R * 0.985 : R;
-                const QVector3D col = groove ? kGoldDark : kGold;
+                const bool mill = t.type == ToolType::FaceMill;
+                const QVector3D col = mill ? (u < 0.16 && z0 < zCyl + 7 ? kGold : QVector3D(0.30f, 0.32f, 0.35f)) : groove ? kGoldDark : kGold;
                 const QVector3D A(float(r * std::cos(a0)), float(r * std::sin(a0)), float(z0)), B(float(r * std::cos(a1)), float(r * std::sin(a1)), float(z0));
                 const QVector3D C(float(r * std::cos(a1)), float(r * std::sin(a1)), float(z1)), D(float(r * std::cos(a0)), float(r * std::sin(a0)), float(z1));
                 const QVector3D n0(float(std::cos(a0)), float(std::sin(a0)), 0), n1(float(std::cos(a1)), float(std::sin(a1)), 0);
@@ -133,7 +134,7 @@ Mesh toolAssemblyMesh(const Tool &t, int n) {
                 b.tri(A, C, D, n0, n1, n0, col);
             }
         }
-        b.revolve({{R, zTop}, {std::min(R, shR), zTop}}, n, kGold);
+        b.revolve({{R, zTop}, {std::min(R, shR), zTop}}, n, t.type == ToolType::FaceMill ? QVector3D(0.30f, 0.32f, 0.35f) : kGold);
     }
 
     // --- Sap

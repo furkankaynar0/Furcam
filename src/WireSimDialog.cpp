@@ -361,6 +361,11 @@ void WireSimDialog::rebuild(double height) {
     for (int i = 0; i < int(m_s.clamps.size()); ++i)
         parts.push_back(clampMesh(m_s.clamps[size_t(i)], height, centre, std::any_of(m_hits.begin(), m_hits.end(), [&](const wire::ClampHit &h) { return h.clamp == i; })));
     m_view->setParts(std::move(parts));
+    {
+        Viewer::Real R;
+        R.kind = 4;
+        m_view->setReal(R);
+    }
     m_view->setMeshGlass(m_glass ? kGlass : 0);
     for (int i = 0; i < int(m_s.clamps.size()); ++i) {
         const wire::Clamp &c = m_s.clamps[size_t(i)];
