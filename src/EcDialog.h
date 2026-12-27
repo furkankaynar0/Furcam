@@ -60,6 +60,7 @@ protected:
     bool m_ownEntry = false;    // alt sınıf giriş (başlangıç) noktası alanlarını kendi sunuyor
     bool m_ownExit = false;     // alt sınıf çıkış noktası alanlarını kendi sunuyor
     QWidget *withPick(QWidget *w, QPushButton *b);
+    void keepExtra(OpParams &x, std::function<void()> after);  // "Düzenle..." pencerelerinin ayarları da geri alınır
     void refreshPickerMarks() { refreshPicker(); }  // alan + Parçadan seç düğmesi yan yana
     bool m_openCurves = false;  // Sınır listesinde açık çizgiler de (finish öncesi ayarlanır)  // Takım sayfasındaki takım seçimi (finish sonrası)
 

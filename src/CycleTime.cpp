@@ -1,4 +1,5 @@
 #include "CycleTime.h"
+#include "DialogUndo.h"
 #include "Art.h"
 #include "Theme.h"
 
@@ -203,6 +204,12 @@ Dialog::Dialog(const QString &module, const QString &program, std::function<Esti
     });
     connect(box, &QDialogButtonBox::rejected, this, &QDialog::reject);
     refresh();
+    m_table->setProperty("fcKept", true);
+    dialogundo::keep(this, &m_list, [this] {
+        QByteArray k;
+        for (const Measured &m : m_list) k += m.date.toString(Qt::ISODate).toUtf8() + m.name.toUtf8() + ' ' + QByteArray::number(m.cut) + ' ' + QByteArray::number(m.measured) + '\n';
+        return k;
+    }, [this] { refresh(); });
 }
 
 Settings Dialog::settings() const {

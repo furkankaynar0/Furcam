@@ -184,6 +184,8 @@ NcCheckDialog::NcCheckDialog(NcCheckSetup setup, QWidget *parent) : QDialog(pare
     connect(save, &QPushButton::clicked, this, [this] { saveAs(); });
     connect(m_code, &QPlainTextEdit::textChanged, this, [this] { if (!m_syncing) m_parseTimer->start(); });
     connect(m_parseTimer, &QTimer::timeout, this, &NcCheckDialog::parse);
+    for (QWidget *w : std::initializer_list<QWidget *>{m_bar, m_play, m_speed}) w->setProperty("fcNoUndo", true);
+    if (m_matBtn) m_matBtn->setProperty("fcNoUndo", true);
     connect(m_code, &NcView::linePicked, this, [this](int line) {
         if (m_syncing || m_playing) return;
         setStep(m_prog.stepAtLine(line));

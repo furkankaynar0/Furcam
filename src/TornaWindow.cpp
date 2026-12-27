@@ -1,4 +1,5 @@
 // FurCam Torna: ana pencere, şerit ve .tcam proje dosyası
+#include "DialogUndo.h"
 #include "UndoWatch.h"
 #include "Guide.h"
 #include "BugReport.h"
@@ -25,6 +26,7 @@
 #include "Theme.h"
 #include "Viewer.h"
 
+#include <QTreeWidget>
 #include <QAction>
 #include <QApplication>
 #include <QCloseEvent>
@@ -236,6 +238,7 @@ void TornaWindow::buildQuickAccess() {
     };
     m_aUndo = undoAct(QStringLiteral("undo-2"), QStringLiteral("Geri al"), QKeySequence(QStringLiteral("Ctrl+Z")), [this] { m_lathe->undo(); });
     m_aRedo = undoAct(QStringLiteral("redo-2"), QStringLiteral("Yinele"), QKeySequence(QStringLiteral("Ctrl+Y")), [this] { m_lathe->redo(); });
+    m_aRedo->setShortcuts({QKeySequence(QStringLiteral("Ctrl+Y")), QKeySequence(QStringLiteral("Ctrl+Shift+Z"))});
     auto *gear = new QToolButton;
     gear->setIcon(art::line(QStringLiteral("settings")));
     gear->setToolTip(QStringLiteral("Tema, paneller, tezgah / post ayarları"));
@@ -1044,6 +1047,19 @@ int TornaWindow::selfTest() {
                 for (const QString &b : dialogcheck::clipped(d.get())) {
                     check(false, QStringLiteral("kesik: ") + b);
                     fprintf(stderr, "SELFTEST kesik: %s\n", qPrintable(b));
+                }
+            }
+            if (qobject_cast<LatheToolStoreDialog *>(d.get())) {  // sık kullanılan işareti
+                if (tw) tw->setCurrentIndex(1);
+                const auto tree = tw ? tw->currentWidget()->findChildren<QTreeWidget *>() : QList<QTreeWidget *>();
+                QTreeWidget *t = tw ? qobject_cast<QTreeWidget *>(tw->currentWidget()) : nullptr;
+                if (!t && !tree.isEmpty()) t = tree.front();
+                check(t && t->topLevelItemCount() > 0, QStringLiteral("takım deposu boş"));
+                if (t && t->topLevelItemCount() > 0) {
+                    t->setCurrentItem(t->topLevelItem(0));
+                    for (QPushButton *b : d->findChildren<QPushButton *>())
+                        if (b->text().startsWith(QStringLiteral("Sık Kullanılan")))
+                            for (const QString &x : dialogundo::checkAction(d.get(), QStringLiteral("sık kullanılan"), [b] { b->click(); })) check(false, x);
                 }
             }
             d->hide();

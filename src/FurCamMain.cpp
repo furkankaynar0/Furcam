@@ -1,5 +1,6 @@
 // FurCam (tek kısayol): başlangıç ekranı. Freze, Torna veya Tel Erozyon seçilir; seçilen program açılır.
 // FurCam.exe dosya.fcam / dosya.tcam: doğrudan ilgili programda açar.
+#include "DialogUndo.h"
 #include "Launcher.h"
 #include "Theme.h"
 #include "Thumbnail.h"
@@ -27,6 +28,7 @@ int main(int argc, char *argv[]) {
     }
 
     QApplication app(argc, argv);
+    dialogundo::install();
     QApplication::setApplicationName(QStringLiteral("FurCAM"));
     QApplication::setOrganizationName(QStringLiteral("FurCAM"));
     QApplication::setApplicationDisplayName(QStringLiteral("FurCam"));

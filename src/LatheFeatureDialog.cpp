@@ -1,9 +1,13 @@
 // Unsur Bul penceresi (torna)
 #include "OpForm.h"
+#include "DialogUndo.h"
 #include "LatheDialogs.h"
 #include "Art.h"
 #include "Theme.h"
 
+#include <QJsonObject>
+#include <QJsonDocument>
+#include <QJsonArray>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -276,6 +280,7 @@ LatheFeatureDialog::LatheFeatureDialog(LatheFeatureOptions &opt, QWidget *parent
     });
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
     resize(640, 720);
+    dialogundo::keep(this, &m_work, [this] { return QJsonDocument(m_work.toJson()).toJson(QJsonDocument::Compact); });  // Torna Seçenekleri penceresi
 }
 
 void LatheFeatureDialog::showTornaOptions() {

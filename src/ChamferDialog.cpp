@@ -122,6 +122,7 @@ ChamferDialog::ChamferDialog(const Operation &op, const MachiningContext &ctx, M
     next(c);
     m_picCtrl = addTab(QStringLiteral("Kontrol"), c, 5);
     connect(m_order, &QComboBox::currentIndexChanged, this, &ChamferDialog::refresh);
+    m_fixture->setProperty("fcKept", true);  // değeri m_x'te; geri alırken pencere açılmasın
     connect(m_fixture, &QCheckBox::clicked, this, [this](bool on) {
         if (!on) {
             m_x.fixtureCheck = false;
@@ -263,6 +264,11 @@ ChamferDialog::ChamferDialog(const Operation &op, const MachiningContext &ctx, M
     connect(m_short, &QButtonGroup::idClicked, this, &ChamferDialog::refresh);
 
     finish(true, QStringLiteral("Pah kenarları (açık veya kapalı çizgiler)"));
+    keepExtra(m_x, [this] {
+        m_fixture->setChecked(m_x.fixtureCheck);
+        updateTips();
+        refresh();
+    });
     updateTips();
     refresh();
 }

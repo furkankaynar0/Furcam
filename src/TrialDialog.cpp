@@ -1,4 +1,5 @@
 #include "TrialDialog.h"
+#include "DialogUndo.h"
 #include "Art.h"
 #include "SafeFile.h"
 #include "Theme.h"
@@ -126,6 +127,36 @@ Dialog::Dialog(Program p, Machine m, QWidget *parent) : QDialog(parent), m_progr
     refreshList();
     connect(m_list, &QListWidget::currentRowChanged, this, &Dialog::showItem);
     m_list->setCurrentRow(0);
+    // İşaretler ve notlar: açık satır değişince alanlar da değişir, bu yüzden alanlar değil sonuçlar izlenir
+    setProperty("fcOnlyKept", true);
+    m_note->setProperty("fcKept", true);
+    using Results = std::vector<std::pair<QString, Result>>;
+    const auto results = [p] {
+        Results l;
+        for (const Item *i : trial::items(p)) l.push_back({i->id, trial::result(i->id)});
+        return l;
+    };
+    dialogundo::addExtra(this, {[this, results] {
+                                    keepNote();
+                                    QByteArray k;
+                                    for (const auto &[id, r] : results()) k += id.toUtf8() + ' ' + QByteArray::number(int(r.state)) + ' ' + r.note.toUtf8() + '\n';
+                                    return k;
+                                },
+                                [results] { return std::make_shared<const Results>(results()); },
+                                [this](const void *q) {
+                                    int row = m_list->currentRow(), i = 0;
+                                    for (const auto &[id, r] : *static_cast<const Results *>(q)) {
+                                        const Result now = trial::result(id);
+                                        if (now.state != r.state || now.note != r.note) row = i;  // değişen satır açılır
+                                        trial::setResult(id, r);
+                                        ++i;
+                                    }
+                                    m_id.clear();  // eski not yeniden yazılmasın
+                                    refreshList();
+                                    const QSignalBlocker quiet(m_list);
+                                    m_list->setCurrentRow(row);
+                                    showItem(row);
+                                }});
 }
 
 void Dialog::refreshList() {

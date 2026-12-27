@@ -1,5 +1,6 @@
 // Torna işlem ve takım pencereleri, strateji simgeleri
 #include "OpMemoryDialogs.h"
+#include "DialogUndo.h"
 #include "OpMemoryLathe.h"
 #include "LatheDialogs.h"
 #include "LatheSpecial.h"
@@ -8,6 +9,9 @@
 #include "Theme.h"
 #include "Art.h"
 
+#include <QJsonObject>
+#include <QJsonDocument>
+#include <QJsonArray>
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QRadioButton>
@@ -1640,6 +1644,7 @@ LatheOpDialog::LatheOpDialog(Operation &op, const Job &job, QWidget *parent) : Q
                               tl ? QStringLiteral("%1  %2").arg(tl->tCode(), tl->name) : QStringLiteral("T%1 (programda yok)").arg(op.p.station), tabs, nullptr, foot, this);
     shell->build({});
     v->addWidget(shell);
+    dialogundo::keep(this, &m_work, [this] { return QJsonDocument(m_work.toJson()).toJson(QJsonDocument::Compact); });  // "Düzenle..." pencereleri
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
     connect(ok, &QPushButton::clicked, this, [this, B, name, desc] {
         B->run();

@@ -374,6 +374,10 @@ RoughDialog::RoughDialog(const Operation &op, const MachiningContext &ctx, Mater
     m_picApp = addTab(QStringLiteral("Yaklaşma"), a, 6);
 
     finish(true, QStringLiteral("Çizgi (model tipi Çizgi iken işlenecek kapalı çizimler)"));
+    keepExtra(m_x, [this] {
+        updateTips();
+        refresh();
+    });
     updateTips();
     refresh();
 }

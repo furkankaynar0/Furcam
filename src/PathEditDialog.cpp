@@ -1,4 +1,5 @@
 #include "PathEditDialog.h"
+#include "DialogUndo.h"
 #include "Art.h"
 
 #include <QCheckBox>
@@ -146,11 +147,22 @@ PathEditDialog::PathEditDialog(const Operation &op, double toolDia, double stock
     bb->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("Vazgeç"));
     bottom->addWidget(bb);
     v->addLayout(bottom);
-    connect(m_undo, &QPushButton::clicked, this, [this] { undoLast(); });
+    connect(m_undo, &QPushButton::clicked, this, [this] { dialogundo::undo(this); });
     connect(m_reset, &QPushButton::clicked, this, [this] { reset(); });
     connect(bb, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(bb, &QDialogButtonBox::rejected, this, &QDialog::reject);
     resize(430, 640);
+    m_table->setProperty("fcKept", true);
+    dialogundo::addExtra(this, {[this] { return edits().toUtf8() + pathedit::key(m_path); }, [this] { return std::make_shared<const State>(State{m_path, m_edits, m_key}); },
+                                [this](const void *p) {
+                                    const State &s = *static_cast<const State *>(p);
+                                    m_path = s.path;
+                                    m_edits = s.edits;
+                                    m_key = s.key;
+                                    fill();
+                                    QMetaObject::invokeMethod(this, [this] { refreshInfo(); }, Qt::QueuedConnection);  // düğme: adım yazıldıktan sonra
+                                }});
+    dialogundo::settle(this);
     fill();
 }
 
@@ -218,7 +230,7 @@ void PathEditDialog::refreshInfo() {
         t += QStringLiteral("<br><span style='color:#c05000'>Kütük üstünün altında hızlı geçiş var. Simülasyonda çarpma olmadığına bakın.</span>");
     m_info->setText(t);
     m_delete->setEnabled(!sel.empty() && sel.size() < m_passes.size());
-    m_undo->setEnabled(!m_history.empty());
+    m_undo->setEnabled(dialogundo::canUndo(this));
     m_reset->setEnabled(!m_edits.empty());
 }
 
@@ -226,34 +238,27 @@ bool PathEditDialog::run(Edit e) {
     if (e.kind == Edit::Delete && e.passes.size() >= m_passes.size()) return false;  // bütün yol silinmez
     e.enterZ = m_stockTop + 1;
     e.reach = m_reach;
-    State before{m_path, m_edits};
     Toolpath next = m_path;
     if (!pathedit::apply(next, e) || next.moves.empty()) {
         m_info->setText(QStringLiteral("<span style='color:#c05000'>Bu ayarla yolda değişen ya da kalan bir şey yok.</span>"));
         return false;
     }
-    m_history.push_back(std::move(before));
+    dialogundo::settle(this);  // önceki hal
     m_path = std::move(next);
     m_edits.push_back(std::move(e));
+    dialogundo::settle(this);
     fill();
     return true;
-}
-
-void PathEditDialog::undoLast() {
-    if (m_history.empty()) return;
-    m_path = std::move(m_history.back().path);
-    m_edits = std::move(m_history.back().edits);
-    m_history.pop_back();
-    fill();
 }
 
 void PathEditDialog::reset() {
     Toolpath raw;
     if (!m_raw || !m_raw(raw)) return;
-    m_history.push_back({m_path, m_edits});
+    dialogundo::settle(this);
     m_path = std::move(raw);
     m_edits.clear();
     m_key = pathedit::key(m_path);
+    dialogundo::settle(this);
     fill();
 }
 

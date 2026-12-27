@@ -1,4 +1,5 @@
 // FurCam Torna: CNC torna CAM programı (proje dosyası .tcam)
+#include "DialogUndo.h"
 #include "BackupMenu.h"
 #include "Theme.h"
 #include "BugReport.h"
@@ -22,6 +23,7 @@ int main(int argc, char *argv[]) {
     QSurfaceFormat::setDefaultFormat(fmt);
 
     QApplication app(argc, argv);
+    dialogundo::install();
     // Ayarlar (tema, taret, post) FurCam Freze ile aynı yerde: eski FurCAM ayarları korunur
     QApplication::setApplicationName(QStringLiteral("FurCAM"));
     QApplication::setOrganizationName(QStringLiteral("FurCAM"));

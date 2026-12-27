@@ -1,4 +1,5 @@
 #include "WireResumeDialog.h"
+#include "DialogUndo.h"
 
 #include "Theme.h"
 #include "WireDialog.h"
@@ -210,6 +211,9 @@ WireResumeDialog::WireResumeDialog(WireDialog *w)
     };
     setPlace(0, 0);
     resize(1120, 600);
+    for (QWidget *w : std::initializer_list<QWidget *>{m_line, m_cut, m_pass, m_len}) w->setProperty("fcKept", true);  // dördü de aynı yeri gösterir
+    dialogundo::keep(this, &m_where, [this] { return QByteArray::number(m_where.run) + ' ' + QByteArray::number(m_where.at, 'g', 9); },
+                     [this] { setPlace(m_where.run, m_where.at); });
 }
 
 std::vector<int> WireResumeDialog::runsOf(int cut) const {

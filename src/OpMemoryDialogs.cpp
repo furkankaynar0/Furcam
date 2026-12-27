@@ -1,4 +1,5 @@
 #include "OpMemoryDialogs.h"
+#include "DialogUndo.h"
 #include "Art.h"
 
 #include <QAction>
@@ -91,19 +92,23 @@ CutListDialog::CutListDialog(const QString &program, const QStringList &material
     m_table = makeTable({QStringLiteral("Takım"), QStringLiteral("Malzeme"), QStringLiteral("İşlem"), torna ? QStringLiteral("Hız / devir") : QStringLiteral("Devir"),
                          QStringLiteral("İlerleme"), QStringLiteral("Birim"), QStringLiteral("Paso"), QStringLiteral("Tarih")},
                         0);
-    for (const opmem::CutRecord &r : m_rows) {
-        const int n = m_table->rowCount();
-        const bool live = !torna || m_live(r.use);
-        m_table->insertRow(n);
-        m_table->setItem(n, 0, cell(r.tool));
-        m_table->setItem(n, 1, cell(materials.value(r.material).section(QStringLiteral(" ("), 0, 0)));
-        m_table->setItem(n, 2, cell(useName(r.use)));
-        m_table->setItem(n, 3, cell(live ? QString::number(r.rpm) : number(std::round(r.vc)), true));
-        m_table->setItem(n, 4, cell(number(r.feed), true));
-        m_table->setItem(n, 5, cell(live ? QStringLiteral("dev/dk, mm/dk") : QStringLiteral("m/dk, mm/tur")));
-        m_table->setItem(n, 6, cell(r.depth > 0 ? number(r.depth) + QStringLiteral(" mm") : QStringLiteral("-")));
-        m_table->setItem(n, 7, cell(shortDate(r.date)));
-    }
+    m_fill = [this, materials, useName, torna] {
+        m_table->setRowCount(0);
+        for (const opmem::CutRecord &r : m_rows) {
+            const int n = m_table->rowCount();
+            const bool live = !torna || m_live(r.use);
+            m_table->insertRow(n);
+            m_table->setItem(n, 0, cell(r.tool));
+            m_table->setItem(n, 1, cell(materials.value(r.material).section(QStringLiteral(" ("), 0, 0)));
+            m_table->setItem(n, 2, cell(useName(r.use)));
+            m_table->setItem(n, 3, cell(live ? QString::number(r.rpm) : number(std::round(r.vc)), true));
+            m_table->setItem(n, 4, cell(number(r.feed), true));
+            m_table->setItem(n, 5, cell(live ? QStringLiteral("dev/dk, mm/dk") : QStringLiteral("m/dk, mm/tur")));
+            m_table->setItem(n, 6, cell(r.depth > 0 ? number(r.depth) + QStringLiteral(" mm") : QStringLiteral("-")));
+            m_table->setItem(n, 7, cell(shortDate(r.date)));
+        }
+    };
+    m_fill();
     if (!m_rows.empty()) m_table->selectRow(0);
     lay->addWidget(m_table, 1);
     m_note = noteLabel();
@@ -118,6 +123,7 @@ CutListDialog::CutListDialog(const QString &program, const QStringList &material
     connect(bb, &QDialogButtonBox::rejected, this, &QDialog::reject);
     lay->addWidget(bb);
     resize(860, 430);
+    dialogundo::keep(this, &m_rows, [this] { return QByteArray::number(qint64(m_rows.size())); }, [this] { m_fill(); });
 }
 
 void CutListDialog::removeRow() {

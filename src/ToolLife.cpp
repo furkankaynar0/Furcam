@@ -119,6 +119,9 @@ bool undoParts() {
     return store(o);
 }
 
+QByteArray state() { return QJsonDocument(load()).toJson(QJsonDocument::Compact); }
+bool restore(const QByteArray &state) { return store(QJsonDocument::fromJson(state).object()); }
+
 bool renew(const QString &key) {
     QJsonObject o = load();
     std::vector<Record> l = list(o);

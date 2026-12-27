@@ -1,8 +1,11 @@
 #include "WireContour.h"
+#include "DialogUndo.h"
 #include "Art.h"
 #include "SafeFile.h"
 #include "Theme.h"
 
+#include <QJsonObject>
+#include <QJsonArray>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -334,6 +337,11 @@ ContourDialog::ContourDialog(const Drawing2D &d, std::vector<int> items, const w
     fillPasses();
     refresh();
     setMinimumWidth(620);
+    m_table2->setProperty("fcKept", true);
+    dialogundo::keep(this, &m_s, [this] { return QJsonDocument(wire::contourToJson(m_s)).toJson(QJsonDocument::Compact); }, [this] {
+        fillPasses();
+        refresh();
+    }, [this] { readPasses(); });
 }
 
 void ContourDialog::fillPasses() {

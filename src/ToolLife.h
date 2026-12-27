@@ -28,6 +28,8 @@ bool put(const Record &r);
 bool addParts(const std::vector<Use> &uses, int parts);
 bool canUndo();
 bool undoParts();                                 // son eklemeyi geri alır
+QByteArray state();                                // dosyanın tamamı (geri al)
+bool restore(const QByteArray &state);
 bool renew(const QString &key);                   // takım / uç değişti: sayaç sıfırdan başlar
 
 // Aynı takımın satırları birleşir ("T1, T4")

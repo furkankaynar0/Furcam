@@ -1,8 +1,10 @@
 // Torna takım deposu penceresi (EdgeCAM düzeni)
 #include "LatheDialogs.h"
+#include "DialogUndo.h"
 #include "Art.h"
 #include "Theme.h"
 
+#include <QJsonObject>
 #include <QFrame>
 #include <QCheckBox>
 #include <QPageLayout>
@@ -389,6 +391,17 @@ LatheToolStoreDialog::LatheToolStoreDialog(QWidget *parent, bool selectMode) : Q
         QMessageBox::information(this, QStringLiteral("Takım Deposu"), QStringLiteral("%1 standart takım eklendi.").arg(added));
     });
     m_filterNow = filterNow;
+    // Depo pencere açıkken geri alınır; sekme, süzgeç ve arama adım sayılmaz
+    setProperty("fcOnlyKept", true);
+    dialogundo::keep(this, &m_lib, [this] {
+        QJsonArray a;
+        for (const Tool &t : m_lib) a.append(t.toJson());
+        return QJsonDocument(a).toJson(QJsonDocument::Compact);
+    }, [this] {
+        saveLatheLibrary(m_lib);
+        refresh();
+        updatePreview();
+    });
 
     connect(bNew, &QPushButton::clicked, this, [this] {
         Tool t;

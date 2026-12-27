@@ -1,3 +1,4 @@
+#include "DialogUndo.h"
 #include "UndoWatch.h"
 #include "TrialDialog.h"
 #include "Guide.h"
@@ -23,6 +24,7 @@
 #include "RibbonIcons.h"
 #include "Art.h"
 #include "Theme.h"
+#include <QPushButton>
 #include <QEventLoop>
 #include <QMenu>
 #include <QToolButton>
@@ -336,6 +338,7 @@ void TelWindow::buildRibbon() {
     };
     m_aUndo = undoAct(QStringLiteral("undo-2"), QStringLiteral("Geri al"), QStringLiteral("Ctrl+Z"), [this] { stepUndo(m_undo, m_redo, QStringLiteral("Geri alındı")); });
     m_aRedo = undoAct(QStringLiteral("redo-2"), QStringLiteral("Yinele"), QStringLiteral("Ctrl+Y"), [this] { stepUndo(m_redo, m_undo, QStringLiteral("Yinelendi")); });
+    m_aRedo->setShortcuts({QKeySequence(QStringLiteral("Ctrl+Y")), QKeySequence(QStringLiteral("Ctrl+Shift+Z"))});
     auto *gear = new QToolButton;
     gear->setIcon(art::line(QStringLiteral("settings")));
     gear->setToolTip(QStringLiteral("Tema, otomatik kayıt"));
@@ -1002,6 +1005,7 @@ int TelWindow::selfTest() {
             for (int k = 0; k < 6; ++k) QCoreApplication::processEvents();
             dialogcheck::shoot(sd, QStringLiteral("tel-simulasyon"));
             for (const QString &b : dialogcheck::clipped(sd)) check(false, QStringLiteral("kesik: ") + b);
+            for (const QString &b : dialogundo::checkAction(sd, QStringLiteral("pabuç ekleme"), [sd] { sd->cornerClamps(); })) check(false, b);
             delete sd;
         }
         m_wire->setTabs(false);
@@ -1047,6 +1051,10 @@ int TelWindow::selfTest() {
             for (int k = 0; k < 4; ++k) QCoreApplication::processEvents();
             if (machine == 1) dialogcheck::shoot(&cd, QStringLiteral("tel-ayar-%1").arg(item));
             for (const QString &b : dialogcheck::clipped(&cd)) check(false, QStringLiteral("kesik: ") + b);
+            for (const char *name : {"+ Paso", "− Paso"})
+                for (QPushButton *b : cd.findChildren<QPushButton *>())
+                    if (b->text() == QString::fromUtf8(name))
+                        for (const QString &x : dialogundo::checkAction(&cd, b->text(), [b] { b->click(); })) check(false, x);
         }
         m_wire->restoreState(keep);
     }
@@ -1432,6 +1440,7 @@ int TelWindow::selfTest() {
         }
         m_wire->setAxes(0);
         if (WireResumeDialog *rd = openResume()) {
+            for (const QString &b : dialogundo::checkAction(rd, QStringLiteral("kaldığı yer"), [rd] { rd->setPlace(0, 5); })) check(false, b);
             int line = 0;  // köşeli ilk konturun kaba pasosunda ortadaki satır
             const wire::Program pr = wire::schedule(m_wire->cuts(), m_wire->currentSettings());
             for (const wire::NcMark &m : m_wire->marks())

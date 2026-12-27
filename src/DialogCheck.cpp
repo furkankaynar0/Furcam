@@ -1,4 +1,5 @@
 #include "DialogCheck.h"
+#include "DialogUndo.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -44,6 +45,7 @@ QStringList clipped(QWidget *w) {
     // Enter'a basınca Vazgeç çalışmasın
     for (QPushButton *p : w->findChildren<QPushButton *>())
         if (p->isVisible() && p->isDefault() && p->text() == QStringLiteral("Vazgeç")) out << w->windowTitle() + QStringLiteral(": varsayılan düğme Vazgeç");
+    if (auto *d = qobject_cast<QDialog *>(w)) out += dialogundo::check(d);
     return out;
 }
 

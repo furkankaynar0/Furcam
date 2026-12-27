@@ -1,4 +1,5 @@
 // FurCam Tel Erozyon: DXF / DWG çiziminden tel erozyon programı (Sodick VZ300L, Mitsubishi FX30)
+#include "DialogUndo.h"
 #include "BackupMenu.h"
 #include "BugReport.h"
 #include "CrashGuard.h"
@@ -14,6 +15,7 @@
 
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
+    dialogundo::install();
     // Ayarlar (tema, tel koşulları) FurCam Freze ile ortak
     QApplication::setApplicationName(QStringLiteral("FurCAM"));
     QApplication::setOrganizationName(QStringLiteral("FurCAM"));

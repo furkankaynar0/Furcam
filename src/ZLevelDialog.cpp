@@ -208,6 +208,7 @@ ZLevelDialog::ZLevelDialog(const Operation &op, const MachiningContext &ctx, Mat
     connect(m_interBtn, &QPushButton::clicked, this, &ZLevelDialog::editInterZ);
     connect(m_angledBtn, &QPushButton::clicked, this, &ZLevelDialog::editAngled);
     connect(m_curveBtn, &QPushButton::clicked, this, &ZLevelDialog::editCurve);
+    m_fixture->setProperty("fcKept", true);  // değeri m_x'te; geri alırken pencere açılmasın
     connect(m_fixture, &QCheckBox::clicked, this, [this](bool on) {
         if (!on) {
             m_x.fixtureCheck = false;
@@ -379,6 +380,11 @@ ZLevelDialog::ZLevelDialog(const Operation &op, const MachiningContext &ctx, Mat
     connect(m_short, &QButtonGroup::idClicked, this, &ZLevelDialog::refresh);
 
     finish(true, QStringLiteral("Çizgi (model tipi Çizgi iken işleme sınırı olan kapalı çizimler)"));
+    keepExtra(m_x, [this] {
+        m_fixture->setChecked(m_x.fixtureCheck);
+        updateTips();
+        refresh();
+    });
     updateTips();
     refresh();
 }

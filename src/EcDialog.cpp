@@ -1,4 +1,6 @@
 #include "OpMemoryDialogs.h"
+#include "DialogUndo.h"
+#include "ProjectIO.h"
 #include "OpMemoryMill.h"
 #include "EcDialog.h"
 #include "Art.h"
@@ -11,6 +13,7 @@
 #include "Snap.h"
 #include "Viewer.h"
 
+#include <QJsonDocument>
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
@@ -594,4 +597,8 @@ void EcDialog::onPicked(QVector3D p, bool) {
             m_featList->scrollToItem(it);
             m_featList->setCurrentItem(it);
         }
+}
+
+void EcDialog::keepExtra(OpParams &x, std::function<void()> after) {
+    dialogundo::keep(this, &x, [&x] { return QJsonDocument(opParamsToJson(x)).toJson(QJsonDocument::Compact); }, std::move(after));
 }
