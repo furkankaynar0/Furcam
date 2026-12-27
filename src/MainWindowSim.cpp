@@ -196,6 +196,20 @@ void MainWindow::buildSimBar() {
         m_simModes->place();
     });
     viseBox->setVisible(m_simMachineBtn->isChecked());
+    m_simPath = new QCheckBox(QStringLiteral("Takım yolu"));
+    makeSwitch(m_simPath);
+    m_simPath->setFocusPolicy(Qt::NoFocus);
+    m_simPath->setToolTip(QStringLiteral("Açık: takım yolu çizgileri simülasyonda parçanın üstünde görünür.\nKapalı: yalnız parça, takım ve tezgah görünür."));
+    m_simPath->setChecked(QSettings().value(QStringLiteral("sim/path"), true).toBool());
+    auto *pathBox = new QWidget;
+    auto *pl = new QHBoxLayout(pathBox);
+    pl->setContentsMargins(10, 0, 8, 0);
+    pl->addWidget(m_simPath);
+    m_simModes->addPanel(pathBox);
+    connect(m_simPath, &QCheckBox::toggled, this, [this](bool on) {
+        QSettings().setValue(QStringLiteral("sim/path"), on);
+        if (m_showingSim && !m_simFineShown) refreshOverlay();  // hassas bölgede çizgi zaten yok
+    });
     m_simModes->addPanel(secPanel);
     secPanel->hide();
     connect(toolBtn, &QToolButton::clicked, this, [this, toolBtn] {
@@ -423,6 +437,7 @@ void MainWindow::onSimulate(bool uptoSelected) {
     m_viewer->replaceMesh(m_player->stockMesh());
     m_viewer->setStockVisible(false);
     m_showingSim = true;
+    if (!m_simPath->isChecked()) refreshOverlay();
     updateViewCard();
     simBuildParts();
     m_simBar->show();
