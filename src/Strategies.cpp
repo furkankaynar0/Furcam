@@ -1,4 +1,5 @@
 #include "Strategies.h"
+#include "Parallel.h"
 
 #include "HeightMap.h"
 #include "LeadLink.h"
@@ -1593,8 +1594,11 @@ bool computeParallelEc(Operation &op, const MachiningContext &ctx, const Tool &t
         const int ns = std::max(1, static_cast<int>(std::ceil((umax - umin) / sp)));
         for (size_t li = 0; li < lv.size(); ++li) {
             const double L = lv[li], prevL = li == 0 ? 1e30 : lv[li - 1];
-            bool fwd = p.cutDir != 1;
-            for (size_t k = 0; k < vs.size(); ++k) {
+            // Satırlar birbirinden bağımsız: paralel hesaplanır, sonra sırayla eklenir
+            std::vector<std::vector<leadlink::Cut>> rows(vs.size());
+            parallelFor(static_cast<int>(vs.size()), [&](int row) {
+                const size_t k = static_cast<size_t>(row);
+                const bool fwd = p.cutDir == 2 ? k % 2 == 0 : p.cutDir != 1;  // karışık: zikzak
                 std::vector<QVector3D> pts;
                 std::vector<char> ok;
                 for (int s2 = 0; s2 <= ns; ++s2) {
@@ -1684,12 +1688,13 @@ bool computeParallelEc(Operation &op, const MachiningContext &ctx, const Tool &t
                         c.topZ = tz;
                         c.group = groupBase + static_cast<int>(li);
                         c.away = 1;
-                        all.push_back(std::move(c));
+                        rows[k].push_back(std::move(c));
                     }
                     i = j + 1;
                 }
-                if (p.cutDir == 2) fwd = !fwd;  // karışık: zikzak
-            }
+            });
+            for (std::vector<leadlink::Cut> &r : rows)
+                for (leadlink::Cut &c : r) all.push_back(std::move(c));
         }
     };
     raster(p.angleDeg, 0.0, 0);

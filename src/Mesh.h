@@ -45,7 +45,7 @@ public:
     bool surfaceZ(const Triangle &t, double x, double y, double &z) const;
     // Takımın (x, y) ekseninde bu üçgenin gerçek yüzeyine değdiği tam uç yüksekliği (köşe radyusu rc,
     // düz taban yarıçapı f; küre uçta f = 0). Değme noktası yüzün kırpılmış alanında değilse false.
-    bool surfaceContact(const Triangle &t, double x, double y, double rc, double f, double &tipZ) const;
+    bool surfaceContact(const Triangle &t, double x, double y, double rc, double f, double &tipZ, double floor = -1e30) const;
 
     bool empty() const { return triangles.empty(); }
     Bounds bounds() const;

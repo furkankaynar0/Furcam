@@ -85,6 +85,7 @@ void findCone(const Mesh &mesh, Feature &f) {
         for (int k = 0; k < 3 && in; ++k) {
             const double dx = t.v[k].x() - f.center.x(), dy = t.v[k].y() - f.center.y();
             in = std::abs(dx) < r + 0.1 && std::abs(dy) < r + 0.1 && t.v[k].z() < f.topZ + 0.02;
+            if (!in) break;
             rho[k] = std::hypot(dx, dy);
             in = in && rho[k] < r + 0.05;
             zmin = std::min<double>(zmin, t.v[k].z());

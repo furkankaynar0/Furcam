@@ -217,7 +217,7 @@ static bool axisAt(const SurfaceModel::Face &fc, const QMatrix4x4 &M, double u, 
     return true;
 }
 
-bool Mesh::surfaceContact(const Triangle &t, double x, double y, double rc, double f, double &tipZ) const {
+bool Mesh::surfaceContact(const Triangle &t, double x, double y, double rc, double f, double &tipZ, double floor) const {
     if (!surface || t.face < 0 || t.face >= static_cast<int>(surface->faces.size())) return false;
     const SurfaceModel::Face &fc = surface->faces[static_cast<size_t>(t.face)];
     double u = (t.uv[0] + t.uv[2] + t.uv[4]) / 3.0, v = (t.uv[1] + t.uv[3] + t.uv[5]) / 3.0;
@@ -229,6 +229,7 @@ bool Mesh::surfaceContact(const Triangle &t, double x, double y, double rc, doub
         if (!axisAt(fc, surfaceXf, u, v, rc, f, ax, ay, tip)) return false;
         const double rx = x - ax, ry = y - ay;
         if (rx * rx + ry * ry < 1e-14) {
+            if (tip <= floor) return false;  // sonucu değiştirmez: pahalı sınır denetimine gerek yok
             // Değme noktası yüzün gerçek (kırpılmış) alanında mı? Üçgenin kendi (u,v) üçgeni içindeyse kesin içeride.
             {
                 const double x0 = t.uv[0], y0 = t.uv[1], x1 = t.uv[2], y1 = t.uv[3], x2 = t.uv[4], y2 = t.uv[5];
@@ -681,7 +682,7 @@ bool load(const QString &path, Mesh &, double, QString *error, std::vector<CadPo
 
 #ifndef FURCAM_HAVE_OCCT
 bool Mesh::surfaceZ(const Triangle &, double, double, double &) const { return false; }
-bool Mesh::surfaceContact(const Triangle &, double, double, double, double, double &) const { return false; }
+bool Mesh::surfaceContact(const Triangle &, double, double, double, double, double &, double) const { return false; }
 void refineFeaturesFromSurface(const Mesh &, std::vector<Feature> &) {}
 std::vector<Feature> verticalBores(const Mesh &) { return {}; }
 std::vector<double> radialHoleAngles(const Mesh &) { return {90, 180, 270}; }
