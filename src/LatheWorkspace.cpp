@@ -2503,7 +2503,9 @@ void LatheWorkspace::rebuild3DMesh() {
     Mesh scene;
     const QVector3D partCol(0.76f, 0.79f, 0.83f), stockCol(0.82f, 0.84f, 0.88f), chuckCol(0.52f, 0.55f, 0.60f);
     if (m_simOn) {
-        Mesh body = m_milled.empty() ? revolveRegion(m_simRaw, 64) : m_milled.mesh(m_simRaw);
+        // çapta en çok 0,01 mm sapan silindir
+        const int seg = std::clamp(int(std::ceil(3.14159265 / std::acos(1.0 - 0.01 / std::max(1.0, m_job.stock.diameter / 2)))), 64, 256);
+        Mesh body = m_milled.empty() ? revolveRegion(m_simRaw, seg) : m_milled.mesh(m_simRaw);
         if (m_simShift != 0) {
             const float back = float(m_job.stock.faceAllow - m_job.stock.length + 1e-3);
             for (Triangle &t : body.triangles)
@@ -2520,7 +2522,12 @@ void LatheWorkspace::rebuild3DMesh() {
     else if (!m_partWorld.empty()) appendColored(scene, m_partWorld, partCol);
     if (!machineView()) appendColored(scene, chuckMesh(m_job.stock), chuckCol);
     scene.name = m_modelName;
-    m_view3d->setMesh(scene);
+    {  // kütüğün dış çapında kalan yüzey ham renkte
+        Viewer::Real R = m_view3d->real();
+        R.stockR = float(m_job.stock.diameter / 2);
+        m_view3d->setReal(R);
+    }
+    m_view3d->setMesh(scene, !m_simOn || m_milled.empty());  // frezelenmiş simülasyon gövdesi ızgaradır, kenarları çizilmez
     m_view3d->setOrigin(latheToWorld(datumZ(m_job), 0, 0));
     if (!machineView()) {
         // sığdır: kütük ve aynanın önü (ayna gövdesi görünür kalır ama ölçeği belirlemez)

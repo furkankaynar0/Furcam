@@ -2732,7 +2732,7 @@ bool SolidModel::rebuild() {
         GProp_GProps g;
         BRepGProp::SurfaceProperties(s, g);
         m_area = g.Mass();
-        const double defl = std::clamp(diagonal(s) * 2e-4, 0.005, 0.1);
+        const double defl = std::clamp(diagonal(s) * 2e-4, 0.005, 0.01);  // ekranda en çok 0,01 mm sapma; ölçü ve hesap gerçek yüzeyden
         BRepMesh_IncrementalMesh mesher(s, defl, Standard_False, 0.18, Standard_True);
         TopExp::MapShapes(s, TopAbs_FACE, d->faceMap);
         for (int i = 1; i <= d->faceMap.Extent(); ++i) {

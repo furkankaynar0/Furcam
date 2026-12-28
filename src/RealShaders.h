@@ -1,5 +1,6 @@
 #pragma once
-// Kaplamalı 3B görünüm: normal + pürüzlülük + renk haritaları, GGX metal, yumuşak gölge (PCSS), temas gölgesi (SSAO), ACES
+// Gerçekçi 3B görünüm: PBR (GGX) metal, HDRI ortam ışığı, yumuşak gölge (PCSS), temas gölgesi (SSAO), ACES.
+// Parça sade metaldir (metalness 0.9, roughness 0.35); kaplamalar yalnız tezgah ve takımda kullanılır
 static const char *kRealFs = R"(#version 330 core
 in vec3 vNormal; in vec3 vWorldN; in vec3 vColor; in vec3 vWorld; in vec3 vShadow; in vec2 vNdc; in vec3 vLocal; in vec3 vLocalN;
 uniform vec4 uClip; uniform int uClipOn;
@@ -11,7 +12,8 @@ uniform vec3 uEye; uniform vec3 uFront; uniform int uOrtho;
 uniform vec3 uEnvMin, uEnvMax;
 uniform mat3 uRot;               // parça -> dünya (doku parçayla birlikte döner)
 uniform int uPart;               // 0 tezgah / takım, 1 freze kütüğü, 2 torna parçası, 3 model, 4 tel parçası
-uniform vec3 uStockMin, uStockMax; uniform float uStockR;
+uniform vec3 uStockMin, uStockMax; uniform float uStockR;  // kütük: üstünde kalan yüzey ham sayılır (uStockR > 0: eksen X, uRawOn 2: eksen Z)
+uniform int uRawOn;
 out vec4 fragColor;
 float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 vec3 lin(vec3 c) { return pow(max(c, vec3(0.0)), vec3(2.2)); }
@@ -34,37 +36,27 @@ float shadow() {
     }
     return s / float(uTaps);
 }
-float strip(float x, float c, float w, float s) { return smoothstep(c - w - s, c - w + s, x) * (1.0 - smoothstep(c + w - s, c + w + s, x)); }
-// Stüdyo: koyu zemin, açık ufuk, tepede büyük yumuşak ışık kutusu, yanlarda dikey ışıklar (yansıma yalnız yöne bağlı)
 uniform int uMirror; uniform float uFloorZ, uMirrorH;
-float box(vec2 p, vec2 h, float s) { vec2 q = smoothstep(-h - s, -h + s, p) * (1.0 - smoothstep(h - s, h + s, p)); return q.x * q.y; }
-vec3 cabin(vec3 o, vec3 d, float rough) {
-    vec3 ext = uEnvMax - uEnvMin;
-    d = normalize(d + (o - 0.5 * (uEnvMin + uEnvMax)) / ext * (uPart == 3 || uPart == 4 ? 1.5 : 0.9));
-    float s = 0.05 + rough * 0.75, e = 1.0 / (1.0 + rough * 2.2);
-    vec3 c = mix(vec3(0.115, 0.12, 0.13), vec3(0.50, 0.515, 0.535), smoothstep(-0.16 - s, 0.10 + s, d.z));
-    c = mix(c, vec3(0.20, 0.21, 0.225), smoothstep(0.12 - s * 0.4, 0.62 + s, d.z));
-    if (d.z > 0.0) {
-        vec2 q = d.xy / (d.z + 0.25);
-        if (uPart == 3 || uPart == 4) {  // bakışı izleyen çapraz ışık bandı: düz yüzeyde ışık geçişi
-            q += uFront.xy * 1.35;
-            c += vec3(1.0, 1.005, 1.015) * (0.95 * exp(-pow((q.x + q.y * 0.35 + 0.12) / (0.17 + s * 0.35), 2.0)) + 0.10);
-        } else c += vec3(1.0, 1.005, 1.015) * box(q - vec2(-0.22, -0.12), vec2(0.42, 0.30), s) * 2.6 * e;
-    }
-    float az = atan(d.y, d.x), wz = smoothstep(-0.10 - s, 0.05 + s, d.z) * (1.0 - smoothstep(0.50 - s * 0.4, 0.72 + s, d.z));
-    for (int i = 0; i < 3; ++i) {
-        float a = i == 0 ? -2.55 : i == 1 ? -0.55 : 1.45;
-        float da = abs(mod(az - a + 3.14159, 6.28318) - 3.14159);
-        c += vec3(1.0, 1.0, 1.01) * (1.0 - smoothstep(0.20 - s * 0.5, 0.20 + s, da)) * wz * (i == 0 ? 1.5 : 0.95) * e;
-    }
-    return c;
+uniform sampler2D uEnv; uniform vec2 uEnvRot; uniform float uEnvGain;
+// HDRI ortam: üst üste 7 enlem-boylam katmanı (pürüzlülük 0, 0.2, 0.4, 0.6, 0.8, 1 ve yayınık ışık), kaynağı ortam.png
+vec3 envLayer(vec3 d, float l) {
+    float v = clamp(acos(clamp(d.z, -1.0, 1.0)) / 3.14159265, 0.5 / 128.0, 1.0 - 0.5 / 128.0);
+    return textureLod(uEnv, vec2(atan(d.y, d.x) / 6.2831853 + 0.5, (l + v) / 7.0), 0.0).rgb * uEnvGain;
 }
+vec3 envDir(vec3 d) { return vec3(d.x * uEnvRot.x + d.y * uEnvRot.y, d.y * uEnvRot.x - d.x * uEnvRot.y, d.z); }
+// Ortam sonsuzda değil, parçanın çevresinde: düz yüzeyde de ışık geçişi görünür
+vec3 envSpec(vec3 o, vec3 d, float rough) {
+    d = envDir(normalize(d + (o - 0.5 * (uEnvMin + uEnvMax)) / (uEnvMax - uEnvMin) * (uPart == 3 || uPart == 4 ? 1.5 : 0.9)));
+    float l = clamp(rough, 0.0, 1.0) * 5.0, k = min(floor(l), 4.0);
+    return mix(envLayer(d, k), envLayer(d, k + 1.0), l - k);
+}
+vec3 envDiff(vec3 n) { return envLayer(envDir(n), 6.0); }
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 
 struct Surf { vec3 alb; float rough; vec3 n; float cav; };
 // Üç yönden kaplama: UV gerekmez, her parçada çalışır
 Surf tex3(int layer, float size, float bumpK, vec3 p, vec3 ln, mat3 rot) {
-    bumpK *= layer == 3 ? 0.8 : layer == 2 || layer == 4 ? 0.6 : layer == 1 || layer == 8 ? 0.20 : layer == 0 || layer == 7 ? 0.14 : 0.35;
+    bumpK *= layer == 1 ? 0.20 : layer == 0 || layer == 7 ? 0.14 : 0.35;
     vec3 w = pow(abs(ln), vec3(10.0)); w /= w.x + w.y + w.z;
     vec2 ux = p.yz / size, uy = p.xz / size, uz = p.xy / size;
     float l = float(layer);
@@ -73,9 +65,17 @@ Surf tex3(int layer, float size, float bumpK, vec3 p, vec3 ln, mat3 rot) {
     vec4 c = cx * w.x + cy * w.y + cz * w.z;
     vec2 tx = (nx.xy * 2.0 - 1.0) * bumpK, ty = (ny.xy * 2.0 - 1.0) * bumpK, tz = (nz.xy * 2.0 - 1.0) * bumpK;
     vec3 n = normalize(ln + vec3(0.0, tx) * w.x + vec3(ty.x, 0.0, ty.y) * w.y + vec3(tz, 0.0) * w.z);
-    Surf s; bool strong = layer == 3 || layer == 2 || layer == 4; s.alb = mix(vec3(1.0), c.rgb * 2.0, strong ? 0.75 : layer == 1 || layer == 8 ? 0.22 : layer == 6 ? 0.5 : 0.06); s.rough = strong ? c.a * 0.85 : c.a * 0.70; s.n = normalize(rot * n); s.cav = nx.z * w.x + ny.z * w.y + nz.z * w.z;
+    Surf s; s.alb = mix(vec3(1.0), c.rgb * 2.0, layer == 1 ? 0.22 : 0.06); s.rough = c.a * 0.70; s.n = normalize(rot * n); s.cav = nx.z * w.x + ny.z * w.y + nz.z * w.z;
     if (layer == 0 || layer == 7) { s.alb = vec3(1.0); s.rough = 0.34; s.cav = 1.0; }  // boya: düz, saten
     return s;
+}
+bool isRaw(vec3 W, vec3 n, float shade) {
+    if (uRawOn == 0) return false;
+    if (uStockR > 0.0) return abs(length(W.yz) - uStockR) < 0.15 && abs(n.x) < 0.3;
+    bool simCut = shade >= 0.8, simRaw = shade > 0.51 && shade < 0.52;  // Simulation.cpp: dokunulan / dokunulmayan üst yüzey
+    if (abs(n.z) > 0.6) return simRaw || (!simCut && (W.z > uStockMax.z - 0.02 || W.z < uStockMin.z + 0.02));
+    if (uRawOn == 2) return length(W.xy - 0.5 * (uStockMin.xy + uStockMax.xy)) > 0.5 * (uStockMax.x - uStockMin.x) - 0.15;
+    return W.x < uStockMin.x + 0.05 || W.x > uStockMax.x - 0.05 || W.y < uStockMin.y + 0.05 || W.y > uStockMax.y - 0.05;
 }
 void main() {
     if (uClipOn != 0 && dot(uClip.xyz, vWorld) > uClip.w) discard;
@@ -96,7 +96,7 @@ void main() {
     if (kind == 1 && raw.r > 1.2) { fragColor = vec4(1.0, 1.0, 0.99, 1.0); return; }
     if (kind == 4) {
         float f = 0.03 + 0.97 * pow(1.0 - max(dot(gn, V), 0.0), 4.0);
-        vec3 c = cabin(W, reflect(-V, gn), 0.05) * f + vec3(0.50, 0.60, 0.64) * (0.45 + 0.35 * max(gn.z, 0.0));
+        vec3 c = envSpec(W, reflect(-V, gn), 0.05) * f + vec3(0.50, 0.60, 0.64) * (0.45 + 0.35 * max(gn.z, 0.0));
         fragColor = vec4(pow(aces(c * 1.05), vec3(1.0 / 2.2)), clamp(0.42 + 0.55 * f, 0.0, 0.9));
         return;
     }
@@ -105,38 +105,12 @@ void main() {
     Surf s;
     mat3 I = mat3(1.0);
     if (uPart > 0) {
+        s = Surf(vec3(1.0), 0.35, gn, 1.0);
+        metal = 0.9;
         bool marked = sat > 0.2;   // seçim, sapma ve uyarı renkleri: renk olduğu gibi okunmalı
-        if (marked) { s = tex3(0, 60.0, 0.25, vLocal, ln, I); metal = 0.0; s.alb = vec3(1.0); s.rough = 0.36; s.n = gn; base = pow(base, vec3(1.35)) * 0.66; }
-        else if (uPart == 1) {
-            bool isRaw = raw.g < 0.7;
-            if (abs(gn.z) < 0.6) isRaw = W.x < uStockMin.x + 0.05 || W.x > uStockMax.x - 0.05 || W.y < uStockMin.y + 0.05 || W.y > uStockMax.y - 0.05;
-            if (isRaw) { s = tex3(3, 130.0, 0.7, vLocal, ln, I); base = vec3(0.20, 0.198, 0.196); metal = 0.7; }
-            else if (gn.z > 0.9) {
-                bool top = W.z > uStockMax.z - 1.6;
-                s = tex3(2, top ? 66.0 : 20.0, 0.55, vLocal, ln, I); base = vec3(0.585, 0.615, 0.645);
-                // freze izinin yönü kaplamanın alfasında: ışık izin üstünde yelpaze gibi açılır
-                float th = (texture(uMapN, vec3(vLocal.xy / (top ? 66.0 : 20.0), 2.0)).a - 0.5) * 3.14159;
-                vec2 vh = normalize(V.xy + uLightDir.xy * 0.7 + 1e-4);
-                base = min(base * (0.76 + 0.80 * pow(1.0 - abs(cos(th) * vh.x + sin(th) * vh.y), 2.0)), vec3(0.95));
-            } else { s = tex3(8, 24.0, 0.45, vLocal, ln, I); base = vec3(0.57, 0.60, 0.63); }
-        } else if (uPart == 2) {
-            float r = length(W.yz);
-            bool isRaw = r > uStockR - 0.3 && abs(gn.x) < 0.3;
-            if (isRaw) { s = tex3(3, 120.0, 0.6, vec3(vLocal.x, atan(vLocal.y, vLocal.z) * uStockR, 0.0), vec3(0, 0, 1), I); s.n = normalize(gn + (s.n - vec3(0, 0, 1)) * 0.6); base = vec3(0.20, 0.198, 0.196); metal = 0.7; }
-            else {
-                bool face = abs(gn.x) > 0.7;
-                s = tex3(4, 20.0, 1.0, vec3(face ? r : vLocal.x, atan(vLocal.y, vLocal.z) * 6.0, 0.0), vec3(0, 0, 1), I);
-                vec3 ax = face ? vec3(0.0, W.yz / max(r, 1e-3)) : vec3(1, 0, 0);
-                s.n = normalize(gn + ax * s.n.x * 0.42);
-                base = vec3(0.585, 0.605, 0.63);
-            }
-        } else if (uPart == 4) {
-            if (abs(gn.z) > 0.7) { s = tex3(1, 70.0, 0.6, vLocal, ln, I); base = vec3(0.585, 0.61, 0.64); s.rough = clamp(s.rough * 0.8, 0.17, 0.30); }
-            else { s = tex3(6, 16.0, 0.8, vLocal, ln, I); base = vec3(0.46, 0.45, 0.435); }
-        } else {
-            s = tex3(abs(ln.z) > 0.9 ? 1 : 8, clamp(length(uEnvMax - uEnvMin) * 0.02, 12.0, 90.0), 0.45, vLocal, ln, I);
-            base = vec3(0.60, 0.62, 0.645) * clamp(lum / 0.72, 0.55, 1.15); s.rough = clamp(s.rough * 0.8, 0.17, 0.30);
-        }
+        if (marked) { metal = 0.0; base = pow(base, vec3(1.35)) * 0.66; }
+        else if (isRaw(W, gn, raw.g)) { base = vec3(0.185, 0.165, 0.150); s.rough = 0.55; }  // ham yüzey: haddeden çıkmış koyu çelik
+        else base = vec3(0.66, 0.685, 0.715) * (uPart == 3 ? clamp(lum / 0.72, 0.55, 1.0) : 1.0);
     } else if (kind == 1) {
         bool sheet = lum > 0.62;
         s = tex3(sheet ? 7 : 0, sheet ? 420.0 : 95.0, sheet ? 0.7 : 0.55, vLocal, ln, uRot); metal = 0.0;
@@ -145,7 +119,7 @@ void main() {
     } else if (kind == 2) { s = tex3(5, 34.0, 0.7, vLocal, ln, uRot); metal = 0.0; }
     else if (kind == 3) { s = tex3(1, 110.0, 0.8, vLocal, ln, uRot); base = min(base * 0.80, vec3(0.50, 0.51, 0.525)); s.alb = mix(vec3(1.0), s.alb, 0.8); s.n = normalize(mix(gn, s.n, 0.2)); s.rough = 0.34; s.cav = 1.0; }
     else if (raw.r - raw.b > 0.3) { s = tex3(9, 12.0, 0.4, vLocal, ln, uRot); base *= 1.05; s.rough -= 0.16; }
-    else if (lum < 0.5) s = tex3(9, 60.0, 0.8, vLocal, ln, uRot);
+    else if (lum < 0.5) { s = tex3(9, 60.0, 0.3, vLocal, ln, uRot); s.rough = mix(s.rough, 0.42, 0.85); s.alb = mix(vec3(1.0), s.alb, 0.25); }  // siyah oksit: lekesiz
     else { s = tex3(1, 45.0, 0.55, vLocal, ln, uRot); s.rough = mix(s.rough, 0.27, 0.8); s.n = normalize(mix(gn, s.n, 0.3)); s.cav = 1.0; s.alb = mix(vec3(1.0), s.alb, 0.7); }
     vec3 alb = base * s.alb, n = s.n;
     float rough = clamp(s.rough, 0.08, 0.95);
@@ -158,17 +132,15 @@ void main() {
     float G = 0.25 / ((nl * (1.0 - kg) + kg) * (nv * (1.0 - kg) + kg));
     vec3 Fd = F0 + (1.0 - F0) * pow(1.0 - max(dot(H, V), 0.0), 5.0);
     vec3 c = vec3(1.0, 0.99, 0.975) * 2.2 * sh * nl * (dif / 3.14159 * 1.5 + Fd * min(D * G, 7.0));
-    vec3 amb = mix(vec3(0.20, 0.205, 0.215), vec3(0.78, 0.80, 0.83), n.z * 0.5 + 0.5);
+    vec3 amb = envDiff(n);
     c += dif * amb * mix(ao, 1.0, 0.1) * mix(0.66, 1.0, sh);
     vec3 r = reflect(-V, n);
     vec4 b4 = rough * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
     float a004 = min(b4.x * b4.x, exp2(-9.28 * nv)) * b4.x + b4.y;
     vec2 ab = vec2(-1.04, 1.04) * a004 + b4.zw;
-    vec3 env = cabin(W, r, rough);
-    if (uPart > 0) env = max(env, vec3(uPart == 3 ? 0.10 : uPart == 2 ? 0.10 : 0.13) * (0.45 + 0.55 * ao));  // çevredeki açık renk sac ve tabla
+    vec3 env = envSpec(W, r, rough);
     float so = clamp(pow(nv + ao, 1.0 + rough) - 1.0 + ao, 0.0, 1.0);
     c += env * (F0 * ab.x + ab.y) * so * mix(0.58, 1.0, sh);
-    c += alb * metal * amb * 0.24 * ao * mix(0.7, 1.0, sh);
     c = pow(aces(c * 1.13), vec3(1.0 / 2.2));
     fragColor = vec4(uGlass > 0.0 ? mix(c, raw, 0.35) : c, uMirror != 0 ? 0.52 * pow(clamp(1.0 - (W.z - uFloorZ) / uMirrorH, 0.0, 1.0), 1.6) : 1.0 - uGlass);
 })";

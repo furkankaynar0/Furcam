@@ -38,7 +38,7 @@ public:
     explicit Viewer(QWidget *parent = nullptr);
     ~Viewer() override;
 
-    void setMesh(const Mesh &mesh);
+    void setMesh(const Mesh &mesh, bool colorEdges = false);  // colorEdges: üçgen renkli sahnede de keskin kenarlar çizilir
     void setStock(const Bounds &stock);
     void setOrigin(const QVector3D &origin);
     void setStockVisible(bool v);
@@ -74,6 +74,7 @@ public:
     void setPartGlass(int i, float glass);  // 0 dolu, 1 görünmez: iki yüzü de saydam çizilir, gölge düşürmez
     struct Real { int kind = 0; QVector3D envMin, envMax, stockMin, stockMax; float stockR = 0; };
     void setReal(const Real &r) { m_real = r; update(); }  // malzeme: 1 freze kütüğü, 2 torna parçası, 4 tel parçası, 0 düz model
+    const Real &real() const { return m_real; }
     static bool realOn();                           // ayar "view/real"
     static QAction *makeRealAction(QMenu *menu);  // ayar menüsü: gerçekçi görünümü aç / kapat
     void setMeshGlass(float glass);         // model cam gibi: içindeki çizgi ve parçalar görünür
@@ -245,7 +246,7 @@ protected:  // modelleme görünümü (ModelView) kamerayı ve seçimi kullanır
     QOpenGLVertexArrayObject m_quadVao;
     void paintAo(const QMatrix4x4 &mvp, const QMatrix4x4 &view);
     void paintScene();
-    GLuint m_mapC = 0, m_mapN = 0, m_rawSampler = 0;
+    GLuint m_mapC = 0, m_mapN = 0, m_envTex = 0, m_rawSampler = 0;
     bool m_realReady = false, m_texOk = false;  // yüklenebildi / kullanılıyor
     bool m_quick = false;
     QElapsedTimer m_sincePaint;
