@@ -45,6 +45,7 @@
 #include <QMessageBox>
 #include <QPainter>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QStatusBar>
 #include <QTabWidget>
@@ -976,6 +977,11 @@ int TornaWindow::selfTest() {
             CrashGuard::breadcrumb(QStringLiteral("HATA: ") + what);
         }
     };
+    // Programın başındaki tarih / saat satırı karşılaştırılmaz: dakika dönerse aynı kod farklı görünüyordu
+    const auto undated = [](QString nc) {
+        static const QRegularExpression date(QStringLiteral("\\(FURCAM \\d\\d\\.\\d\\d\\.\\d{4} \\d\\d:\\d\\d\\)"));
+        return nc.replace(date, QStringLiteral("(FURCAM)"));
+    };
     step(QStringLiteral("tanıtım işi"));
     m_lathe->demo(0.5);
     m_lathe->findFeatures(false);
@@ -1008,7 +1014,7 @@ int TornaWindow::selfTest() {
         check(same, QStringLiteral("N%1 takım yolu farklı").arg(i + 1));
     }
     m_lathe->generateNc();
-    check(m_lathe->ncText() == nc0, QStringLiteral("açıldıktan sonra üretilen NC kodu farklı"));
+    check(undated(m_lathe->ncText()) == undated(nc0), QStringLiteral("açıldıktan sonra üretilen NC kodu farklı"));
     // Her işlem penceresi: kesik düğme / yazı var mı, "Düzenle" pencereleri dahil
     for (int k = 0; k < 64; ++k) {
         if (lathe::opKindName(lathe::OpKind(k)).isEmpty()) break;
@@ -1083,7 +1089,7 @@ int TornaWindow::selfTest() {
         check(m_lathe->sourceMesh().hasSurface() == cadimport::available(), QStringLiteral("STEP yüzeyleri yeniden okunmadı"));
         check(m_lathe->sourceMesh().triangles.size() == t1, QStringLiteral("STEP üçgen sayısı farklı"));
         check(m_lathe->features().size() == f1, QStringLiteral("STEP unsur sayısı farklı"));
-        check(m_lathe->ncText() == nc1, QStringLiteral("STEP NC kodu farklı"));
+        check(undated(m_lathe->ncText()) == undated(nc1), QStringLiteral("STEP NC kodu farklı"));
         CrashGuard::breadcrumb(QStringLiteral("STEP: %1 üçgen, %2 unsur, NC %3 satır").arg(t1).arg(f1).arg(nc1.count('\n')));
     }
     // Geri al / yinele: sil, geri al (yol aynı), yinele, ayar değişikliği
