@@ -604,6 +604,10 @@ QIcon themeSwatch(const Theme &t) {
 }
 
 void applyAppTheme(const Theme &t) {
+    // Aynı tema zaten kuruluysa (açılışta iki kez istenir) bütün pencerelerin stilini yeniden hesaplatma
+    static QString applied;
+    if (applied == t.name && !qApp->styleSheet().isEmpty()) return;
+    applied = t.name;
     for (size_t i = 0; i < themes().size(); ++i)
         if (themes()[i].name == t.name) g_current = int(i);
     art::loadFonts();

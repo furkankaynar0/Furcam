@@ -1,4 +1,5 @@
 #include "PathOptions.h"
+#include "Parallel.h"
 
 #include "HeightMap.h"
 #include "LeadLink.h"
@@ -512,7 +513,36 @@ void relink(const std::vector<Cut> &cuts, Toolpath &tp, const Env &e) {
     Toolpath out;
     Out b(out);
     const bool surf = e.fam == Family::Surface3D;
-    for (const Cut &c : cuts) {
+    // Ardışık kesimler arasındaki yüzey yükseklikleri önceden, paralel hesaplanır (her biri bağımsız)
+    struct Gap {
+        QVector3D from, to;
+        bool ready = false;
+        double top = 0;             // surfMax(from, to)
+        std::vector<double> along;  // komşu pasoya yüzeyi izleyerek geçişteki ara noktalar
+    };
+    auto stepsOf = [&](double d) { return std::max(1, static_cast<int>(std::ceil(d / e.res))); };
+    auto follows = [&](const Cut &c, double d) { return p.linkMethod == 0 && !c.flat && d <= 2.0 * e.stepXY + 1e-6; };
+    auto between = [&](const QVector3D &E, const QVector3D &S, const Cut &c) {
+        Gap g{E, S, true, 0, {}};
+        const double d = hyp(xy(E), xy(S));
+        if (follows(c, d)) {
+            const int n = stepsOf(d);
+            for (int k = 1; k < n; ++k) {
+                const QPointF q = xy(E) + (xy(S) - xy(E)) * (double(k) / n);
+                g.along.push_back(e.clExact(q.x(), q.y()));
+            }
+        } else {
+            g.top = e.surfMax(xy(E), xy(S));
+        }
+        return g;
+    };
+    std::vector<Gap> gaps(cuts.size());
+    if (surf && e.mesh)
+        parallelFor(static_cast<int>(cuts.size()), [&](int k) {
+            if (k > 0) gaps[size_t(k)] = between(cuts[size_t(k) - 1].back(), cuts[size_t(k)].front(), cuts[size_t(k)]);
+        });
+    for (size_t ci = 0; ci < cuts.size(); ++ci) {
+        const Cut &c = cuts[ci];
         const QVector3D S = c.front();
         bool linked = false;
         if (!b.has) {
@@ -521,21 +551,24 @@ void relink(const std::vector<Cut> &cuts, Toolpath &tp, const Env &e) {
         } else {
             const QVector3D E = b.cur;
             const double d = hyp(xy(E), xy(S));
+            Gap &g = gaps[ci];
+            if (surf && e.mesh && !(g.ready && g.from == E && g.to == S)) g = between(E, S, c);
+            const double top = surf && e.mesh ? g.top : e.surfMax(xy(E), xy(S));
             if (surf && e.mesh && p.linkMethod == 0) {
-                if (!c.flat && d <= 2.0 * e.stepXY + 1e-6) {
+                if (follows(c, d)) {
                     // Komşu paso: yüzeyi izleyerek (geçiş yüksekliği kadar kalkık) geç
                     const double lift = std::max(0.0, p.linkLift);
-                    const int n = std::max(1, static_cast<int>(std::ceil(d / e.res)));
+                    const int n = stepsOf(d);
                     if (lift > 0) b.feed(E.x(), E.y(), E.z() + lift);
                     for (int k = 1; k < n; ++k) {
                         const QPointF q = xy(E) + (xy(S) - xy(E)) * (double(k) / n);
-                        b.feed(q.x(), q.y(), e.clExact(q.x(), q.y()) + lift);
+                        b.feed(q.x(), q.y(), g.along[size_t(k) - 1] + lift);
                     }
                     b.feed(S.x(), S.y(), S.z() + lift);
                     if (lift > 0) b.plunge(S.x(), S.y(), S.z());
                     linked = true;
                 } else if (d <= std::max(2.0 * e.R, 2.0 * e.stepXY) + 1e-6) {
-                    const double hl = std::max({double(E.z()), double(S.z()), e.surfMax(xy(E), xy(S))}) + std::max(0.0, p.linkLift);
+                    const double hl = std::max({double(E.z()), double(S.z()), top}) + std::max(0.0, p.linkLift);
                     if (hl <= std::max(E.z(), S.z()) + e.ad + 1e-6) {
                         if (hl > E.z() + 1e-6) b.feed(E.x(), E.y(), hl);
                         b.feed(S.x(), S.y(), hl);
@@ -545,7 +578,7 @@ void relink(const std::vector<Cut> &cuts, Toolpath &tp, const Env &e) {
                 }
             }
             if (!linked) {
-                double hz = p.linkMethod == 2 ? e.safeTop : std::max({e.surfMax(xy(E), xy(S)), double(E.z()), double(S.z())}) + e.ad;
+                double hz = p.linkMethod == 2 ? e.safeTop : std::max({top, double(E.z()), double(S.z())}) + e.ad;
                 if (hz >= e.safeTop - 1e-6) hz = e.safeTop;
                 hz = std::max<double>(hz, E.z());
                 // Ham parça üstünün altındaki atlamalar ilerlemeyle (G01): önceki işlemden kalan malzeme bilinmez

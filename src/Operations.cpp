@@ -1,4 +1,5 @@
 #include "Operations.h"
+#include "Parallel.h"
 #include "HoldingTabs.h"
 #include "PathEdit.h"
 #include "Strategies.h"
@@ -741,7 +742,7 @@ bool computeParallelFinish(Operation &op, const MachiningContext &ctx, const Too
         return p.slopeMode == 1 ? sd < p.slopeLimitDeg : sd >= p.slopeLimitDeg;
     };
     // Doğrusal parça boyunca yüzeyi takip eden noktalar (eş doğrusal noktalar elenir)
-    auto followLine = [&](QPointF a, QPointF c, bool includeFirst) {
+    auto followLine = [&](QPointF a, QPointF c) {
         const double L = hyp(a, c);
         const int n = std::max(1, static_cast<int>(std::ceil(L / res)));
         std::vector<QVector3D> pts;
@@ -760,7 +761,7 @@ bool computeParallelFinish(Operation &op, const MachiningContext &ctx, const Too
             if (dev > 0.002f) out.push_back(p1);
         }
         out.push_back(pts.back());
-        for (size_t k = includeFirst ? 0 : 1; k < out.size(); ++k) b.feed(out[k].x(), out[k].y(), out[k].z());
+        return out;
     };
 
     std::vector<std::pair<QPointF, QPointF>> rows;
@@ -798,19 +799,18 @@ bool computeParallelFinish(Operation &op, const MachiningContext &ctx, const Too
             }
         }
     }
+    // Satırlar birbirinden bağımsız: noktalar paralel hesaplanır, yol sırayla yazılır
+    std::vector<std::vector<QVector3D>> lines(runs.size());
+    parallelFor(static_cast<int>(runs.size()), [&](int k) { lines[size_t(k)] = followLine(runs[size_t(k)].first, runs[size_t(k)].second); });
     for (size_t k = 0; k < runs.size(); ++k) {
-        const QPointF a = runs[k].first, c = runs[k].second;
         // Satırlar ayrı kesim olarak üretilir; bağlantı (yüzeyi izleyerek / atlayarak) ortak ayarlarla kurulur
-        const bool link = false;
-        if (link) {
-            followLine(QPointF(b.cur.x(), b.cur.y()), a, false);  // Komşu parçaya geçiş de yüzeyi takip eder
-        } else {
-            b.rapidAbove(a.x(), a.y());
-            const double z0 = clAt(a.x(), a.y());
-            b.rapid(a.x(), a.y(), std::max<double>(z0 + 2.0, ctx.stock.max.z() + 1.0));  // ham parça üstüne kadar hızlı
-            b.plunge(a.x(), a.y(), z0);
-        }
-        followLine(a, c, false);
+        const QPointF a = runs[k].first;
+        b.rapidAbove(a.x(), a.y());
+        const double z0 = clAt(a.x(), a.y());
+        b.rapid(a.x(), a.y(), std::max<double>(z0 + 2.0, ctx.stock.max.z() + 1.0));  // ham parça üstüne kadar hızlı
+        b.plunge(a.x(), a.y(), z0);
+        const std::vector<QVector3D> &out = lines[k];
+        for (size_t q = 1; q < out.size(); ++q) b.feed(out[q].x(), out[q].y(), out[q].z());
     }
     if (op.path.empty()) op.warnings << QStringLiteral("Bu eğim ayarıyla işlenecek alan bulunamadı.");
     b.retract();

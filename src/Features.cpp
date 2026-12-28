@@ -1,6 +1,7 @@
 #include "Features.h"
 
 #include "HeightMap.h"
+#include "Parallel.h"
 
 #include <clipper2/clipper.h>
 
@@ -85,6 +86,7 @@ void findCone(const Mesh &mesh, Feature &f) {
         for (int k = 0; k < 3 && in; ++k) {
             const double dx = t.v[k].x() - f.center.x(), dy = t.v[k].y() - f.center.y();
             in = std::abs(dx) < r + 0.1 && std::abs(dy) < r + 0.1 && t.v[k].z() < f.topZ + 0.02;
+            if (!in) break;
             rho[k] = std::hypot(dx, dy);
             in = in && rho[k] < r + 0.05;
             zmin = std::min<double>(zmin, t.v[k].z());
@@ -317,10 +319,18 @@ std::vector<Feature> recognizeFeatures(const Mesh &mesh, double res) {
         ups.push_back({(t.v[0].z() + t.v[1].z() + t.v[2].z()) / 3.0, i});
     }
     std::sort(ups.begin(), ups.end(), [](const T &a, const T &b) { return a.z < b.z; });
-    size_t s = 0;
-    while (s < ups.size()) {
+    struct Group { size_t from, to; double z = 0; PathsD merged; };
+    std::vector<Group> groups;
+    for (size_t s = 0; s < ups.size();) {
         size_t e = s + 1;
         while (e < ups.size() && ups[e].z - ups[e - 1].z < 0.01) ++e;
+        groups.push_back({s, e, 0, {}});
+        s = e;
+    }
+    // Aynı yükseklikteki üçgenlerin birleşimi: yükseklikler birbirinden bağımsız, paralel
+    parallelFor(static_cast<int>(groups.size()), [&](int gi) {
+        Group &g = groups[size_t(gi)];
+        const size_t s = g.from, e = g.to;
         PathsD tris;
         tris.reserve(e - s);
         double zs = 0;
@@ -331,18 +341,34 @@ std::vector<Feature> recognizeFeatures(const Mesh &mesh, double res) {
             tris.push_back(std::move(p));
             zs += ups[k].z;
         }
-        const double z = zs / (e - s);
+        g.z = zs / (e - s);
         // Birleşim; küçük kayma boşluklarını kapatmak için hafif şişir-daralt
+        // Çok üçgenli yüzde önce komşu üçgenler küçük gruplar hâlinde birleşir: tek seferde birleşim, süpürme
+        // çizgisindeki yüzlerce kenar yüzünden çok yavaştı
+        constexpr size_t kChunk = 64;
+        while (tris.size() > 2 * kChunk) {
+            const size_t before = tris.size(), n = (before + kChunk - 1) / kChunk;
+            std::vector<PathsD> parts(n);
+            parallelFor(static_cast<int>(n), [&](int c) {
+                const auto b = tris.begin() + static_cast<std::ptrdiff_t>(size_t(c) * kChunk);
+                parts[size_t(c)] = Union(PathsD(b, b + static_cast<std::ptrdiff_t>(std::min(kChunk, before - size_t(c) * kChunk))), FillRule::NonZero, 4);
+            });
+            PathsD next;
+            for (PathsD &q : parts) next.insert(next.end(), std::make_move_iterator(q.begin()), std::make_move_iterator(q.end()));
+            tris = std::move(next);
+            if (tris.size() * 2 > before) break;  // artık küçülmüyor
+        }
         PathsD merged = Union(tris, FillRule::NonZero, 4);
         merged = InflatePaths(merged, 0.002, JoinType::Miter, EndType::Polygon, 2.0, 4);
         merged = InflatePaths(merged, -0.002, JoinType::Miter, EndType::Polygon, 2.0, 4);
-        merged = SimplifyPaths(merged, 0.001);
+        g.merged = SimplifyPaths(merged, 0.001);
+    });
+    for (const Group &g : groups) {
         PolyTreeD tree;
         ClipperD cl(4);
-        cl.AddSubject(merged);
+        cl.AddSubject(g.merged);
         cl.Execute(ClipType::Union, FillRule::NonZero, tree);
-        for (size_t c = 0; c < tree.Count(); ++c) addFace(out, *tree.Child(c), z, hm, mb.min.z());
-        s = e;
+        for (size_t c = 0; c < tree.Count(); ++c) addFace(out, *tree.Child(c), g.z, hm, mb.min.z());
     }
     // Eşmerkezli delikler: havuzun tabanından başlayan daha küçük delik aynı gruptadır; ağızdaki havşa koniden bulunur
     {

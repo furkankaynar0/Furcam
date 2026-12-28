@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.116.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.117.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -132,6 +132,7 @@ add_library(furcamcore STATIC
   src/Roughing.h
   src/Strategies.h
   src/Mesh.h
+  src/Parallel.h
   src/Stock.h
   src/Tool.h
   src/TestParts.h

@@ -1,4 +1,5 @@
 #include "Simulation.h"
+#include "Parallel.h"
 #include "StockBody.h"
 
 #include <algorithm>
@@ -7,6 +8,7 @@
 #include <chrono>
 #include <thread>
 #include <limits>
+#include <map>
 #include <cmath>
 
 namespace {
@@ -109,10 +111,26 @@ struct Cutter {
         return true;
     }
     struct Hits {
-        bool rapid = false, shank = false, holder = false;
-        QVector3D at;
+        bool rapid = false;
+        int shank = -1, holder = -1;  // sap / tutucunun ilk değdiği ara adım (-1: değmedi)
+        bool any() const { return rapid || shank >= 0 || holder >= 0; }
+        // Başka satır bandının aynı harekette bulduklarıyla birleştir
+        void merge(const Hits &o) {
+            rapid = rapid || o.rapid;
+            if (o.shank >= 0) shank = shank < 0 ? o.shank : std::min(shank, o.shank);
+            if (o.holder >= 0) holder = holder < 0 ? o.holder : std::min(holder, o.holder);
+        }
+        // Bildirilecek yer: son bulunan çarpma, yoksa hareketin sonu
+        QVector3D at(const QVector3D &a, const QVector3D &b) const {
+            const int s = std::max(shank, holder);
+            if (s < 0) return b;
+            const int n = std::max(1, static_cast<int>(std::ceil(double((b - a).length()) / 1.0)));
+            return a + (b - a) * (float(s) / n);
+        }
     };
-    Hits move(const ToolShape &ts, const QVector3D &a, const QVector3D &b, bool rapid) {
+    // Yalnız rowFrom..rowTo satırları kesilir ve denetlenir. Bir satırın sonucu diğer satırlara bağlı değildir: bantlar
+    // aynı anda, her biri bütün hareketleri sırayla işleyerek kesilebilir; sonuç tek parça kesmeyle aynıdır.
+    Hits move(const ToolShape &ts, const QVector3D &a, const QVector3D &b, bool rapid, int rowFrom, int rowTo) {
         Hits hit;
         const double res = st.res;
         if (std::min(a.z(), b.z()) >= topZ) return hit;
@@ -131,9 +149,9 @@ struct Cutter {
             cellOf(std::min(a.x(), b.x()) - ts.R, std::min(a.y(), b.y()) - ts.R, i0, j0);
             cellOf(std::max(a.x(), b.x()) + ts.R, std::max(a.y(), b.y()) + ts.R, i1, j1);
             i0 = std::max(i0 - 1, 0);
-            j0 = std::max(j0 - 1, 0);
+            j0 = std::max(j0 - 1, rowFrom);
             i1 = std::min(i1 + 1, st.nx - 1);
-            j1 = std::min(j1 + 1, st.ny - 1);
+            j1 = std::min(j1 + 1, rowTo);
             for (int j = j0; j <= j1; ++j) {
                 const double py = st.yAt(j) - ay;
                 float *row = &st.z[static_cast<size_t>(j) * st.nx];
@@ -164,7 +182,7 @@ struct Cutter {
                 const float pz = p.z();
                 const double px = p.x(), py = p.y();
                 const int i0 = std::max(ci - rr, 0), i1 = std::min(ci + rr, st.nx - 1);
-                const int j0 = std::max(cj - rr, 0), j1 = std::min(cj + rr, st.ny - 1);
+                const int j0 = std::max(cj - rr, rowFrom), j1 = std::min(cj + rr, rowTo);
                 for (int j = j0; j <= j1; ++j) {
                     const double ey = st.yAt(j) - py;
                     float *row = &st.z[static_cast<size_t>(j) * st.nx];
@@ -184,25 +202,26 @@ struct Cutter {
             }
         }
         hit.rapid = rapidHit;
-        hit.at = b;
         // Sap ve tutucu kontrolü: hareket boyunca yaklaşık 1 mm aralıkla
         if (!rapid && (std::min(a.z(), b.z()) + ts.flute < topZ)) {
             const int hstep = std::max(1, static_cast<int>(std::lround(1.0 / res)));
             const int hr = static_cast<int>(std::ceil(std::max(ts.holderR, ts.shankR) / res));
             const double L = (b - a).length();
             const int n = std::max(1, static_cast<int>(std::ceil(L / 1.0)));
-            for (int s2 = 0; s2 <= n && !(hit.shank && hit.holder); ++s2) {
+            for (int s2 = 0; s2 <= n && (hit.shank < 0 || hit.holder < 0); ++s2) {
                 const QVector3D p = a + (b - a) * (float(s2) / n);
                 const double shankBottom = p.z() + ts.flute, holderBottom = p.z() + ts.stickout;
                 int ci, cj;
                 cellOf(p.x(), p.y(), ci, cj);
-                const bool checkShank = !hit.shank && shankBottom + 0.05 < topZ;
-                const bool checkHolder = !hit.holder && holderBottom + 0.05 < topZ;
+                const bool checkShank = hit.shank < 0 && shankBottom + 0.05 < topZ;
+                const bool checkHolder = hit.holder < 0 && holderBottom + 0.05 < topZ;
                 if (!checkShank && !checkHolder) continue;
                 bool sh = false, ho = false;
-                for (int dj = -hr; dj <= hr; dj += hstep)
+                for (int dj = -hr; dj <= hr; dj += hstep) {
+                    const int j = cj + dj;
+                    if (j < rowFrom || j > rowTo) continue;
                     for (int di = -hr; di <= hr; di += hstep) {
-                        const int i = ci + di, j = cj + dj;
+                        const int i = ci + di;
                         if (!st.inside(i, j)) continue;
                         const double h = st.at(i, j);
                         if (h <= shankBottom + 0.05 && h <= holderBottom + 0.05) continue;
@@ -210,8 +229,9 @@ struct Cutter {
                         if (checkShank && rho <= ts.shankR && h > shankBottom + 0.05) sh = true;
                         if (checkHolder && rho <= ts.holderR && h > holderBottom + 0.05) ho = true;
                     }
-                if (sh && !hit.shank) hit.shank = true, hit.at = p;
-                if (ho && !hit.holder) hit.holder = true, hit.at = p;
+                }
+                if (sh) hit.shank = s2;
+                if (ho) hit.holder = s2;
             }
         }
         return hit;
@@ -438,7 +458,12 @@ std::vector<float> compareModel(SimResult &r, const Mesh *mesh, const Bounds &mo
     if (mesh && !mesh->empty()) {
         r.hasModel = true;
         const HeightMap hm = HeightMap::fromMesh(*mesh, res * 0.5, 2.0, model.min.z());
-        for (int j = 0; j < st.ny; ++j)
+        struct RowStat { int gouge = 0; double maxGouge = 0, maxRemaining = 0; };
+        std::vector<RowStat> rows(static_cast<size_t>(st.ny));
+        const double remaining0 = r.maxRemaining;
+        parallelFor(st.ny, [&](int j) {
+            RowStat &rs = rows[static_cast<size_t>(j)];
+            rs.maxRemaining = remaining0;
             for (int i = 0; i < st.nx; ++i) {
                 const double x = st.xAt(i), y = st.yAt(j);
                 // Dik duvarlarda hücre merkezi iki yüzey arasında kalabilir: oyma için hücre içindeki en alçak
@@ -467,11 +492,17 @@ std::vector<float> compareModel(SimResult &r, const Mesh *mesh, const Bounds &mo
                 if (!tipAllow.empty() && dLo < 0) dLo = std::min(0.0, dLo + double(tipAllow[static_cast<size_t>(j) * st.nx + i]));
                 dev[static_cast<size_t>(j) * st.nx + i] = static_cast<float>(dLo < -0.03 ? dLo : std::max(d, -0.029));
                 if (dLo < -0.03) {
-                    ++r.gougeCells;
-                    r.maxGouge = std::max(r.maxGouge, -dLo);
+                    ++rs.gouge;
+                    rs.maxGouge = std::max(rs.maxGouge, -dLo);
                 }
-                r.maxRemaining = std::max(r.maxRemaining, d);
+                rs.maxRemaining = std::max(rs.maxRemaining, d);
             }
+        });
+        for (const RowStat &rs : rows) {
+            r.gougeCells += rs.gouge;
+            r.maxGouge = std::max(r.maxGouge, rs.maxGouge);
+            r.maxRemaining = std::max(r.maxRemaining, rs.maxRemaining);
+        }
     }
     return dev;
 }
@@ -529,7 +560,7 @@ SimResult simulate(const std::vector<const Operation *> &ops, const MachiningCon
 
     Voids voids;
     if (hasUndercut(ops, ctx)) voids.resize(st.z.size());
-    Cutter cutter{st, topZ, &voids};
+    const int bands = std::clamp(int(std::thread::hardware_concurrency()) * 4, 1, std::max(1, std::min(64, st.ny)));
     for (const Operation *op : ops) {
         if (r.cancelled) break;
         if (!op || op->path.moves.empty()) continue;
@@ -545,24 +576,47 @@ SimResult simulate(const std::vector<const Operation *> &ops, const MachiningCon
         int opRapid = 0, opShank = 0, opHolder = 0;
         const auto &mv = op->path.moves;
         if (!tipAllow.empty()) was = st.z;
-        for (size_t k = 1; k < mv.size(); ++k) {
-            if ((k & 255) == 0) {
-                doneMoves += 256;
-                if (!report()) break;
+        // Satır bantları paralel kesilir; çarpmalar hareket sırasına göre birleştirilir
+        std::vector<std::vector<std::pair<size_t, Cutter::Hits>>> found(static_cast<size_t>(bands));
+        std::atomic<size_t> cutMoves{0};
+        std::atomic<bool> stop{false};
+        const std::thread::id caller = std::this_thread::get_id();
+        parallelFor(bands, [&](int band) {
+            const int j0 = int(int64_t(st.ny) * band / bands), j1 = int(int64_t(st.ny) * (band + 1) / bands) - 1;
+            Cutter cutter{st, topZ, &voids};
+            for (size_t k = 1; k < mv.size(); ++k) {
+                if ((k & 255) == 0) {
+                    cutMoves += 256;
+                    if (stop) return;
+                    // İlerleme yalnız çağıran iş parçacığından bildirilir
+                    if (progress && std::this_thread::get_id() == caller &&
+                        !progress(0.85 * (double(doneMoves) + double(cutMoves) / bands) / double(std::max<size_t>(1, totalMoves)))) {
+                        stop = true;
+                        return;
+                    }
+                }
+                const Cutter::Hits h = cutter.move(ts, mv[k - 1].p, mv[k].p, mv[k].type == Move::Rapid, j0, j1);
+                if (h.any()) found[static_cast<size_t>(band)].push_back({k, h});
             }
-            const bool rapid = mv[k].type == Move::Rapid;
-            const Cutter::Hits h = cutter.move(ts, mv[k - 1].p, mv[k].p, rapid);
-            if (h.shank && opShank++ == 0)
+        });
+        if (stop) r.cancelled = true;
+        std::map<size_t, Cutter::Hits> hits;
+        for (const auto &f : found)
+            for (const auto &e : f) hits[e.first].merge(e.second);
+        for (const auto &e : hits) {
+            const Cutter::Hits &h = e.second;
+            const QVector3D to = mv[e.first].p, at = h.at(mv[e.first - 1].p, to);
+            if (h.shank >= 0 && opShank++ == 0)
                 note(QStringLiteral("%1: T%2 sapı malzemeye sürtüyor (X%3 Y%4 Z%5). Daha uzun kesme boylu takım kullanın.")
-                         .arg(op->name).arg(tool->number).arg(h.at.x(), 0, 'f', 1).arg(h.at.y(), 0, 'f', 1).arg(h.at.z(), 0, 'f', 1));
-            if (h.holder && opHolder++ == 0)
+                         .arg(op->name).arg(tool->number).arg(at.x(), 0, 'f', 1).arg(at.y(), 0, 'f', 1).arg(at.z(), 0, 'f', 1));
+            if (h.holder >= 0 && opHolder++ == 0)
                 note(QStringLiteral("%1: T%2 tutucusu (%3) malzemeye çarpıyor (X%4 Y%5 Z%6). Takımı daha uzun bağlayın.")
-                         .arg(op->name).arg(tool->number).arg(tool->holder.name).arg(h.at.x(), 0, 'f', 1).arg(h.at.y(), 0, 'f', 1).arg(h.at.z(), 0, 'f', 1));
+                         .arg(op->name).arg(tool->number).arg(tool->holder.name).arg(at.x(), 0, 'f', 1).arg(at.y(), 0, 'f', 1).arg(at.z(), 0, 'f', 1));
             if (h.rapid && opRapid++ == 0)
                 note(QStringLiteral("%1: hızlı harekette (G00) malzemeye çarpma, X%2 Y%3 Z%4 yakınında.")
-                         .arg(op->name).arg(mv[k].p.x(), 0, 'f', 1).arg(mv[k].p.y(), 0, 'f', 1).arg(mv[k].p.z(), 0, 'f', 1));
+                         .arg(op->name).arg(to.x(), 0, 'f', 1).arg(to.y(), 0, 'f', 1).arg(to.z(), 0, 'f', 1));
         }
-        doneMoves = std::min(totalMoves, doneMoves + (mv.size() & 255));
+        doneMoves = std::min(totalMoves, doneMoves + mv.size());
         for (size_t k = 0; k < tipAllow.size(); ++k)
             if (st.z[k] != was[k]) tipAllow[k] = float(ts.tip);
         r.rapidCollisions += opRapid;
@@ -801,7 +855,45 @@ struct SimPlayback::Impl {
         const int ti = ops[g.op].tool;
         if (ti < 0 || !stock.valid) return;
         Cutter c{st, topZ, &voids};
-        c.move(shapes[ti], a, b, g.rapid);
+        c.move(shapes[ti], a, b, g.rapid, 0, st.ny - 1);
+    }
+    // from..to-1 parçalarını baştan sona keser (ilki kesilmekte olan noktadan). Uzun atlamalar satır bantlarıyla paralel
+    void cutRange(size_t from, size_t to) {
+        if (!stock.valid || from >= to) return;
+        if (to - from < 200) {
+            for (size_t q = from; q < to; ++q) cut(segs[q], q == from ? cutPt : segs[q].a, segs[q].b);
+            return;
+        }
+        const int bands = std::clamp(int(std::thread::hardware_concurrency()) * 4, 1, std::max(1, std::min(64, st.ny)));
+        parallelFor(bands, [&](int band) {
+            const int j0 = int(int64_t(st.ny) * band / bands), j1 = int(int64_t(st.ny) * (band + 1) / bands) - 1;
+            Cutter c{st, topZ, &voids};
+            for (size_t q = from; q < to; ++q) {
+                const Seg &g = segs[q];
+                if (const int ti = ops[g.op].tool; ti >= 0) c.move(shapes[ti], q == from ? cutPt : g.a, g.b, g.rapid, j0, j1);
+            }
+        });
+    }
+    // Geri sarma için ara kayıtlar: zaman çubuğunda geriye gidince baştan değil en yakın kayıttan kesilir
+    struct Save { size_t k; std::vector<float> z; };
+    static constexpr int kSaves = 24;
+    std::vector<Save> saves;  // k'ye göre sıralı
+    size_t nextSave = 0;      // sıradaki kayıt noktası (yolun eşit aralıklı bölümleri)
+    size_t saveLimit() const {
+        // Bellek: en çok ~200 MB
+        return st.z.empty() ? 0 : std::min<size_t>(kSaves, (size_t(200) << 20) / (st.z.size() * sizeof(float)));
+    }
+    double saveAt(size_t i) const { return total * double(i + 1) / double(saveLimit() + 1); }
+    void rewind(double s) {
+        const Save *best = nullptr;
+        for (const Save &v : saves)
+            if (v.k < segs.size() && segs[v.k].s0 <= s) best = &v;
+        if (!best) return reset();
+        st.z = best->z;
+        k = best->k;
+        cutPt = segs[k].a;
+        tip = cutPt;
+        pos = segs[k].s0;
     }
 };
 
@@ -849,16 +941,27 @@ QVector3D SimPlayback::toolPosition() const { return d->tip; }
 void SimPlayback::seek(double s) {
     s = std::clamp(s, 0.0, d->total);
     if (d->segs.empty()) return;
-    if (s < d->pos - 1e-9) d->reset();
+    if (s < d->pos - 1e-9) d->rewind(s);
     while (d->k < d->segs.size()) {
-        const Impl::Seg &g = d->segs[d->k];
-        if (g.s0 + g.len <= s + 1e-9) {
-            d->cut(g, d->cutPt, g.b);
-            ++d->k;
-            d->cutPt = d->k < d->segs.size() ? d->segs[d->k].a : g.b;
-            d->tip = g.b;
+        // s'ye kadar biten parçalar toplu kesilir; ara kayıt noktasında durulur
+        const bool save = !d->under && d->nextSave < d->saveLimit();
+        const double stopAt = save ? std::min(s, d->saveAt(d->nextSave)) : s;
+        size_t e = d->k;
+        while (e < d->segs.size() && d->segs[e].s0 + d->segs[e].len <= stopAt + 1e-9) ++e;
+        if (e > d->k) {
+            d->cutRange(d->k, e);
+            d->tip = d->segs[e - 1].b;
+            d->k = e;
+            d->cutPt = e < d->segs.size() ? d->segs[e].a : d->tip;
+        }
+        if (stopAt < s) {
+            // Yarım kesilmiş parçanın ortasında kayıt alınmaz: kayıt hep bir parçanın başındaki durumdur
+            if (d->k < d->segs.size() && d->cutPt == d->segs[d->k].a) d->saves.push_back({d->k, d->st.z});
+            ++d->nextSave;
             continue;
         }
+        if (d->k >= d->segs.size()) break;
+        const Impl::Seg &g = d->segs[d->k];
         const QVector3D q = g.a + (g.b - g.a) * float((s - g.s0) / g.len);
         d->cut(g, d->cutPt, q);
         d->cutPt = q;

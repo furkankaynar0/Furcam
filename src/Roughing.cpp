@@ -1,5 +1,6 @@
 #include "StockBody.h"
 #include "Roughing.h"
+#include "Parallel.h"
 
 #include "Adaptive.h"
 #include "Features.h"
@@ -825,15 +826,14 @@ bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &
     };
 
     // ---- Tüm seviyeleri üret ----
+    // Seviyelerin kesim bölgesi ve pasoları birbirinden bağımsız: gruplar hâlinde bütün çekirdeklerde üretilir.
+    // Üst-alt bölge ilişkisi (parent) sonra sırayla kurulur.
     std::vector<Level> lv;
-    std::vector<int> labels, prevLabels;
-    for (size_t li = 0; li < zs.size(); ++li) {
-        const double z = zs[li];
-        if (ctx.progress && !ctx.progress(0.1 + 0.5 * double(li) / zs.size())) {
-            op.path = Toolpath{};
-            op.warnings << QStringLiteral("Hesap iptal edildi.");
-            return false;
-        }
+    std::vector<int> prevLabels;
+    std::vector<Level> ready;
+    std::vector<std::vector<int>> readyLabels;
+    const size_t group = std::clamp(std::thread::hardware_concurrency(), 1u, 16u);
+    auto buildLevel = [&](double z, Level &L, std::vector<int> &labels) {
         std::vector<unsigned char> rest;
         if (rested) rest = buildRestMask(z);
         std::vector<unsigned char> cut(N, 0);
@@ -843,7 +843,6 @@ bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &
                 cut[id] = reachable(i, j, z) && (regionMask.empty() || regionMask[id]) && (!rested || rest[id]);
             }
         rough::applyIslandOffset(cut, nx, ny, res, p.islandOffset);
-        Level L;
         L.z = z;
         if (real) {
             // Pasolar normal kabadaki gibi parçanın formundan üretilir (duvar pasosu dahil), sonra yalnız malzemenin
@@ -864,6 +863,22 @@ bool computeZLevelRough(Operation &op, const MachiningContext &ctx, const Tool &
             genPasses(cut, L.passes);
         }
         L.ncomp = rough::labelComponents(cut, nx, ny, labels);
+    };
+    for (size_t li = 0; li < zs.size(); ++li) {
+        const double z = zs[li];
+        if (ctx.progress && !ctx.progress(0.1 + 0.5 * double(li) / zs.size())) {
+            op.path = Toolpath{};
+            op.warnings << QStringLiteral("Hesap iptal edildi.");
+            return false;
+        }
+        if (li % group == 0) {
+            const size_t cnt = std::min(group, zs.size() - li);
+            ready.assign(cnt, Level{});
+            readyLabels.assign(cnt, {});
+            parallelFor(static_cast<int>(cnt), [&](int k) { buildLevel(zs[li + size_t(k)], ready[size_t(k)], readyLabels[size_t(k)]); });
+        }
+        Level L = std::move(ready[li % group]);
+        const std::vector<int> &labels = readyLabels[li % group];
         L.parent.assign(static_cast<size_t>(L.ncomp), -1);
         std::vector<char> seen(static_cast<size_t>(L.ncomp), 0);
         if (!prevLabels.empty() && z < lv.back().z)
