@@ -56,7 +56,7 @@ vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59
 struct Surf { vec3 alb; float rough; vec3 n; float cav; };
 // Üç yönden kaplama: UV gerekmez, her parçada çalışır
 Surf tex3(int layer, float size, float bumpK, vec3 p, vec3 ln, mat3 rot) {
-    bumpK *= layer == 3 ? 0.8 : layer == 2 || layer == 4 ? 0.6 : layer == 1 || layer == 8 ? 0.20 : layer == 0 || layer == 7 ? 0.14 : 0.35;
+    bumpK *= layer == 1 ? 0.20 : layer == 0 || layer == 7 ? 0.14 : 0.35;
     vec3 w = pow(abs(ln), vec3(10.0)); w /= w.x + w.y + w.z;
     vec2 ux = p.yz / size, uy = p.xz / size, uz = p.xy / size;
     float l = float(layer);
@@ -65,7 +65,7 @@ Surf tex3(int layer, float size, float bumpK, vec3 p, vec3 ln, mat3 rot) {
     vec4 c = cx * w.x + cy * w.y + cz * w.z;
     vec2 tx = (nx.xy * 2.0 - 1.0) * bumpK, ty = (ny.xy * 2.0 - 1.0) * bumpK, tz = (nz.xy * 2.0 - 1.0) * bumpK;
     vec3 n = normalize(ln + vec3(0.0, tx) * w.x + vec3(ty.x, 0.0, ty.y) * w.y + vec3(tz, 0.0) * w.z);
-    Surf s; bool strong = layer == 3 || layer == 2 || layer == 4; s.alb = mix(vec3(1.0), c.rgb * 2.0, strong ? 0.75 : layer == 1 || layer == 8 ? 0.22 : layer == 6 ? 0.5 : 0.06); s.rough = strong ? c.a * 0.85 : c.a * 0.70; s.n = normalize(rot * n); s.cav = nx.z * w.x + ny.z * w.y + nz.z * w.z;
+    Surf s; s.alb = mix(vec3(1.0), c.rgb * 2.0, layer == 1 ? 0.22 : 0.06); s.rough = c.a * 0.70; s.n = normalize(rot * n); s.cav = nx.z * w.x + ny.z * w.y + nz.z * w.z;
     if (layer == 0 || layer == 7) { s.alb = vec3(1.0); s.rough = 0.34; s.cav = 1.0; }  // boya: düz, saten
     return s;
 }

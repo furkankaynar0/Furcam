@@ -727,18 +727,18 @@ namespace {
 constexpr int kMaterials = 10, kMaterialSize = 512;
 constexpr int kEnvW = 256, kEnvH = 7 * 128;  // ortam.png: 7 katman
 
-// Malzeme kaplaması i: renk + pürüzlülük (alfa) ya da normal + iz yönü (alfa). 0 ve 7 (boya) düzdür, dosyası yoktur.
+// Malzeme kaplaması i: renk + pürüzlülük (alfa) ya da normal. Yalnız 1 (taşlanmış), 5 (plastik) ve 9 (siyah oksit) dosyadan gelir, ötekiler düzdür.
 QImage materialImage(int i, bool normal) {
     const auto load = [i](const char *what, QImage::Format f) {
         return QImage(QStringLiteral(":/kaplama/%1_%2").arg(i).arg(QLatin1String(what))).convertToFormat(f);
     };
-    if (i == 0 || i == 7) {
+    if (i != 1 && i != 5 && i != 9) {
         QImage flat(kMaterialSize, kMaterialSize, QImage::Format_RGBA8888);
         flat.fill(normal ? QColor(128, 128, 255) : QColor(128, 128, 128));
         return flat;
     }
     QImage im = load(normal ? "normal.jpg" : "renk.jpg", QImage::Format_RGBA8888);
-    const QImage alpha = !normal ? load("puruz.jpg", QImage::Format_Grayscale8) : i == 2 ? load("yon.png", QImage::Format_Grayscale8) : QImage();
+    const QImage alpha = !normal ? load("puruz.jpg", QImage::Format_Grayscale8) : QImage();
     if (im.width() != kMaterialSize || im.height() != kMaterialSize || (!normal && alpha.size() != im.size())) return {};
     if (alpha.size() == im.size())
         for (int y = 0; y < im.height(); ++y) {
