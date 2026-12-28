@@ -19,7 +19,7 @@
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
-#include <unordered_map>
+#include <thread>
 
 namespace {
 
@@ -196,36 +196,62 @@ void main() { fragColor = vec4(vColor, 1.0); })";
 }  // namespace
 
 namespace {
+// [0, n) aralığını çekirdeklere böler; küçük işte iş parçacığı açılmaz
+template <class F>
+void inChunks(size_t n, const F &f) {
+    const size_t threads = n < 40000 ? 1 : std::clamp<size_t>(std::thread::hardware_concurrency(), 1, 8);
+    std::vector<std::thread> pool;
+    for (size_t k = 1; k < threads; ++k) pool.emplace_back([&f, n, k, threads] { f(n * k / threads, n * (k + 1) / threads); });
+    f(size_t(0), n / threads);
+    for (std::thread &t : pool) t.join();
+}
+
 // Düz üçgenlerden gerçek yüzey: aralarındaki açı küçük olan yüzler yumuşak birleşir, keskin köşeler çizgi olarak döner
-std::vector<QVector3D> refineMesh(Mesh &m) {
+std::vector<QVector3D> refineMesh(Mesh &m, bool colorEdges) {
     std::vector<QVector3D> edges;
     const size_t n = m.triangles.size();
-    if (n == 0 || n > 700000) return edges;
-    const bool colored = m.colors.size() == n;  // renkli sahnede (ayna, tutucu) yalnız yüzey yumuşar, kenar çizilmez
+    if (n == 0 || n > 3000000) return edges;
+    const bool colored = m.colors.size() == n && !colorEdges;  // renkli sahnede yalnız yüzey yumuşar, kenar istenirse çizilir
+    // Aynı noktadaki köşeler birleşir (0,001 mm); açık adresli tablo, unordered_map'ten hızlı
     struct Key {
         qint64 x, y, z;
         bool operator==(const Key &o) const { return x == o.x && y == o.y && z == o.z; }
     };
-    struct Hash {
-        size_t operator()(const Key &k) const { return size_t(k.x * 73856093LL ^ k.y * 19349663LL ^ k.z * 83492791LL); }
-    };
-    std::unordered_map<Key, int, Hash> ids;
-    ids.reserve(n);
+    std::vector<Key> keys(n * 3);
+    inChunks(n, [&](size_t a, size_t b) {
+        for (size_t t = a; t < b; ++t)
+            for (size_t i = 0; i < 3; ++i) {
+                const QVector3D &v = m.triangles[t].v[i];
+                keys[t * 3 + i] = {std::llround(v.x() * 1000.0), std::llround(v.y() * 1000.0), std::llround(v.z() * 1000.0)};
+            }
+    });
+    size_t cap = 64;
+    while (cap < n * 6) cap *= 2;
+    std::vector<int> slot(cap, -1), first;  // first: noktanın ilk geçtiği köşe
     std::vector<int> vi(n * 3);
     std::vector<QVector3D> pos;
-    for (size_t t = 0; t < n; ++t)
-        for (size_t i = 0; i < 3; ++i) {
-            const QVector3D &v = m.triangles[t].v[i];
-            const auto [it, fresh] = ids.try_emplace(Key{std::llround(v.x() * 1000.0), std::llround(v.y() * 1000.0), std::llround(v.z() * 1000.0)}, int(pos.size()));
-            if (fresh) pos.push_back(v);
-            vi[t * 3 + i] = it->second;
+    for (size_t k = 0; k < n * 3; ++k) {
+        const Key &q = keys[k];
+        quint64 h = quint64(q.x) * 0x9E3779B97F4A7C15ull ^ quint64(q.y) * 0xC2B2AE3D27D4EB4Full ^ quint64(q.z) * 0x165667B19E3779F9ull;
+        size_t at = size_t(h ^ h >> 29) & (cap - 1);
+        while (slot[at] >= 0 && !(keys[size_t(first[size_t(slot[at])])] == q)) at = (at + 1) & (cap - 1);
+        if (slot[at] < 0) {
+            slot[at] = int(pos.size());
+            first.push_back(int(k));
+            pos.push_back(m.triangles[k / 3].v[k % 3]);
         }
+        vi[k] = slot[at];
+    }
     std::vector<QVector3D> fn(n);  // alanla ağırlıklı yüz normali
-    for (size_t t = 0; t < n; ++t) fn[t] = QVector3D::crossProduct(m.triangles[t].v[1] - m.triangles[t].v[0], m.triangles[t].v[2] - m.triangles[t].v[0]);
     std::vector<QVector3D> un(n);
-    for (size_t t = 0; t < n; ++t) un[t] = fn[t].normalized();
+    inChunks(n, [&](size_t a, size_t b) {
+        for (size_t t = a; t < b; ++t) {
+            fn[t] = QVector3D::crossProduct(m.triangles[t].v[1] - m.triangles[t].v[0], m.triangles[t].v[2] - m.triangles[t].v[0]);
+            un[t] = fn[t].normalized();
+        }
+    });
 
-    // Kenarlar: komşu iki yüz 25 dereceden fazla dönüyorsa keskin
+    // Kenarlar: komşu iki yüz 30 dereceden fazla dönüyorsa keskin
     struct Half {
         quint64 key;
         int tri;
@@ -238,7 +264,7 @@ std::vector<QVector3D> refineMesh(Mesh &m) {
             if (a != b) half.push_back({std::min(a, b) << 32 | std::max(a, b), int(t)});
         }
     std::sort(half.begin(), half.end(), [](const Half &a, const Half &b) { return a.key < b.key; });
-    const float edgeCos = std::cos(qDegreesToRadians(25.0f));
+    const float edgeCos = std::cos(qDegreesToRadians(30.0f));
     for (size_t i = 0; i < half.size();) {
         size_t j = i + 1;
         while (j < half.size() && half[j].key == half[i].key) ++j;
@@ -257,13 +283,15 @@ std::vector<QVector3D> refineMesh(Mesh &m) {
     for (size_t k = 0; k < vi.size(); ++k) list[size_t(fill[size_t(vi[k])]++)] = int(k / 3);
     const float smoothCos = std::cos(qDegreesToRadians(30.0f));
     m.vnormals.resize(n * 3);
-    for (size_t k = 0; k < vi.size(); ++k) {
-        const size_t t = k / 3, v = size_t(vi[k]);
-        QVector3D sum;
-        for (int q = start[v]; q < start[v + 1]; ++q)
-            if (QVector3D::dotProduct(un[size_t(list[size_t(q)])], un[t]) > smoothCos) sum += fn[size_t(list[size_t(q)])];
-        m.vnormals[k] = sum.lengthSquared() > 0 ? sum.normalized() : m.triangles[t].normal;
-    }
+    inChunks(vi.size(), [&](size_t a, size_t b) {
+        for (size_t k = a; k < b; ++k) {
+            const size_t t = k / 3, v = size_t(vi[k]);
+            QVector3D sum;
+            for (int q = start[v]; q < start[v + 1]; ++q)
+                if (QVector3D::dotProduct(un[size_t(list[size_t(q)])], un[t]) > smoothCos) sum += fn[size_t(list[size_t(q)])];
+            m.vnormals[k] = sum.lengthSquared() > 0 ? sum.normalized() : m.triangles[t].normal;
+        }
+    });
     return edges;
 }
 }  // namespace
@@ -294,16 +322,16 @@ Viewer::~Viewer() {
     if (m_shadowTex) glDeleteTextures(1, &m_shadowTex);
     for (GLuint *f : {&m_aoFbo, &m_zFbo})
         if (*f) glDeleteFramebuffers(1, f);
-    for (GLuint *t : {&m_aoTex, &m_zTex, &m_mapC, &m_mapN})
+    for (GLuint *t : {&m_aoTex, &m_zTex, &m_mapC, &m_mapN, &m_envTex})
         if (*t) glDeleteTextures(1, t);
     if (m_rawSampler) context()->extraFunctions()->glDeleteSamplers(1, &m_rawSampler);
     m_quadVao.destroy();
     doneCurrent();
 }
 
-void Viewer::setMesh(const Mesh &mesh) {
+void Viewer::setMesh(const Mesh &mesh, bool colorEdges) {
     m_mesh = mesh;
-    m_edges = refineMesh(m_mesh);
+    m_edges = refineMesh(m_mesh, colorEdges);
     m_edgesDirty = true;
     m_meshDirty = true;
     m_linesDirty = true;
@@ -625,7 +653,7 @@ void Viewer::setStockBody(std::shared_ptr<const Mesh> body) {
     if (m_stockBody) {
         Mesh copy = *m_stockBody;
         copy.surface.reset();
-        m_stockEdges = refineMesh(copy);
+        m_stockEdges = refineMesh(copy, false);
     }
     m_linesDirty = true;
     update();
@@ -697,6 +725,7 @@ void Viewer::fitAll() {
 
 namespace {
 constexpr int kMaterials = 10, kMaterialSize = 512;
+constexpr int kEnvW = 256, kEnvH = 7 * 128;  // ortam.png: 7 katman
 
 // Malzeme kaplaması i: renk + pürüzlülük (alfa) ya da normal + iz yönü (alfa). 0 ve 7 (boya) düzdür, dosyası yoktur.
 QImage materialImage(int i, bool normal) {
@@ -771,6 +800,28 @@ bool Viewer::loadMaterials() {
         if (context()->hasExtension(QByteArrayLiteral("GL_EXT_texture_filter_anisotropic"))) glTexParameterf(GL_TEXTURE_2D_ARRAY, 0x84FE, 8.0f);
     }
     glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+    // HDRI ortam: RGBE saklanır, ekran kartına yarım duyarlıklı kayan nokta olarak gider
+    static const std::vector<float> env = [] {
+        const QImage im = QImage(QStringLiteral(":/kaplama/ortam.png")).convertToFormat(QImage::Format_RGBA8888);
+        std::vector<float> d;
+        if (im.width() != kEnvW || im.height() != kEnvH) return d;
+        d.reserve(size_t(kEnvW) * kEnvH * 3);
+        for (int y = 0; y < kEnvH; ++y) {
+            const uchar *p = im.constScanLine(y);
+            for (int x = 0; x < kEnvW; ++x, p += 4)
+                for (int c = 0; c < 3; ++c) d.push_back(std::ldexp(float(p[c]) / 255.0f, int(p[3]) - 128));
+        }
+        return d;
+    }();
+    if (env.empty()) return false;
+    glGenTextures(1, &m_envTex);
+    glBindTexture(GL_TEXTURE_2D, m_envTex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB16F, kEnvW, kEnvH, 0, GL_RGB, GL_FLOAT, env.data());
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
     // Gölge haritasının ham derinliği (karşılaştırmasız): gölge kenarının genişliği bundan bulunur
     x->glGenSamplers(1, &m_rawSampler);
     x->glSamplerParameteri(m_rawSampler, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -831,20 +882,22 @@ void Viewer::initializeGL() {
 }
 
 int Viewer::uploadTo(const Mesh &mesh, QOpenGLVertexArrayObject &vao, QOpenGLBuffer &vbo) {
-    std::vector<float> data;
-    data.reserve(mesh.triangles.size() * 27);
+    std::vector<float> data(mesh.triangles.size() * 27);
     const bool hasColors = mesh.colors.size() == mesh.triangles.size();
     const bool hasVn = mesh.vnormals.size() == mesh.triangles.size() * 3;
     const QVector3D base = kMeshColor;
-    for (size_t k = 0; k < mesh.triangles.size(); ++k) {
-        const auto &t = mesh.triangles[k];
-        const QVector3D c = hasColors ? mesh.colors[k] : base;
-        for (int i = 0; i < 3; ++i) {
-            const QVector3D &v = t.v[i];
-            const QVector3D &nn = hasVn ? mesh.vnormals[k * 3 + size_t(i)] : t.normal;
-            data.insert(data.end(), {v.x(), v.y(), v.z(), nn.x(), nn.y(), nn.z(), c.x(), c.y(), c.z()});
+    inChunks(mesh.triangles.size(), [&](size_t a, size_t b) {
+        float *d = data.data() + a * 27;
+        for (size_t k = a; k < b; ++k) {
+            const auto &t = mesh.triangles[k];
+            const QVector3D c = hasColors ? mesh.colors[k] : base;
+            for (int i = 0; i < 3; ++i, d += 9) {
+                const QVector3D &v = t.v[i];
+                const QVector3D &nn = hasVn ? mesh.vnormals[k * 3 + size_t(i)] : t.normal;
+                d[0] = v.x(), d[1] = v.y(), d[2] = v.z(), d[3] = nn.x(), d[4] = nn.y(), d[5] = nn.z(), d[6] = c.x(), d[7] = c.y(), d[8] = c.z();
+            }
         }
-    }
+    });
     vao.bind();
     vbo.bind();
     vbo.allocate(data.data(), static_cast<int>(data.size() * sizeof(float)));
@@ -1305,6 +1358,8 @@ void Viewer::paintScene() {
         glActiveTexture(GL_TEXTURE4);
         glBindTexture(GL_TEXTURE_2D, m_shadowTex);
         context()->extraFunctions()->glBindSampler(4, m_rawSampler);
+        glActiveTexture(GL_TEXTURE5);
+        glBindTexture(GL_TEXTURE_2D, m_envTex);
     }
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, m_shadowTex);
@@ -1328,9 +1383,22 @@ void Viewer::paintScene() {
         }
         m_meshProg->setUniformValue("uEnvMin", e0);
         m_meshProg->setUniformValue("uEnvMax", e1);
-        m_meshProg->setUniformValue("uStockMin", m_real.stockMin);
-        m_meshProg->setUniformValue("uStockMax", m_real.stockMax);
-        m_meshProg->setUniformValue("uStockR", m_real.stockR);
+        // Kabin yoksa ortam bakışla birlikte döner: ışık hep parçanın önünden gelir, düz yüzeyler parlamaz
+        QVector2D turn(1, 0);
+        if (m_parts.empty() || m_real.kind == 4)
+            if (const QVector2D right(view(0, 0), view(0, 1)); right.length() > 0.05f) {
+                const QVector2D u = right.normalized() * 0.70710678f;
+                turn = QVector2D(u.y() - u.x(), -u.x() - u.y());  // ışıklar sol arkaya gelsin (225°)
+            }
+        m_meshProg->setUniformValue("uEnv", 5);
+        m_meshProg->setUniformValue("uEnvRot", turn);
+        m_meshProg->setUniformValue("uEnvGain", m_parts.empty() || m_real.kind == 4 ? 0.72f : 0.6f);
+        // Ham yüzey: tel plakasında alt / üst yüz ve dış kenar, ötekilerde kütüğün yüzeyinde kalan yerler
+        const Bounds raw = partKind() == 4 ? m_mesh.bounds() : m_real.kind == 1 && !m_parts.empty() ? Bounds{m_real.stockMin, m_real.stockMax, true} : m_stock;
+        m_meshProg->setUniformValue("uRawOn", m_lathe ? (m_real.stockR > 0 ? 1 : 0) : !raw.valid || m_stockBody ? 0 : m_stockCyl && partKind() != 4 ? 2 : 1);
+        m_meshProg->setUniformValue("uStockMin", raw.min);
+        m_meshProg->setUniformValue("uStockMax", raw.max);
+        m_meshProg->setUniformValue("uStockR", m_lathe ? m_real.stockR : 0.0f);
         m_meshProg->setUniformValue("uPart", partKind());
         m_meshProg->setUniformValue("uRot", QMatrix3x3());
         m_meshProg->setUniformValue("uMapC", 2);
@@ -1394,7 +1462,7 @@ void Viewer::paintScene() {
         m_meshProg->setUniformValue("uClipOn", 0);
         m_meshProg->release();
         if (real) { m_meshProg->bind(); m_meshProg->setUniformValue("uPart", 0); m_meshProg->release(); }
-        if (!real || m_parts.empty() || m_real.kind == 3 || m_real.kind == 4) paintEdges(mvp);
+        if (!real || m_parts.empty() || m_real.kind >= 2) paintEdges(mvp);
         if (m_parts.empty() && m_clipAxis == 0)
             for (const QVector3D &d : m_copies) {
                 QMatrix4x4 shift;

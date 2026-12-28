@@ -26,5 +26,6 @@
     <file>kaplama/9_normal.jpg</file>
     <file>kaplama/9_puruz.jpg</file>
     <file>kaplama/9_renk.jpg</file>
+    <file>kaplama/ortam.png</file>
   </qresource>
 </RCC>
