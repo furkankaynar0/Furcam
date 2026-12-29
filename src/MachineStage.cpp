@@ -114,6 +114,7 @@ void MachineStage::place() {
 
 void MachineStage::setView(View v, bool fly) {
     m_mode = v;
+    if (qEnvironmentVariable("FURCAM_DOOR") == QLatin1String("0")) m_door = m_doorTo = 0;  // ekran görüntüsü: kapı kapalı
     place();
     if (fly && m_first >= 0) {
         if (v == Inside) {
