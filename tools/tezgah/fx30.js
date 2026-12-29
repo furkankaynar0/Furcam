@@ -20,10 +20,10 @@ export function fx30() {
   diamonds(f, 200, -1.6, 512, 92); f.face((c, W, H) => { c.fillStyle = '#fff'; c.fillRect(0, 0, W, H); c.strokeStyle = '#c8202a'; c.lineWidth = W * .1; c.beginPath(); c.arc(W / 2, H / 2, W * .38, 0, 7); c.moveTo(W * .24, H * .24); c.lineTo(W * .76, H * .76); c.stroke(); }, 24, 104, -1.4, 745, 825, { q: 3 });
   // Tabla
   const tb = R.part('Tabla'), tx0 = 300, tx1 = 1400, ty0 = 137, ty1 = 1012;
-  tb.ext(m.ground, 'z', rr(tx0, tx1, ty0, ty1, 5), 890, 930, 3, [rr(470, 1230, 300, 850, 10)]);
+  tb.ext(m.ground, 'z', rr(tx0, tx1, ty0, ty1, 5), 890, 930, 3, [rr(440, 1260, 288, 862, 10)]);
   for (let i = 0; i < 14; i++) for (const y of [180, 250, 905, 970]) tb.cyl(m.black, 'z', [340 + i * 78, y, 929.2], 6, 1.2, 12, 0);
   for (let i = 0; i < 6; i++) for (const x of [340, 415, 1285, 1360]) tb.cyl(m.black, 'z', [x, 330 + i * 95, 929.2], 6, 1.2, 12, 0);
-  tb.box(m.dsteel, 1330, 1398, 145, 1004, 930, 950, 3);
+  tb.box(m.dsteel, 1352, 1398, 145, 1004, 930, 950, 3);
   for (const x of [350, 1350]) for (const y of [190, 960]) tb.box(m.dsteel, x - 45, x + 45, y - 45, y + 45, 638, 892, 5);
 
   const pb = tb.part('Pabuç'); for (const y of [500, 660]) pb.box(m.oxide, 1225, 1385, y - 24, y + 24, 991, 1014, 4).box(m.oxide, 1350, 1385, y - 20, y + 20, 950, 991, 2).cyl(m.steel, 'z', [1310, y, 1014], 9, 26).cyl(m.oxide, 'z', [1310, y, 1014], 17, 14, 6);
@@ -37,13 +37,13 @@ export function fx30() {
   f.tube(m.cable, [[1530, -50, 600], [1610, -55, 570], [1650, -45, 430], [1640, -40, 160], [1500, -120, 14], [1150, -110, 14], [1080, 0, 30]], 9);
   // Alt kol
   const lo = R.part('Alt kol');
-  lo.box(m.cast, wx - 42, wx + 42, wy + 30, wy + 490, 760, 850, 6).box(m.dsteel, wx - 75, wx + 75, 1040, 1072, 725, 890, 8).box(m.rust, wx - 32, wx + 32, wy - 40, wy + 40, 740, 806, 4).box(m.dsteel, wx - 47, wx + 47, wy - 48, wy + 46, 806, 846, 3).box(m.castL, wx - 44, wx + 44, wy - 45, wy + 43, 846, 876, 3).bolts('z', [[wx - 36, wy - 37, 876], [wx + 36, wy - 37, 876], [wx - 36, wy + 35, 876], [wx + 36, wy + 35, 876]], 6, m.steel, 4).box(m.dsteel, wx - 58, wx - 44, wy - 10, wy + 14, 812, 836, 2);
+  lo.box(m.cast, wx - 42, wx + 42, wy + 30, wy + 780, 760, 850, 6).box(m.rust, wx - 32, wx + 32, wy - 40, wy + 40, 740, 806, 4).box(m.dsteel, wx - 47, wx + 47, wy - 48, wy + 46, 806, 846, 3).box(m.castL, wx - 44, wx + 44, wy - 45, wy + 43, 846, 876, 3).bolts('z', [[wx - 36, wy - 37, 876], [wx + 36, wy - 37, 876], [wx - 36, wy + 35, 876], [wx + 36, wy + 35, 876]], 6, m.steel, 4).box(m.dsteel, wx - 58, wx - 44, wy - 10, wy + 14, 812, 836, 2);
   lo.rev(m.ground, 'z', [wx, wy, 876], [[0, 0], [38, 0], [35, 8], [15, 33], [13, 40], [10, 47], [0, 47]], 48);
   // Tank tabanına inen kablo halkaları
-  for (let i = 0; i < 2; i++) { const o = i * 20; lo.tube(m.cable, [[wx - 58, wy + 2, 824 - o / 2], [wx - 130 - o, wy - 20, 810], [wx - 190 - o, wy - 80, 720], [wx - 170 - o, wy - 230, 664], [wx - 40, wy - 330 - o, 656], [wx + 130 + o, wy - 250, 656], [wx + 120 + o, wy - 90, 660], [wx - 20, wy - 40 + o, 672], [wx - 120 + o, wy - 170, 668], [wx - 30, wy - 380 - o, 654], [wx + 260, wy - 370 - o, 654], [wx + 560, wy - 180 - o, 654], [wx + 680, wy + 60, 700]], 9, 120); }
+  for (let i = 0; i < 2; i++) { const o = i * 20; lo.tube(m.cable, [[wx - 56, wy + 2, 826 - o / 2], [wx - 100, wy - 10, 800], [wx - 138 + o, wy - 40, 730], [wx - 124 + o, wy - 66, 672], [wx, wy - 76 + o, 664], [wx + 116 - o, wy - 50 + o, 664], [wx + 122 - o, wy + 30, 664], [wx, wy + 60 - o, 684], [wx - 90 + o, wy + 20, 678], [wx - 60 + o, wy - 30, 676]], 9, 90); }
   // Üst başlık
   const z = R.part('Z / UV başlığı');
-  z.box(m.castL, wx - 85, wx + 85, wy + 40, wy + 230, 1180, 1800, 8).box(m.lgrey, wx + 86, wx + 130, wy + 20, wy + 60, 1190, 1800, 3).box(m.castL, wx - 130, wx - 86, wy + 20, wy + 60, 1240, 1800, 3);
+  z.box(m.castL, wx - 85, wx + 85, wy + 40, wy + 230, 1365, 1765, 8).box(m.lgrey, wx + 86, wx + 130, wy + 20, wy + 60, 1190, 1755, 3).box(m.castL, wx - 130, wx - 86, wy + 20, wy + 60, 1240, 1755, 3);
   // Pirinç / paslı ön levha, nozul taşıyıcı bloklar (tank içi fotoğraftan)
   z.box(m.rust, wx - 66, wx + 70, wy - 30, wy + 42, 1235, 1560, 4).box(m.dsteel, wx + 62, wx + 78, wy - 36, wy + 42, 1235, 1560, 2).box(m.bronze, wx + 4, wx + 44, wy - 38, wy - 28, 1440, 1520, 2).box(m.bronze, wx + 6, wx + 32, wy - 44, wy - 28, 1290, 1326, 3).box(m.dsteel, wx - 80, wx + 98, wy - 36, wy + 60, 1120, 1260, 4);
   for (const [x, q] of [[22, 1222], [22, 1140], [-46, 1226]]) z.box(m.bronze, wx + x, wx + x + 38, wy - 40, wy - 35, q, q + 9, 1); z.box(m.bronze, wx - 8, wx - 2, wy - 40, wy - 35, 1150, 1230, 1).box(m.bronze, wx + 82, wx + 102, wy - 44, wy - 30, 1130, 1190, 2);
@@ -51,24 +51,35 @@ export function fx30() {
   z.box(m.rust, wx - 66, wx + 74, wy - 58, wy + 62, 1040, 1104, 5).box(m.steel, wx - 68, wx + 76, wy - 50, wy + 60, 1100, 1108, 2).cyl(m.dsteel, 'z', [wx, wy, 1022], 58, 20, 56).rev(m.ground, 'z', [wx, wy, 1000], [[0, 0], [7, 0], [11, 5], [34, 18], [44, 23], [0, 23]], 48);
   z.bolts('y', [[wx + 40, wy - 34, 1330], [wx - 40, wy - 34, 1430], [wx + 52, wy - 50, 1112]], 8, m.steel);
   // Yaylara asılı kablo demetleri
-  for (const q of [-1, 1]) { for (let i = 0; i < 5; i++) { const o = i * 13, r = 8.5; z.tube(m.cable, [[wx + q * 76, wy + 10 + o, 1090 + i * 5], [wx + q * (150 + i * 5), wy + 40 + o, 1062 - i * 5], [wx + q * (230 + i * 6), wy + 120 + o, 1150], [wx + q * (300 + i * 3), wy + 210 + o, 1290 + i * 8], [wx + q * (372 - i * 4), wy + 240 + o, 1190], [wx + q * (430 - i * 5), wy + 270 + o, 1080 + i * 7]], r, 40).tube(m.cable, [[wx + q * 82, wy + 80 + o, 1100 + i * 9], [wx + q * (128 + i * 9), wy + 90 + o, 1230], [wx + q * (150 + i * 8), wy + 120 + o, 1400], [wx + q * 110, wy + 150 + o, 1600]], r, 30); } z.coil(m.dsteel, [wx + q * 300, wy + 236, 1310], [wx + q * 300, wy + 236, 1480], 11, 1.8, 14); }
+  for (const q of [-1, 1]) {
+    for (let i = 0; i < 5; i++) {
+      const o = i * 9, r = 8.5, P = (x, y, h) => [wx + q * x, wy + y, h];
+      z.tube(m.cable, [P(76, 10 + o, 1095 + i * 4), P(104, 40 + o, 1062 + i * 3), P(132 + i * 2, 74 + o, 1165), P(148, 84 + o, 1252), P(174 - i * 2, 88 + o, 1165), P(203 - i * 5, 90 + o, 1078 + i * 7), P(188 - i * 5, 92 + o, 1112 + i * 6), P(160 - i * 4, 94 + o, 1230), P(125 - i * 3, 120 + o, 1390), P(98, 160 + o, 1520)], r, 80);
+      z.tube(m.cable, [P(80, 60 + o, 1100 + i * 9), P(106 + i * 4, 78 + o, 1230), P(110 + i * 4, 92 + o, 1390), P(92, 130 + o, 1560)], r, 30);
+    }
+    z.coil(m.dsteel, [wx + q * 150, wy + 106, 1262], [wx + q * 150, wy + 106, 1410], 11, 1.8, 14).box(m.dsteel, wx + (q < 0 ? -162 : 84), wx + (q < 0 ? -84 : 162), wy + 96, wy + 116, 1410, 1418, 1);
+  }
 
   // Kafa: mekanizma levhası + sac kapak
   const h = R.part('Kafa');
-  h.box(m.castL, 640, 1080, 700, 1180, 1590, 2120, 10).box(C, 625, 645, 640, 1496, 1560, 2150, 4).box(m.cast, 620, 1100, 1160, 1760, 700, 2050, 14);
-  const L = h.part('Tel yolu', { at: [624, 1100, 1850], rot: [0, 0, -Math.PI / 2] });
+  h.box(m.castL, 640, 1080, 960, 1470, 1590, 2120, 10).box(C, 562, 578, 640, 1496, 1560, 2150, 4).box(m.cast, 620, 1100, 1460, 1760, 1320, 2050, 14);
+  // Sabit kolon: üstünde kafa X Y'de kızakta yürür
+  f.box(m.cast, 240, 1470, 1190, 1800, 130, 1290, 14).box(m.dsteel, 240, 1470, 1420, 1450, 1290, 1312, 2).box(m.dsteel, 240, 1470, 1740, 1770, 1290, 1312, 2);
+  const L = h.part('Tel yolu', { at: [561, 1100, 1850], rot: [0, 0, -Math.PI / 2] });
   roller(L, m.plastic, -330, 0, 180, 42); roller(L, m.plastic, 0, 0, 200, 42); roller(L, m.steel, 300, 0, 60, 52); roller(L, m.plastic, 440, 0, 190, 40); roller(L, m.plastic, 160, 0, 190, 40); roller(L, m.plastic, 420, 0, -70, 42);
   spool(L, -180, 0, -90, 125, 100, m.black);
   const c = R.part('Kafa kapağı', { cover: 1 });
-  c.ext(C, 'x', poly([[330, 1490], [330, 1930], [600, 2200], [1500, 2200], [1500, 1490]]), 470, 1200, 8);
+  // İçi boş sac: Z / UV başlığı alttan içine girer
+  const yan = poly([[330, 1490], [330, 1930], [600, 2200], [1500, 2200], [1500, 1490]]); c.ext(C, 'x', yan, 470, 482, 3).ext(C, 'x', yan, 1188, 1200, 3);
+  c.ext(C, 'x', poly([[330, 1490], [330, 1930], [600, 2200], [1500, 2200], [1500, 1490], [1488, 1490], [1488, 2188], [605, 2188], [342, 1925], [342, 1490]]), 480, 1190, 2);
   c.ext(m.blue, 'z', poly([[478, 330], [560, 316], [740, 308], [920, 316], [1010, 330]]), 1498, 1915, 2);
-  c.box(m.cast, 500, 1170, 345, 1480, 1482, 1494, 2).box(C, 440, 480, 420, 1450, 1560, 2050, 6).box(m.dark, 1003, 1007, 327, 332, 1495, 1925, .5);
+  c.box(m.cast, 486, 1184, 950, 1480, 1482, 1494, 2).box(C, 440, 480, 420, 1450, 1560, 2050, 6).box(m.dark, 1003, 1007, 327, 332, 1495, 1925, .5);
   // Debi kutusu + çalışma lambası
   c.text('FX30', 800, 306.5, 1690, 62, { w: 700, c: '#a3abc6', wrap: { at: [0, 0, 0], rot: [0, 0, 0] } });
   const q = R.part('Debi kutusu');
   q.box(C, 1590, 1850, 640, 960, 1175, 1760, 10); flow(q, 1670, 640, 1540, 160); flow(q, 1770, 640, 1540, 160);
   for (const x of [1670, 1770]) q.rev(m.green, 'y', [x, 590, 1455], [[0, 0], [30, 0], [34, 8], [34, 34], [20, 50], [0, 50]], 24).cyl(m.steel, 'y', [x, 612, 1330], 14, 30, 20); q.box(m.orange, 1795, 1825, 630, 642, 1255, 1280, 3);
-  q.tube(m.black, [[1620, 800, 1755], [1615, 790, 1880], [1580, 700, 1960]], 12, 20).rev(m.black, 'y', [1575, 600, 1970], [[52, 0], [46, 60], [28, 110], [0, 110]]).cyl(m.lamp, 'y', [1575, 604, 1970], 45, 4);
+  q.tube(m.black, [[1700, 800, 1755], [1695, 790, 1880], [1660, 700, 1960]], 12, 20).rev(m.black, 'y', [1655, 600, 1970], [[52, 0], [46, 60], [28, 110], [0, 110]]).cyl(m.lamp, 'y', [1655, 604, 1970], 45, 4);
   // Kumanda dolabı
   const k = R.part('Kumanda dolabı');
   k.box(C, 1960, 2820, 160, 1150, 60, 1960, 12).box(m.dark, 1980, 2800, 180, 1130, 20, 64, 2).box(C, 2020, 2760, 400, 1100, 1955, 2130, 10); 
@@ -86,8 +97,8 @@ export function fx30() {
   for (const x of [1720, 2080]) e.cyl(m.plastic, 'z', [x, 1960, 720], 165, 480, 48, 10).cyl(m.dsteel, 'z', [x, 1960, 1200], 170, 28).cyl(m.dsteel, 'z', [x, 1960, 1228], 24, 45);
   e.box(C, 2380, 2960, 1650, 2250, 720, 1500, 10); e.louvY(m.dark, 2440, 2900, 1649, 900, 1300, 12); e.louvX(m.dark, 2961, 1720, 2180, 850, 1350, 14); warn(e, 2440, 1648, 1390, 80, 56);
   e.cyl(m.blue, 'z', [2250, 1520, 720], 80, 300).cyl(m.dsteel, 'z', [2250, 1520, 1020], 86, 40).tube(m.plastic, [[2250, 1600, 800], [2150, 1720, 780], [2080, 1800, 780]], 30).tube(m.plastic, [[1720, 1800, 800], [1600, 1600, 820], [1450, 1350, 760], [1400, 1170, 700]], 32);
-  // Kafadan debi kutusuna giden hortumlar
-  for (let i = 0; i < 4; i++) q.tube(m.cable, [[1100, 700 + i * 34, 1500], [1230, 680 + i * 34, 1350 - i * 14], [1400, 700 + i * 30, 1370], [1530, 740 + i * 26, 1560 - i * 10], [1600, 780 + i * 20, 1640]], 15);
+  // Debi kutusundan tanka inen hortumlar
+  for (let i = 0; i < 4; i++) q.tube(m.cable, [[1640 + i * 50, 955, 1560], [1640 + i * 50, 1030, 1540], [1640 + i * 50, 1070, 1400], [1640 + i * 50, 1075, 1184]], 15);
   const sim = wireSim(R, { w: [wx, wy], c: [960, 580], top: 930, th: 60, x0: 690, x1: 1290, ym: 150, zl: 923, zu: 1002, r: .8, hole: 3, uv: 100, low: lo, up: z, strokes: { X: 750, Y: 500 }, tank: [140, 1554, 40, 1080, 642, 1060] });
   R.done();
   return {
