@@ -71,7 +71,7 @@ public:
     void setPartTransform(int i, const QMatrix4x4 &m);
     void setPartVisible(int i, bool v);
     // Kamera tezgahın arkasına / altına geçince bu parça yavaşça kaybolur, içerisi görünür kalır
-    void setPartHide(int i, bool fromBack, bool fromBelow);
+    void setPartHide(int i, bool fromBack, bool fromBelow, bool fromLeft = false);
     void setPartLiquid(int i, bool on);  // açık: yarı saydam çizilir, gölge düşürmez
     void setPartOwn(int i) { m_parts[size_t(i)]->own = true; }  // tezgah gövdesi: cam parça görünümünde de kendi boyası
     void setPartGlass(int i, float glass);  // 0 dolu, 1 görünmez: iki yüzü de saydam çizilir, gölge düşürmez
@@ -220,7 +220,7 @@ protected:  // modelleme görünümü (ModelView) kamerayı ve seçimi kullanır
         Mesh mesh;
         QMatrix4x4 xf;
         bool visible = true;
-        bool shadow = true, hideBack = false, hideBelow = false, liquid = false;
+        bool shadow = true, hideBack = false, hideBelow = false, hideLeft = false, liquid = false;
         bool own = false;  // hep kendi renk ve malzemesiyle
         float glass = 0;
         bool dirty = true;

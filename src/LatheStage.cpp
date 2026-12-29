@@ -32,6 +32,7 @@ void LatheWorkspace::buildStage() {
     s.smax = 3500;
     m_stage = new MachineStage(m_view3d, QStringLiteral("smec"), s, this);
     m_stage->hide(QStringLiteral("base"), true, true);
+    m_stage->hide(QStringLiteral("bolme"), true, true, true);  // ayna tarafındaki sac, soldan bakınca tareti örter
     m_stage->hide(QStringLiteral("cz"), true, true);
     m_stage->hide(QStringLiteral("cx"), true, true);
     m_stage->onInside = [this] {

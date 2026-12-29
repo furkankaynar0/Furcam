@@ -139,7 +139,7 @@ int main(int argc, char **argv) {
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", "offscreen");
     QGuiApplication app(argc, argv);
     testBody("wellon", {"base", "column", "saddle", "table", "head"}, MachineControl::Mill);
-    testBody("smec", {"base", "cz", "cx", "tail"}, MachineControl::Lathe);
+    testBody("smec", {"base", "bolme", "cz", "cx", "tail"}, MachineControl::Lathe);
     testBody("sodick", {"base", "low", "up"}, MachineControl::Wire);
     testBody("fx30", {"base", "low", "up"}, MachineControl::Wire);
     testButtons();

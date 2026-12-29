@@ -529,6 +529,25 @@ Mesh latheCoolant(const lathe::Tool &t) {
     return m;
 }
 
+// Taret levhasındaki kazınmış numara: yedi çizgili rakamlar, altı aynadan bakınca saat yönünde
+static void turretNumber(MeshBuild &b, int n, double r) {
+    static const int seg[10] = {0x77, 0x24, 0x5D, 0x6D, 0x2E, 0x6B, 0x7B, 0x25, 0x7F, 0x6F};  // üst, sol üst, sağ üst, orta, sol alt, sağ alt, alt
+    const QString s = QString::number(n);
+    const double w = 4.6, h = 9, pen = 1.5, step = w + 3;
+    const auto bar = [&](double v, double u, double dv, double du) { b.box(V(-70.1, -u, -(r + v)), V(0.8, du, dv), cBlack); };  // v dışa, u yukarı
+    for (int i = 0; i < s.size(); ++i) {
+        const double c = (i - (s.size() - 1) / 2.0) * step;
+        const int m = seg[s[i].digitValue()];
+        if (m & 1) bar(c, h / 2, w, pen);
+        if (m & 2) bar(c - w / 2, h / 4, pen, h / 2);
+        if (m & 4) bar(c + w / 2, h / 4, pen, h / 2);
+        if (m & 8) bar(c, 0, w, pen);
+        if (m & 16) bar(c - w / 2, -h / 4, pen, h / 2);
+        if (m & 32) bar(c + w / 2, -h / 4, pen, h / 2);
+        if (m & 64) bar(c, -h / 2, w, pen);
+    }
+}
+
 void latheTurretMeshes(const std::vector<lathe::Tool> &tools, int active, Mesh &turret, Mesh &liveCutter) {
     turret = Mesh();
     liveCutter = Mesh();
@@ -550,14 +569,29 @@ void latheTurretMeshes(const std::vector<lathe::Tool> &tools, int active, Mesh &
     };
     b.prism(dodeca(TR), -54, 54, cSteel);
     b.prism(dodeca(TR - 7), -60, 60, cSteel);
-    b.revolve({{0, -76}, {62, -76}, {74, -70}, {78, -60}}, 56, cGround);
-    b.revolve({{112, -61.5}, {118, -61.5}}, 72, cDark);
+    // Ayna tarafı: cıvatalı halka, istasyon numaraları kazınmış levha, göbek
+    b.revolve({{0, -70}, {112, -70}, {112, -67}, {139, -67}, {142, -64}, {142, -60}}, 96, cGround);
+    b.revolve({{0, -98}, {40, -98}}, 56, cAnthracite);
+    b.revolve({{40, -98}, {62, -98}, {67, -93}, {67, -70}}, 56, cGrey);
+    const QMatrix4x4 disc = b.xf;
+    for (int k = 0; k < 18; ++k) {
+        const double a = k * kPi / (k < 12 ? 6 : 3) + kPi / 12, r = k < 12 ? 127 : 30;
+        b.xf = disc;
+        b.xf.translate(float(r * std::cos(a)), float(r * std::sin(a)), k < 12 ? -67.0f : -98.0f);
+        b.xf.rotate(180, 1, 0, 0);
+        capScrew(b, 0, 0, 0, k < 12 ? 4.5 : 3.5, cDark);
+    }
+    b.xf = disc;
     b.revolve({{128, 60}, {128, 78}, {118, 84}, {118, 116}, {0, 116}}, 56, cGround);
     for (int i = 0; i < 12; ++i) {
         const int st = i + 1;
-        const double ang = (st - (active > 0 ? active : 1)) * 30.0;
+        const double ang = ((active > 0 ? active : 1) - st) * 30.0;  // numaralar aynadan bakınca saatin tersine artar
         QMatrix4x4 rs = toTip;
         rs.rotate(float(ang), 1, 0, 0);
+        b.xf = rs;
+        turretNumber(b, st, 101);
+        b.xf.rotate(-15, 1, 0, 0);
+        turretNumber(b, st + 12, 84);  // yarım istasyon
         b.xf = rs;
         const lathe::Tool *tt = nullptr;
         for (const auto &t : tools)
@@ -573,7 +607,7 @@ void latheTurretMeshes(const std::vector<lathe::Tool> &tools, int active, Mesh &
         if (!tt) continue;
         const Mount mk = mountOf(*tt);
         // bağlama bloğu (disk çevresine 5 mm gömülü)
-        rbox(b, V((mk.bx0 + mk.bx1) / 2, 0, -(TR - 5 + (mk.bh + 5) / 2)), V(mk.bx1 - mk.bx0, mk.bw, mk.bh + 5), 6, cGrey);
+        rbox(b, V((mk.bx0 + mk.bx1) / 2, 0, -(TR - 5 + (mk.bh + 5) / 2)), V(mk.bx1 - mk.bx0, mk.bw, mk.bh + 5), 6, cAnthracite);
         for (int sy = -1; sy <= 1; sy += 2)  // blok yanındaki sıkma civataları
             for (int k = -1; k <= 1; k += 2) {
                 const QMatrix4x4 keep = b.xf;
@@ -625,13 +659,14 @@ LatheMachine buildLathe(const lathe::Stock &s, const std::vector<lathe::Tool> &t
         const double rh = std::min(55.0, R * 0.8);
         b.revolve({{0, cf - 115}, {Rb - 14, cf - 115}, {Rb - 8, cf - 109}, {Rb - 8, cf - 84}, {Rb - 1, cf - 80}, {Rb, cf - 76}, {Rb, cf - 14}, {Rb - 9, cf - 3}, {Rb - 14, cf}, {rh + 6, cf}, {rh, cf - 6}, {rh, cf - 30}, {0, cf - 30}}, 96, cSteel);
         b.revolve({{Rb + 0.3, cf - 50}, {Rb + 0.3, cf - 46}}, 96, cDark);
-        b.revolve({{Rb * 0.60, cf + 0.2}, {Rb * 0.59, cf + 0.2}}, 96, cDark);
+        for (double k : {0.46, 0.60, 0.70}) b.revolve({{Rb * k, cf + 0.2}, {Rb * k - 0.9, cf + 0.2}}, 96, cDark);
         for (int j = 0; j < 3; ++j) {
             const double a = 90 + 120 * j;
             b.xf = QMatrix4x4();
             b.xf.rotate(float(a + 60), 1, 0, 0);  // çeneler arasında gövde civataları
-            {
+            for (int s = -1; s <= 1; s += 2) {
                 const QMatrix4x4 keep = b.xf;
+                b.xf.rotate(float(s * 13), 1, 0, 0);
                 b.xf.translate(float(cf), 0, float(Rb * 0.76));
                 b.xf.rotate(90, 0, 1, 0);
                 capScrew(b, 0, 0, 0, 8, cDark);
@@ -689,7 +724,7 @@ QHash<QString, QMatrix4x4> latheGroups(const LatheMachine &m, double z, double r
     cz.translate(float(dx), 0, 0);
     cx.translate(float(dx), float(dr), float(dr));
     tail.translate(float(std::max(0.0, m.reach + 150 - (2140 - face))), 0, 0);  // uzun parçada punta geriye
-    return {{QStringLiteral("base"), base}, {QStringLiteral("cz"), cz}, {QStringLiteral("cx"), cx}, {QStringLiteral("tail"), tail}};
+    return {{QStringLiteral("base"), base}, {QStringLiteral("bolme"), base}, {QStringLiteral("cz"), cz}, {QStringLiteral("cx"), cx}, {QStringLiteral("tail"), tail}};
 }
 
 QStringList latheHits(const LatheMachine &m, const lathe::Tool &t, double z, double r) {

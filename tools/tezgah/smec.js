@@ -9,9 +9,9 @@ export function smec() {
   for (const x of [140, 1500, 2960]) for (const y of [180, 1480]) f.cyl(m.dsteel, 'z', [x, y, 0], 55, 18).cyl(m.dsteel, 'z', [x, y, 0], 24, 140);
   // Eğik yatak: 45° yerel eksen (Y yukarı-arka = X ekseni, Z yüzey dışı)
   const S = R.part('Eğik yatak', { at: [0, sy, sz], rot: [Math.PI / 4, 0, 0] });
-  S.ext(m.cast, 'x', poly([[-330, -430], [620, -430], [620, -300], [-330, -300]]), 1080, 2960, 8);
+  S.ext(m.sgrey, 'x', poly([[-330, -430], [620, -430], [620, -300], [-330, -300]]), 1080, 2960, 8);
   for (const y of [-250, 30, 330]) S.box(m.ground, 1090, 2950, y - 48, y + 48, -302, -268, 3); S.cyl(m.steel, 'x', [1090, 180, -262], 22, 1850);
-  f.ext(m.cast, 'x', poly([[330, 460], [1500, 460], [1500, 1180], [1180, 1240], [880, 940], [620, 690], [330, 560]]), 1080, 2960, 10);
+  f.ext(m.sgrey, 'x', poly([[474, 430], [1500, 430], [1500, 1180], [1180, 1240], [880, 940], [660, 720], [600, 590], [474, 484]]), 1080, 2960, 10);
   // İş mili kutusu, ayna
   const hs = R.part('İş mili kutusu');
   hs.box(m.castL, 260, 900, 400, 900, 560, 1290, 14).cyl(m.dark, 'x', [900, sy, sz], 175, 60, 64, 8).cyl(m.dsteel, 'x', [150, sy, sz], 90, 130).cyl(m.dsteel, 'x', [60, sy, sz], 62, 100).cyl(m.cast, 'x', [280, 1120, 640], 130, 420).box(m.dark, 180, 262, 500, 1260, 520, 1160, 14);
@@ -23,7 +23,7 @@ export function smec() {
   const st = latheStock(ch, 358);
   // Taret arabası (Z), kızak (X)
   const cz = R.part('Z arabası', { at: [0, sy, sz], rot: [Math.PI / 4, 0, 0] });
-  cz.box(m.castL, 1480, 2010, -330, 440, -268, -205, 8).box(m.inox, 1300, 1482, -300, 400, -262, -225, 2).box(m.inox, 2008, 2300, -300, 400, -262, -225, 2); for (const y of [-190, 290]) cz.box(m.ground, 1520, 1980, y - 40, y + 40, -206, -178, 3); cz.box(m.castL, 1560, 1930, 440, 560, -240, -80, 8).cyl(m.dark, 'y', [1745, 720, -150], 62, 170);
+  cz.box(m.castL, 1480, 2010, -330, 440, -268, -205, 8).box(m.inox, 1300, 1482, -300, 400, -262, -225, 2).box(m.inox, 2008, 2300, -300, 400, -262, -225, 2); for (const y of [-190, 290]) cz.box(m.ground, 1520, 1980, y - 40, y + 40, -206, -178, 3); cz.box(m.castL, 1560, 1930, 440, 560, -240, -80, 8);
   const cx = cz.part('X kızağı');
   cx.box(m.castL, 1560, 1950, 120, 620, -180, -120, 8);
   const D = 330, dx = 1330; // disk merkezi: punta ekseninden X yönünde
@@ -40,12 +40,33 @@ export function smec() {
     s.done();
   };
   // Punta
-  const ts = R.part('Punta', { at: [290, sy, sz], rot: [Math.PI / 4, 0, 0] });
-  ts.box(m.castL, 2060, 2480, -270, 60, -268, -215, 8).ext(m.castL, 'x', poly([[-120, -225], [40, -225], [92, -40], [88, 60], [40, 98], [-50, 98], [-98, 55], [-105, -60]]), 2090, 2450, 12).cyl(m.steel, 'x', [1960, 0, 0], 55, 150, 56).rev(m.dsteel, 'x', [1850, 0, 0], [[0, 0], [2, 0], [24, 40], [24, 52], [42, 56], [42, 110], [0, 110]], 48).cyl(m.ground, 'x', [2076, 0, 0], 72, 18, 48);
+  const G = m.slate; const ts = R.part('Punta', { at: [290, sy, sz], rot: [Math.PI / 4, 0, 0] });
+  ts.box(G, 2060, 2500, -290, 70, -268, -205, 8).ext(G, 'x', poly([[-190, -225], [60, -225], [104, -60], [104, 40], [62, 104], [-62, 104], [-104, 62], [-112, -50], [-190, -130]]), 2092, 2460, 14);
+  // Siyah koruma diski, taşlanmış pinol, sekiz köşe kapak, conta
+  const okt = r => poly(Array.from({ length: 8 }, (_, i) => [r * Math.cos((i + .5) * Math.PI / 4), r * Math.sin((i + .5) * Math.PI / 4)]));
+  ts.ext(m.black, 'x', okt(108), 2074, 2096, 4).cyl(m.lime, 'x', [2069, 0, 0], 76, 6, 48).cyl(m.ground, 'x', [1960, 0, 0], 72, 112, 56).rev(m.oxide, 'x', [1926, 0, 0], [[0, 0], [106, 0], [110, 4], [110, 12], [106, 14], [106, 18], [110, 20], [110, 34], [0, 34]], 64).cyl(m.steel, 'x', [1914, 0, 0], 8, 14, 16);
+  ts.bolts('x', [[2074, 72, 72], [2074, -72, 72], [2074, 72, -72], [2074, -72, -72]], 7).box(m.dark, 2150, 2330, -20, 40, 102, 110, 4).cyl(m.steel, 'z', [2185, -40, 102], 14, 5, 24).cyl(m.steel, 'z', [2185, 62, 100], 6, 5, 14);
+  ts.cyl(m.dark, 'x', [2456, 0, 10], 92, 150, 48).cyl(m.black, 'x', [2600, 0, 30], 42, 50, 32).box(m.sgrey, 2180, 2400, -204, -188, -205, -120, 3).box(m.sgrey, 2060, 2300, -440, -286, -268, -170, 4); ts.bolts('y', [[2090, -442, -250], [2270, -442, -250], [2090, -442, -190], [2270, -442, -190], [2180, -442, -250], [2180, -442, -190]], 7, m.dsteel);
   // İç saclar
   const ic = R.part('İç saclar', { cover: 1 });
-  ic.ext(m.castL, 'x', rr(200, 1500, 470, 1760, 0), 912, 922, 1, [circ(sy, sz, 180)]).box(m.lgrey, 2820, 2832, 200, 1500, 470, 1760, 1).box(m.lgrey, 918, 2825, 1488, 1500, 1200, 1760, 1);
-  ic.ext(m.inox, 'x', poly([[130, 470], [430, 640], [430, 650], [130, 480]]), 920, 2820, 0).tube(m.castL, [[925, 330, 1330], [980, 330, 1335], [1020, 350, 1240], [1010, 420, 1130], [990, 440, 1080]], 20).box(m.lamp, 1050, 1500, 1472, 1488, 1590, 1630, 3);
+  ic.box(m.lgrey, 2820, 2832, 200, 1500, 470, 1760, 1).box(m.lgrey, 918, 2825, 1488, 1500, 1200, 1760, 1);
+  // Ayna tarafındaki sac ve talaş bandı çalışma alanında da görünür
+  const bl = R.part('Ayna bölmesi');
+  bl.ext(m.white, 'x', rr(200, 1500, 470, 1760, 0), 912, 922, 1, [circ(sy, sz, 180)]);
+  // Ayna muhafazası (siyah yarım halka), yıkama borusu, LED lamba, arka pervaz
+  const halka = (r0, r1, a0, a1) => { const P = [], n = 28; for (let i = 0; i <= n; i++) { const a = a0 + (a1 - a0) * i / n; P.push([sy + r1 * Math.cos(a), sz + r1 * Math.sin(a)]); } for (let i = n; i >= 0; i--) { const a = a0 + (a1 - a0) * i / n; P.push([sy + r0 * Math.cos(a), sz + r0 * Math.sin(a)]); } return poly(P); };
+  bl.ext(m.black, 'x', halka(148, 186, .1, 3.9), 920, 965, 2).ext(m.black, 'x', halka(138, 162, .2, 3.8), 960, 1040, 2);
+  bl.cyl(m.black, 'x', [920, 480, 1270], 46, 16, 40).box(m.black, 930, 985, 455, 505, 1220, 1295, 6).tube(m.dsteel, [[962, 462, 1228], [968, 420, 1185], [972, 388, 1125], [972, 384, 1040], [968, 402, 965], [962, 440, 912]], 19, 60).rev(m.steel, 'z', [961, 456, 1214], [[21, 0], [25, 0], [25, 14], [21, 14]], 32);
+  bl.box(m.black, 922, 1000, 420, 530, 820, 915, 10).cyl(m.black, 'y', [965, 372, 850], 44, 70, 40).cyl(m.lgrey, 'x', [920, 380, 830], 44, 5, 40).bolts('x', [[925, 360, 850], [925, 400, 850], [925, 380, 808]], 6, m.dsteel);
+  bl.box(m.dark, 919, 924, 300, 520, 1395, 1640, 1).box(m.silver, 926, 972, 315, 505, 1500, 1625, 8).box(m.lgrey, 970, 976, 330, 490, 1512, 1613, 2); for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) bl.cyl(m.lamp, 'x', [975, 354 + i * 37, 1530 + j * 32], 11, 4, 16);
+  bl.ext(m.white, 'x', poly([[1130, 1740], [1130, 1430], [905, 1160], [955, 1118], [1195, 1405], [1195, 1740]]), 920, 960, 3).ext(m.lgrey, 'x', poly([[1195, 1740], [1195, 1400], [900, 1050], [935, 1020], [1255, 1395], [1255, 1740]]), 920, 1010, 3);
+  bl.bolts('x', [[922, 250, 1660], [922, 250, 1300], [922, 250, 1000], [922, 250, 700], [922, 780, 1500], [922, 780, 1330], [922, 1040, 1600], [960, 1165, 1600], [960, 1080, 1300], [922, 700, 620]], 9, m.dsteel);
+  bl.ext(m.sgrey, 'x', poly([[150, 640], [205, 474], [215, 474], [165, 640]]), 920, 2820, 0).box(m.dark, 920, 2820, 200, 470, 420, 432, 1).box(m.inox, 1180, 2020, 560, 625, 655, 668, 2).cyl(m.steel, 'x', [1000, 128, 505], 9, 650);
+  // Menteşeli talaş bandı
+  bl.box(m.inox, 925, 2815, 222, 452, 470, 478, 0); for (let i = 0; i < 30; i++) { const x = 950 + i * 63; for (let j = 0; j < 6; j++) bl.cyl(j % 2 ? m.steel : m.dsteel, 'y', [x, 224 + j * 38, 479], 6, 36, 10); if (i % 7 === 3) bl.box(m.steel, x + 24, x + 29, 235, 440, 478, 504, 0); }
+  // Sağ duvardaki örgülü hortumlar
+  for (let i = 0; i < 4; i++) ic.tube(m.dsteel, [[2700 + i * 14, 820 + i * 26, 1735], [2705 + i * 14, 810 + i * 26, 1600], [2740 + i * 8, 700 + i * 24, 1450], [2790, 560 + i * 22, 1330], [2780, 500 + i * 22, 1220], [2740, 520 + i * 20, 1130]], 11, 50);
+  ic.box(m.lgrey, 2816, 2822, 420, 900, 980, 1600, 1).box(m.grey, 2812, 2818, 560, 660, 1500, 1570, 2);
   // Dış kabin
   const c = R.part('Kabin', { cover: 1 });
   // Üst ön kenarı pahlı uzun kutu
@@ -108,7 +129,12 @@ export function smec() {
   k.box(m.black, 3680, 4080, 330, 470, 1090, 1310, 8).box(m.dark, 3820, 3940, 380, 420, 1056, 1094, 3); [m.white, m.black, m.black, m.black].forEach((q, i) => k.cyl(m.steel, 'y', [3770 + i * 62, 322, 1250], 15, 8, 24).cyl(q, 'y', [3770 + i * 62, 308, 1250], 12, 16, 20)); k.cyl(m.orange, 'y', [3990, 322, 1160], 34, 8, 40); estop(k, 3990, 322, 1160, 17); sign(k, 'uyari', 3850, 328, 1124, 66, { bolt: 1 }); for (const z of [1130, 1262]) k.box(m.steel, 4064, 4084, 322, 332, z, z + 34, 2);
   k.ext(m.char, 'y', poly([[3740, 130], [4200, 130], [4330, 470], [4316, 470], [4190, 144], [3752, 144], [3694, 470], [3680, 470]]), 200, 740, 1).ext(m.char, 'y', poly([[3740, 130], [4200, 130], [4330, 470], [3680, 470]]), 196, 204, 1).ext(m.char, 'y', poly([[3740, 130], [4200, 130], [4330, 470], [3680, 470]]), 736, 744, 1).tube(m.dsteel, [[4318, 240, 440], [4480, 240, 520], [4480, 700, 520], [4318, 700, 440]], 12, 40); for (const x of [3790, 4150]) for (const y of [250, 690]) k.cyl(m.black, 'y', [x, y - 15, 65], 62, 30, 32); k.box(m.black, 3560, 3610, 420, 470, 60, 420, 4).box(m.black, 3480, 3690, 320, 570, 40, 70, 4); for (const x of [3500, 3670]) k.cyl(m.red, 'y', [x, 430, 30], 28, 30);
   // Ayak pedalları
-  for (let i = 0; i < 4; i++) k.ext(m.yellow, 'x', poly([[-190, 5], [-10, 5], [-10, 120], [-90, 120], [-190, 60]]), 90 + i * 135, 205 + i * 135, 6).box(m.black, 105 + i * 135, 190 + i * 135, -180, -40, 20, 40, 2);
+  for (const x of [250, 450]) { // iki pedal: önü açık sarı muhafaza, içinde tırtıllı pedal
+    const w = 82, U = (a, h) => [[x - a, 4], [x - a, h - 26], [x - a + 22, h], [x + a - 22, h], [x + a, h - 26], [x + a, 4]];
+    k.ext(m.pedal, 'y', poly([...U(w, 142), ...U(w - 7, 135).reverse()]), -190, 20, 1).ext(m.pedal, 'y', poly(U(52, 118)), 16, 84, 4).box(m.dsteel, x - w - 22, x + w + 6, -60, 70, 2, 5, 0);
+    k.ext(m.oxide, 'x', poly([[-168, 14], [-20, 14], [-20, 84], [-60, 82], [-168, 40]]), x - 55, x + 55, 3); for (let i = 0; i < 7; i++) k.box(m.black, x - 50, x + 50, -150 + i * 15, -143 + i * 15, 44 + i * 5.8, 52 + i * 5.8, 1);
+  }
+  k.face((q, w, H) => { q.fillStyle = '#eceae2'; for (const y of [0, H * .52]) { q.beginPath(); q.roundRect(0, y, w, H * .48, 4); q.fill(); } q.strokeStyle = '#1c1c1c'; q.lineWidth = 1; q.textAlign = 'center'; q.textBaseline = 'middle'; q.font = `italic 700 ${H * .36}px Arial`; q.strokeText('CHUCK', w / 2, H * .25); q.strokeText('CLAMP', w / 2, H * .77); }, 200, 300, -143, -120, -50, { q: 5, wrap: { at: [0, 0, 0], rot: [-Math.PI / 2, 0, 0] } });
   R.done();
   const OFF = { od: [61, 48], bore: [107, 112], drill: [84, 106] }, kd = n => kinds[(n || 1) - 1] || 'od'; for (let i = 0; i < 12; i++) station(i, ['od', 'bore', 'od', 'drill'][i % 4]);
   let last = 0; const c4 = Math.SQRT1_2, su = jet(R, [() => { const y = cx.g.position.y + 105, x = 1335 + cz.g.position.x, z = 26; return [[x, sy + (y - z) * c4, sz + (y + z) * c4], [x - 62, sy + (y - 48) * c4, sz + (y - 44) * c4]]; }]);

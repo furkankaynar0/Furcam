@@ -97,17 +97,17 @@ void MachineStage::move(const QString &group, const QMatrix4x4 &m) {
         if (const BodyFace &f = m_body->faces[i]; f.group == group) m_view->setFacePlace(int(i), placeOf(f) * f.local, shown(f));
 }
 
-void MachineStage::hide(const QString &group, bool back, bool below) { m_hide[group] = {back, below}; }
+void MachineStage::hide(const QString &group, bool back, bool below, bool left) { m_hide[group] = {back, below, left}; }
 
 void MachineStage::place() {
     if (m_first < 0) return;
     for (size_t i = 0; i < m_body->parts.size(); ++i) {
         const BodyPart &p = m_body->parts[i];
         const int n = m_first + int(i);
-        const auto h = m_mode == Inside ? m_hide.value(p.group) : QPair<bool, bool>();
+        const auto h = m_mode == Inside ? m_hide.value(p.group) : Hide();
         m_view->setPartTransform(n, placeOf(p));
         m_view->setPartVisible(n, shown(p));
-        m_view->setPartHide(n, h.first, h.second);
+        m_view->setPartHide(n, h.back, h.below, h.left);
     }
     for (size_t i = 0; i < m_body->faces.size(); ++i) m_view->setFacePlace(int(i), placeOf(m_body->faces[i]) * m_body->faces[i].local, shown(m_body->faces[i]));
 }
@@ -127,6 +127,11 @@ void MachineStage::setView(View v, bool fly) {
             const QVector3D up = v == Panel ? QVector3D(0, 0, h * 0.09f) : QVector3D();
             m_view->setCamera(g.map(c.at) + up, g.mapVector(c.dir), h);
         }
+    }
+    // Ekran görüntüsü: FURCAM_CAM=x,y,z,yönx,yöny,yönz,boy (gövde ölçüsünde)
+    if (const QStringList c = qEnvironmentVariable("FURCAM_CAM").split(QLatin1Char(',')); c.size() == 7 && m_first >= 0) {
+        const QMatrix4x4 &g = m_groups[QStringLiteral("base")];
+        m_view->setCamera(g.map(QVector3D(c[0].toFloat(), c[1].toFloat(), c[2].toFloat())), g.mapVector(QVector3D(c[3].toFloat(), c[4].toFloat(), c[5].toFloat())), c[6].toFloat());
     }
     refresh(true);
     emit viewChanged(int(v));

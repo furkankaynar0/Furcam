@@ -532,10 +532,11 @@ void Viewer::setPartTransform(int i, const QMatrix4x4 &m) {
     update();
 }
 
-void Viewer::setPartHide(int i, bool fromBack, bool fromBelow) {
+void Viewer::setPartHide(int i, bool fromBack, bool fromBelow, bool fromLeft) {
     if (i < 0 || i >= int(m_parts.size())) return;
     m_parts[size_t(i)]->hideBack = fromBack;
     m_parts[size_t(i)]->hideBelow = fromBelow;
+    m_parts[size_t(i)]->hideLeft = fromLeft;
     update();
 }
 
@@ -1407,9 +1408,9 @@ void Viewer::paintAo(const QMatrix4x4 &mvp, const QMatrix4x4 &view) {
     }
     m_depthProg->setUniformValue("uClipOn", 0);
     glEnable(GL_CULL_FACE);
-    const bool back = view(2, 1) > 0.12f, below = view(2, 2) < -0.12f;
+    const bool back = view(2, 1) > 0.12f, below = view(2, 2) < -0.12f, left = view(2, 0) < -0.12f;
     for (auto &p : m_parts) {
-        if (p->count <= 0 || !p->visible || p->liquid || p->glass > 0 || (p->hideBack && back) || (p->hideBelow && below)) continue;
+        if (p->count <= 0 || !p->visible || p->liquid || p->glass > 0 || (p->hideBack && back) || (p->hideBelow && below) || (p->hideLeft && left)) continue;
         m_depthProg->setUniformValue("uModel", p->xf);
         p->vao.bind();
         glDrawArrays(GL_TRIANGLES, 0, p->count);
@@ -1649,7 +1650,7 @@ void Viewer::paintScene() {
         m_meshProg->setUniformValue("uOffset", QVector3D());
         // Arka yüzler çizilmez: kabinin bakana dönük duvarı kendiliğinden açılır, içerisi her yönden görünür
         glEnable(GL_CULL_FACE);
-        const float back = std::clamp((view(2, 1) - 0.02f) / 0.2f, 0.0f, 1.0f), below = std::clamp((-view(2, 2) - 0.02f) / 0.2f, 0.0f, 1.0f);
+        const float back = std::clamp((view(2, 1) - 0.02f) / 0.2f, 0.0f, 1.0f), below = std::clamp((-view(2, 2) - 0.02f) / 0.2f, 0.0f, 1.0f), left = std::clamp((-view(2, 0) - 0.02f) / 0.2f, 0.0f, 1.0f);
         const int glassKind = m_glass > 0 && m_meshVertexCount > 0 && m_meshVisible ? partKind() : 0;  // cam parçada düşen göbek ve duvar parçanın malzemesiyle
         for (const bool liquid : {false, true}) {
             if (liquid) {
@@ -1659,7 +1660,7 @@ void Viewer::paintScene() {
             }
             for (auto &p : m_parts) {
                 if (p->count <= 0 || !p->visible || p->liquid != liquid || p->glass > 0) continue;
-                const float fade = std::max(p->hideBack ? back : 0.0f, p->hideBelow ? below : 0.0f);
+                const float fade = std::max({p->hideBack ? back : 0.0f, p->hideBelow ? below : 0.0f, p->hideLeft ? left : 0.0f});
                 if (fade >= 1.0f) continue;
                 m_meshProg->setUniformValue("uModel", p->xf);
                 m_meshProg->setUniformValue("uRot", p->xf.normalMatrix());

@@ -10,7 +10,7 @@ export const mat = {
   cast: std(0x4b5258, .6), castL: std(0x7d858b, .55), blue: std(0x55658c, .42), red: std(0xc01f2a, .4),
   steel: std(0xc3c7ca, .3, .95), ground: std(0xa9adb0, .42, .9), inox: std(0xb5b8b9, .36, .85), dsteel: std(0x5b6064, .4, .9),
   oxide: std(0x23252a, .42, .6), brass: std(0xc9a14a, .3, .95), copper: std(0x8a6248, .5, .75), gold: std(0xb8892b, .35, .6),
-  plastic: std(0xeeeeea, .4), yellow: std(0xf0c419, .5), green: std(0x35a04a, .45), lime: std(0x8fd14f, .5), orange: std(0xe8641b, .5),
+  pedal: std(0xc98a12, .5),   plastic: std(0xeeeeea, .4), yellow: std(0xf0c419, .5), green: std(0x35a04a, .45), lime: std(0x8fd14f, .5), orange: std(0xe8641b, .5),
   bluehose: std(0x1f4fae, .5), cable: std(0x17181a, .7), key: std(0xd9d7c8, .6), work: std(0x9fb2c4, .32, .85), lamp: std(0xffffff, .4, 0, { emissive: 0xfff6e0, emissiveIntensity: 1.6 }),
   glass: new T.MeshPhysicalMaterial({ color: 0x9fb0ba, roughness: .05, metalness: 0, transparent: true, opacity: .22, depthWrite: false, side: T.DoubleSide }),
   smoke: new T.MeshPhysicalMaterial({ color: 0x2a2f36, roughness: .06, metalness: 0, transparent: true, opacity: .5, depthWrite: false, side: T.DoubleSide }),

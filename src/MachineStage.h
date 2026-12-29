@@ -24,7 +24,7 @@ public:
     // Birlikte yürüyen parçaların yeri (tezgah koordinatından görünüme)
     void move(const QString &group, const QMatrix4x4 &m);
     QVector3D groupOrigin(const QString &group) const { return m_groups.value(group).map(QVector3D()); }
-    void hide(const QString &group, bool fromBack, bool fromBelow);  // yalnız çalışma alanı görünümünde
+    void hide(const QString &group, bool fromBack, bool fromBelow, bool fromLeft = false);  // yalnız çalışma alanı görünümünde
     void setView(View v, bool fly = true);
     View view() const { return m_mode; }
     void setDoor(bool open);
@@ -60,7 +60,8 @@ private:
     View m_mode = Inside;
     float m_door = 1, m_doorTo = 1;
     QHash<QString, QMatrix4x4> m_groups;
-    QHash<QString, QPair<bool, bool>> m_hide;
+    struct Hide { bool back = false, below = false, left = false; };
+    QHash<QString, Hide> m_hide;
     std::vector<std::vector<MachineControl::Region>> m_regions;  // yüz sırası
     QString m_id, m_sig, m_lampKey, m_pressed;
     int m_seen = -1, m_flash = 0;
