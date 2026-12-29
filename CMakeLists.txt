@@ -332,6 +332,9 @@ add_library(furcamui STATIC
 )
 target_link_libraries(furcamui PUBLIC furcamcore Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Network Qt6::Qml)
 target_compile_definitions(furcamui PUBLIC FURCAM_VERSION="${PROJECT_VERSION}")
+if(WIN32)
+  target_link_libraries(furcamui PUBLIC dbghelp)  # CrashGuard
+endif()
 
 # Programlar: tek kurulum hepsini kurar (installer/FurCAM.iss)
 add_executable(FurCamFreze WIN32 src/main.cpp resources/furcam.qrc resources/kaplama.qrc resources/tezgah-freze.qrc)
