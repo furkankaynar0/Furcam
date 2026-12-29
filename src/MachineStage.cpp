@@ -55,9 +55,12 @@ void MachineStage::attach(std::vector<Mesh> own) {
     }
     m_view->setFaces(std::move(faces));
     m_regions.assign(m_body->faces.size(), {});
-    for (size_t i = 0; i < m_body->parts.size(); ++i)
-        if (m_body->parts[i].glass > 0) m_view->setPartGlass(m_first + int(i), m_body->parts[i].glass);
-        else if (m_body->parts[i].cover) m_view->setPartShadow(m_first + int(i), false);  // kabin içi aydınlık kalsın
+    for (size_t i = 0; i < m_body->parts.size(); ++i) {
+        const int n = m_first + int(i);
+        m_view->setPartOwn(n);
+        if (m_body->parts[i].glass > 0) m_view->setPartGlass(n, m_body->parts[i].glass);
+        else if (m_body->parts[i].cover) m_view->setPartShadow(n, false);  // kabin içi aydınlık kalsın
+    }
     m_sig.clear();
     m_lampKey.clear();
     m_seen = -1;

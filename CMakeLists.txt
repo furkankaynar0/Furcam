@@ -274,6 +274,7 @@ add_library(furcamui STATIC
   src/BackupMenu.cpp
   src/NcCompareDialog.cpp
   src/WireSimDialog.cpp
+  src/WireStage.cpp
   src/WireGauges.cpp
   src/WireResumeDialog.cpp src/WireResumeDialog.h
   src/CostDialog.cpp

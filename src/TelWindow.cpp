@@ -804,6 +804,7 @@ void TelWindow::setZero(QPointF at) {
 
 // Örnek plakada tıklanarak eklenen kesimler (ekran görüntüsü, sınama)
 void TelWindow::contourDemo(int page) {
+    if (qEnvironmentVariableIsSet("FURCAM_TELMAK")) m_wire->setMachine(qEnvironmentVariableIntValue("FURCAM_TELMAK"));  // 0 Sodick, 1 FX30
     const auto add = [this](int card, double angle, QPointF shape, QPointF hole, QPointF entry) {
         beginCut(card);
         if (card < 2) m_wire->setWall(angle != 0, angle);

@@ -73,6 +73,7 @@ public:
     // Kamera tezgahın arkasına / altına geçince bu parça yavaşça kaybolur, içerisi görünür kalır
     void setPartHide(int i, bool fromBack, bool fromBelow);
     void setPartLiquid(int i, bool on);  // açık: yarı saydam çizilir, gölge düşürmez
+    void setPartOwn(int i) { m_parts[size_t(i)]->own = true; }  // tezgah gövdesi: cam parça görünümünde de kendi boyası
     void setPartGlass(int i, float glass);  // 0 dolu, 1 görünmez: iki yüzü de saydam çizilir, gölge düşürmez
     struct Real { int kind = 0; QVector3D envMin, envMax, stockMin, stockMax; float stockR = 0; };
     void setReal(const Real &r) { m_real = r; update(); }  // malzeme: 1 freze kütüğü, 2 torna parçası, 4 tel parçası, 0 düz model
@@ -139,6 +140,7 @@ public:
     };
     void setLabels(std::vector<Label> labels);
     void setActiveLabel(const QString &text);
+    void setLabelsShown(bool on) { m_labelsShown = on; update(); }
     // Sığdır / görünüm düğmeleri bu kutuyu sığdırır (geçersiz kutu: tüm sahne)
     void setFitBox(const Bounds &b) { m_fitBox = b; }
     bool latheMode() const { return m_lathe; }
@@ -217,6 +219,7 @@ protected:  // modelleme görünümü (ModelView) kamerayı ve seçimi kullanır
         QMatrix4x4 xf;
         bool visible = true;
         bool shadow = true, hideBack = false, hideBelow = false, liquid = false;
+        bool own = false;  // hep kendi renk ve malzemesiyle
         float glass = 0;
         bool dirty = true;
         int count = 0;
@@ -296,6 +299,7 @@ protected:  // modelleme görünümü (ModelView) kamerayı ve seçimi kullanır
     bool m_parallel = false, m_zoomCursor = false;
     std::vector<Label> m_labels;
     QWidget *m_labelLayer = nullptr;
+    bool m_labelsShown = true;
     friend class LabelLayer;
     QWidget *m_triad = nullptr;
     bool m_meshDirty = false;

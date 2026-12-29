@@ -2,6 +2,7 @@
 #include "DialogUndo.h"
 #include "Art.h"
 #include "MachineParts.h"
+#include "MachineStage.h"
 #include "NcPanel.h"
 #include "SimUi.h"
 #include "Theme.h"
@@ -232,12 +233,13 @@ WireSimDialog::WireSimDialog(const Drawing2D &d, std::vector<wire::Cut> cuts, co
         c->show();
         return c;
     };
+    buildStageBar();
     m_gauges = new WireGauges;
     card(Qt::BottomLeftCorner, m_gauges);
     m_legend = new WireLegend;
     card(Qt::BottomRightCorner, m_legend);
     m_stopBox = new CornerFrame(m_view, Qt::TopLeftCorner);
-    m_stopBox->setDrop(56);
+    m_stopBox->setDrop(112);
     {
         m_stopBox->setObjectName(QStringLiteral("simStop"));
         m_stopBox->setStyleSheet(QStringLiteral("#simStop{background:#FFF3D6;border:1px solid #C98A00;border-radius:10px;} #simStop QLabel{color:#5A3E00;}"));
@@ -335,6 +337,7 @@ WireSimDialog::WireSimDialog(const Drawing2D &d, std::vector<wire::Cut> cuts, co
     rebuild(m_height->value());
     m_view->setMeshGlass(kGlass);
     look(0);
+    showStage(true);
 }
 
 void WireSimDialog::rebuild(double height) {
@@ -373,7 +376,14 @@ void WireSimDialog::rebuild(double height) {
     updateHits();
     for (int i = 0; i < int(m_s.clamps.size()); ++i)
         parts.push_back(clampMesh(m_s.clamps[size_t(i)], height, centre, std::any_of(m_hits.begin(), m_hits.end(), [&](const wire::ClampHit &h) { return h.clamp == i; })));
-    m_view->setParts(std::move(parts));
+    if (m_stageView != 0) buildStage();
+    if (m_stageView != 0 && m_stage->ok()) {
+        m_stage->attach(std::move(parts));
+        placeBody();
+    } else {
+        if (m_stage) m_stage->detach();
+        m_view->setParts(std::move(parts));
+    }
     {
         Viewer::Real R;
         R.kind = 4;
@@ -427,6 +437,7 @@ void WireSimDialog::rebuild(double height) {
     while (best + 1 < m_speed->count() && total() / m_speed->itemData(best).toInt() > 60) ++best;
     m_speed->setCurrentIndex(best);
     setTime(0);
+    showStage(false);
 }
 
 void WireSimDialog::updateHits() {
@@ -519,6 +530,12 @@ void WireSimDialog::play(bool on) {
     setPlayIcon(m_play, m_playing);
     if (m_playing) m_timer->start();
     else m_timer->stop();
+    if (m_stage && m_stage->attached()) {
+        if (m_playing && m_stage->control().manual()) refresh();  // elle hareketten programın yerine
+        m_stopAt = m_playing && m_stage->single() && m_line >= 0 && m_line < int(m_nc.lines.size()) ? blockEnd() : -1;
+        m_stage->setRunning(m_playing);
+        syncStage(m_sim->at(m_t), true);
+    }
 }
 
 // Her kesim adımının izi: telin durduğu yerler, yol noktalarının anı, aynı yeri yeniden kesen paso
@@ -720,6 +737,7 @@ void WireSimDialog::readings(const wire::SimPose &p) {
     g.height = h;
     g.planeName = m_s.machine == wire::Machine::Sodick && !c.xyuv() ? QStringLiteral("TP") : QStringLiteral("Z");
     m_gauges->set(g);
+    m_axes[0] = g.x, m_axes[1] = g.y, m_axes[2] = g.u, m_axes[3] = g.v;
     m_view->setActiveLabel(QString::number(wire::contourNo(m_cuts, r.cut)));
 }
 
@@ -736,8 +754,22 @@ void WireSimDialog::stepLine(int dir) {
     else play(false), setTime(dir < 0 ? 0 : total());
 }
 
+// Tek blokta duracağı an: satırın sonu; satır bitmişse sıradaki hareketin sonu
+double WireSimDialog::blockEnd() const {
+    int i = m_line;
+    while (i >= 0 && m_nc.lines[size_t(i)].to <= m_t + 1e-6) i = m_nc.step(i, 1);
+    return i < 0 ? -1 : m_nc.lines[size_t(i)].to;
+}
+
 bool WireSimDialog::advance(double seconds) {
-    const double to = m_t + seconds;
+    const bool stage = m_playing && m_stage && m_stage->attached();
+    const double to = m_t + seconds * (stage ? m_stage->feedFactor() : 1);
+    if (stage && m_stopAt >= 0 && to >= m_stopAt) {  // tek blok: satırın sonunda durur
+        const double e = m_stopAt;
+        play(false);
+        setTime(e);
+        return true;
+    }
     if (m_stopBtn->isChecked())
         for (const wire::NcStop &q : m_nc.stops) {
             // Üstünde durulan M00'dan devam edince aynı yerde bir daha durmaz
@@ -792,14 +824,19 @@ void WireSimDialog::setLines(int mode) {
 void WireSimDialog::setFollow(bool on) {
     m_follow = on;
     m_followBtn->setChecked(on);
-    if (on) m_view->lookAt({}, float(std::min(m_fitScale, std::clamp(m_sim->height() * 1.1, 14.0, 80.0))));
+    if (on && m_stageView < 2) m_view->lookAt({}, float(std::min(m_fitScale, std::clamp(m_sim->height() * 1.1, 14.0, 80.0))));
     else fitView();
     refresh();
 }
 
 // Parça, alttaki göstergelerin üstünde kalan yere sığar
 void WireSimDialog::fitView() {
+    if (m_stageView > 1 && m_look == 0) {
+        showStage(true);
+        return;
+    }
     m_view->fitAll();
+    if (m_stageView != 0) return;
     const QMatrix4x4 v = m_view->currentView();
     const float s = m_view->viewScale() * 1.02f;
     m_view->lookAt(m_fitCentre - QVector3D(v(1, 0), v(1, 1), v(1, 2)) * s * 0.16f, s);
@@ -871,30 +908,12 @@ void WireSimDialog::setTime(double t, int line) {
     const double h = m_sim->height(), gap = m_s.clamps.empty() ? std::max(6.0, h * 0.4) : m_s.headGap;
     const QVector3D tilt = (p.up - p.low) / float(h);
     const QVector3D a = p.low - tilt * float(gap), b = p.up + tilt * float(gap);
-    // Yaklaşınca tel kalınlaşmaz, gerçek çapına kadar incelir
-    const float thick = float(std::max(0.125, m_wireR * std::min(1.0, double(m_view->viewScale()) / m_fitScale)));
-    QMatrix4x4 w;
-    w.scale(thick, thick, 1);
-    w.setColumn(2, QVector4D(b - a, 0));
-    w.setColumn(3, QVector4D(a, 1));
-    m_view->setPartTransform(Wire, w);
-    m_view->setPartVisible(Wire, p.threaded);
-    for (const auto &[part, at] : {std::pair{UpDot, p.up}, {LowDot, p.low}}) {
-        QMatrix4x4 d;
-        d.translate(at);
-        d.scale(thick * 2.6f);
-        m_view->setPartTransform(part, d);
-        m_view->setPartVisible(part, p.threaded);
-    }
+    placeWire(p.low, p.up);
+    for (int part : {Wire, UpDot, LowDot}) m_view->setPartVisible(part, p.threaded);
     // Üstten bakışta kafa kesilen yeri örter; bağlama varken çarpma için durur
-    const bool heads = m_heads && !(m_look == 1 && m_s.clamps.empty());
+    const bool heads = m_heads && !(m_look == 1 && m_s.clamps.empty()) && !(m_stage && m_stage->attached() && m_s.clamps.empty());
     m_view->setPartVisible(UpHead, heads);
     m_view->setPartVisible(LowHead, heads);
-    QMatrix4x4 u, l;
-    u.translate(b);
-    l.translate(a);
-    m_view->setPartTransform(UpHead, u);
-    m_view->setPartTransform(LowHead, l);
     // Çarpma yerindeki kırmızı kafa; gerçek kafa oraya gelince onun yerine geçer
     if (!m_hits.empty()) {
         const QPointF off = (m_hits[0].upper ? b : a).toPointF() - m_hits[0].at;
@@ -904,7 +923,8 @@ void WireSimDialog::setTime(double t, int line) {
     lines(p);
     walls(p);
     readings(p);
-    if (m_follow) m_view->lookAt((p.low + p.up) * 0.5f);
+    syncStage(p, !m_playing);
+    if (m_follow && m_stageView < 2) m_view->lookAt((p.low + p.up) * 0.5f);
 
     const wire::SimStep &s = st[size_t(p.step)];
     const wire::Program &pr = m_sim->program();

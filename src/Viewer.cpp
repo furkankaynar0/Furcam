@@ -580,6 +580,7 @@ protected:
         f.setBold(true);
         pa.setFont(f);
         const QFontMetrics fm(f);
+        if (!m_v->m_labelsShown) return;
         for (const Viewer::Label &l : m_v->m_labels) {
             const QVector3D q = mvp.map(l.at);
             if (q.z() > 1) continue;
@@ -1644,6 +1645,7 @@ void Viewer::paintScene() {
         // Arka yüzler çizilmez: kabinin bakana dönük duvarı kendiliğinden açılır, içerisi her yönden görünür
         glEnable(GL_CULL_FACE);
         const float back = std::clamp((view(2, 1) - 0.02f) / 0.2f, 0.0f, 1.0f), below = std::clamp((-view(2, 2) - 0.02f) / 0.2f, 0.0f, 1.0f);
+        const int glassKind = m_glass > 0 && m_meshVertexCount > 0 && m_meshVisible ? partKind() : 0;  // cam parçada düşen göbek ve duvar parçanın malzemesiyle
         for (const bool liquid : {false, true}) {
             if (liquid) {
                 glEnable(GL_BLEND);
@@ -1657,11 +1659,13 @@ void Viewer::paintScene() {
                 m_meshProg->setUniformValue("uModel", p->xf);
                 m_meshProg->setUniformValue("uRot", p->xf.normalMatrix());
                 m_meshProg->setUniformValue("uFade", fade);
+                if (real) m_meshProg->setUniformValue("uPart", p->own ? 0 : glassKind);
                 p->vao.bind();
                 glDrawArrays(GL_TRIANGLES, 0, p->count);
                 p->vao.release();
             }
         }
+        if (real) m_meshProg->setUniformValue("uPart", glassKind);
         m_meshProg->setUniformValue("uFade", 0.0f);
         glDepthMask(GL_TRUE);
         glDisable(GL_BLEND);
@@ -1705,6 +1709,7 @@ void Viewer::paintScene() {
         for (auto &p : m_parts) {
             if (p->count <= 0 || !p->visible || p->glass <= 0) continue;
             m_meshProg->setUniformValue("uGlass", p->glass);
+            if (real) m_meshProg->setUniformValue("uPart", p->own || !glassMesh ? 0 : partKind());
             m_meshProg->setUniformValue("uModel", p->xf);
             m_meshProg->setUniformValue("uRot", p->xf.normalMatrix());
             p->vao.bind();
