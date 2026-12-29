@@ -128,6 +128,7 @@ private:
     QToolButton *m_stageBtn[4] = {};
     class QCheckBox *m_stageDoor = nullptr;
     int m_stageView = 0;           // 0 parça, 1 tezgah, 2 tüm tezgah, 3 kumanda
+    void moveBase(const QVector3D &to);
     QMatrix4x4 m_body;
     std::vector<int> m_stagePath;  // simülasyon adımının kumanda yolundaki ilk parçası
     double m_axes[4] = {};         // X Y U V

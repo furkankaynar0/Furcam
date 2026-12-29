@@ -12,7 +12,7 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
   for (const id of ['wellon', 'smec', 'sodick', 'fx30']) {
     const r = await p.evaluate(async id => {
       const T = await import('three'), { mat } = await import('/src/kit.js'), mk = (await import(`/src/${id}.js`))[id], M = mk(), root = M.root.g; root.updateMatrixWorld(true);
-      const GR = { wellon: { 'Kolon': 'column', 'Takım magazini': 'column', 'Kızak': 'saddle', 'Tabla': 'table', 'Kafa': 'head' }, smec: { 'Z arabası': 'cz', 'X kızağı': 'cx', 'Punta': 'tail', 'Ayna bölmesi': 'bolme', 'İş mili kutusu': 'bolme' }, sodick: { 'Alt kol': 'low', 'Z / UV başlığı': 'up' }, fx30: { 'Alt kol': 'low', 'Z / UV başlığı': 'up' } }[id];
+      const GR = { wellon: { 'Kolon': 'column', 'Takım magazini': 'column', 'Kızak': 'saddle', 'Tabla': 'table', 'Kafa': 'head' }, smec: { 'Z arabası': 'cz', 'X kızağı': 'cx', 'Punta': 'tail', 'Ayna bölmesi': 'bolme', 'İş mili kutusu': 'bolme' }, sodick: { 'Tank': 'tabla', 'Tank kapısı': 'tabla', 'Tabla': 'tabla', 'Alt kol': 'low', 'Z / UV başlığı': 'up' }, fx30: { 'Kafa': 'head', 'Kafa kapağı': 'head', 'Alt kol': 'low', 'Z / UV başlığı': 'up' } }[id];
       const SKIP = new Set(['Mengene', 'Pabuç', 'Ayna', 'Taret', 'İş mili']), PANEL = new Set(['M80 kumanda', 'Kumanda kolu', 'Fanuc kumanda', 'Kumanda', 'Kumanda dolabı', 'El kumandası']);
       const APART = new Set(['Talaş konveyörü', 'Dielektrik ünitesi', 'Soğutma']);  // yalnız tüm tezgahta görünür
       const kindOf = new Map(); const srgb = c => { const h = c.getHex(); return [h >> 16 & 255, h >> 8 & 255, h & 255].map(v => v / 255); };

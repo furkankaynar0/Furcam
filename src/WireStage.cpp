@@ -23,10 +23,11 @@ struct Place {
     QPointF wire;
     QRectF open;
     double rapid, jog, strokeX, strokeY, uv;
+    bool table;  // X Y'yi tabla yürütür (Furkan: Sodick'te tabla, FX30'da kafa); U V Z hep kafadadır
 };
 const Place &placeOf(wire::Machine m) {
-    static const Place sodick{"sodick", 900, 40, {613, 400}, {395, 262, 440, 330}, 900, 600, 350, 250, 40};
-    static const Place fx{"fx30", 930, 60, {850, 575}, {470, 300, 760, 550}, 1300, 900, 750, 500, 100};
+    static const Place sodick{"sodick", 900, 40, {613, 400}, {395, 230, 440, 342}, 900, 600, 350, 250, 40, true};
+    static const Place fx{"fx30", 930, 60, {850, 575}, {440, 288, 820, 574}, 1300, 900, 750, 500, 50, false};
     return m == wire::Machine::Sodick ? sodick : fx;
 }
 QMatrix4x4 at(double x, double y, double z) {
@@ -142,7 +143,7 @@ void WireSimDialog::placeBody() {
     const QVector3D c = b.center(), s = b.size();
     const double cx = s.x() < q.open.width() + 40 ? q.open.right() + 30 - s.x() / 2 : q.open.center().x();
     m_body = at(c.x() - cx, c.y() - q.open.center().y(), -q.top);
-    m_stage->move(QStringLiteral("base"), m_body);
+    m_stage->move(q.table ? QStringLiteral("tabla") : QStringLiteral("base"), m_body);
     // Kumandanın yolu ve sınırları
     std::vector<MachineControl::Seg> path;
     size_t points = 0;
@@ -174,6 +175,22 @@ void WireSimDialog::placeBody() {
     m_stage->control().setTools(rows, {});
 }
 
+// Tabla yürüyen tezgahta parça görünümde sabit tutulur, gövde ters yöne gider. Kamera gövdeyle birlikte
+// yürüdüğü için ekranda gövde durur, tabla ve parça yürür
+void WireSimDialog::moveBase(const QVector3D &to) {
+    const QVector3D d = to - m_stage->groupOrigin(QStringLiteral("base"));
+    if (d.isNull()) return;
+    m_stage->move(QStringLiteral("base"), at(to.x(), to.y(), to.z()));
+    m_view->shiftTarget(d);
+    if (m_stageView > 1) {
+        const Bounds &whole = machine::body(QString::fromLatin1(placeOf(m_s.machine).id))->box;
+        Bounds b;
+        b.expand(whole.min + to);
+        b.expand(whole.max + to);
+        m_view->setFitBox(b);
+    }
+}
+
 // Tel, kılavuzlar ve tezgahın kolları: alt uç low, üst uç up (parça yüzlerinde)
 void WireSimDialog::placeWire(const QVector3D &low, const QVector3D &up) {
     const double h = m_sim->height(), gap = m_s.clamps.empty() ? std::max(6.0, h * 0.4) : m_s.headGap;
@@ -196,6 +213,8 @@ void WireSimDialog::placeWire(const QVector3D &low, const QVector3D &up) {
     m_view->setPartTransform(LowHead, at(a.x(), a.y(), a.z()));
     if (!m_stage || !m_stage->attached()) return;
     const Place &q = placeOf(m_s.machine);
+    if (!q.table) m_stage->move(QStringLiteral("head"), at(low.x() - q.wire.x(), low.y() - q.wire.y(), -q.top));
+    if (q.table) moveBase(QVector3D(low.x() - float(q.wire.x()), low.y() - float(q.wire.y()), -float(q.top)));
     m_stage->move(QStringLiteral("low"), at(low.x() - q.wire.x(), low.y() - q.wire.y(), -q.top));
     m_stage->move(QStringLiteral("up"), at(up.x() - q.wire.x(), up.y() - q.wire.y(), h - q.thick - q.top));
 }
@@ -231,6 +250,22 @@ QStringList WireSimDialog::stageTest() {
         setStageView(v);
         for (int k = 0; k < 4; ++k) QCoreApplication::processEvents();
         if ((m_stage && m_stage->attached()) != (v != 0)) bad << QStringLiteral("tel tezgahı görünümü %1").arg(v);
+    }
+    // X Y: Sodick'te tabla gövdeye göre yürür, kafa durur; FX30'da gövde (tabla) durur, kafa yürür
+    if (m_stage && m_stage->attached()) {
+        const bool table = placeOf(m_s.machine).table;
+        const auto pos = [this](const char *g) { return m_stage->groupOrigin(QLatin1String(g)); };
+        const auto put = [this](float x, float y, float u) { placeWire({x, y, 0}, {x + u, y, float(m_sim->height())}); };
+        const QPointF part0 = m_view->screenAt({}), o0 = m_view->screenAt(pos("base"));
+        put(0, 0, 0);
+        const QVector3D low0 = pos("low") - pos("base"), up0 = pos("up") - pos("base"), tab0 = pos("tabla") - pos("base");
+        put(30, 20, 5);
+        const QVector3D low = pos("low") - pos("base") - low0, up = pos("up") - pos("base") - up0, tab = pos("tabla") - pos("base") - tab0;
+        const QVector3D head = table ? QVector3D() : QVector3D(30, 20, 0);
+        if ((low - head).length() > 0.01f || (up - head - QVector3D(5, 0, 0)).length() > 0.01f || (table && (tab + QVector3D(30, 20, 0)).length() > 0.01f)) bad << QStringLiteral("tel tezgahı eksenleri yanlış yerden yürüyor");
+        const QPointF part = m_view->screenAt({}), o = m_view->screenAt(pos("base"));
+        if (std::hypot(o.x() - o0.x(), o.y() - o0.y()) > 1 || (table && std::hypot(part.x() - part0.x(), part.y() - part0.y()) < 1)) bad << QStringLiteral("tel tezgahının gövdesi ekranda durmuyor");
+        setTime(m_t);
     }
     if (m_stage) bad += m_stage->selfTest([this] { return m_playing; }, [this] { return m_t; });
     play(false);

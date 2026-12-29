@@ -130,6 +130,7 @@ public:
     void setParallel(bool on);
     // Tekerlek ekranın ortasına değil fareye yakınlaşır
     void setZoomToCursor(bool on) { m_zoomCursor = on; }
+    void shiftTarget(const QVector3D &d) { m_target += d; update(); }  // kamera sahnedeki bir gövdeyle birlikte yürür
     void lookAt(const QVector3D &target, float scale = 0);  // scale: görünen yarı yükseklik (mm), 0 aynı kalır
     float viewScale() const { return m_scale; }
     // Modelin üstünde yuvarlak etiketler (kontur numarası)
