@@ -1010,6 +1010,17 @@ int TelWindow::selfTest() {
             delete sd;
         }
         m_wire->setTabs(false);
+        const QJsonObject keep = m_wire->state();
+        for (int machine : {0, 1}) {
+            QJsonObject o = keep;
+            o["machine"] = machine;
+            m_wire->restoreState(o);
+            if (WireSimDialog *d = openSim()) {
+                for (const QString &b : d->stageTest()) check(false, b);
+                delete d;
+            }
+        }
+        m_wire->restoreState(keep);
     }
     // Kontura özel ayar, paso sırası ve delik pencereleri
     for (int machine : {0, 1}) {

@@ -884,6 +884,13 @@ int MainWindow::selfTest() {
         onAutoDrillHoles();
         QCoreApplication::processEvents();
         step(QStringLiteral("bitti: %1 işlem").arg(m_ops.size()));
+        if (qEnvironmentVariable("FURCAM_SELFTEST_ONLY") == QLatin1String("kumanda")) {
+            for (const QString &e : simStageTest()) {
+                ++failures;
+                fprintf(stderr, "SELFTEST %s\n", qPrintable(e));
+            }
+            return failures;
+        }
     }
     // Serbest dönüş: her yöne tam tur atılır; hiçbir adımda atlama olmaz ve tur sonunda aynı bakışa gelinir
     {
@@ -1385,6 +1392,11 @@ int MainWindow::selfTest() {
         };
     // NC Kontrol: programın kendi yazdığı kod okununca hareketler çıkmalı, uyarı olmamalı, pencerede kesik yazı kalmamalı
     {
+        step(QStringLiteral("tezgah kumandası"));
+        for (const QString &b : simStageTest()) {
+            check(false, b);
+            fprintf(stderr, "SELFTEST %s\n", qPrintable(b));
+        }
         step(QStringLiteral("NC kontrol"));
         NcCheckDialog *nd = openNcCheck();
         for (int k = 0; k < 5; ++k) QCoreApplication::processEvents();

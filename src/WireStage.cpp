@@ -7,6 +7,7 @@
 #include "WireSimDialog.h"
 
 #include <QCheckBox>
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QHBoxLayout>
 #include <QRegularExpression>
@@ -220,4 +221,19 @@ void WireSimDialog::syncStage(const wire::SimPose &p, bool force) {
                    {QStringLiteral("cool"), m_playing && p.cutting},
                    {QStringLiteral("cutting"), m_playing && p.cutting},
                    {QStringLiteral("cyc"), m_t}});
+}
+
+QStringList WireSimDialog::stageTest() {
+    const int before = m_stageView;
+    QStringList bad;
+    setTime(total() * 0.3);
+    for (int v : {1, 2, 0, 3}) {
+        setStageView(v);
+        for (int k = 0; k < 4; ++k) QCoreApplication::processEvents();
+        if ((m_stage && m_stage->attached()) != (v != 0)) bad << QStringLiteral("tel tezgahı görünümü %1").arg(v);
+    }
+    if (m_stage) bad += m_stage->selfTest([this] { return m_playing; }, [this] { return m_t; });
+    play(false);
+    setStageView(before);
+    return bad;
 }

@@ -145,6 +145,8 @@ public:
     void setFitBox(const Bounds &b) { m_fitBox = b; }
     bool latheMode() const { return m_lathe; }
     QMatrix4x4 currentView() const { return viewMatrix(); }
+    std::pair<QVector3D, QVector3D> rayAt(const QPointF &screen) const;
+    QPointF screenAt(const QVector3D &p) const;  // noktanın ekrandaki yeri
     void orbit(float dx, float dy);  // fare sürüklemesi kadar serbest dönüş (piksel)
     // Kamerayı korur, yalnız ağı değiştirir (setMesh görünümü değiştirmez; ilk açılışta fitAll çağrılmalı)
     // Tanıtım / test: farenin bu model noktasının üstünde durduğunu varsay (yakalama işareti)
@@ -241,7 +243,6 @@ protected:  // modelleme görünümü (ModelView) kamerayı ve seçimi kullanır
     PressHook m_pressHook;
     bool m_hooked = false, m_hand = false, m_anchored = false;
     QVector3D m_anchor;
-    std::pair<QVector3D, QVector3D> rayAt(const QPointF &screen) const;
     bool m_toolDirty = false;
     int m_toolVertexCount = 0;
     QOpenGLVertexArrayObject m_toolVao;

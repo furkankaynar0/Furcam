@@ -535,7 +535,7 @@ LatheWorkspace::LatheWorkspace(QWidget *parent) : QWidget(parent) {
         m_simMachineBtn->setText(QStringLiteral("Tezgah"));
         m_simMachineBtn->setCheckable(true);
         m_simMachineBtn->setChecked(QSettings().value(QStringLiteral("lathe/simMachine"), true).toBool());
-        m_simMachineBtn->setToolTip(QStringLiteral("3B tezgah görünümü (SMEC SL2500BM): ayna, taret ve tüm istasyonlardaki kalemler (Akko ölçüleri).\n"
+        m_simMachineBtn->setToolTip(QStringLiteral("3B tezgah görünümü (SMEC SL 2500M): ayna, taret ve tüm istasyonlardaki kalemler (Akko ölçüleri).\n"
                                                    "C ekseni işlemlerinde ayna C açısına döner, tahrikli takım döner. Kalem / taret – ayna çarpışması gösterilir."));
         m_simCard = new SimCard(m_viewStack, Qt::BottomRightCorner);
         const auto jump = [this](int dir) {
@@ -1172,7 +1172,7 @@ void LatheWorkspace::refreshOps() {
             last = op.p.station;
         }
         const Profile &pr = m_job.profile;
-        QString t = QStringLiteral("<b>Makine:</b> SMEC SL2500BM (Fanuc 0i-TF Plus)<br><b>Kütük:</b> Ø%1 × %2 mm, alın payı %3<br>")
+        QString t = QStringLiteral("<b>Makine:</b> SMEC SL 2500M (Fanuc 0i-TF Plus)<br><b>Kütük:</b> Ø%1 × %2 mm, alın payı %3<br>")
                         .arg(m_job.stock.diameter, 0, 'f', 2).arg(m_job.stock.length, 0, 'f', 2).arg(m_job.stock.faceAllow, 0, 'f', 2);
         if (pr.valid()) t += QStringLiteral("<b>Parça:</b> Ø%1 × %2 mm%3<br>").arg(2 * pr.maxR, 0, 'f', 2).arg(-pr.zMin, 0, 'f', 2).arg(pr.inner.empty() ? QString() : QStringLiteral(", delikli"));
         t += QStringLiteral("<b>İşlem:</b> %1, takım değişimi %2").arg(m_job.ops.size()).arg(changes);
@@ -1675,7 +1675,7 @@ bool LatheWorkspace::saveNc(const QString &pathIn) {
 
 void LatheWorkspace::postSettingsDialog() {
     QDialog d(this);
-    d.setWindowTitle(QStringLiteral("Torna tezgah / post ayarları (SMEC SL2500BM, Fanuc 0i-TF Plus)"));
+    d.setWindowTitle(QStringLiteral("Torna tezgah / post ayarları (SMEC SL 2500M, Fanuc 0i-TF Plus)"));
     auto *f = new QFormLayout(&d);
     auto *prog = new QSpinBox; prog->setRange(1, 9999); prog->setValue(m_post.programNumber);
     auto *name = new QLineEdit(m_post.programName);
@@ -2670,7 +2670,7 @@ QWidget *LatheWorkspace::buildSetupPanel() {
     tf->setLabelAlignment(Qt::AlignRight);
     tf->addRow(QStringLiteral("Ortam"), new QLabel(QStringLiteral("Tornalama")));
     auto *mt = new QLabel(QStringLiteral("Standart Torna"));
-    mt->setToolTip(QStringLiteral("SMEC SL2500BM, Fanuc 0i-TF Plus, C ekseni ve tahrikli takım, tek taret (B ekseni yok)"));
+    mt->setToolTip(QStringLiteral("SMEC SL 2500M, Fanuc 0i-TF Plus, C ekseni ve tahrikli takım, tek taret (B ekseni yok)"));
     tf->addRow(QStringLiteral("Tezgah Tipi"), mt);
     m_material = new QComboBox;
     m_material->addItems(latheMaterials());

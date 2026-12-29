@@ -45,6 +45,7 @@ public:
     const std::vector<wire::ClampHit> &hits() const { return m_hits; }
     void gotoHit(int i);
     double time() const { return m_t; }
+    QStringList stageTest();  // sınama: kumanda tuşlarına fareyle basar
     void setStageView(int v);  // 0 parça, 1 tezgah, 2 tüm tezgah, 3 kumanda
     MachineStage *stage() const { return m_stage; }
 

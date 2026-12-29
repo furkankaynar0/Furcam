@@ -10,6 +10,7 @@
 #include "Viewer.h"
 
 #include <QCheckBox>
+#include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QSettings>
@@ -205,4 +206,21 @@ double MainWindow::simBlockEnd() {
     const NcTrack::At at = m_simMachine->track.find(si, (m_player->position() - a) / (b - a), q);
     if (at.step < 0) return -1;
     return std::min(b, m_player->position() + std::max(0.01, at.left * (b - a)));
+}
+
+QStringList MainWindow::simStageTest() {
+    const int before = m_simViewMode;
+    simulateDemo(0.3);
+    if (!m_player || !m_stage) return {QStringLiteral("simülasyon açılmadı")};
+    QStringList bad;
+    for (int v : {0, 1, 3, 2}) {
+        simSetView(v);
+        for (int k = 0; k < 4; ++k) QCoreApplication::processEvents();
+        if (m_simViewMode != v || m_stage->attached() != (v != 3)) bad << QStringLiteral("tezgah görünümü %1").arg(v);
+    }
+    bad += m_stage->selfTest([this] { return m_simPlaying; }, [this] { return m_player->position(); });
+    simSetView(before);
+    simClose();
+    if (m_stage->attached()) bad << QStringLiteral("simülasyon kapanınca tezgah kaldı");
+    return bad;
 }

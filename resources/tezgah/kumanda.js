@@ -721,7 +721,7 @@
     }
     led(a) {
       const [k, v] = a.split(":");
-      return k === "mode" ? this.mode === v : k === "page" ? this.page === v : k === "start" ? this.run : k === "hold" ? this.hold : k === "single" || k === "opt" || k === "light" ? this[k] : k === "cool" ? v ? this.cool === (v === "1") && v === "1" : this.cool : k === "spin" ? this.spin === +v && this.spin !== 0 : k === "power" ? v === "on" && this.on : k === "estop" ? this.est : k === "fill" ? v === "1" ? !!this.fill : !this.fill : k === "thread" ? v === "1" && this.wire : k === "jog" ? this.jogging === v : false;
+      return k === "mode" ? this.mode === v : k === "page" ? this.page === v : k === "start" ? this.run : k === "hold" ? this.hold : k === "single" || k === "opt" || k === "light" ? this[k] : k === "cool" ? v ? this.cool === (v === "1") && v === "1" : this.cool : k === "spin" ? this.spin === +v && this.spin !== 0 : k === "power" ? v === "on" && this.on : k === "estop" ? this.est : k === "fill" ? v === "1" ? !!this.fill : !this.fill : k === "thread" ? v === "1" && this.wire : k === "jog" ? this.jogging === v : k === "mfr" ? (this.mfr || 0) === +v : false;
     }
   };
 

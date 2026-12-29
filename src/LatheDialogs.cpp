@@ -1852,7 +1852,7 @@ LatheToolDialog::LatheToolDialog(Tool &tool, QWidget *parent, bool libraryMode, 
         h->addWidget(fromCode);
         of1->addRow(QStringLiteral("Tutucu"), h);
     }
-    // Tutucu geometrisi: SL2500BM dış kalemler 25x25 kare, iç kalemler yuvarlak saplı bara
+    // Tutucu geometrisi: SL 2500M dış kalemler 25x25 kare, iç kalemler yuvarlak saplı bara
     auto *shankT = new QComboBox; shankT->addItems({QStringLiteral("Kare sap (h x b)"), QStringLiteral("Yuvarlak sap (Ø)")});
     shankT->setCurrentIndex(m_work.roundShank ? 1 : 0);
     of1->addRow(QStringLiteral("Sap Tipi"), shankT);

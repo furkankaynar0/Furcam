@@ -350,6 +350,7 @@ private:
     void simUpdateUi();
     void simFinish();
     void simClose();
+    QStringList simStageTest();  // sınama: kumanda tuşlarına fareyle basar
     std::unique_ptr<SimPlayback> m_player;
     bool m_simUpto = false;
     bool m_simPlaying = false;

@@ -1,4 +1,4 @@
-// Torna simülasyonunda SMEC SL2500BM gövdesi ve Fanuc 0i-TF Plus kumandası: görünüm seçimi, eksenler, canlı ekran, tuşlar.
+// Torna simülasyonunda SMEC SL 2500M gövdesi ve Fanuc 0i-TF Plus kumandası: görünüm seçimi, eksenler, canlı ekran, tuşlar.
 #include "LatheSim.h"
 #include "LatheWorkspace.h"
 #include "MachineBody.h"
@@ -8,6 +8,7 @@
 #include "Viewer.h"
 
 #include <QCheckBox>
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QHBoxLayout>
 #include <QRegularExpression>
@@ -47,7 +48,7 @@ void LatheWorkspace::buildStage() {
     });
     m_stageModes = new ModeBar(m_view3d);
     static const char *names[] = {"Çalışma alanı", "Tüm tezgah", "Kumanda"};
-    static const char *tips[] = {"Ayna, taret ve parça", "SMEC SL2500BM'in tamamı: kabin, kapı, konveyör ve Fanuc kumanda",
+    static const char *tips[] = {"Ayna, taret ve parça", "SMEC SL 2500M'in tamamı: kabin, kapı, konveyör ve Fanuc kumanda",
                                  "Fanuc 0i-TF Plus kumandaya yaklaşır: ekranda program satırı ve koordinatlar yürür, tuşlara basılabilir.\nElle hareket ve MDI yalnız tareti yürütür, malzeme kesmez."};
     for (int i = 0; i < 3; ++i) {
         m_stageBtn[i] = m_stageModes->add(QString::fromUtf8(names[i]), QString::fromUtf8(tips[i]));
@@ -196,4 +197,20 @@ void LatheWorkspace::syncStage(bool force) {
     s[QStringLiteral("cutting")] = run && !rapid;
     s[QStringLiteral("cyc")] = m_simSlider->secondsAt(m_simSlider->value());
     m_stage->sync(s);
+}
+
+QStringList LatheWorkspace::stageTest() {
+    const int before = m_stageView;
+    startSimulation();
+    showMachine(true);
+    if (!m_stage || !m_stage->attached()) return {QStringLiteral("torna tezgahı açılmadı")};
+    m_simSlider->setValue(int(0.3 * m_simSlider->maximum()));
+    QStringList bad;
+    for (int v : {0, 1, 2}) {
+        setStageView(v);
+        for (int k = 0; k < 4; ++k) QCoreApplication::processEvents();
+    }
+    bad += m_stage->selfTest([this] { return m_simTimer->isActive(); }, [this] { return double(m_simSlider->value()); });
+    setStageView(before);
+    return bad;
 }

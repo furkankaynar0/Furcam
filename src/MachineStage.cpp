@@ -2,6 +2,9 @@
 #include "MachineBody.h"
 #include "MachineParts.h"
 
+#include <QCoreApplication>
+#include <QEventLoop>
+#include <QMouseEvent>
 #include <cmath>
 
 using machine::BodyBase;
@@ -30,6 +33,7 @@ float hitMesh(const Mesh &m, const QVector3D &o, const QVector3D &d) {
 
 MachineStage::MachineStage(Viewer *view, const QString &body, const MachineControl::Setup &setup, QObject *parent)
     : QObject(parent), m_view(view), m_body(machine::body(body)), m_control(setup) {
+    m_id = body;
     m_timer.setInterval(33);
     connect(&m_timer, &QTimer::timeout, this, &MachineStage::step);
     connect(&m_control, &MachineControl::command, this, [this](const QString &c) {
@@ -252,4 +256,91 @@ bool MachineStage::press(Viewer::Press what, const QVector3D &o, const QVector3D
         refresh(true);
     });
     return true;
+}
+
+static void waitFor(int ms) {
+    QEventLoop l;
+    QTimer::singleShot(ms, &l, &QEventLoop::quit);
+    l.exec();
+}
+
+bool MachineStage::click(const QString &command, int hold) {
+    if (m_first < 0) return false;
+    refresh(true);
+    std::vector<QVector3D> spots;  // tuşun yerleri: çizili tuşlar, sonra gövdedeki düğmeler
+    for (size_t i = 0; i < m_body->faces.size(); ++i) {
+        const BodyFace &f = m_body->faces[i];
+        if (f.live.isEmpty() || !shown(f)) continue;
+        for (const MachineControl::Region &r : m_regions[i])
+            if (const QPointF c = r.r.center(); r.command == command) spots.push_back((placeOf(f) * f.local).map(QVector3D(float(c.x() - f.w / 2), float(f.h / 2 - c.y()), 0)));
+    }
+    for (const BodyPart &p : m_body->parts)
+        if (p.act == command && shown(p))
+            for (size_t k = 0; k < p.mesh.triangles.size(); k += p.mesh.triangles.size() / 40 + 1) {
+                const auto &t = p.mesh.triangles[k];
+                spots.push_back(placeOf(p).map((t.v[0] + t.v[1] + t.v[2]) / 3));
+            }
+    for (const QVector3D &q : spots) {
+        const QPointF p = m_view->screenAt(q);
+        if (!QRectF(m_view->rect()).contains(p)) continue;
+        const auto [o, d] = m_view->rayAt(p);
+        if (commandAt(o, d, true) != command) continue;
+        const QPointF g = m_view->mapToGlobal(p);
+        QMouseEvent down(QEvent::MouseButtonPress, p, g, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(m_view, &down);
+        waitFor(hold);
+        QMouseEvent up(QEvent::MouseButtonRelease, p, g, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(m_view, &up);
+        waitFor(200);
+        return true;
+    }
+    return false;
+}
+
+// Kumanda görünümünde, simülasyon dururken çağrılır
+QStringList MachineStage::selfTest(const std::function<bool()> &playing, const std::function<double()> &position) {
+    QStringList bad;
+    const auto check = [&](bool ok, const char *what) {
+        if (!ok) bad << m_id + QStringLiteral(" kumandası: ") + QString::fromUtf8(what);
+    };
+    const auto tap = [&](const char *c, int hold = 0) {
+        if (click(QLatin1String(c), hold)) return;
+        setView(Whole);  // kumandanın dışındaki tuş (el kumandası)
+        const bool ok = click(QLatin1String(c), hold);
+        setView(Panel);
+        if (!ok) bad << m_id + QStringLiteral(" kumandası: tuşa basılamadı: ") + QLatin1String(c);
+    };
+    check(attached() && m_mode == Panel, "açılmadı");
+    if (!bad.isEmpty()) return bad;
+    double at = position();
+    tap("start");
+    check(playing(), "başlat oynatmadı");
+    waitFor(500);
+    check(position() > at, "program yürümedi");
+    tap("hold");
+    check(!playing(), "beklet durdurmadı");
+    const QString jog = QStringLiteral("X-");
+    const double x = m_control.axis(jog.left(1));
+    at = position();
+    tap(qPrintable(QStringLiteral("jog:") + jog), 400);
+    check(m_control.manual() && std::abs(m_control.axis(jog.left(1)) - x) > 1e-3, "elle hareket yürümedi");
+    check(position() == at, "elle hareket programı yürüttü");
+    tap("start");
+    check(playing() && !m_control.manual(), "elle hareketten sonra program yerine dönmedi");
+    tap("estop");
+    check(!playing(), "acil stop durdurmadı");
+    tap("start");
+    check(!playing(), "acil stopta başladı");
+    tap("estop");
+    tap("reset");
+    check(!playing() && position() < 1e-6, "reset başa almadı");
+    tap("single");
+    check(single(), "tek satır açılmadı");
+    tap("start");
+    for (int k = 0; k < 60 && playing(); ++k) waitFor(100);
+    check(!playing(), "tek satırda durmadı");
+    tap("single");
+    check(!single(), "tek satır kapanmadı");
+    tap("reset");
+    return bad;
 }

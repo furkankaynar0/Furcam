@@ -72,7 +72,7 @@ static void testBody(const char *id, const QStringList &groups, MachineControl::
     c.setProgram("O1\nG0 X10. Y0.\nG1 X20. F100\nM30\n", "O0001", {{true, 0, 0, 10, 0}, {false, 10, 0, 20, 0}});
     c.sync({{"cur", 2}, {"at", 1}, {"part", 0.5}});
     const QByteArray out = qgetenv("FURCAM_KUMANDA_RESIM");
-    double worst = 0;
+    double worst = 0, screen = 0;
     int regions = 0;
     for (const auto &f : b->faces) {
         CHECK(f.w > 0 && f.h > 0);
@@ -84,14 +84,16 @@ static void testBody(const char *id, const QStringList &groups, MachineControl::
         std::vector<MachineControl::Region> r;
         t.start();
         const QImage im = c.draw(f.live, QSizeF(f.w, f.h), f.scale, r);
-        worst = std::max(worst, double(t.nsecsElapsed()) / 1e6);
+        const double ms = double(t.nsecsElapsed()) / 1e6;
+        worst = std::max(worst, ms);
+        if (f.glow) screen = std::max(screen, ms);
         regions += int(r.size());
         CHECK(colorsIn(im) > 1);
         if (!out.isEmpty()) im.save(QString::fromLocal8Bit(out) + "/" + id + "-" + f.live + ".png");
     }
     CHECK(live >= 2);
     CHECK(regions > 20);
-    std::printf("%s: %zu üçgen, %zu parça, %zu yüz (%d canlı, %d tuş), okuma %.0f ms, en uzun çizim %.1f ms\n", id, tri, b->parts.size(), b->faces.size(), live, regions, ms, worst);
+    std::printf("%s: %zu üçgen, %zu parça, %zu yüz (%d canlı, %d tuş), okuma %.0f ms, en uzun çizim %.1f ms, ekran %.1f ms\n", id, tri, b->parts.size(), b->faces.size(), live, regions, ms, worst, screen);
 }
 
 static void testButtons() {

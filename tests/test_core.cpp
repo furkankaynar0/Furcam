@@ -7199,7 +7199,7 @@ static void testLatheCMill() {
 
 static void testLatheHolders() {
     using namespace lathe;
-    // SL2500BM: dış kalemler 25x25 kare saplı, iç kalemler yuvarlak saplı bara
+    // SL 2500M: dış kalemler 25x25 kare saplı, iç kalemler yuvarlak saplı bara
     lathe::Tool t;
     t.kind = ToolKind::ODTurn; t.holder = QStringLiteral("PCLNR 2525M12");
     t.deriveHolder();

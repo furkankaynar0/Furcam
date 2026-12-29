@@ -34,6 +34,9 @@ public:
     void refresh(bool now = false);          // değişen ekranları çizer
     double feedFactor() const;               // ilerleme düğmesi, 1 = %100
     bool single() const;
+    // Sınama: kumandanın tuşuna ekranda fareyle basar (hold ms basılı tutar); tuş görünmüyorsa false
+    bool click(const QString &command, int hold = 0);
+    QStringList selfTest(const std::function<bool()> &playing, const std::function<double()> &position);
     std::function<void()> onManual;          // elle hareket: eksenler control().axis() ile okunur
     std::function<void()> onInside;          // çalışma alanına dönülünce kamera
 
@@ -59,7 +62,7 @@ private:
     QHash<QString, QMatrix4x4> m_groups;
     QHash<QString, QPair<bool, bool>> m_hide;
     std::vector<std::vector<MachineControl::Region>> m_regions;  // yüz sırası
-    QString m_sig, m_lampKey, m_pressed;
+    QString m_id, m_sig, m_lampKey, m_pressed;
     int m_seen = -1, m_flash = 0;
     QElapsedTimer m_clock, m_drawn;
     QTimer m_timer;

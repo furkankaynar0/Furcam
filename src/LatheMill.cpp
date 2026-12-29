@@ -1,4 +1,4 @@
-// Torna: C ekseni freze (SMEC SL2500BM, Fanuc 0i-TF Plus, tahrikli takım)
+// Torna: C ekseni freze (SMEC SL 2500M, Fanuc 0i-TF Plus, tahrikli takım)
 //  - Unsur bulma: STEP modelinin eksene dik kesitleri tornalanmış profille karşılaştırılır. Tornayla
 //    alınamayan (dönel olmayan) bölgeler alından (cep, anahtar ağzı, altıgen) veya yandan (kama kanalı,
 //    çevre cebi) freze unsuru olur.

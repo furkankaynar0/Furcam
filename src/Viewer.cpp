@@ -459,6 +459,11 @@ std::pair<QVector3D, QVector3D> Viewer::rayAt(const QPointF &p) const {
     return {o, (inv.map(QVector3D(nx, ny, 1.0f)) - o).normalized()};
 }
 
+QPointF Viewer::screenAt(const QVector3D &p) const {
+    const QVector3D n = (projMatrix() * viewMatrix()).map(p);
+    return {(double(n.x()) + 1) / 2 * width(), (1 - double(n.y())) / 2 * height()};
+}
+
 void Viewer::paintFaces(const QMatrix4x4 &mvp, const QMatrix4x4 &view) {
     if (!m_deadTex.empty()) glDeleteTextures(GLsizei(m_deadTex.size()), m_deadTex.data());
     m_deadTex.clear();

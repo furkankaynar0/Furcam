@@ -1,5 +1,5 @@
 #pragma once
-// Ayrıntılı tezgah gövdeleri: Wellon VMC 1160, SMEC SL2500BM, Sodick VZ300L, Mitsubishi FX30.
+// Ayrıntılı tezgah gövdeleri: Wellon VMC 1160, SMEC SL 2500M, Sodick VZ300L, Mitsubishi FX30.
 // Modeller tools/tezgah içindeki çizimlerden üretilir (cevir.js), programa kaynak dosyası olarak girer.
 // Ölçü: mm; X sağ, Y arka, Z yukarı, zemin Z0.
 #include "Mesh.h"

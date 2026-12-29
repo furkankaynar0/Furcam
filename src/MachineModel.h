@@ -1,5 +1,5 @@
 #pragma once
-// Tezgah simülasyonu modelleri: SMEC SL2500BM (torna). Freze tezgahı MillMachine.h içinde.
+// Tezgah simülasyonu modelleri: SMEC SL 2500M (torna). Freze tezgahı MillMachine.h içinde.
 // Ölçüler katalog değerlerine yakın temsili değerlerdir; tutucular Akko Makina ölçüleriyle.
 #include "Mesh.h"
 
@@ -15,7 +15,7 @@ struct Stock;
 
 namespace machine {
 
-// ---------------- Torna: SMEC SL2500BM (Fanuc 0i-TF, C ekseni, 12 istasyon BMT65) ----------------
+// ---------------- Torna: SMEC SL 2500M (Fanuc 0i-TF, C ekseni, 12 istasyon BMT65) ----------------
 // Dünya koordinatı Lathe3D ile aynı: X = torna Z, Z (yukarı) = torna X, taret üstte.
 struct LatheMachine {
     enum Part { Chuck = 0, Turret, LiveCutter, Coolant, PartCount };  // gövde MachineBody (smec)

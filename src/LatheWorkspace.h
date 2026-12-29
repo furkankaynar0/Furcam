@@ -1,7 +1,7 @@
 #pragma once
 #include <QColor>
 // Torna modu ekranı: solda Parça / İşlemler / Takımlar, ortada 2D torna görünümü ve simülasyon,
-// sağda NC kod (Fanuc 0i-TF Plus, SMEC SL2500BM).
+// sağda NC kod (Fanuc 0i-TF Plus, SMEC SL 2500M).
 #include "Lathe.h"
 #include "LatheMilled.h"
 #include "LatheFeatures.h"
@@ -108,6 +108,7 @@ public:
     void generateNc();
     bool saveNc(const QString &path = QString());
     void startSimulation();
+    QStringList stageTest();  // sınama: kumanda tuşlarına fareyle basar
     void postSettingsDialog();
     void trialDialog();  // tezgah deneme programları
     // Şablonlar, saklanan kesme değerleri, tezgah başı kağıdı (LatheExtras.cpp)
@@ -323,7 +324,7 @@ private:
     lathe::Tool m_simToolCopy;
     double m_simZ = 0, m_simR = 0, m_simC = 0;
     int m_simOp = -1, m_simMove = -1;
-    // Tezgah görünümü (SMEC SL2500BM: ayna, taret, Akko kalemleri) ve oynatma ara kaydı
+    // Tezgah görünümü (SMEC SL 2500M: ayna, taret, Akko kalemleri) ve oynatma ara kaydı
     QToolButton *m_simMachineBtn = nullptr;
     QToolButton *m_simPathBtn = nullptr;
     std::shared_ptr<lathe::SimCache> m_simCache;
