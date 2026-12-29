@@ -84,7 +84,7 @@ void MachineStage::detach() {
 
 QMatrix4x4 MachineStage::placeOf(const BodyBase &b) const { return m_groups.value(b.group) * b.placed(m_door); }
 
-bool MachineStage::shown(const BodyBase &b) const { return m_mode != Inside || !(b.cover || b.panel); }
+bool MachineStage::shown(const BodyBase &b) const { return !m_off.contains(b.group) && (m_mode != Inside || !(b.cover || b.panel)); }
 
 void MachineStage::move(const QString &group, const QMatrix4x4 &m) {
     QMatrix4x4 &g = m_groups[group];
@@ -98,6 +98,13 @@ void MachineStage::move(const QString &group, const QMatrix4x4 &m) {
 }
 
 void MachineStage::hide(const QString &group, bool back, bool below, bool left) { m_hide[group] = {back, below, left}; }
+
+void MachineStage::setShown(const QString &group, bool on) {
+    if (on != m_off.contains(group)) return;
+    if (on) m_off.removeAll(group);
+    else m_off << group;
+    place();
+}
 
 void MachineStage::place() {
     if (m_first < 0) return;

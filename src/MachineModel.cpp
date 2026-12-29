@@ -270,6 +270,7 @@ QHash<QString, QMatrix4x4> millGroups(const MillMachine &m, const QVector3D &tip
     const double floor = m.tableTop - kTableZ;
     const QMatrix4x4 base = at(tip.x(), tip.y(), floor);
     return {{QStringLiteral("table"), at(m.tableCenter.x(), m.tableCenter.y(), floor)},
+            {QStringLiteral("divizor"), at(m.tableCenter.x(), m.tableCenter.y(), floor)},
             {QStringLiteral("saddle"), at(tip.x(), m.tableCenter.y(), floor)},
             {QStringLiteral("base"), base},
             {QStringLiteral("column"), base},
