@@ -23,7 +23,7 @@ export function fx30() {
   tb.ext(m.ground, 'z', rr(tx0, tx1, ty0, ty1, 5), 890, 930, 3, [rr(440, 1260, 288, 862, 10)]);
   for (let i = 0; i < 14; i++) for (const y of [180, 250, 905, 970]) tb.cyl(m.black, 'z', [340 + i * 78, y, 929.2], 6, 1.2, 12, 0);
   for (let i = 0; i < 6; i++) for (const x of [340, 415, 1285, 1360]) tb.cyl(m.black, 'z', [x, 330 + i * 95, 929.2], 6, 1.2, 12, 0);
-  tb.box(m.dsteel, 1330, 1398, 145, 1004, 930, 950, 3);
+  tb.box(m.dsteel, 1352, 1398, 145, 1004, 930, 950, 3);
   for (const x of [350, 1350]) for (const y of [190, 960]) tb.box(m.dsteel, x - 45, x + 45, y - 45, y + 45, 638, 892, 5);
 
   const pb = tb.part('Pabuç'); for (const y of [500, 660]) pb.box(m.oxide, 1225, 1385, y - 24, y + 24, 991, 1014, 4).box(m.oxide, 1350, 1385, y - 20, y + 20, 950, 991, 2).cyl(m.steel, 'z', [1310, y, 1014], 9, 26).cyl(m.oxide, 'z', [1310, y, 1014], 17, 14, 6);
@@ -43,7 +43,7 @@ export function fx30() {
   for (let i = 0; i < 2; i++) { const o = i * 20; lo.tube(m.cable, [[wx - 56, wy + 2, 826 - o / 2], [wx - 100, wy - 10, 800], [wx - 138 + o, wy - 40, 730], [wx - 124 + o, wy - 66, 672], [wx, wy - 76 + o, 664], [wx + 116 - o, wy - 50 + o, 664], [wx + 122 - o, wy + 30, 664], [wx, wy + 60 - o, 684], [wx - 90 + o, wy + 20, 678], [wx - 60 + o, wy - 30, 676]], 9, 90); }
   // Üst başlık
   const z = R.part('Z / UV başlığı');
-  z.box(m.castL, wx - 85, wx + 85, wy + 40, wy + 230, 1365, 1800, 8).box(m.lgrey, wx + 86, wx + 130, wy + 20, wy + 60, 1190, 1800, 3).box(m.castL, wx - 130, wx - 86, wy + 20, wy + 60, 1240, 1800, 3);
+  z.box(m.castL, wx - 85, wx + 85, wy + 40, wy + 230, 1365, 1765, 8).box(m.lgrey, wx + 86, wx + 130, wy + 20, wy + 60, 1190, 1755, 3).box(m.castL, wx - 130, wx - 86, wy + 20, wy + 60, 1240, 1755, 3);
   // Pirinç / paslı ön levha, nozul taşıyıcı bloklar (tank içi fotoğraftan)
   z.box(m.rust, wx - 66, wx + 70, wy - 30, wy + 42, 1235, 1560, 4).box(m.dsteel, wx + 62, wx + 78, wy - 36, wy + 42, 1235, 1560, 2).box(m.bronze, wx + 4, wx + 44, wy - 38, wy - 28, 1440, 1520, 2).box(m.bronze, wx + 6, wx + 32, wy - 44, wy - 28, 1290, 1326, 3).box(m.dsteel, wx - 80, wx + 98, wy - 36, wy + 60, 1120, 1260, 4);
   for (const [x, q] of [[22, 1222], [22, 1140], [-46, 1226]]) z.box(m.bronze, wx + x, wx + x + 38, wy - 40, wy - 35, q, q + 9, 1); z.box(m.bronze, wx - 8, wx - 2, wy - 40, wy - 35, 1150, 1230, 1).box(m.bronze, wx + 82, wx + 102, wy - 44, wy - 30, 1130, 1190, 2);
@@ -53,19 +53,19 @@ export function fx30() {
   // Yaylara asılı kablo demetleri
   for (const q of [-1, 1]) {
     for (let i = 0; i < 5; i++) {
-      const o = i * 12, r = 8.5, P = (x, y, h) => [wx + q * x, wy + y, h];
-      z.tube(m.cable, [P(76, 10 + o, 1095 + i * 4), P(106, 45 + o, 1062 + i * 3), P(136 + i * 2, 90 + o, 1180), P(154, 108 + o, 1284), P(184 - i * 2, 112 + o, 1180), P(222 - i * 5, 122 + o, 1078 + i * 7), P(200 - i * 5, 160 + o / 3, 1110 + i * 6), P(165 - i * 4, 166 + o / 3, 1230), P(125 - i * 3, 170 + o / 3, 1380), P(98, 172 + o / 3, 1520)], r, 80);
-      z.tube(m.cable, [P(80, 80 + o, 1100 + i * 9), P(108 + i * 4, 90 + o, 1230), P(112 + i * 4, 110 + o, 1400), P(92, 130 + o, 1560)], r, 30);
+      const o = i * 9, r = 8.5, P = (x, y, h) => [wx + q * x, wy + y, h];
+      z.tube(m.cable, [P(76, 10 + o, 1095 + i * 4), P(104, 40 + o, 1062 + i * 3), P(132 + i * 2, 74 + o, 1165), P(148, 84 + o, 1252), P(174 - i * 2, 88 + o, 1165), P(203 - i * 5, 90 + o, 1078 + i * 7), P(188 - i * 5, 92 + o, 1112 + i * 6), P(160 - i * 4, 94 + o, 1230), P(125 - i * 3, 120 + o, 1390), P(98, 160 + o, 1520)], r, 80);
+      z.tube(m.cable, [P(80, 60 + o, 1100 + i * 9), P(106 + i * 4, 78 + o, 1230), P(110 + i * 4, 92 + o, 1390), P(92, 130 + o, 1560)], r, 30);
     }
-    z.coil(m.dsteel, [wx + q * 154, wy + 132, 1294], [wx + q * 154, wy + 132, 1410], 11, 1.8, 12).box(m.dsteel, wx + (q < 0 ? -166 : 84), wx + (q < 0 ? -84 : 166), wy + 122, wy + 142, 1410, 1418, 1);
+    z.coil(m.dsteel, [wx + q * 150, wy + 106, 1262], [wx + q * 150, wy + 106, 1410], 11, 1.8, 14).box(m.dsteel, wx + (q < 0 ? -162 : 84), wx + (q < 0 ? -84 : 162), wy + 96, wy + 116, 1410, 1418, 1);
   }
 
   // Kafa: mekanizma levhası + sac kapak
   const h = R.part('Kafa');
-  h.box(m.castL, 640, 1080, 960, 1470, 1590, 2120, 10).box(C, 590, 610, 640, 1496, 1560, 2150, 4).box(m.cast, 620, 1100, 1460, 1760, 1320, 2050, 14);
+  h.box(m.castL, 640, 1080, 960, 1470, 1590, 2120, 10).box(C, 562, 578, 640, 1496, 1560, 2150, 4).box(m.cast, 620, 1100, 1460, 1760, 1320, 2050, 14);
   // Sabit kolon: üstünde kafa X Y'de kızakta yürür
   f.box(m.cast, 240, 1470, 1190, 1800, 130, 1290, 14).box(m.dsteel, 240, 1470, 1420, 1450, 1290, 1312, 2).box(m.dsteel, 240, 1470, 1740, 1770, 1290, 1312, 2);
-  const L = h.part('Tel yolu', { at: [589, 1100, 1850], rot: [0, 0, -Math.PI / 2] });
+  const L = h.part('Tel yolu', { at: [561, 1100, 1850], rot: [0, 0, -Math.PI / 2] });
   roller(L, m.plastic, -330, 0, 180, 42); roller(L, m.plastic, 0, 0, 200, 42); roller(L, m.steel, 300, 0, 60, 52); roller(L, m.plastic, 440, 0, 190, 40); roller(L, m.plastic, 160, 0, 190, 40); roller(L, m.plastic, 420, 0, -70, 42);
   spool(L, -180, 0, -90, 125, 100, m.black);
   const c = R.part('Kafa kapağı', { cover: 1 });
@@ -99,7 +99,7 @@ export function fx30() {
   e.cyl(m.blue, 'z', [2250, 1520, 720], 80, 300).cyl(m.dsteel, 'z', [2250, 1520, 1020], 86, 40).tube(m.plastic, [[2250, 1600, 800], [2150, 1720, 780], [2080, 1800, 780]], 30).tube(m.plastic, [[1720, 1800, 800], [1600, 1600, 820], [1450, 1350, 760], [1400, 1170, 700]], 32);
   // Debi kutusundan tanka inen hortumlar
   for (let i = 0; i < 4; i++) q.tube(m.cable, [[1640 + i * 50, 955, 1560], [1640 + i * 50, 1030, 1540], [1640 + i * 50, 1070, 1400], [1640 + i * 50, 1075, 1184]], 15);
-  const sim = wireSim(R, { w: [wx, wy], c: [960, 580], top: 930, th: 60, x0: 690, x1: 1290, ym: 150, zl: 923, zu: 1002, r: .8, hole: 3, uv: 50, low: lo, up: z, strokes: { X: 750, Y: 500 }, tank: [140, 1554, 40, 1080, 642, 1060] });
+  const sim = wireSim(R, { w: [wx, wy], c: [960, 580], top: 930, th: 60, x0: 690, x1: 1290, ym: 150, zl: 923, zu: 1002, r: .8, hole: 3, uv: 100, low: lo, up: z, strokes: { X: 750, Y: 500 }, tank: [140, 1554, 40, 1080, 642, 1060] });
   R.done();
   return {
     root: R, w: 3000, center: [1480, 1050, 960], dir: [-.5, -1, .42], close: { at: [930, 560, 1060], d: 1750, dir: [.2, -1, .8] }, panel: { at: [2350, 120, 1590], d: 1180, dir: [-.12, -1, .08] }, lamp: [1300, 420, 1500], sim, wire: 1,

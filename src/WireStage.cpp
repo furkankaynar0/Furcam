@@ -27,7 +27,7 @@ struct Place {
 };
 const Place &placeOf(wire::Machine m) {
     static const Place sodick{"sodick", 900, 40, {613, 400}, {395, 230, 440, 342}, 900, 600, 350, 250, 40, true};
-    static const Place fx{"fx30", 930, 60, {850, 575}, {440, 288, 820, 574}, 1300, 900, 750, 500, 50, false};
+    static const Place fx{"fx30", 930, 60, {850, 575}, {440, 288, 820, 574}, 1300, 900, 750, 500, 100, false};
     return m == wire::Machine::Sodick ? sodick : fx;
 }
 QMatrix4x4 at(double x, double y, double z) {

@@ -265,7 +265,7 @@ int main(int argc, char **argv) {
         return std::vector<Bounds>{w};
     };
     testClash("sodick", true, {-175, 175}, {-125, 125}, {-39, 180}, 40, seal(613, 175, 640, 945));
-    testClash("fx30", false, {-375, 375}, {-250, 250}, {-59, 290}, 50, seal(850, 375, 1060, 1810));
+    testClash("fx30", false, {-375, 375}, {-250, 250}, {-59, 290}, 100, seal(850, 375, 1060, 1810));
     testButtons();
     std::printf(g_fail ? "%d HATA\n" : "Tezgah testleri geçti\n", g_fail);
     return g_fail ? 1 : 0;
