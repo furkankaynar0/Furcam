@@ -152,7 +152,7 @@ TornaWindow::TornaWindow(QWidget *parent) : QMainWindow(parent) {
     m_ribbon->setCurrentPage(PageSetup);
     onRibbonPage(PageSetup);
     updateWindowTitle();
-    statusBar()->showMessage(QStringLiteral("FurCam Torna: SMEC SL2500BM / Fanuc 0i-TF Plus"), 5000);
+    statusBar()->showMessage(QStringLiteral("FurCam Torna: SMEC SL 2500M / Fanuc 0i-TF Plus"), 5000);
 }
 
 void TornaWindow::showRibbonPage(int page) { m_ribbon->setCurrentPage(page); }
@@ -376,7 +376,7 @@ void TornaWindow::buildLathePage() {
                         [this] { m_lathe->startSimulation(); });
     aSim->setShortcut(QKeySequence(QStringLiteral("Ctrl+R")));
     addAction(aSim);
-    QAction *aPost = act(cmdIcon(Cmd::Machine), QStringLiteral("Tezgah"), QStringLiteral("SMEC SL2500BM / Fanuc 0i-TF Plus post ayarları"),
+    QAction *aPost = act(cmdIcon(Cmd::Machine), QStringLiteral("Tezgah"), QStringLiteral("SMEC SL 2500M / Fanuc 0i-TF Plus post ayarları"),
                          [this] { m_lathe->postSettingsDialog(); });
     QAction *aStore = act(cmdIcon(Cmd::ToolLib), QStringLiteral("Takım Deposu"),
                           QStringLiteral("Torna takım deposu: ISO standart tutucu ve uçlar. Seçtiğiniz takım Takım No / Ofset ile programa eklenir"),
@@ -582,7 +582,7 @@ void TornaWindow::onAbout() {
     QMessageBox box(this);
     box.setWindowTitle(QStringLiteral("FurCam Torna hakkında"));
     box.setIconPixmap(QPixmap(QStringLiteral(":/furcam-logo.png")).scaled(160, 160, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-    box.setText(QStringLiteral("<b>FurCam Torna %1</b><br>CNC torna CAM programı (SMEC SL2500BM, Fanuc 0i-TF Plus, C ekseni).<br><br>"
+    box.setText(QStringLiteral("<b>FurCam Torna %1</b><br>CNC torna CAM programı (SMEC SL 2500M, Fanuc 0i-TF Plus, C ekseni).<br><br>"
                                "STEP / IGES / STL ve DXF / DWG'den profil, unsur bulma, kaba / finish / kanal / diş / delik / C ekseni işlemleri, "
                                "simülasyon ve Fanuc NC kodu. Proje dosyası: .tcam<br><br>"
                                "Üretilen NC kodu tezgahta çalıştırılmadan önce mutlaka simülasyonda ve havada denenmelidir.")
@@ -1152,6 +1152,12 @@ int TornaWindow::selfTest() {
     }
     // NC Kontrol: programın kendi yazdığı kod okununca hareketler çıkmalı, uyarı olmamalı, pencerede kesik yazı kalmamalı
     {
+        m_lathe->demo(-1);
+        step(QStringLiteral("tezgah kumandası"));
+        for (const QString &b : m_lathe->stageTest()) {
+            check(false, b);
+            fprintf(stderr, "SELFTEST %s\n", qPrintable(b));
+        }
         step(QStringLiteral("NC kontrol"));
         m_lathe->demo(-1);
         NcCheckDialog *nd = openNcCheck();

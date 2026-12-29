@@ -161,7 +161,7 @@ LatheToolStoreDialog::LatheToolStoreDialog(QWidget *parent, bool selectMode) : Q
     auto *probe = new QWidget;
     m_tabs->addTab(probe, QStringLiteral("Prob"));
     m_tabs->setTabEnabled(4, false);
-    m_tabs->setTabToolTip(4, QStringLiteral("SL2500BM'de torna probu yok"));
+    m_tabs->setTabToolTip(4, QStringLiteral("SL 2500M'de torna probu yok"));
     // takım tipi süzgeci
     const std::vector<std::pair<ToolKind, QString>> kinds = {
         {ToolKind::ODTurn, QStringLiteral("Dış tornalama")}, {ToolKind::IDTurn, QStringLiteral("İç tornalama (bara)")},
@@ -372,7 +372,7 @@ LatheToolStoreDialog::LatheToolStoreDialog(QWidget *parent, bool selectMode) : Q
     connect(bHelp, &QPushButton::clicked, this, [this] {
         QMessageBox::information(this, QStringLiteral("Takım deposu"),
                                  QStringLiteral("<b>Sekmeler</b>: Torna, Delik, Tahrikli takımlar ayrı listelenir.<br>"
-                                                "<b>Görsel</b>: seçili takım gerçek ölçülü tutucusuyla (SL2500BM: dış kalemler 25x25 kare saplı, "
+                                                "<b>Görsel</b>: seçili takım gerçek ölçülü tutucusuyla (SL 2500M: dış kalemler 25x25 kare saplı, "
                                                 "iç kalemler yuvarlak saplı bara) çizilir; f, b, ØD ölçüleri gösterilir.<br>"
                                                 "<b>Alttaki simgeler</b>: bir tipe basınca yalnız o tip görünür, hiçbiri basılı değilken hepsi görünür.<br>"
                                                 "<b>Oluştur / Düzenle / Kopyala</b>: takım penceresini açar (tutucu ölçüleri Diğer sekmesinde).<br>"

@@ -348,7 +348,7 @@ sheet::Sheet LatheWorkspace::buildSheet() const {
     s.accent = QColor(0x1E, 0x9E, 0x5A);
     s.part = QFileInfo(partName()).completeBaseName();
     s.program = QStringLiteral("O%1").arg(m_post.programNumber, 4, 10, QLatin1Char('0'));
-    s.machine = QStringLiteral("SMEC SL2500BM · Fanuc 0i-TF Plus");
+    s.machine = QStringLiteral("SMEC SL 2500M · Fanuc 0i-TF Plus");
     s.date = QDateTime::currentDateTime().toString(QStringLiteral("dd.MM.yyyy HH:mm"));
     s.stickTitle = QStringLiteral("Tutucu");
     sheet::Page pg;

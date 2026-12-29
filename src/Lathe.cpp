@@ -778,7 +778,7 @@ void Tool::deriveHolder() {
         headL = 0;
         return;
     }
-    // dış kalemler: 25x25 kare sap (SL2500BM taret)
+    // dış kalemler: 25x25 kare sap (SL 2500M taret)
     roundShank = false;
     shankH = shankB = 25;
     holderL = 150;

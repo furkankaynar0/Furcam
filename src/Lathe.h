@@ -1,6 +1,6 @@
 #pragma once
 // Torna modu çekirdeği: STEP / STL parçadan dönme profili, torna takımları, stratejiler,
-// 2D malzeme simülasyonu ve Fanuc 0i-TF Plus (SMEC SL2500BM) postu.
+// 2D malzeme simülasyonu ve Fanuc 0i-TF Plus (SMEC SL 2500M) postu.
 //
 // Koordinatlar (torna düzlemi): z = eksen boyunca (parça alnı z = 0, aynaya doğru eksi),
 // r = eksenden uzaklık (yarıçap). NC çıktıda X = 2 r (çap), Z = z.
@@ -132,7 +132,7 @@ struct Tool {
     QString clampDesc;      // Bağlama tanımı
     QString groupCode, codeNo;
     QString library;        // Takım deposundaki adı (Bul... ile seçildiyse)
-    // Tutucu geometrisi (SL2500BM: dış kalemler 25x25 kare saplı, iç kalemler yuvarlak saplı bara)
+    // Tutucu geometrisi (SL 2500M: dış kalemler 25x25 kare saplı, iç kalemler yuvarlak saplı bara)
     bool roundShank = false;// Yuvarlak sap (bara, matkap tutucu)
     double shankB = 25;     // Kare sap genişliği b (Z yönünde) / yuvarlak sap çapı D
     double shankH = 25;     // Kare sap yüksekliği h
@@ -170,7 +170,7 @@ struct Tool {
     QJsonObject toJson() const;
     void fromJson(const QJsonObject &o);
 };
-std::vector<Tool> standardTools();  // SL2500BM için örnek taret (12 istasyon)
+std::vector<Tool> standardTools();  // SL 2500M için örnek taret (12 istasyon)
 std::vector<Tool> standardCatalog(); // Takım deposu: ISO standart tutucu / uç kataloğu
 QString shapeName(QChar shape);
 

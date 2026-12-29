@@ -1,7 +1,7 @@
 #pragma once
 #include <QColor>
 // Torna modu ekranı: solda Parça / İşlemler / Takımlar, ortada 2D torna görünümü ve simülasyon,
-// sağda NC kod (Fanuc 0i-TF Plus, SMEC SL2500BM).
+// sağda NC kod (Fanuc 0i-TF Plus, SMEC SL 2500M).
 #include "Lathe.h"
 #include "LatheMilled.h"
 #include "LatheFeatures.h"
@@ -108,6 +108,7 @@ public:
     void generateNc();
     bool saveNc(const QString &path = QString());
     void startSimulation();
+    QStringList stageTest();  // sınama: kumanda tuşlarına fareyle basar
     void postSettingsDialog();
     void trialDialog();  // tezgah deneme programları
     // Şablonlar, saklanan kesme değerleri, tezgah başı kağıdı (LatheExtras.cpp)
@@ -323,7 +324,7 @@ private:
     lathe::Tool m_simToolCopy;
     double m_simZ = 0, m_simR = 0, m_simC = 0;
     int m_simOp = -1, m_simMove = -1;
-    // Tezgah görünümü (SMEC SL2500BM: ayna, taret, Akko kalemleri) ve oynatma ara kaydı
+    // Tezgah görünümü (SMEC SL 2500M: ayna, taret, Akko kalemleri) ve oynatma ara kaydı
     QToolButton *m_simMachineBtn = nullptr;
     QToolButton *m_simPathBtn = nullptr;
     std::shared_ptr<lathe::SimCache> m_simCache;
@@ -343,6 +344,24 @@ private:
     std::shared_ptr<struct LatheMachineHolder> m_machine3d;
     int m_machineStation = -2;
     bool m_machineShown = false;
+    // SMEC gövdesi ve Fanuc kumanda (LatheStage.cpp)
+    class MachineStage *m_stage = nullptr;
+    class ModeBar *m_stageModes = nullptr;
+    QToolButton *m_stageBtn[3] = {};
+    class QCheckBox *m_stageDoor = nullptr;
+    int m_stageView = 0;         // 0 çalışma alanı, 1 tüm tezgah, 2 kumanda
+    int m_stageLine = -1;        // tek blok: başlanan satır
+    double m_stepRest = 0;       // ilerleme düğmesinden kalan kesirli adım
+    qint64 m_stageSynced = -1000;
+    void buildStage();
+    void setStageView(int v);
+    void placeStage(double z, double r);
+    void readStageProgram();
+    int stageLine() const;       // o anki NC satırı; bilinmiyorsa -1
+    double stageFraction() const;
+    QVector3D stagePoint() const;
+    void syncStage(bool force);
+    void stagePlaying(bool on);
     double m_chuckSpin = 0, m_liveSpin = 0;
     bool machineView() const;
     double chuckDeg() const;

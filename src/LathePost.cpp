@@ -1,4 +1,4 @@
-// Torna: 2D malzeme simülasyonu, çevrim süresi ve Fanuc 0i-TF Plus postu (SMEC SL2500BM)
+// Torna: 2D malzeme simülasyonu, çevrim süresi ve Fanuc 0i-TF Plus postu (SMEC SL 2500M)
 #include "Lathe.h"
 #include "LatheSpecial.h"
 
@@ -554,7 +554,7 @@ QString postFanuc(const Job &job, const PostSettings &s, QStringList *warnings) 
     const QString M3 = s.spindleCCW ? QStringLiteral("M04") : QStringLiteral("M03");
     e.add(QStringLiteral("%"));
     e.add(QStringLiteral("O%1 (%2)").arg(s.programNumber, 4, 10, QChar('0')).arg(up(s.programName)));
-    e.add(QStringLiteral("(SMEC SL2500BM - FANUC 0I-TF PLUS)"));
+    e.add(QStringLiteral("(SMEC SL 2500M - FANUC 0I-TF PLUS)"));
     if (!s.shopName.isEmpty()) e.add(QStringLiteral("(%1)").arg(up(s.shopName)));
     e.add(QStringLiteral("(FURCAM %1)").arg(QDateTime::currentDateTime().toString(QStringLiteral("dd.MM.yyyy HH:mm"))));
     e.add(QStringLiteral("(KUTUK D%1 L%2 ALIN PAYI %3)").arg(num(job.stock.diameter), num(job.stock.length), num(job.stock.faceAllow)));

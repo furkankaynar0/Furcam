@@ -804,6 +804,7 @@ void TelWindow::setZero(QPointF at) {
 
 // Örnek plakada tıklanarak eklenen kesimler (ekran görüntüsü, sınama)
 void TelWindow::contourDemo(int page) {
+    if (qEnvironmentVariableIsSet("FURCAM_TELMAK")) m_wire->setMachine(qEnvironmentVariableIntValue("FURCAM_TELMAK"));  // 0 Sodick, 1 FX30
     const auto add = [this](int card, double angle, QPointF shape, QPointF hole, QPointF entry) {
         beginCut(card);
         if (card < 2) m_wire->setWall(angle != 0, angle);
@@ -1009,6 +1010,17 @@ int TelWindow::selfTest() {
             delete sd;
         }
         m_wire->setTabs(false);
+        const QJsonObject keep = m_wire->state();
+        for (int machine : {0, 1}) {
+            QJsonObject o = keep;
+            o["machine"] = machine;
+            m_wire->restoreState(o);
+            if (WireSimDialog *d = openSim()) {
+                for (const QString &b : d->stageTest()) check(false, b);
+                delete d;
+            }
+        }
+        m_wire->restoreState(keep);
     }
     // Kontura özel ayar, paso sırası ve delik pencereleri
     for (int machine : {0, 1}) {

@@ -8,6 +8,7 @@
 #include <functional>
 
 class CornerFrame;
+class MachineStage;
 class NcView;
 class QComboBox;
 class QDoubleSpinBox;
@@ -44,6 +45,9 @@ public:
     const std::vector<wire::ClampHit> &hits() const { return m_hits; }
     void gotoHit(int i);
     double time() const { return m_t; }
+    QStringList stageTest();  // sınama: kumanda tuşlarına fareyle basar
+    void setStageView(int v);  // 0 parça, 1 tezgah, 2 tüm tezgah, 3 kumanda
+    MachineStage *stage() const { return m_stage; }
 
 private:
     void rebuild(double height);
@@ -112,6 +116,24 @@ private:
     QToolButton *m_clampBtn;
     QWidget *m_warn;
     QLabel *m_warnText;
+    // Tezgah gövdesi ve kumanda (WireStage.cpp)
+    void buildStageBar();
+    void buildStage();
+    void showStage(bool fly);
+    void placeBody();
+    void placeWire(const QVector3D &low, const QVector3D &up);
+    void syncStage(const wire::SimPose &p, bool force);
+    MachineStage *m_stage = nullptr;
+    class ModeBar *m_stageModes = nullptr;
+    QToolButton *m_stageBtn[4] = {};
+    class QCheckBox *m_stageDoor = nullptr;
+    int m_stageView = 0;           // 0 parça, 1 tezgah, 2 tüm tezgah, 3 kumanda
+    QMatrix4x4 m_body;
+    std::vector<int> m_stagePath;  // simülasyon adımının kumanda yolundaki ilk parçası
+    double m_axes[4] = {};         // X Y U V
+    qint64 m_stageSynced = 0;
+    double m_stopAt = -1;          // tek blok
+    double blockEnd() const;
     bool m_filling = false;
     bool m_playing = false, m_syncing = false;
 };

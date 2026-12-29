@@ -350,6 +350,7 @@ private:
     void simUpdateUi();
     void simFinish();
     void simClose();
+    QStringList simStageTest();  // sınama: kumanda tuşlarına fareyle basar
     std::unique_ptr<SimPlayback> m_player;
     bool m_simUpto = false;
     bool m_simPlaying = false;
@@ -374,6 +375,19 @@ private:
     void simApplyMachine(bool on, bool keepView = false);
     void simBuildMachine();  // tezgahı etkin bağlamanın mengenesine göre kurar
     class QCheckBox *m_simVise = nullptr;
+    // Tezgah gövdesi ve kumanda (MainWindowStage.cpp)
+    class MachineStage *m_stage = nullptr;
+    class QToolButton *m_simWholeBtn = nullptr, *m_simPanelBtn = nullptr, *m_simToolBtn = nullptr;
+    class QCheckBox *m_simDoor = nullptr;
+    int m_simViewMode = 0;  // 0 çalışma alanı, 1 tüm tezgah, 2 kumanda, 3 yalnız takım
+    bool simMachineOn() const;
+    void simBuildStage();
+    void simSetView(int mode);
+    void simShowStage();
+    void simReadProgram();
+    void simPlaceMachine(const QVector3D &tip);
+    void simSyncStage(bool force);
+    double simBlockEnd();
     class QCheckBox *m_simPath = nullptr;  // simülasyonda takım yolu çizgileri
     QStringList simMachineHits(const std::vector<const Operation *> &list) const;
     QProgressDialog *m_progressDlg = nullptr;  // yeniden kullanılan ilerleme penceresi

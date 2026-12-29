@@ -64,6 +64,7 @@ int main(int argc, char *argv[]) {
                     if (opt.contains(QStringList{QStringLiteral("ust"), QStringLiteral("on"), QStringLiteral("sag")}[k - 1])) d->look(k);
                 d->setFollow(opt.contains(QStringLiteral("izle")));
                 d->showClamps(opt.contains(QStringLiteral("baglama")));
+                if (qEnvironmentVariableIsSet("FURCAM_STAGE")) d->setStageView(qEnvironmentVariableIntValue("FURCAM_STAGE"));  // tezgah görünümü 0-3
                 d->setTime(d->total() * at);
                 if (opt.contains(QStringLiteral("m00"))) d->advance(d->total());  // sıradaki duruşta kalır
                 QTimer::singleShot(1500, d, [d, file] { d->grab().save(file + QStringLiteral(".sim.png")); });

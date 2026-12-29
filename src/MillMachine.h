@@ -3,6 +3,7 @@
 #include "Mesh.h"
 #include "Tool.h"
 
+#include <QHash>
 #include <QJsonObject>
 #include <QMatrix4x4>
 #include <QStringList>
@@ -42,7 +43,7 @@ struct Fixture {
 QStringList fixtureIssues(const Bounds &stock, const Fixture &f);
 
 struct MillMachine {
-    enum Part { Table = 0, Saddle = 1, Column = 2, Head = 3, Cabin = 4, Coolant = 5, Frame = 6, PartCount };
+    enum Part { Clamping = 0, Coolant = 1, PartCount };  // mengene / pabuç, soğutma sıvısı; gövde MachineBody (wellon)
     std::vector<Mesh> parts;        // Part sırasıyla
     struct Box {
         QString name;
@@ -61,6 +62,8 @@ MillMachine buildMill(const Bounds &stock, const Fixture &fixture = {});
 Mesh millCoolant(double gauge);
 // Takım ucu ve mastar boyuna göre parça dönüşümleri (Part sırasıyla)
 std::vector<QMatrix4x4> millTransforms(const MillMachine &m, const QVector3D &tip, double gauge);
+// Wellon gövdesinin birlikte yürüyen bölümleri: table, saddle, base, column, head
+QHash<QString, QMatrix4x4> millGroups(const MillMachine &m, const QVector3D &tip, double gauge);
 // Tutucu / iş mili / kafa / kesici ile mengene ve tabla çarpışmaları, strok aşımları. Boş = sorun yok
 QStringList millHits(const MillMachine &m, const QVector3D &tip, const Tool &t);
 

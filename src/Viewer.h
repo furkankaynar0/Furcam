@@ -11,10 +11,12 @@
 #include <QOpenGLFunctions>
 #include <QOpenGLShaderProgram>
 #include <QOpenGLVertexArrayObject>
+#include <QImage>
 #include <QOpenGLWidget>
 #include <QPoint>
 #include <QElapsedTimer>
 #include <QTimer>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -69,8 +71,9 @@ public:
     void setPartTransform(int i, const QMatrix4x4 &m);
     void setPartVisible(int i, bool v);
     // Kamera tezgahın arkasına / altına geçince bu parça yavaşça kaybolur, içerisi görünür kalır
-    void setPartHide(int i, bool fromBack, bool fromBelow);
+    void setPartHide(int i, bool fromBack, bool fromBelow, bool fromLeft = false);
     void setPartLiquid(int i, bool on);  // açık: yarı saydam çizilir, gölge düşürmez
+    void setPartOwn(int i) { m_parts[size_t(i)]->own = true; }  // tezgah gövdesi: cam parça görünümünde de kendi boyası
     void setPartGlass(int i, float glass);  // 0 dolu, 1 görünmez: iki yüzü de saydam çizilir, gölge düşürmez
     struct Real { int kind = 0; QVector3D envMin, envMax, stockMin, stockMax; float stockR = 0; };
     void setReal(const Real &r) { m_real = r; update(); }  // malzeme: 1 freze kütüğü, 2 torna parçası, 4 tel parçası, 0 düz model
@@ -80,6 +83,29 @@ public:
     void setMeshGlass(float glass);         // model cam gibi: içindeki çizgi ve parçalar görünür
     void setPartShadow(int i, bool on);  // kapalı: gölge düşürmez (kabin duvarları)
     int partCount() const { return int(m_parts.size()); }
+    const Mesh &partMesh(int i) const { return m_parts[size_t(i)]->mesh; }
+    const QMatrix4x4 &partTransform(int i) const { return m_parts[size_t(i)]->xf; }
+    bool partShown(int i) const { return m_parts[size_t(i)]->visible; }
+    // Resimli yüzler (tezgah etiketi, kumanda ekranı, tuş takımı): ortası orijinde, +Z'ye bakar. setParts hepsini siler
+    struct Face {
+        QMatrix4x4 xf;
+        float w = 0, h = 0;
+        QImage image;       // RGBA8888_Premultiplied
+        bool glow = false;  // ışıktan etkilenmez
+        bool visible = true;
+    };
+    void setFaces(std::vector<Face> faces);
+    void setFaceImage(int i, const QImage &image);
+    void setFacePlace(int i, const QMatrix4x4 &xf, bool visible);
+    // Tezgahın sabit duran yeri: değişince kamera da kayar, tezgah ekranda durur, tabla yürür
+    void setAnchor(const QVector3D &p);
+    void clearAnchor() { m_anchored = false; }
+    // Kamerayı yerleştirir. dir: bakılan yerden göze doğru yön, scale: görünen yarı yükseklik (mm)
+    void setCamera(const QVector3D &target, const QVector3D &dir, float scale);
+    // Fare ışını önce buna sorulur; true dönerse döndürme ve seçme yapılmaz
+    enum class Press { Down, Up, Hover };
+    using PressHook = std::function<bool(Press, const QVector3D &origin, const QVector3D &dir)>;
+    void setPressHook(PressHook h) { m_pressHook = std::move(h); }
     // Ağı değiştirir ama kamera sınırlarını korur (oynatma sırasında)
     void replaceMesh(const Mesh &mesh);
     static constexpr QVector3D kMeshColor{0.75f, 0.775f, 0.80f};
@@ -114,10 +140,13 @@ public:
     };
     void setLabels(std::vector<Label> labels);
     void setActiveLabel(const QString &text);
+    void setLabelsShown(bool on) { m_labelsShown = on; update(); }
     // Sığdır / görünüm düğmeleri bu kutuyu sığdırır (geçersiz kutu: tüm sahne)
     void setFitBox(const Bounds &b) { m_fitBox = b; }
     bool latheMode() const { return m_lathe; }
     QMatrix4x4 currentView() const { return viewMatrix(); }
+    std::pair<QVector3D, QVector3D> rayAt(const QPointF &screen) const;
+    QPointF screenAt(const QVector3D &p) const;  // noktanın ekrandaki yeri
     void orbit(float dx, float dy);  // fare sürüklemesi kadar serbest dönüş (piksel)
     // Kamerayı korur, yalnız ağı değiştirir (setMesh görünümü değiştirmez; ilk açılışta fitAll çağrılmalı)
     // Tanıtım / test: farenin bu model noktasının üstünde durduğunu varsay (yakalama işareti)
@@ -191,7 +220,8 @@ protected:  // modelleme görünümü (ModelView) kamerayı ve seçimi kullanır
         Mesh mesh;
         QMatrix4x4 xf;
         bool visible = true;
-        bool shadow = true, hideBack = false, hideBelow = false, liquid = false;
+        bool shadow = true, hideBack = false, hideBelow = false, hideLeft = false, liquid = false;
+        bool own = false;  // hep kendi renk ve malzemesiyle
         float glass = 0;
         bool dirty = true;
         int count = 0;
@@ -200,6 +230,19 @@ protected:  // modelleme görünümü (ModelView) kamerayı ve seçimi kullanır
         ~Part() { vbo.destroy(); vao.destroy(); }
     };
     std::vector<std::unique_ptr<Part>> m_parts;
+    struct FaceTex {
+        Face face;
+        GLuint tex = 0;
+        QSize size;
+        bool dirty = true;
+    };
+    std::vector<FaceTex> m_faces;
+    std::vector<GLuint> m_deadTex;
+    std::unique_ptr<QOpenGLShaderProgram> m_faceProg;
+    void paintFaces(const QMatrix4x4 &mvp, const QMatrix4x4 &view);
+    PressHook m_pressHook;
+    bool m_hooked = false, m_hand = false, m_anchored = false;
+    QVector3D m_anchor;
     bool m_toolDirty = false;
     int m_toolVertexCount = 0;
     QOpenGLVertexArrayObject m_toolVao;
@@ -257,6 +300,7 @@ protected:  // modelleme görünümü (ModelView) kamerayı ve seçimi kullanır
     bool m_parallel = false, m_zoomCursor = false;
     std::vector<Label> m_labels;
     QWidget *m_labelLayer = nullptr;
+    bool m_labelsShown = true;
     friend class LabelLayer;
     QWidget *m_triad = nullptr;
     bool m_meshDirty = false;

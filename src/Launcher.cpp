@@ -271,7 +271,7 @@ Launcher::Launcher(QWidget *parent) : QWidget(parent) {
         m_cards.push_back(c);
     };
     card(Freze, QStringLiteral("Wellon VMC 1160"), QStringLiteral("Mitsubishi M80, 4. eksen"), {QStringLiteral("--yeni")});
-    card(Torna, QStringLiteral("SMEC SL2500BM"), QStringLiteral("Fanuc 0i-TF Plus, C ekseni"), {});
+    card(Torna, QStringLiteral("SMEC SL 2500M"), QStringLiteral("Fanuc 0i-TF Plus, C ekseni"), {});
     card(Tel, QStringLiteral("Mitsubishi FX30, Sodick VZ300L"), QStringLiteral("2 ve 4 eksen kesim"), {});
     outer->addLayout(cards, 5);
 
