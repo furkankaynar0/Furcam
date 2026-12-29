@@ -26,7 +26,7 @@ struct Place {
     bool table;  // X Y'yi tabla yürütür (Furkan: Sodick'te tabla, FX30'da kafa); U V Z hep kafadadır
 };
 const Place &placeOf(wire::Machine m) {
-    static const Place sodick{"sodick", 900, 40, {613, 400}, {395, 230, 440, 342}, 900, 600, 350, 250, 40, true};
+    static const Place sodick{"sodick", 900, 40, {565, 560}, {349, 389, 432, 342}, 900, 600, 350, 250, 40, true};
     static const Place fx{"fx30", 930, 60, {850, 575}, {440, 288, 820, 574}, 1300, 900, 750, 500, 100, false};
     return m == wire::Machine::Sodick ? sodick : fx;
 }
