@@ -220,13 +220,13 @@
           const F0 = F;
           if (cyc.g === 84) F = F * Math.max(1, S);
           if ((cyc.g === 83 || cyc.g === 73) && cyc.Q > 0) {
-            let z = cyc.R;
-            while (z > cyc.Z + 1e-6) {
-              const n = Math.max(cyc.Z, z - cyc.Q);
-              if (z < cyc.R) mv(i, { Z: z + 0.5 }, { rapid: true });
+            let z2 = cyc.R;
+            while (z2 > cyc.Z + 1e-6) {
+              const n = Math.max(cyc.Z, z2 - cyc.Q);
+              if (z2 < cyc.R) mv(i, { Z: z2 + 0.5 }, { rapid: true });
               mv(i, { Z: n });
               mv(i, { Z: cyc.g === 83 ? cyc.R : n + 0.5 }, { rapid: true });
-              z = n;
+              z2 = n;
             }
           } else mv(i, { Z: cyc.Z }, {});
           if (cyc.g === 84 || cyc.g === 85) mv(i, { Z: cyc.R });
@@ -271,14 +271,14 @@
       const zmin = Math.min(...pts.map((p) => p[1])), xmin = Math.min(...pts.map((p) => p[0]));
       for (let x = s0.X - 2 * rough.d; x > xmin - 2 * rough.d + 1e-6; x -= 2 * rough.d) {
         const X = Math.max(x, xmin);
-        let z = zmin;
+        let z2 = zmin;
         for (let k = 1; k < pts.length; k++) if (pts[k][0] >= X && pts[k - 1][0] < X + 1e-9 && pts[k][1] <= pts[k - 1][1] + 1e-6) {
           const [x0, z0] = pts[k - 1], [x1, z1] = pts[k];
-          z = x1 - x0 > 1e-6 ? z0 + (z1 - z0) * (X - x0) / (x1 - x0) : z1;
+          z2 = x1 - x0 > 1e-6 ? z0 + (z1 - z0) * (X - x0) / (x1 - x0) : z1;
           break;
         }
         mv(i, { X }, { rapid: true });
-        if (z < s0.Z) mv(i, { Z: z });
+        if (z2 < s0.Z) mv(i, { Z: z2 });
         mv(i, { X: X + 2 * rough.r });
         mv(i, { Z: s0.Z }, { rapid: true });
         if (X === xmin) break;
@@ -419,6 +419,17 @@
       }
       if (k === "fill") {
         this.fill = v === "1";
+        return;
+      }
+      if (k === "mfr") {
+        this.mfr = +v;
+        return;
+      }
+      if (k === "ack") {
+        if (!this.est) {
+          this.alarm = this.msg = "";
+          if (this.page === "alarm") this.page = "pos";
+        }
         return;
       }
       if (this.alarm) {
@@ -582,7 +593,7 @@
       if (!this.on) return false;
       let act = this.spin !== 0;
       if (this.jogging && !this.alarm) {
-        const [a, s] = this.jogging, v = (this.cfg.jog || 1500) / 60 * (a === "A" ? 0.5 : a === "U" || a === "V" ? 0.1 : 1) * Math.max(0.05, this.ovr / 100), o = __spreadValues({}, this.ax);
+        const [a, s] = this.jogging, v = (this.cfg.jog || 1500) / 60 * (a === "A" ? 0.5 : a === "U" || a === "V" ? 0.1 : 1) * Math.max(0.05, this.ovr / 100) * [1, 0.3, 0.1, 0.02][this.mfr || 0], o = __spreadValues({}, this.ax);
         o[a] += (s === "+" ? 1 : -1) * v * dt;
         const e = this.lim(o);
         if (e) {
@@ -1056,50 +1067,202 @@
     });
   }
   var softFanuc = (c, W, H, st, reg) => {
-    rc(c, 0, 0, W, H, "#2c2f33");
+    rc(c, 0, 0, W, H, "#3a3c3e");
     const q = FS(st);
-    for (let i = 0; i < 7; i++) {
-      const s = q[i - 1];
-      key(c, reg, st, W * (i / 7 + 0.02), H * 0.15, W * 0.1, H * 0.7, i === 0 ? "◄" : i === 6 ? "►" : " ", (s == null ? void 0 : s[1]) || none("soft"), "#141517");
+    for (let i = 0; i < 12; i++) {
+      const s = q[Math.floor((i - 1) / 2)];
+      key(c, reg, st, W * (i / 12 + 0.012), H * 0.1, W * 0.058, H * 0.8, i === 0 ? "◄" : i === 11 ? "►" : " ", i % 11 && (s == null ? void 0 : s[1]) || none("Ekran tuşu"), "#232527");
     }
   };
   function mdiFanuc(c, W, H, st, reg) {
-    rc(c, 0, 0, W, H, "#3b3f43");
-    const b = "#15171a", L = [["O", "P"], ["N", "Q"], ["G", "R"], ["7", ""], ["8", ""], ["9", ""], ["X", "C"], ["Z", "Y"], ["F", "L"], ["4", ""], ["5", ""], ["6", ""], ["M", "I"], ["S", "K"], ["T", "J"], ["1", ""], ["2", ""], ["3", ""], ["U", "H"], ["W", "V"], [";", "E"], ["-", ""], ["0", ""], [".", ""]], kw = W / 6, kh = H / 9;
-    L.forEach(([a, s], i) => {
-      const x = i % 6 * kw, y = Math.floor(i / 6) * kh;
-      key(c, reg, st, x + 1, y + 1, kw - 2, kh - 3, a === ";" ? "EOB" : a, "key:" + a, b);
-      if (s) {
-        tx(c, s, x + kw - 3, y + kh - 5, kh * 0.27, "#cdd", { a: "right", f: SANS });
-        reg(x + kw * 0.62, y + kh * 0.5, kw * 0.35, kh * 0.5, "key:" + s);
-      }
-    });
-    grid(c, reg, st, 0, kh * 4.1, W, kh * 2, 6, [["POS", "page:pos"], ["PROG", "page:prog"], ["OFS\nSET", "page:offset"], ["SHIFT", "key:SP"], ["CAN", "can"], ["INPUT", "insert"], ["SYS\nTEM", none("SYSTEM")], ["MES\nSAGE", "page:alarm"], ["CSTM\nGRPH", "page:graph"], ["ALTER", "alter"], ["INSERT", "insert"], ["DELETE", "delete"]], { bg: b });
-    const k = (t, a, x, y, col = b) => key(c, reg, st, x * kw + 1, y * kh + 1, kw - 2, kh - 3, t, a, col);
-    k("PAGE\n▲", "cur:-10", 0, 6.3);
-    k("PAGE\n▼", "cur:10", 0, 7.4);
-    k("◄", "cur:-1", 1.2, 6.85);
-    k("▲", "cur:-1", 2.3, 6.3);
-    k("▼", "cur:1", 2.3, 7.4);
-    k("►", "cur:1", 3.4, 6.85);
-    k("HELP", none("HELP"), 5, 6.3);
-    k("RESET", "reset", 5, 7.4, "#f3f3ef");
+    rc(c, 0, 0, W, H, "#2a2b2d");
+    const b = "#0f1011", X = (x) => (x - 893) / 442 * W, Y = (y) => (y - 130) / 443 * H, kw = W * 0.07, kh = H * 0.07, k = (t, a, x, y, o = {}) => key(c, reg, st, X(x) - (o.w || 1) * kw / 2, Y(y) - kh / 2, kw * (o.w || 1), kh, t, a, o.bg || b, o);
+    k("RESET", "reset", 950, 202, { bg: "#dcdad2" });
+    k("ESC", "can", 950, 255);
+    k("HELP", "", 950, 316);
+    k("ABC\n/abc", none("Küçük harf"), 950, 375);
+    k("SHIFT", none("SHIFT"), 950, 414);
+    k("CTRL", "", 950, 466);
+    k("ALT", "", 950, 504);
+    [["POS", "page:pos"], ["PROG", "page:prog"], ["OFS\nSET", "page:offset"], ["MES\nSAGE", "page:alarm"], ["GRA\nPH", "page:graph"], ["S1", none("CUSTOM")], ["S2", none("SYSTEM")]].forEach(([t, a], i) => k(t, a, 1003 + i * 36.8, 207));
+    k("▦", none("Menü"), 1286, 214);
+    [["ONGP", "()EQ"], ["XZCY", "ABD?"], ["UWHV", "'J@_"], ["MSTL", "#=*+"], ["IKRF", "[]&%"]].forEach(([L, S], j) => [...L].forEach((q, i) => {
+      const x = 1001 + i * 36.7, y = 259 + j * 39;
+      k(q, "key:" + q, x, y);
+      tx(c, S[i], X(x) - kw * 0.42, Y(y) - kh * 0.08, kh * 0.36, "#c9ced2", { f: SANS });
+      reg(X(x) - kw / 2, Y(y) - kh / 2, kw * 0.4, kh * 0.45, "key:" + S[i]);
+    }));
+    k("~", "key:~", 1001, 452);
+    k("$", "key:$", 1037, 452);
+    k(" ", "key:SP", 1093, 452, { w: 2.05 });
+    ["789", "456", "123", "-0."].forEach((r, j) => [...r].forEach((q, i) => k(q, "key:" + q, 1161 + i * 36, 262 + j * 39)));
+    k("/", "key:/", 1161, 414);
+    k("EOB", "key:;", 1197, 414);
+    k("CAN", "can", 1233, 414);
+    k("ALTER", "alter", 1285, 264);
+    k("INSERT", "insert", 1285, 302);
+    k("DELETE", "delete", 1285, 340);
+    k("INPUT", "insert", 1285, 414);
+    k("PAGE\n▲", "cur:-10", 1157, 466);
+    k("PAGE\n▼", "cur:10", 1157, 504);
+    k("TAB", "", 1104, 504);
+    k("◄", "cur:-1", 1191, 485);
+    k("▲", "cur:-1", 1226, 466);
+    k("▼", "cur:1", 1226, 504);
+    k("►", "cur:1", 1260, 485);
   }
-  function opFanuc(c, W, H, st, reg) {
-    rc(c, 0, 0, W, H, "#2b2e32");
-    const b = "#eae7da";
-    grid(c, reg, st, 4, 3, W * 0.52, H - 6, 8, [["EDIT", "mode:EDIT", b], ["MEM", "mode:AUTO", b], ["MDI", "mode:MDI", b], ["JOG", "mode:JOG", b], ["ZRN", "home", b], ["SBK", "single", b], ["OPT\nSTOP", "opt", b], ["DRY\nRUN", "", b], ["COOL", "cool", b], ["LIGHT", "light", b], ["DOOR", "door", b], ["CHUCK", "", b], ["TAIL\nFWD", "", b], ["TAIL\nBWD", "", b], ["CONV\nFWD", "", b], ["CONV\nREV", "", b], ["SPDL\nCW", "spin:1", b], ["SPDL\nSTOP", "spin:0", "#e0a03a"], ["SPDL\nCCW", "spin:-1", b], ["F-", "ovr:-10", b], ["F100", "ovr:100", b], ["F+", "ovr:10", b], ["TURR", "", b], ["RESET", "reset", "#e0a03a"]], { led: 1 });
-    const x = W * 0.56, k = H / 3;
-    [["-X", "jog:X-", 1, 0], ["-Z", "jog:Z-", 0, 1], ["RAPID", "", 1, 1], ["+Z", "jog:Z+", 2, 1], ["+X", "jog:X+", 1, 2]].forEach(([t, a, i, j]) => key(c, reg, st, x + i * k + 2, j * k + 2, k - 4, k - 5, t, a, b));
-    key(c, reg, st, W * 0.84, H * 0.08, W * 0.14, H * 0.38, "CYCLE\nSTART", "start", "#1f8b3c", { led: 1 });
-    key(c, reg, st, W * 0.84, H * 0.54, W * 0.14, H * 0.38, "FEED\nHOLD", "hold", "#b3261e", { led: 1 });
-  }
-  var dialFanuc = (c, W, H, st, reg) => {
-    rc(c, 0, 0, W, H, "#2b2e32");
-    modeDial(c, reg, st, W * 0.2, H * 0.58, H * 0.36);
-    ovr(c, reg, st, W * 0.55, H * 0.58, H * 0.36, "FEEDRATE OVERRIDE");
-    dial(c, reg, st, W * 0.86, H * 0.58, H * 0.36, [["F0", "", 200], ["25", "", 245], ["50", "", 295], ["100", "", 340, 1]], void 0, "RAPID");
+  var ICO = {
+    wave: [[0, 0.5, 0.15, 0.1, 0.3, 0.9, 0.45, 0.1, 0.6, 0.9, 0.75, 0.1, 0.9, 0.9, 1, 0.5]],
+    box: [[0.1, 0, 0.7, 0, 1, 0.3, 1, 1, 0.1, 1, 0.1, 0], [0, 0.55, 0.6, 0.55, 0.45, 0.4], [0.6, 0.55, 0.45, 0.7]],
+    wheel: [[0.5, 0, 0.85, 0.15, 1, 0.5, 0.85, 0.85, 0.5, 1, 0.15, 0.85, 0, 0.5, 0.15, 0.15, 0.5, 0], [0.5, 0.5, 0.5, 1], [0.5, 0.5, 0.1, 0.3], [0.5, 0.5, 0.9, 0.3]],
+    chuck: [[0, 0.3, 0.4, 0.3, 0.4, 0.7, 0, 0.7], [0.4, 0.1, 0.65, 0.1, 0.65, 0.9, 0.4, 0.9, 0.4, 0.1], [0.65, 0.35, 1, 0.35], [0.65, 0.65, 1, 0.65]],
+    tap: [[0, 0.35, 0.7, 0.35, 1, 0.6, 1, 1], [0, 0.7, 0.6, 0.7, 0.7, 1], [0.3, 0.35, 0.3, 0.05], [0.1, 0.05, 0.5, 0.05]],
+    door: [[0, 0, 0.3, 0, 0.3, 1, 0, 1, 0, 0], [0.7, 0, 1, 0, 1, 1, 0.7, 1, 0.7, 0], [0.4, 0.5, 0.6, 0.5]],
+    tail: [[0, 0.5, 0.25, 0.25, 0.6, 0.25, 0.6, 0.75, 0.25, 0.75, 0, 0.5], [0.6, 0.1, 1, 0.1, 1, 0.9, 0.6, 0.9]],
+    step: [[0, 0.5, 0.8, 0.5, 0.6, 0.25], [0.8, 0.5, 0.6, 0.75], [1, 0, 1, 1]],
+    lamp: [[0.3, 0.3, 0.7, 0.3, 0.7, 0.7, 0.3, 0.7, 0.3, 0.3], [0.5, 0, 0.5, 0.15], [0.5, 0.85, 0.5, 1], [0, 0.5, 0.15, 0.5], [0.85, 0.5, 1, 0.5]],
+    conv: [[0, 0.3, 0.9, 0.3], [0, 0.7, 0.9, 0.7], [0.15, 0.1, 0.15, 0.3], [0.5, 0.1, 0.5, 0.3], [0.8, 0.1, 0.8, 0.3]],
+    gun: [[0, 0.1, 0.8, 0.1, 1, 0.3, 0.8, 0.5, 0.4, 0.5, 0.5, 1, 0.25, 1, 0.15, 0.5, 0, 0.5, 0, 0.1]]
   };
+  var icon = (c, n, x, y, s, col) => {
+    c.strokeStyle = col;
+    c.lineWidth = s * 0.1;
+    for (const L of ICO[n] || []) {
+      c.beginPath();
+      for (let i = 0; i < L.length; i += 2) i ? c.lineTo(x + L[i] * s, y + L[i + 1] * s * 0.8) : c.moveTo(x + L[i] * s, y + L[i + 1] * s * 0.8);
+      c.stroke();
+    }
+  };
+  function whiteKnob(c, x, y, r, list, ang, title) {
+    list.forEach((v, i) => {
+      const q2 = (135 + i * 270 / (list.length - 1)) * Math.PI / 180, a = Math.cos(q2), b = Math.sin(q2);
+      c.strokeStyle = "#cfd2d4";
+      c.lineWidth = r * 0.035;
+      c.beginPath();
+      c.moveTo(x + a * r * 1.02, y + b * r * 1.02);
+      c.lineTo(x + a * r * 1.14, y + b * r * 1.14);
+      c.stroke();
+      tx(c, String(v), x + a * r * 1.42, y + b * r * 1.36 + r * 0.08, r * 0.22, "#e6e8ea", { a: "center", f: SANS });
+    });
+    c.fillStyle = "#b9b2a4";
+    c.beginPath();
+    c.arc(x, y, r * 0.86, 0, 7);
+    c.fill();
+    for (let i = 0; i < 20; i++) {
+      const q2 = i * Math.PI / 10;
+      c.strokeStyle = i % 2 ? "#8d877b" : "#e6e0d4";
+      c.lineWidth = r * 0.1;
+      c.beginPath();
+      c.moveTo(x + Math.cos(q2) * r * 0.6, y + Math.sin(q2) * r * 0.6);
+      c.lineTo(x + Math.cos(q2) * r * 0.84, y + Math.sin(q2) * r * 0.84);
+      c.stroke();
+    }
+    c.fillStyle = "#1a1b1c";
+    c.beginPath();
+    c.arc(x, y, r * 0.55, 0, 7);
+    c.fill();
+    const q = ang * Math.PI / 180;
+    c.strokeStyle = "#fff";
+    c.lineWidth = r * 0.1;
+    c.beginPath();
+    c.moveTo(x + Math.cos(q) * r * 0.55, y + Math.sin(q) * r * 0.55);
+    c.lineTo(x + Math.cos(q) * r * 0.86, y + Math.sin(q) * r * 0.86);
+    c.stroke();
+    if (title) tx(c, title, x, y - r * 1.72, r * 0.3, "#e6e8ea", { a: "center", f: SANS, w: 700 });
+  }
+  var lit = (c, reg, st, x, y, w, h, t, a, col, fg = "#fff") => {
+    rc(c, x - w / 2 - 2.2, y - h / 2 - 2.2, w + 4.4, h + 4.4, "#c9ccce");
+    key(c, reg, st, x - w / 2, y - h / 2, w, h, t, a, col, { fg, r: 0.04 });
+  };
+  function opFanuc(c, W, H, st, reg) {
+    rc(c, 0, 0, W, H, "#25282d");
+    const b = "#cfcbc0", kw = W * 0.044, kh = H * 0.069, k = (t, a, u, v, ic) => {
+      const x = u * W - kw / 2, y = v * H - kh / 2;
+      rc(c, x + kw * 0.1, y - kh * 0.24, kw * 0.8, kh * 0.1, st.led(a || "") ? "#ff4a30" : "#0d0e10");
+      key(c, reg, st, x, y, kw, kh, " ", a || none(t || "Boş tuş"), b);
+      if (ic) icon(c, ic, x + kw * 0.28, y + kh * 0.12, kw * 0.42, "#2a2c30");
+      const L = t.split("\n"), n = L.length, fs = Math.min(ic ? kh * 0.3 : n > 1 ? kh * 0.27 : kh * 0.46, kw * 1.45 / Math.max(2, Math.max(...L.map((q) => q.length))));
+      L.forEach((q, i) => tx(c, q, x + kw / 2, ic ? y + kh * 0.9 - (n - 1 - i) * fs : y + kh * 0.5 + fs * 0.36 + (i - (n - 1) / 2) * fs * 1.1, fs, "#232529", { a: "center", f: SANS, w: 700 }));
+    };
+    const U = [0.271, 0.329, 0.385, 0.441, 0.497];
+    [["MEM", "mode:AUTO", "box"], ["EDIT", "mode:EDIT", "box"], ["MDI", "mode:MDI", "box"], ["RMT", "", "box"], ["HND", "", "wheel"]].forEach(([t, a, i], n) => k(t, a, U[n], 0.196, i));
+    k("JOG", "mode:JOG", 0.549, 0.196, "wave");
+    k("ZRN", "home", 0.603, 0.196, "wheel");
+    k("CUSTOM", "", 0.676, 0.196, "box");
+    k("−", none("Taret geri"), 0.746, 0.196);
+    k("TURRET", "", 0.798, 0.196, "wheel");
+    k("+", none("Taret ileri"), 0.85, 0.196);
+    [["SBK", "single", "box"], ["OSP", "opt", "box"], ["BDT", "", "box"], ["DRN", "", "box"], ["AUTO\nPW OFF", ""]].forEach(([t, a, i], n) => k(t, a, U[n], 0.314, i));
+    [["GUN", "", "gun"], ["ON", none("Konveyör"), "conv"], ["STOP", none("Konveyör"), "conv"], ["CLOSE", "door", "door"], ["OPEN", "door", "door"]].forEach(([t, a, i], n) => k(t, a, U[n], 0.407, i));
+    [["ON", "cool:1", "tap"], ["OFF", "cool:0", "tap"], ["PSM", "", "wheel"], ["PST", "", "step"], ["PROG\nRESTART", ""]].forEach(([t, a, i], n) => k(t, a, U[n], 0.523, i));
+    [["F0", none("Hızlı hareket F0"), "wave"], ["25%", none("Hızlı hareket %25"), "wave"], ["50%", none("Hızlı hareket %50"), "wave"], ["100%", none("Hızlı hareket %100"), "wave"], ["LIGHT", "light", "lamp"]].forEach(([t, a, i], n) => k(t, a, U[n], 0.614, i));
+    [["X1", 0.357], ["X10", 0.412], ["X100", 0.466]].forEach(([t, u]) => k(t, none("El çarkı " + t), u, 0.722, "step"));
+    k("+X", "jog:X+", 0.622, 0.338);
+    k("", "", 0.674, 0.338);
+    k("−Z", "jog:Z-", 0.57, 0.427);
+    k("RPD", "", 0.622, 0.427, "wave");
+    k("+Z", "jog:Z+", 0.674, 0.427);
+    k("", "", 0.57, 0.516);
+    k("−X", "jog:X-", 0.622, 0.516);
+    k("+C", none("C ekseni"), 0.674, 0.516);
+    k("", "", 0.57, 0.605);
+    k("", "", 0.622, 0.605);
+    k("−C", none("C ekseni"), 0.674, 0.605);
+    k("MAIN", none("Ana iş mili"), 0.746, 0.31, "chuck");
+    k("", "", 0.85, 0.31);
+    k("C AXIS", none("C ekseni"), 0.746, 0.4, "chuck");
+    k("ORT", "", 0.798, 0.4, "wheel");
+    k("", "", 0.85, 0.4);
+    k("CW", "spin:1", 0.746, 0.495, "chuck");
+    k("STOP", "spin:0", 0.798, 0.495, "chuck");
+    k("CCW", "spin:-1", 0.85, 0.495, "chuck");
+    k("TS OUT", none("Punta"), 0.746, 0.61, "tail");
+    k("TS IN", none("Punta"), 0.798, 0.61, "tail");
+    k("TS INC", none("Punta"), 0.85, 0.61, "tail");
+    rc(c, W * 0.272, H * 0.058, W * 0.17, H * 0.062, "#0c0d0f");
+    ["X", "Z", "C", "ALM"].forEach((t, i) => tx(c, t, W * (0.293 + i * 0.042), H * 0.1, H * 0.026, i === 3 && st.alarm ? "#ff4a30" : i < 2 && !st.run && st.mode !== "EDIT" ? "#4a5a4a" : "#4a4d50", { a: "center", f: SANS, w: 700 }));
+    rc(c, W * 0.53, H * 0.082, W * 0.145, H * 0.026, "#0c0d0f");
+    const ld = st.cutting ? 0.35 : st.spin ? 0.08 : 0;
+    rc(c, W * 0.53, H * 0.082, W * 0.145 * ld, H * 0.026, "#3fe05a");
+    rc(c, W * 0.752, H * 0.05, W * 0.095, H * 0.066, "#0c0d0f");
+    tx(c, String(st.T || 0).padStart(3, "0"), W * 0.8, H * 0.104, H * 0.062, st.on ? "#ff4a30" : "#2a1210", { a: "center", w: 700 });
+    rc(c, W * 0.258, H * 0.69, W * 0.046, H * 0.098, "#0c0d0f");
+    tx(c, String((st.T || 0) % 10), W * 0.281, H * 0.768, H * 0.085, st.on ? "#ff4a30" : "#2a1210", { a: "center" });
+    lit(c, reg, st, W * 0.072, H * 0.43, W * 0.062, H * 0.082, "STAND-BY", none("Hazır"), st.on ? "#1fbf3a" : "#2c5a34", "#0a1a0c");
+    lit(c, reg, st, W * 0.184, H * 0.43, W * 0.062, H * 0.082, "ALARM RST\nOT RES.", "ack", "#2f56b0");
+    lit(c, reg, st, W * 0.93, H * 0.145, W * 0.05, H * 0.07, "I", "power:on", "#1a8f3a");
+    lit(c, reg, st, W * 0.93, H * 0.31, W * 0.05, H * 0.07, "O", "power:off", "#a3182c");
+    for (const [u, a, col, on, t] of [[0.08, "start", "#0f8a38", "#3dff70", "|"], [0.19, "hold", "#9a1420", "#ff4a50", "▽"]]) {
+      const x = u * W, y = 0.875 * H, r = H * 0.052, dn = st.flash === a;
+      c.fillStyle = "#b9bcbe";
+      c.beginPath();
+      c.arc(x, y, r * 1.18, 0, 7);
+      c.fill();
+      c.fillStyle = "#5a5d60";
+      c.beginPath();
+      c.arc(x, y, r * 1.05, 0, 7);
+      c.fill();
+      c.fillStyle = dn ? "#ffb45e" : st.led(a) ? on : col;
+      c.beginPath();
+      c.arc(x, y, r * 0.9, 0, 7);
+      c.fill();
+      c.strokeStyle = "rgba(0,0,0,.55)";
+      c.lineWidth = r * 0.08;
+      c.beginPath();
+      c.arc(x, y, r * 0.48, 0, 7);
+      c.stroke();
+      tx(c, t, x, y + r * 0.2, r * 0.55, "#111", { a: "center", f: SANS, w: 700 });
+      reg(x - r, y - r, 2 * r, 2 * r, a);
+    }
+    whiteKnob(c, W * 0.386, H * 0.885, H * 0.055, ["", "", ""], 250);
+    const R = H * 0.068;
+    whiteKnob(c, W * 0.602, H * 0.87, R, [0, 20, 40, 60, 80, 100, 120, 140, 160, 180, 200], 135 + st.ovr * 1.35, "İLERLEME %");
+    reg(W * 0.602 - R * 1.6, H * 0.87 - R * 1.6, R * 1.6, R * 3.2, "ovr:-10");
+    reg(W * 0.602, H * 0.87 - R * 1.6, R * 1.6, R * 3.2, "ovr:10");
+    whiteKnob(c, W * 0.772, H * 0.87, R, [50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150], 270, "DEVİR %");
+    reg(W * 0.772 - R, H * 0.87 - R, 2 * R, 2 * R, none("Devir ayarı"));
+    tx(c, "SMEC", W * 0.925, H * 0.95, H * 0.07, "#eef0f2", { a: "center", f: SANS, w: 700 });
+  }
   function keyM80(c, W, H, st, reg) {
     rc(c, 0, 0, W, H, "#17191c");
     const b = "#26292d", g = "#6a6e72", w = "#f0efe6", u = W / 14.2, v = H / 7.4, k = (t, a, x, y, col = b, s = 1) => key(c, reg, st, u * (0.2 + x) + 0.8, v * (0.15 + y) + 0.8, u * s - 1.6, v - 1.8, t, a, col);
@@ -1144,131 +1307,257 @@
     tx(c, "CYCLE START", W * 0.07, H * 0.97, 5, "#eee", { a: "center", f: SANS, w: 700 });
     tx(c, "CYCLE STOP", W * 0.2, H * 0.97, 5, "#eee", { a: "center", f: SANS, w: 700 });
   }
+  function cutLen(st) {
+    if (st.lenOf !== st.path) {
+      let s = 0;
+      st.lenOf = st.path;
+      st.lens = [0];
+      for (const q of st.path) {
+        if (!q.rapid) s += Math.hypot(q.to.X - q.from.X, q.to.Y - q.from.Y);
+        st.lens.push(s);
+      }
+    }
+    const L = st.lens, all = L[L.length - 1], i = Math.max(0, Math.min(L.length - 2, st.i || 0)), a = L[i] || 0, b = L[i + 1] || a, done = Math.min(all, a + (b - a) * Math.min(1, st.d || 0));
+    return { all, done, rest: Math.max(0, b - done) };
+  }
+  var hOf = (st) => {
+    for (let i = Math.min(st.cur, st.lines.length - 1), n = 0; i >= 0 && n < 400; i--, n++) {
+      const q = /H0*(\d+)\s*(?!\s*=)/.exec(st.lines[i]);
+      if (q && !/=/.test(st.lines[i])) {
+        const k = +q[1], d = st.lines.find((l) => new RegExp("^\\s*(?:N\\d+\\s*)?H0*" + k + "\\s*=").test(l));
+        return ["H" + String(k).padStart(3, "0"), d ? Math.abs(parseFloat(d.split("=")[1])) || 0 : 0];
+      }
+    }
+    return ["H000", 0];
+  };
+  var z = (v, n, d) => (v < 0 ? "-" : "") + Math.abs(v).toFixed(d).padStart(n + d + 1, "0");
   function scrLn2w(c, W, H, st, reg) {
     if (!st.on) return off(c, W, H);
-    const R = W * 0.84, h1 = H * 0.036, B = "#1b3f8f", w = "#f2f6fb", col = { txt: w, hl: "#1ea6e8", hlt: "#fff", path: "#9d5a86", rap: "#333a46", done: "#ffe14a", tool: "#3cf04a" }, P = edit(st) ? "edit" : st.page;
-    rc(c, 0, 0, W, H, "#d9d9d6");
-    rc(c, 0, 0, R, h1, "#0c1530");
-    rc(c, 0, 0, W * 0.09, h1, st.run ? "#39d32b" : "#5fe0e0");
-    tx(c, st.run ? "Run" : st.hold ? "Hold" : "Ready", W * 0.045, h1 * 0.75, h1 * 0.66, "#114", { a: "center", f: SANS });
-    tx(c, st.name, W * 0.1, h1 * 0.75, h1 * 0.7, "#5dff6a");
-    tx(c, st.alarm ? "ALARM" : "Memory", W * 0.55, h1 * 0.75, h1 * 0.66, st.alarm ? "#ff6a5a" : "#5dff6a");
-    const y0 = h1, y1 = H * 0.945;
-    if (P === "edit" || P === "prog" || P === "pos") {
-      let y = y0;
-      if (P === "edit") {
-        rc(c, 0, y, R, H * 0.036, "#dfe6ee");
-        rc(c, 2, y + 1, W * 0.24, H * 0.03, "#fff");
-        tx(c, st.name, 4, y + H * 0.026, H * 0.022, "#335");
-        [["New", ""], ["Load", ""], ["Save", "insert"], ["Undo", ""], ["Redo", ""]].forEach(([l, a], i) => {
-          const x = W * (0.26 + i * 0.09);
-          rc(c, x, y + 1, W * 0.086, H * 0.03, i < 3 ? "#1484d6" : "#b9c4cf");
-          tx(c, l, x + W * 0.043, y + H * 0.025, H * 0.021, "#fff", { a: "center", f: SANS });
-          reg(x, y, W * 0.086, H * 0.036, a || none(l));
-        });
-        tx(c, `Row ${st.cur + 1}`, W * 0.73, y + H * 0.026, H * 0.022, "#123");
-        y += H * 0.036;
-      } else {
-        const hh = H * 0.27;
-        rc(c, 0, y, R, hh, "#050708");
-        st.axes.forEach((a, i) => {
-          const yy = y + hh * (0.2 + i * 0.22);
-          tx(c, a, 4, yy, hh * 0.2, "#5dff6a");
-          tx(c, num(st.prg(a), 4), W * 0.33, yy, hh * 0.2, "#ffe14a", { a: "right" });
-        });
-        [["Feed", st.run ? num(st.F, 2) : "0.00"], ["Ovr", st.ovr + "%"], ["Wire", st.wire ? "ON" : "CUT"], ["Pump", st.cool ? "ON" : "OFF"], ["Time", hms(st.cyc)], ["Count", String(st.count)]].forEach(([a, b], i) => {
-          const x = W * (i < 3 ? 0.37 : 0.61), yy = y + hh * (0.2 + i % 3 * 0.28);
-          tx(c, a, x, yy, hh * 0.13, "#7fd8ff");
-          tx(c, b, x + W * 0.21, yy, hh * 0.15, "#fff", { a: "right" });
-        });
-        y += hh;
+    const R = W * 0.895, top = H * 0.345, C = "#35e6e6", G = "#3df03d", Y = "#ffe11a", w = "#f4f6f8", D = "#17181b", ed = edit(st), P = ed ? "edit" : st.page, f = H * 0.0255, box = (x0, y02, x1, y12, col = D) => rc(c, R * x0 + 0.6, top * y02 + 0.6, R * (x1 - x0) - 1.2, top * (y12 - y02) - 1.2, col), T = (s, x, y, col, o) => tx(c, s, R * x, top * y, f, col, o);
+    rc(c, 0, 0, W, H, "#dcdee1");
+    rc(c, 0, 0, R, top, "#eceef0");
+    box(0, 0, 0.52, 0.1, "#0d1d5c");
+    box(0.52, 0, 0.775, 0.1, "#0d1d5c");
+    box(0.775, 0, 1, 0.1, "#0d1d5c");
+    rc(c, 1, 1, R * 0.105, top * 0.085, st.alarm ? "#ff5a4a" : "#39e4ea");
+    tx(c, st.alarm ? "Alarm" : { AUTO: "Run", JOG: "Manual", EDIT: "Edit", MDI: "MDI", REF: "Origin" }[st.mode], R * 0.053, top * 0.073, f * 0.95, "#0a4a5a", { a: "center", f: SANS });
+    T(st.name, 0.115, 0.076, G);
+    rc(c, R * 0.605, 1, R * 0.095, top * 0.085, "#5c6468");
+    T("EXT Memory", 0.652, 0.074, C, { a: "center", f: SANS });
+    box(0, 0.1, 0.313, 0.85);
+    const ax = { X: G, Y: G, Z: Y, U: G, V: G };
+    ["X", "Y", "Z", "U", "V"].forEach((a, i) => {
+      const y = top * (0.225 + i * 0.143);
+      tx(c, a, R * 0.012, y, top * 0.155, ax[a]);
+      tx(c, num(a === "Z" ? 0 : st.prg(a), 4), R * 0.305, y, top * 0.155, ax[a], { a: "right" });
+    });
+    box(0.313, 0.1, 0.52, 0.5);
+    T("W", 0.322, 0.225, Y, { w: 700 });
+    tx(c, "0.0000", R * 0.51, top * 0.225, f * 1.3, Y, { a: "right" });
+    box(0.313, 0.5, 0.52, 0.66);
+    const t = /* @__PURE__ */ new Date(), p2 = (v) => String(v).padStart(2, "0");
+    T("DATE", 0.32, 0.57, C, { m: R * 0.045 });
+    T(`${t.getFullYear()}/${p2(t.getMonth() + 1)}/${p2(t.getDate())}`, 0.515, 0.57, w, { a: "right", m: R * 0.125 });
+    T("TIME", 0.32, 0.64, C, { m: R * 0.045 });
+    T(`${p2(t.getHours())}:${p2(t.getMinutes())}:${p2(t.getSeconds())}`, 0.515, 0.64, w, { a: "right" });
+    box(0.313, 0.66, 0.52, 0.85, "#26282b");
+    ["ALARM1", "ALARM2", "ALARM3", "ALARM4"].forEach((s, i) => T(s, 0.322 + i % 3 * 0.068, 0.74 + Math.floor(i / 3) * 0.08, st.alarm && !i ? "#ff5a4a" : "#6a6d70", { m: R * 0.062 }));
+    box(0.52, 0.1, 0.775, 0.6);
+    const [hn, hv] = hOf(st), rows = [["OFFSET", hn + " R", z(hv, 5, 4)], ["TAPER", "R", z(st.ax.U || st.ax.V ? Math.atan(Math.hypot(st.ax.U, st.ax.V) / 40) * 57.2958 : 0, 5, 4)], ["TBL-PROG", "", "+00000.0000"], ["TBL-NEXT", "", "+00000.0000"], ["ROTATION", "OFF", "ANGLE 0.0000"], ["LOOP", "1", "NEST   1"]];
+    rows.forEach(([a, b, d], i) => {
+      const y = 0.18 + i * 0.076;
+      T(a, 0.527, y, C, { m: R * 0.075 });
+      T(b, 0.668, y, w, { a: "right", m: R * 0.062 });
+      T(d, 0.77, y, w, { a: "right", m: R * 0.098 });
+    });
+    box(0.52, 0.6, 0.775, 0.89, "#2b2d30");
+    [["FLOAT"], ["ST"], ["HIPRS", st.cool], ["WATER", st.fill || st.cool], ["DRY"], ["SINGLE", st.single], ["SCALE"], ["GUIDE"], ["C.O"], [""], ["S LMT"], [""], [""], [""], [""], ["MAINT"]].forEach(([s, on], i) => {
+      const x = 0.523 + i % 4 * 0.063, y = 0.605 + Math.floor(i / 4) * 0.07;
+      if (on) rc(c, R * x, top * y, R * 0.061, top * 0.066, Y);
+      T(s, x + 0.031, y + 0.056, on ? "#7a6a00" : "#777a7d", { a: "center", m: R * 0.056 });
+    });
+    box(0.52, 0.89, 0.775, 1);
+    const q = cutLen(st);
+    box(0.775, 0.1, 1, 0.6);
+    [["SPEEDmm/min", num(st.run ? st.F : 0, 4)], ["TOTAL CUTTING", num(q.done, 4)], ["1REMAINING", num(q.rest, 4)], ["CUT TIME", hms(st.cyc).padStart(10, "0")]].forEach(([a, b], i) => {
+      T(a, 0.781, 0.185 + i * 0.076, C, { m: R * 0.108 });
+      T(b, 0.994, 0.185 + i * 0.076, w, { a: "right", m: R * 0.09 });
+    });
+    T("RESIST", 0.781, 0.55, C, { m: R * 0.06 });
+    T("52000", 0.92, 0.55, w, { a: "right", m: R * 0.065 });
+    T("Ωcm", 0.994, 0.55, C, { a: "right" });
+    const V = st.cutting ? 48 + Math.sin(st.ver * 0.7) * 5 : 2, I = st.cutting ? 6 + Math.sin(st.ver * 0.9) : 0;
+    [["VOL.", V.toFixed(0) + "V", "300V", V / 300, 0.6], ["ELE.", I.toFixed(1) + "A", "40.0A", I / 40, 0.8]].forEach(([a, b, d, k, y]) => {
+      box(0.775, y, 1, y + 0.2);
+      T(a, 0.782, y + 0.075, w);
+      T(b, 0.9, y + 0.075, w, { a: "right" });
+      T(d, 0.994, y + 0.075, w, { a: "right" });
+      const x0 = R * 0.79, x1 = R * 0.985, yy = top * (y + 0.165);
+      rc(c, x0, yy - top * 0.05, (x1 - x0) * k, top * 0.045, st.cutting ? Y : "#777");
+      c.strokeStyle = w;
+      c.lineWidth = 0.7;
+      c.beginPath();
+      c.moveTo(x0, yy);
+      c.lineTo(x1, yy);
+      for (let i = 0; i < 5; i++) {
+        const x = x0 + (x1 - x0) * i / 4;
+        c.moveTo(x, yy - top * 0.07);
+        c.lineTo(x, yy);
       }
-      rc(c, 0, y, R - W * 0.02, y1 - y, B);
-      rc(c, R - W * 0.02, y, W * 0.02, y1 - y, "#e3e3e0");
-      const n = st.lines.length;
-      rc(c, R - W * 0.018, y + (y1 - y) * 0.9 * st.cur / Math.max(1, n), W * 0.016, (y1 - y) * 0.1, "#9aa4b0");
-      program(c, st, 1, y + 2, R - W * 0.03, y1 - y - H * 0.05, P === "edit" ? 25 : 17, col, 1);
-    } else if (P === "graph") {
-      rc(c, 0, y0, R, y1 - y0, "#0b0c0f");
-      graph(c, st, 0, y0, R, y1 - y0, col);
-      tx(c, st.axes.slice(0, 2).map((a) => a + " " + num(st.prg(a), 4)).join("   "), 5, y0 + H * 0.05, H * 0.034, "#5dff6a");
+      c.stroke();
+    });
+    box(0, 0.85, 0.083, 1, "#0a0a0b");
+    tx(c, st.alarm ? "A001" : st.run ? "R000" : "S000", R * 0.041, top * 0.965, top * 0.105, w, { a: "center", w: 700, m: R * 0.076 });
+    box(0.083, 0.85, 0.52, 1, "#0a0a0b");
+    const ms = st.alarm ? st.alarm + " " + help(st) : ed ? ">" + st.buf + "_" : st.msg || (st.run ? "İşleniyor" : st.hold ? "Bekletildi, ENT ile devam" : "Hazır");
+    T(ms, 0.09, 0.945, st.alarm ? "#ff8a7a" : w, { m: R * 0.425 });
+    const y0 = top, y1 = H * 0.945, h = y1 - y0, g = "#7f8386", win = (x, y, ww, hh, n) => {
+      rc(c, x, y, ww, H * 0.034, "#d3d5d8");
+      tx(c, "NC program", x + 3, y + H * 0.026, f * 0.95, "#7a93c8");
+      rc(c, x, y + H * 0.034, ww, hh - H * 0.034, "#e9ebed");
+      program(c, st, x, y + H * 0.036, ww, hh - H * 0.036, n, { txt: "#303338", hl: "#2f72d8", hlt: "#fff" }, 1);
+    };
+    if (P === "edit") {
+      [["New", ""], ["Load", ""], ["Insert", "insert"], ["Replace", "alter"], ["Delete", "delete"]].forEach(([l, a], i) => {
+        const x = R * (0.01 + i * 0.11);
+        rc(c, x, y0 + 2, R * 0.104, H * 0.034, a ? "#1484d6" : "#aeb7bf");
+        tx(c, l, x + R * 0.052, y0 + H * 0.031, f, "#fff", { a: "center", f: SANS });
+        reg(x, y0, R * 0.104, H * 0.04, a || none(l));
+      });
+      tx(c, `Row ${st.cur + 1}`, R * 0.85, y0 + H * 0.031, f, "#234");
+      win(2, y0 + H * 0.045, R - 4, h - H * 0.05, 14);
     } else if (P === "offset") {
-      rc(c, 0, y0, R, y1 - y0, "#8ce6d2");
-      tx(c, "Condition", 6, y0 + H * 0.06, H * 0.036, "#123", { w: 700 });
-      (st.cfg.tools || []).forEach((q, i) => tx(c, q[1], 6, y0 + H * (0.13 + i * 0.055), H * 0.032, "#123", { m: R - 12 }));
+      tx(c, "Condition", 6, y0 + H * 0.05, H * 0.036, "#123", { w: 700 });
+      (st.cfg.tools || []).slice(0, 9).forEach((r, i) => tx(c, r[1], 6, y0 + H * (0.105 + i * 0.05), H * 0.031, "#234", { m: R - 12 }));
+    } else if (P === "alarm") {
+      tx(c, st.alarm || "Alarm yok", 6, y0 + H * 0.08, H * 0.045, st.alarm ? "#c01c1c" : "#234", { w: 700, m: R - 12 });
+      if (st.alarm) tx(c, help(st), 6, y0 + H * 0.15, H * 0.035, "#234");
     } else {
-      rc(c, 0, y0, R, y1 - y0, B);
-      tx(c, st.alarm || "Alarm yok", 6, y0 + H * 0.1, H * 0.045, st.alarm ? "#ff8a7a" : w, { w: 700, m: R - 12 });
-      if (st.alarm) tx(c, help(st), 6, y0 + H * 0.17, H * 0.035, w);
+      const full = P === "graph", gw = full ? R : R * 0.76;
+      graph(c, st, 0, y0, gw, h, { path: g, rap: "#b4b8bb", done: "#2f72d8", tool: "#e02020" });
+      c.strokeStyle = "#fff";
+      c.lineWidth = 0.7;
+      c.beginPath();
+      c.moveTo(R * 0.06, y0 + h * 0.72);
+      c.lineTo(R * 0.06, y0 + h * 0.82);
+      c.stroke();
+      c.strokeStyle = "#d04040";
+      c.beginPath();
+      c.moveTo(R * 0.06, y0 + h * 0.82);
+      c.lineTo(R * 0.1, y0 + h * 0.82);
+      c.stroke();
+      if (!full) {
+        const x = R * 0.775, k = q.all ? q.done / q.all : 0;
+        T("0%", 0.775, 1 + 0.11, g);
+        tx(c, "CUT PERCENT", R * 0.885, top * 1.11, f, g, { a: "center", m: R * 0.1 });
+        tx(c, "100%", R * 0.99, top * 1.11, f, g, { a: "right", m: R * 0.04 });
+        rc(c, x, top * 1.14, R * 0.215, top * 0.12, "#4a4f55");
+        rc(c, x + 0.6, top * 1.14 + 0.6, R * 0.215 - 1.2, top * 0.12 - 1.2, "#fff");
+        rc(c, x + 0.6, top * 1.14 + 0.6, (R * 0.215 - 1.2) * k, top * 0.12 - 1.2, "#5f8fdc");
+        [["CUT PERIMETER", q.all], ["Cut Remain", q.all - q.done]].forEach(([a, v], i) => {
+          tx(c, a, x, top * (1.36 + i * 0.12), f, g, { m: R * 0.115 });
+          tx(c, z(v, 6, 4), R * 0.99, top * (1.36 + i * 0.12), f, "#7a8fd0", { a: "right", m: R * 0.1 });
+        });
+        win(R * 0.765, y0 + h * 0.57, R * 0.23, h * 0.42, 7);
+      }
     }
-    if (P !== "alarm") {
-      rc(c, 0, y1 - H * 0.042, R, H * 0.042, "#0c1530");
-      tx(c, edit(st) && !st.msg ? ">" + st.buf + "_" : st.msg, 5, y1 - H * 0.012, H * 0.029, edit(st) ? "#fff" : "#ffd34d", { m: R - 10 });
-    }
-    const sb = W - R, mh = H * 0.0665, M = [["Help", "", "#e4e4e4"], ["Manual", "mode:JOG"], ["Edit", "mode:EDIT"], ["Run", "mode:AUTO"], ["Display", "page:pos"], ["Setting", "page:offset"], ["Manage", "page:alarm"], ["UTY", ""], null, ["NC Edit", "page:prog", "#7ea6ee"], ["File", "", "#e6e6ee"], ["Graphic", "page:graph", "#e6e6ee"], ["Condition\nSearch", "page:offset", "#e6e6ee"], ["Next", "", "#e6e6ee"], ["Cond\nC001", "page:offset", "#d8f2ee"]];
-    M.forEach((q, i) => {
-      rc(c, R + 1, i * mh + 0.5, sb - 1, mh - 1.2, "#dff5d5");
-      if (!q) return;
-      const [l, a, bg] = q, on = i > 0 && i < 7 && st.led(a) && (i !== 3 || !edit(st));
-      rc(c, R + 1, i * mh + 0.5, sb - 1, mh - 1.2, st.flash === a ? "#ffb45e" : on ? "#3fe02a" : bg || "#dff5d5");
-      l.split("\n").forEach((s, k, A) => tx(c, s, R + sb / 2, (i + 0.62 + (k - (A.length - 1) / 2) * 0.42) * mh, H * 0.028, "#22303a", { a: "center", f: 'Georgia,"Liberation Serif",serif' }));
+    const sb = W - R, mh = H / 15;
+    [["Help", "", "#e2e4e6"], ["Manual", "mode:JOG"], ["Edit", "mode:EDIT"], ["Run", "mode:AUTO"], ["Display", "page:graph"], ["Setting", "page:offset"], ["Manage", "page:alarm"], ["UTY", ""], null, ["NC Run", "page:prog", "#dfe2f4"], ["File", "", "#dfe2f4"], ["Port", "", "#dfe2f4"], ["Schedule", "", "#dfe2f4"], ["Remote\nRun", "", "#dfe2f4", 1], ["Cond\nC001", "page:offset", "#f4f8f6"]].forEach((r, i) => {
+      const [l, a, bg, dim] = r || [""];
+      const on = a && (a === "page:prog" ? !ed && (st.page === "prog" || st.page === "pos") : a !== "page:offset" || i === 5) && (a === "page:prog" || st.led(a));
+      rc(c, R + 1, i * mh + 0.5, sb - 1, mh - 1, a && st.flash === a ? "#ffb45e" : on ? i === 9 ? "#5f8fdc" : i < 4 ? "#4be02a" : "#a8ec90" : bg || "#c9f2b4");
+      if (!r) return;
+      l.split("\n").forEach((s, k, A) => tx(c, s, R + sb / 2, (i + 0.62 + (k - (A.length - 1) / 2) * 0.4) * mh, H * 0.0265, dim ? "#9a9db0" : "#22303a", { a: "center", f: 'Georgia,"Liberation Serif",serif', m: sb - 3 }));
       reg(R, i * mh, sb, mh, a || none(l));
     });
-    ["Csr/Out", "Block", "Copy", "Cut", "Paste", "Find", "Replace", "Split", "Jump", "Insert", "Next"].forEach((l, i) => {
-      const x = i * R / 11, a = { Jump: "cur:10", Next: "cur:1", Cut: "delete", Insert: "insert", Replace: "alter" }[l];
-      rc(c, x + 0.4, y1, R / 11 - 0.8, H - y1, st.flash === a ? "#ffb45e" : "#f1f1ee");
-      tx(c, l, x + R / 22, H * 0.982, H * 0.022, "#445", { a: "center", f: SANS });
-      reg(x, y1, R / 11, H - y1, a || none(l));
+    [["DRY", "0"], ["SINGLE", st.single ? "ON" : "OFF", "single"], ["NO MAN", "0"], ["SKIP", "OFF"], ["SCALE", "00001000", "", 1], ["MIRR.X", "OFF", "", 1], ["MIRR.Y", "OFF", "", 1], ["XY.CH", "OFF", "", 1], ["START", "G30", "", 1], ["Find", "", "", 1], null, ["GRAPH", P === "graph" ? "FULL" : "ON", P === "graph" ? "page:prog" : "page:graph"]].forEach((r, i) => {
+      const x = i * R / 12, ww = R / 12;
+      rc(c, x + 0.4, y1, ww - 0.8, H - y1, r && r[2] && st.flash === r[2] ? "#ffb45e" : "#f3f4f5");
+      if (!r) return;
+      const cl = r[3] ? "#a4a8ac" : "#3a3e42";
+      tx(c, r[0], x + ww / 2, H * 0.967, H * 0.0205, cl, { a: "center", f: SANS, m: ww - 2 });
+      tx(c, r[1], x + ww / 2, H * 0.993, H * 0.0205, cl, { a: "center", f: SANS, m: ww - 2 });
+      reg(x, y1, ww, H - y1, r[2] || none(r[0]));
     });
   }
   function keyLn2w(c, W, H, st, reg) {
-    rc(c, 0, 0, W, H, "#cdbf94");
-    const L = W * 0.235;
-    rc(c, 0, 0, L, H, "#2f2d29");
-    const y = "#d9c98e", e = L / 3, r = H / 7;
-    [["CUT", "thread:0", "AWT", "THREAD", "thread:1"], ["OFF", "", "TENSION", "ON", ""], ["STOP", "cool:0", "WIRE", "RUN", "cool:1"]].forEach(([a, x, t, b, z], i) => {
-      key(c, reg, st, 2, i * r + 2, e - 3, r - 4, a, x, y, { led: 1 });
-      tx(c, t, e * 1.5, (i + 0.62) * r, r * 0.27, "#d8d2bc", { a: "center", f: SANS });
-      key(c, reg, st, e * 2 + 1, i * r + 2, e - 3, r - 4, b, z, y, { led: 1 });
+    const Y0 = "#d9cc9a", y = "#e0c878", d = "#645e52", l = "#cbbf95", X = (u) => (u - 25) / 1645 * W, V = (v) => (v - 128) / 560 * H;
+    rc(c, 0, 0, W, H, "#d3c692");
+    const L = X(480);
+    rc(c, 0, 0, L, H, "#17171a");
+    rc(c, X(170), 0, X(472) - X(170), H, "#38352f");
+    rc(c, X(170), V(330), X(472) - X(170), V(470) - V(330), "#bdb48c");
+    const k = (t, a, u0, u1, v0, v1, col = d, o = {}) => key(c, reg, st, X(u0), V(v0), X(u1) - X(u0), V(v1) - V(v0), t, a, col, o), RH = 68, r = (i) => 145 + i * RH;
+    [["OFF", "reset", "#e0211c", 370], ["ACK", "ack", "#1f6fb0", 452], ["HALT", "hold", "#e0211c", 534], ["ENT", "start", "#18a83c", 616]].forEach(([t, a, col, v]) => k(t, a, 45, 150, v, v + 66, col, { fg: "#141414", led: 0 }));
+    [["AWT", "I\nCUT", "thread:0", "II\nTHREAD", "thread:1"], ["TENSION", "OFF", none("Tel gerginliği"), "ON", none("Tel gerginliği")], ["WIRE", "STOP", none("Tel sürme"), "RUN", none("Tel sürme")], ["HIGH", "OFF", "cool:0", "ON", "cool:1"], ["LOW", "OFF", none("Alçak basınç"), "ON", none("Alçak basınç")], ["FILL", "OFF", "fill:0", "ON", "fill:1"], ["DRAIN", "OPEN", "fill:0", "CLOSE", "fill:1"], ["DOOR", "▽", "door", "△", "door"]].forEach(([t, a, x, b, q], i) => {
+      const jet = i === 3 || i === 4, col = jet ? d : y, v = r(i);
+      k(a, x, 190, 258, v, v + 58, col);
+      k(b, q, 392, 460, v, v + 58, col, { led: 1 });
+      tx(c, t, X(325), V(v + 38), H * 0.042, jet ? "#2e2c28" : "#d8d2bc", { a: "center", f: SANS });
     });
-    [["U-", "jog:U-", 0, 3], ["Y+", "jog:Y+", 1, 3], ["U+", "jog:U+", 2, 3], ["X-", "jog:X-", 0, 4], ["ZRN", "home", 1, 4], ["X+", "jog:X+", 2, 4], ["V-", "jog:V-", 0, 5], ["Y-", "jog:Y-", 1, 5], ["V+", "jog:V+", 2, 5], ["OFF", "hold", 0, 6, "#c63a34"], ["ACK", "reset", 1, 6, "#3f64b8"], ["ENT", "start", 2, 6, "#3f9a4a"]].forEach(([t, a, i, j, col]) => key(c, reg, st, i * e + 2, j * r + 2, e - 4, r - 4, t, a, col || y));
-    const d = "#6d6552", l = "#cbbd92", X = L + 3, w = W - L - 5, u = w / 19, v = H / 6, k = (t, a, x, yy, s = 1, col = d) => key(c, reg, st, X + x * u + 0.6, yy * v + 1, u * s - 1.2, v - 2.4, t, a, col);
-    const F = { F1: "page:pos", F2: "page:prog", F3: "page:graph", F4: "page:offset", F5: "page:alarm", F6: "mode:AUTO", F7: "mode:EDIT", F8: "mode:MDI", F9: "single", F10: "opt", F11: "light", F12: "door" };
-    k("Esc", "reset", 0, 0, 1, l);
-    k("PrtSc", "", 1, 0, 1, l);
-    for (let i = 1; i < 13; i++) k("F" + i, F["F" + i], i + 1, 0, 1, i > 4 && i < 9 ? l : d);
-    [["Home", "cur:-999"], ["End", "cur:999"], ["Ins", "insert"], ["Del", "delete"], ["BS", "can"]].forEach(([t, a], i) => k(t, a, 14 + i, 0, 1, l));
-    [..."`1234567890-="].forEach((q, i) => k(q, "key:" + q, i, 1));
-    k("◄—", "can", 13, 1, 1.8, l);
-    k("Tab", "", 0, 2, 1.4, l);
-    [..."QWERTYUIOP[]"].forEach((q, i) => k(q, "key:" + q, i + 1.4, 2));
-    k("Caps", "", 0, 3, 1.7, l);
-    [..."ASDFGHJKL;#"].forEach((q, i) => k(q, "key:" + q, i + 1.7, 3));
-    k("Enter", "insert", 12.7, 3, 2.1, l);
-    k("Shift", "", 0, 4, 2.2, l);
-    [..."ZXCVBNM,./"].forEach((q, i) => k(q, "key:" + q, i + 2.2, 4));
-    k("Shift", "", 12.2, 4, 1.6, l);
-    k("▲", "cur:-1", 13.8, 4);
-    k("Ctrl", "", 0, 5, 1.5, l);
-    k("Alt", "alter", 1.5, 5, 1.5, l);
-    k(" ", "key:SP", 3, 5, 7);
-    k("(", "key:(", 10, 5);
-    k(")", "key:)", 11, 5);
-    k("◄", "ovr:-10", 12.8, 5);
-    k("▼", "cur:1", 13.8, 5);
-    k("►", "ovr:10", 14.8, 5);
-    [..."789456123"].forEach((q, i) => k(q, "key:" + q, 16 + i % 3, 1 + Math.floor(i / 3), 1));
-    k("0", "key:0", 16, 4, 2);
-    k(".", "key:.", 18, 4);
-    k("Enter", "insert", 16, 5, 3, l);
+    const row = (list, u, v, w, g = 6) => list.forEach((q) => {
+      if (q) {
+        const s = q[3] || 1;
+        k(q[0], q[1], u, u + w * s - g, v, v + 60, q[2] || d);
+        u += w * s;
+      } else u += w;
+    });
+    const F = ["page:pos", "page:prog", "page:graph", "page:offset", "page:alarm", "mode:AUTO", "mode:EDIT", "mode:MDI", "single", "opt", "light", "door"];
+    row([["Esc", "can", l], ["Print\nScreen", "", l], ...F.map((a, i) => ["F" + (i + 1), a, i > 3 && i < 8 ? l : d])], 492, 145, 64);
+    [["Home", "cur:-999", y], ["End", "cur:999", l], ["Page\nup", "cur:-10", l], ["Page\ndown", "cur:10", l]].forEach(([t, a, q], i) => k(t, a, 1398 + i * 63, 1455 + i * 63, 145, 203, q));
+    const ch = (s) => [...s].map((q) => [q, "key:" + q]);
+    row(ch("`1234567890-="), 492, 222, 64);
+    k("BS", "can", 1324, 1385, 222, 282, y);
+    k("Tab", "", 492, 549, 290, 350, l);
+    row(ch("QWERTYUIOP[]"), 556, 290, 64);
+    k("↵", "insert", 1330, 1385, 290, 418, l);
+    k("Caps\nLock", "", 492, 549, 358, 418, l);
+    row(ch("ASDFGHJKL;"), 590, 358, 64);
+    k("Shift", none("SHIFT"), 492, 612, 426, 486, l);
+    row(ch("ZXCVBNM,./"), 620, 426, 64);
+    k("↑", "cur:-1", 1264, 1322, 426, 486, l);
+    k("Shift", none("SHIFT"), 1328, 1385, 426, 486, l);
+    k("Ctrl", "", 492, 549, 494, 554, l);
+    k(" ", "", 556, 612, 494, 554, l);
+    k("Alt", "", 620, 676, 494, 554, l);
+    k("'", "key:'", 684, 740, 494, 554);
+    k("Space", "key:SP", 748, 1130, 494, 554);
+    k("\\", "key:\\", 1138, 1194, 494, 554);
+    k("←", "ovr:-10", 1201, 1258, 494, 554, l);
+    k("↓", "cur:1", 1264, 1322, 494, 554, l);
+    k("→", "ovr:10", 1328, 1385, 494, 554, l);
+    [["Del", "delete", l], ["/", "key:/", l], ["*", "key:*", l], ["Ins", "insert", l], ["7", "key:7"], ["8", "key:8"], ["9", "key:9"], ["-", "key:-", y], ["4", "key:4"], ["5", "key:5"], ["6", "key:6"], ["+", "key:+", l], ["1", "key:1"], ["2", "key:2"], ["3", "key:3"]].forEach(([t, a, q], i) => {
+      const u = 1398 + i % 4 * 63, v = 222 + Math.floor(i / 4) * 68;
+      k(t, a, u, u + 57, v, v + 60, q || d);
+    });
+    k("↵", "insert", 1587, 1644, 426, 554, y);
+    k("0", "key:0", 1398, 1518, 494, 554);
+    k(".", "key:.", 1524, 1581, 494, 554);
   }
   var padSodick = (c, W, H, st, reg) => {
-    rc(c, 0, 0, W, H, "#25272a");
-    grid(c, reg, st, 1, 1, W - 2, H - 2, 4, [["CUT", "thread:0"], ["THR", "thread:1"], ["PUMP", "cool"], ["LAMP", "light"], ["X-", "jog:X-"], ["X+", "jog:X+"], ["Y-", "jog:Y-"], ["Y+", "jog:Y+"], ["U-", "jog:U-"], ["U+", "jog:U+"], ["V-", "jog:V-"], ["V+", "jog:V+"]], { bg: "#d9d4b8" });
+    rc(c, 0, 0, W, H, "#1f2022");
+    const b = "#ddd8c2", kw = W / 4.5, kh = H / 4.55;
+    [[["GUIDE", "CLOSE", none("Kılavuz")], ["", "OPEN", none("Kılavuz")], ["AWT", "I\nCUT", "thread:0"], ["", "II\nTHREAD", "thread:1"]], [["AWT WATER", "OFF", none("AWT suyu")], ["", "ON", none("AWT suyu")], ["TENSION", "OFF", none("Tel gerginliği")], ["", "ON", none("Tel gerginliği")]], [["AWT PIPE", "AIR", none("AWT borusu")], ["", " ", none("Boş tuş")], ["WIRE", "STOP", none("Tel sürme")], ["", "RUN", none("Tel sürme")]], [["AWT PIPE", "FREE", none("AWT borusu")], ["", " ", none("Boş tuş")], ["", " ", none("Boş tuş")], ["", " ", none("Boş tuş")]]].forEach((R, j) => R.forEach(([g, t, a], i) => {
+      const x = W * 0.035 + i * kw * 1.03 + (i > 1 ? W * 0.03 : 0), y = H * 0.05 + j * kh * 1.08;
+      rc(c, x, y - H * 0.035, kw, H * 0.05, "#b9b294");
+      if (g) tx(c, g, x + 1, y + H * 6e-3, H * 0.038, "#333", { f: SANS, m: i % 2 ? kw : kw * 1.9 });
+      key(c, reg, st, x + kw * 0.04, y + H * 0.02, kw * 0.9, kh * 0.78, t, a, b, { led: i % 2 });
+    }));
   };
   var remSodick = (c, W, H, st, reg) => {
-    rc(c, 0, 0, W, H, "#1a1b1d");
-    grid(c, reg, st, 1, 1, W - 2, H - 2, 2, [["X-", "jog:X-", "#d8d8d2"], ["X+", "jog:X+", "#d8d8d2"], ["Y-", "jog:Y-", "#d8d8d2"], ["Y+", "jog:Y+", "#d8d8d2"], ["OFF", "hold", "#d23a34"], ["UV", "jog:U+", "#d8d8d2"], ["ACK", "reset", "#2f66c8"], ["ZRN", "home", "#d8d8d2"], ["ENT", "start", "#2fa04a"], ["MFR", "ovr:100", "#d8d8d2"], ["CUT", "thread:0", "#d8d8d2"], ["THR", "thread:1", "#d8d8d2"]]);
+    rc(c, 0, 0, W, H, "#2a2b2d");
+    const b = "#e6e2d2", y = "#e8cf86", g = "#a9a496", kw = W / 4, kh = H / 8.1, k = (t, a, i, j, col, s = 1, o = {}) => key(c, reg, st, i * kw + 1, j * kh + 1.4, kw * s - 2, kh - 2.8, t, a, col, o);
+    for (let i = 0; i < 4; i++) {
+      k("A" + i, none("A" + i), i, 0, b);
+      k("MFR\n" + i, "mfr:" + i, i, 1, y, 1, { led: 1 });
+    }
+    [["OFF", "reset", "#e0302c"], ["ACK", "ack", "#1f6fc0"], ["HALT", "hold", "#d8242a"], ["ENT", "start", "#17b050"]].forEach(([t, a, col], i) => k(t, a, 0, 2 + i, col, 1.7, { fg: i < 1 || i === 2 ? "#141414" : "#fff" }));
+    k("SHIFT", none("SHIFT"), 0, 6, b, 1.2);
+    k("ST", none("ST"), 0, 7, b, 1);
+    k("UV", none("UV"), 1, 7, g);
+    k(" ", "", 2, 7, g);
+    k(" ", "", 3, 7, g);
+    ["X", "Y", "Z", "U", "V", "W"].forEach((a, i) => ["-", "+"].forEach((q, n) => k(a + q, a === "Z" || a === "W" ? none(a + " ekseni") : `jog:${a}${q}`, 2 + n, 2 + i * 0.83, i < 3 ? y : g)));
   };
   function scrFx(c, W, H, st, reg) {
     if (!st.on) return off(c, W, H);
@@ -1390,43 +1679,69 @@
   }
   var FXS = ["page:prog", "page:graph", "page:pos", "page:offset", "page:alarm", "mode:AUTO", "mode:MDI", "mode:JOG", "mode:EDIT"];
   function fnFx(c, W, H, st, reg) {
-    rc(c, 0, 0, W, H, "#dedbcf");
-    const g = "#8f8f88", p = "#d3d0c4", u = W / 10;
-    for (let i = 0; i < 9; i++) key(c, reg, st, u * i + 3, 4, u - 6, H * 0.3, String(i + 1), FXS[i], g);
-    [["WORK\nPIECE\nSET UP", "page:pos"], ["MACHIN\nING\nDATA", "page:offset"], ["PRO\nGRAM\nEDIT", "mode:EDIT"], ["F M", ""], ["PRO\nGRAM\nCHECK", "page:graph"], ["MONI\nTOR", "page:prog"], ["USER\nSWITCH", "light"], ["MAINTE\nNANCE", "page:alarm"], ["GUI\nDANCE", "door"]].forEach(([t, a], i) => key(c, reg, st, u * i + 3, H * 0.45, u - 6, H * 0.48, t, a, p, { led: 1 }));
-    key(c, reg, st, u * 9 + 3, 5, u - 6, H * 0.26, "BACK", "cur:-1", p);
-    key(c, reg, st, u * 9 + 3, H * 0.55, u - 6, H * 0.26, "NEXT", "cur:1", p);
+    rc(c, 0, 0, W, H, "#e4e0d6");
+    const g = "#7d7f82", p = "#c3c1bd", u = W * 0.092, x = (i) => W * (0.07 + i * 0.092);
+    for (let i = 0; i < 9; i++) key(c, reg, st, x(i), H * 0.08, u * 0.56, H * 0.22, String(i + 1), FXS[i], g, { fg: "#26282b" });
+    [["WORK\nPIECE\nSET UP", "page:pos"], ["MACHIN\nING\nDATA", "page:offset"], ["PROGRAM\nEDIT", "mode:EDIT"], ["F M", none("F M")], ["PROGRAM\nCHECK", "page:graph"], ["MONITOR", "page:prog"], ["USER\nSWITCH", none("USER SWITCH")], ["MAINTE\nNANCE", "page:alarm"], ["GUI\nDANCE", none("GUIDANCE")]].forEach(([t, a], i) => {
+      rc(c, x(i) - 1, H * 0.42, u * 0.64, H * 0.5, "#aeadaa");
+      c.fillStyle = st.led(a) ? "#39ff4a" : "#26282a";
+      c.beginPath();
+      c.arc(x(i) + u * 0.3, H * 0.5, H * 0.026, 0, 7);
+      c.fill();
+      key(c, reg, st, x(i), H * 0.57, u * 0.58, H * 0.33, t, a, p);
+    });
+    key(c, reg, st, W * 0.915, H * 0.1, u * 0.56, H * 0.2, "BACK", "cur:-1", p);
+    key(c, reg, st, W * 0.915, H * 0.5, u * 0.56, H * 0.2, "NEXT", "cur:1", p);
   }
   function keyFx(c, W, H, st, reg) {
-    rc(c, 0, 0, W, H, "#e2dfd3");
-    const g = "#8f8f8c", p = "#c9c8c2", o = { led: 1 }, u = W / 5, v = H / 14.8, k = (t, a, i, j, col = g, l = 0, s = 1) => key(c, reg, st, i * u + 1.6, j * v + 2, u * s - 3.2, v - 4, t, a, col, l ? o : {});
-    k("RESET", "reset", 0, 0, "#4c5872");
-    k("AF\nINSERT", "thread:1", 1, 0, p, 1);
-    k("F.HIGH\nF.LOW", "", 2, 0, p, 1);
-    k("FLUID\nON", "cool", 3, 0, p, 1);
-    tx(c, "● CONTACT", 4 * u + 2, v * 0.4, 5, "#334", { f: SANS });
-    tx(c, "● ALARM", 4 * u + 2, v * 0.75, 5, st.alarm ? "#e02020" : "#334", { f: SANS });
-    k("AF\nCUT", "thread:0", 1, 1, p, 1);
-    k("RAPID\nFILL", "fill:1", 2, 1, p, 1);
-    k("WIRE\nFEED", "", 3, 1, p, 1);
-    k("KEY\nLOCK", "", 4, 1, p, 1);
-    k("▲", "ovr:10", 0, 2, p);
-    k("ADAPT\nCTRL", "", 1, 2, p, 1);
-    k("DRAIN", "fill:0", 2, 2, p, 1);
-    k("SINGLE\nBLOCK", "single", 3, 2, p, 1);
-    k("MANUAL\nAUTO", st.mode === "JOG" ? "mode:AUTO" : "mode:JOG", 4, 2, p, 1);
-    k("▼", "ovr:-10", 0, 3, p);
-    k("AUTO\nRETURN", "home", 1, 3, p, 1);
-    k("OPT\nSTOP", "opt", 2, 3, p, 1);
-    k("START", "start", 3, 3, "#3f9a52", 1);
-    k("STOP", "hold", 4, 3, "#cf3a4a", 1);
-    [..."ABCDEFGHIJKLMNOPQRSTUVW;=XYZ()"].forEach((q, i) => k(q, "key:" + q, i % 5, 4.3 + Math.floor(i / 5)));
-    const n = [["INSERT", "insert", 0, 0], ["DELETE", "delete", 1, 0], ["7", "key:7", 2, 0], ["8", "key:8", 3, 0], ["9", "key:9", 4, 0], ["ALTER", "alter", 0, 1], ["CAN", "can", 1, 1], ["4", "key:4", 2, 1], ["5", "key:5", 3, 1], ["6", "key:6", 4, 1], ["▲", "cur:-1", 0.5, 2], ["1", "key:1", 2, 2], ["2", "key:2", 3, 2], ["3", "key:3", 4, 2]];
-    n.forEach(([t, a, i, j]) => k(t, a, i, 10.6 + j));
-    k("▼", "cur:1", 0.5, 13.6);
-    k("-", "key:-", 2, 13.6);
-    k("0", "key:0", 3, 13.6);
-    k(".", "key:.", 4, 13.6);
+    rc(c, 0, 0, W, H, "#e6dfd4");
+    const g = "#6f7173", p = "#bdbbb8", o = { led: 1 }, u = W / 5.05, k = (t, a, i, y, col, l = 0, h = 0.056) => key(c, reg, st, W * 0.03 + i * u, H * (y - h / 2), u * 0.84, H * h, t, a, col, l ? o : {}), T = [0.055, 0.125, 0.195, 0.262];
+    k("RESET", "reset", 0, T[0], "#2c4064");
+    [["AF\nINSERT", "thread:1"], ["F.HIGH\nF.LOW", ""], ["FLUID\nON", "cool"]].forEach(([t, a], i) => k(t, a, i + 1, T[0], p, 1));
+    [["CONTACT", "#334"], ["ALARM", st.alarm ? "#e02020" : "#334"]].forEach(([t, q], i) => {
+      c.fillStyle = q;
+      c.beginPath();
+      c.arc(W * 0.83, H * (0.041 + i * 0.022), W * 9e-3, 0, 7);
+      c.fill();
+      tx(c, t, W * 0.845, H * (0.046 + i * 0.022), H * 0.0125, "#334", { f: SANS, m: W * 0.14 });
+    });
+    [["AF\nCUT", "thread:0"], ["RAPID\nFILL", "fill:1"], ["WIRE\nFEED", ""], ["KEY\nLOCK", ""]].forEach(([t, a], i) => k(t, a, i + 1, T[1], p, 1));
+    k("▲", "ovr:10", 0, T[2], p);
+    [["ADAPTIVE\nCONTROL", ""], ["DRAIN", "fill:0"], ["SINGLE\nBLOCK", "single"], ["MANUAL\nAUTO", st.mode === "JOG" ? "mode:AUTO" : "mode:JOG"]].forEach(([t, a], i) => k(t, a, i + 1, T[2], p, 1));
+    k("▼", "ovr:-10", 0, T[3], p);
+    k("AUTO\nRETURN", "home", 1, T[3], p, 1);
+    k("OPTIONAL\nSTOP", "opt", 2, T[3], p, 1);
+    k("START", "start", 3, T[3], "#2f9a50", 1);
+    k("STOP", "hold", 4, T[3], "#d8424e", 1);
+    [..."ABCDEFGHIJKLMNOPQRSTUVW[]XYZ#/"].forEach((q, i) => k(q, "key:" + q, i % 5, 0.346 + Math.floor(i / 5) * 0.0605, i > 22 && i % 5 > 2 ? "#c9c6c2" : g, 0, 0.047));
+    [["(", 3, 4], [")", 4, 4], [",", 3, 5], ["*", 4, 5]].forEach(([q, i, j]) => {
+      const x = W * 0.03 + i * u, y = H * (0.346 + j * 0.0605);
+      tx(c, q, x + u * 0.68, y + H * 0.018, H * 0.02, "#23262a", { a: "center", f: SANS, w: 700 });
+      reg(x + u * 0.45, y, u * 0.4, H * 0.024, "key:" + q);
+    });
+    const m = W / 6.15, n = (t, a, i, j, q = {}) => {
+      const r = q.round, w = m * (q.s || 1) * 0.84, h = H * 0.044;
+      key(c, reg, st, W * 0.03 + i * m + (r ? w * 0.06 : 0), H * (0.735 + j * 0.055) - h / 2, r ? w * 0.88 : w, h, t, a, q.bg || p, { r: r ? 0.48 : 0.13, led: q.led });
+    };
+    n("INSERT", "insert", 0, 0);
+    n("DELETE", "delete", 1, 0);
+    n("«", "cur:-10", 0, 1);
+    n("»", "cur:10", 1, 1);
+    n("↑", "cur:-1", 0.5, 2, { round: 1 });
+    n("←", "ovr:-10", 0, 3, { round: 1 });
+    n("→", "ovr:10", 1, 3, { round: 1 });
+    n("↓", "cur:1", 0.5, 4, { round: 1 });
+    ["789", "456", "123"].forEach((R, j) => [...R].forEach((q, i) => n(q, "key:" + q, 2 + i, j, { round: 1 })));
+    n("-", "key:-", 2, 3);
+    n("0", "key:0", 3, 3, { round: 1 });
+    n(".", "key:.", 4, 3);
+    n("+", "key:+", 2, 4);
+    n("=", "key:=", 3, 4);
+    n("SHIFT", none("SHIFT"), 5, 0, { led: 1 });
+    n("C.B", "can", 5, 1);
+    n("CANCEL", "can", 5, 2);
+    n("EOB", "key:;", 5, 3);
+    n("INPUT", "insert", 4, 4, { s: 2.1, bg: "#2f9a50" });
   }
   var handFx = (c, W, H, st, reg) => {
     rc(c, 0, 0, W, H, "#4d5256");
@@ -1441,7 +1756,7 @@
   };
 
   // kumanda.js
-  var Panel = { scrM80, scrFanuc, softFanuc, mdiFanuc, opFanuc, dialFanuc, keyM80, opM80, scrLn2w, keyLn2w, padSodick, remSodick, scrFx, fnFx, keyFx, handFx };
+  var Panel = { scrM80, scrFanuc, softFanuc, mdiFanuc, opFanuc, keyM80, opM80, scrLn2w, keyLn2w, padSodick, remSodick, scrFx, fnFx, keyFx, handFx };
   if (!Array.prototype.at) Array.prototype.at = function(i) {
     return this[i < 0 ? this.length + i : i];
   };
@@ -1621,7 +1936,7 @@
       return r;
     }
     sig() {
-      return [this.flash, this.mode, this.page, this.run, this.hold, this.single, this.opt, this.light, this.cool, this.spin, this.wire, this.jogging, this.alarm, this.on, this.ovr, this.T].join();
+      return [this.flash, this.mode, this.page, this.run, this.hold, this.single, this.opt, this.light, this.cool, this.spin, this.wire, this.jogging, this.alarm, this.on, this.ovr, this.T, this.fill, this.mfr, this.cutting].join();
     }
   };
   var Pen = class {

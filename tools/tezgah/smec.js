@@ -1,9 +1,9 @@
-import { Part, mat as m, poly, rr, circ, warn, estop, gauge, plate, push, stopBtn } from './kit.js';
-import { scrFanuc, softFanuc, mdiFanuc, opFanuc, dialFanuc } from './panels.js';
+import { Part, mat as m, poly, rr, circ, warn, estop, gauge, plate, push, stopBtn, sign, caution } from './kit.js';
+import { scrFanuc, softFanuc, mdiFanuc, opFanuc } from './panels.js';
 import { latheStock, jet, lerp } from './sim.js';
-// SMEC SL2500BM. Zemin 3125 × 1610 (konveyörle 4230), punta yüksekliği 1021, ayna 10", 12 istasyon BMT65, X245 Z540
+// SMEC SL 2500M. Zemin 3125 × 1610 (konveyörle 4230), punta yüksekliği 1021, ayna 10", 12 istasyon BMT65, X245 Z540
 export function smec() {
-  const R = new Part('SMEC SL2500BM'), N = m.sgrey, W = m.white, sy = 640, sz = 1021;
+  const R = new Part('SMEC SL 2500M'), N = m.char, W = m.white, sy = 640, sz = 1021;
   const f = R.part('Şase');
   f.box(N, 40, 3085, 90, 1580, 130, 470, 10).box(m.black, 760, 3050, 20, 700, 60, 350, 8).box(m.dark, 780, 3030, 40, 680, 340, 356, 2);
   for (const x of [140, 1500, 2960]) for (const y of [180, 1480]) f.cyl(m.dsteel, 'z', [x, y, 0], 55, 18).cyl(m.dsteel, 'z', [x, y, 0], 24, 140);
@@ -48,37 +48,62 @@ export function smec() {
   ic.ext(m.inox, 'x', poly([[130, 470], [430, 640], [430, 650], [130, 480]]), 920, 2820, 0).tube(m.castL, [[925, 330, 1330], [980, 330, 1335], [1020, 350, 1240], [1010, 420, 1130], [990, 440, 1080]], 20).box(m.lamp, 1050, 1500, 260, 300, 1735, 1750, 3);
   // Dış kabin
   const c = R.part('Kabin', { cover: 1 });
-  c.box(N, 0, 780, 105, 1500, 470, 1780, 12).box(N, 690, 1760, 105, 150, 470, 640, 6).box(N, 690, 1760, 105, 150, 1690, 1780, 6).box(N, 0, 3100, 100, 140, 380, 486, 8);
-  c.box(W, 1730, 3100, 90, 1500, 640, 1800, 16).box(W, 1730, 3100, 92, 1500, 470, 660, 8);
-  c.box(N, 690, 1740, 140, 1500, 1740, 1785, 8).box(N, 0, 3100, 1490, 1560, 470, 1790, 8);
-  c.box(m.dark, 1732, 3095, 88, 92, 652, 656, .5).box(m.black, 340, 343, 103, 107, 480, 1770, .5);
-  // Sol pano: manometreler, şalter, etiketler, ayak pedalı
-  gauge(c, 60, 106, 1620, 24); gauge(c, 118, 106, 1620, 24); gauge(c, 176, 106, 1620, 24); c.box(m.black, 50, 170, 92, 108, 1380, 1520, 6).box(m.dsteel, 95, 125, 80, 96, 1420, 1480, 4).box(m.dark, 380, 620, 60, 110, 500, 625, 8); c.louvY(m.black, 40, 300, 104, 540, 740, 10);
-  for (let i = 0; i < 6; i++) c.face((q, w, H) => { q.fillStyle = '#c4161c'; q.fillRect(0, 0, w, H); q.fillStyle = '#fff'; q.fillRect(6, 6, H - 12, H - 12); q.fillStyle = '#ffd9d9'; for (let j = 0; j < 3; j++) q.fillRect(H, 9 + j * 11, w - H - 8, 5); }, 560, 660, 104, 1470 - i * 58, 1520 - i * 58, { q: 3 });
+  // Üst ön kenarı pahlı uzun kutu
+  const pah = (mt, x0, x1, y0, y1, z0, z1, k, b = 8) => c.ext(mt, 'x', poly([[y0, z0], [y1, z0], [y1, z1], [y0 + k, z1], [y0, z1 - k]]), x0, x1, b);
+  const L = { rot: [0, 0, -Math.PI / 2] }, yan = (z) => ({ wrap: { at: [-1.4, 0, 0], rot: L.rot } });
+  pah(N, 0, 330, 105, 1500, 470, 1800, 70); pah(W, 330, 776, 118, 1500, 486, 1760, 60).box(N, 330, 776, 112, 1500, 470, 486, 3).box(m.dark, 336, 772, 116.5, 119, 1240, 1243, .4).cyl(m.dsteel, 'y', [590, 112, 1175], 10, 8, 20).box(m.dark, 336, 772, 116.5, 119, 545, 547, .4);
+  c.box(N, 0, 3100, 100, 140, 380, 486, 8).box(N, 776, 1760, 105, 150, 470, 640, 6); c.ext(N, 'x', poly([[105, 1690], [150, 1690], [150, 1735], [200, 1735], [200, 1800], [165, 1800], [105, 1740]]), 776, 1732, 4); c.ext(W, 'x', poly([[160, 1770], [240, 1770], [240, 1806], [200, 1806]]), 790, 1732, 3);
+  pah(W, 1736, 3100, 88, 1500, 650, 1806, 70, 10); c.box(N, 1736, 3100, 92, 1500, 470, 652, 8).box(N, 776, 1740, 200, 1500, 1740, 1802, 8).box(N, 0, 3100, 1490, 1560, 470, 1800, 8).box(m.black, 772, 777, 103, 112, 470, 1740, 1);
+  // Kumanda altında alet rafı
+  c.box(m.dark, 1830, 2560, 84, 92, 800, 930, 8).box(W, 1830, 2560, 30, 92, 780, 802, 4).box(m.white, 1770, 1800, 82, 90, 830, 910, 3);
+  // Sol ön dikme: SMEC plakası, üç manometre, vana gözü, uyarı etiketleri
+  plate(c, 95, 103.4, 1600, 170, 72, 'SMEC', 0); for (const [x, t] of [[78, 'CHUCK'], [165, 'TAILSTOCK'], [252, 'BRAKE']]) { gauge(c, x, 105, 1470, 38); c.face((q, w, H) => { q.fillStyle = '#f6f4f2'; q.fillRect(0, 0, w, H); q.strokeStyle = '#c91d24'; q.lineWidth = 1; q.strokeRect(.5, .5, w - 1, H - 1); q.fillStyle = '#c91d24'; q.font = `700 ${H * .36}px Arial`; q.textAlign = 'center'; q.fillText(t, w / 2, H * .44); q.fillStyle = '#555'; q.fillRect(w * .1, H * .62, w * .8, H * .12); }, x - 38, x + 38, 103.6, 1398, 1424, { q: 4 }); }
+  c.ext(m.black, 'y', rr(95, 285, 1130, 1290, 18), 98, 106, 1); for (const [x, z] of [[135, 1248], [190, 1250], [245, 1246], [150, 1196], [205, 1188], [255, 1192]]) c.cyl(m.oxide, 'y', [x, 76, z], 13, 26, 16).cyl(m.dsteel, 'y', [x, 62, z], 6, 16, 12);
+  caution(c, 70, 103.4, 910, 120, 200, 'SAFETY PRECAUTIONS'); caution(c, 196, 103.4, 935, 112, 175, 'DANGER'); caution(c, 70, 103.4, 700, 120, 195, 'GÜVENLİK ÖNLEMLERİ'); caution(c, 196, 103.4, 735, 112, 185, 'DİKKAT!');
+  // Sol yan: havalandırma, çubuk deliği kapağı, motor muhafazası, etiketler
+  c.box(m.dark, -4, 2, 190, 1420, 640, 1715, 1).box(N, -8, 0, 194, 1416, 644, 1711, 3); c.louvX(m.black, -8, 1080, 1290, 860, 1570, 24); c.box(m.dark, -11, -6, 430, 850, 700, 1400, 1).box(N, -14, -8, 433, 847, 703, 1397, 2);
+  c.cyl(m.black, 'x', [-17, sy, sz], 128, 8, 64).cyl(m.dsteel, 'x', [-22, sy, sz], 66, 10, 48).cyl(m.black, 'x', [-24, sy, sz], 33, 4, 40).cyl(m.dsteel, 'x', [-18, sy, 1330], 9, 6, 20);
+  c.ext(N, 'y', poly([[2, 140], [-190, 140], [-190, 600], [-170, 640], [2, 660]]), 620, 1420, 8); for (let i = 0; i < 12; i++) for (let j = 0; j < 7; j++) c.box(m.black, -192, -188, 690 + j * 92 + (i % 2) * 24, 745 + j * 92 + (i % 2) * 24, 200 + i * 31, 211 + i * 31, 1);
+  for (const [y, z, w, h, t, p] of [[600, 1560, 120, 66, 'UYARI!', 1], [600, 1482, 120, 72, 'UYARI!', 1], [420, 1470, 130, 66, 'TEHLİKE!', 1], [420, 1398, 130, 66, 'TEHLİKE!', 1], [418, 1326, 130, 66, 'DANGER', 1], [418, 1254, 130, 66, 'DANGER', 1], [418, 1090, 120, 155, 'GÜVENLİK ÖNLEMLERİ'], [418, 925, 120, 155, 'DİKKAT!']]) caution(c, -y, -8.2, z, w, h, t, { pic: p, wrap: { at: [0, 0, 0], rot: L.rot } });
+  // Arkada elektrik panosu, üstünde kaldırma halkası; üst arkada beyaz soğutma kutusu
+  c.box(N, 80, 1700, 1560, 1900, 300, 1770, 10).box(m.dark, 78, 82, 1880, 1884, 310, 1760, .5).box(m.steel, 74, 84, 1660, 1780, 380, 430, 6).box(m.yellow, 78, 81, 1700, 1760, 445, 456, .5); c.louvX(m.black, 79, 1600, 1680, 1400, 1600, 10); for (const x of [200, 1580]) c.cyl(m.steel, 'z', [x, 1720, 1768], 10, 24).tube(m.steel, Array.from({ length: 17 }, (_, i) => [x, 1720 + 26 * Math.sin(i * Math.PI / 8), 1816 - 26 * Math.cos(i * Math.PI / 8)]), 7, 40);
+  // Sağ yan: bakım kapağı, yağlama ünitesi gözü
+  const sag = { at: [3102, 0, 0], rot: [0, 0, Math.PI / 2] }; c.box(m.dark, 3099, 3102, 330, 800, 960, 1610, .5).box(W, 3100, 3104, 334, 796, 964, 1606, 1); for (const y of [450, 660]) c.cyl(m.dsteel, 'x', [3102, y, 1540], 11, 7, 20); c.box(m.dark, 3103, 3106, 535, 600, 1440, 1462, 1);
+  c.box(m.lgrey, 3099, 3103, 1130, 1470, 740, 1660, 30).box(W, 3098, 3101.5, 1140, 1460, 760, 1650, 1).box(m.black, 3100, 3180, 1230, 1360, 780, 1010, 8).box(m.yellow, 3179, 3182, 1240, 1350, 820, 920, 1).box(m.yellow, 3179, 3182, 1240, 1350, 945, 975, 1).cyl(m.steel, 'x', [3150, 1400, 985], 18, 12, 24).tube(m.black, [[3140, 1235, 960], [3140, 1190, 965], [3110, 1170, 965]], 7, 14);
+  c.face((q, w, H) => { q.fillStyle = '#f8f8f6'; q.fillRect(0, 0, w, H); q.strokeStyle = '#444'; q.lineWidth = .8; for (let i = 0; i < 6; i++) q.strokeRect(w * (.08 + (i % 2) * .46), H * (.05 + Math.floor(i / 2) * .32), w * .38, H * .24); }, 880, 1040, -1, 1330, 1620, { q: 3, wrap: sag });
   // Kapı (sola kayar)
   const d = R.part('Kapı', { cover: 1, slide: [-772, 0, 0] });
-  d.ext(N, 'y', rr(782, 1700, 640, 1690, 12), 62, 100, 5, [rr(1010, 1530, 960, 1490, 48)]).box(m.red, 1696, 1740, 50, 104, 636, 1696, 8).ext(m.black, 'y', rr(975, 1565, 925, 1525, 60), 54, 66, 3, [rr(1012, 1528, 962, 1488, 46)]).box(m.smoke, 1000, 1540, 74, 78, 950, 1500, 0);
-  d.face((q, w, H) => { q.fillStyle = '#0e0f11'; q.fillRect(0, 0, w, H); q.fillStyle = '#c4161c'; q.beginPath(); q.moveTo(w * .42, 0); q.lineTo(w * .92, 0); q.lineTo(w, H * .75); q.lineTo(w * .97, H); q.lineTo(w * .52, H); q.fill(); q.fillStyle = '#fff'; q.font = `900 ${H * .62}px Arial`; q.textBaseline = 'middle'; q.fillText('SMEC', w * .05, H * .54); q.font = `700 ${H * .52}px Arial`; q.fillText('SL 2500BM', w * .54, H * .54); }, 830, 1380, 61, 1570, 1645, { q: 3 });
-  d.cyl(m.white, 'z', [1625, 22, 1010], 17, 330).box(m.black, 1604, 1646, 6, 66, 985, 1030, 8).box(m.black, 1604, 1646, 6, 66, 1320, 1365, 8); warn(d, 835, 61, 1390, 110, 70); warn(d, 835, 61, 1290, 110, 70);
+  d.ext(N, 'y', rr(782, 1722, 640, 1690, 8), 62, 100, 5, [rr(1130, 1640, 1010, 1545, 40)]).box(m.red, 1722, 1734, 58, 104, 500, 1740, 2).ext(m.black, 'y', rr(1106, 1664, 986, 1569, 52), 57, 66, 3, [rr(1132, 1638, 1012, 1543, 38)]).box(m.smoke, 1120, 1650, 74, 78, 1000, 1555, 0).box(m.dark, 1010, 1500, 59.5, 62, 690, 692, .3).box(m.dark, 1010, 1500, 59.5, 62, 900, 902, .3).box(m.dark, 1010, 1012, 59.5, 62, 690, 902, .3).box(m.dark, 1498, 1500, 59.5, 62, 690, 902, .3);
+  d.ext(m.dsteel, 'y', poly([[850, 1600], [1268, 1600], [1285, 1672], [850, 1672]]), 56, 62, 2); d.face((q, w, H) => { q.fillStyle = '#23262b'; q.fillRect(0, 0, w, H); q.fillStyle = '#d3222a'; q.beginPath(); q.moveTo(w * .46, 0); q.lineTo(w, 0); q.lineTo(w, H); q.lineTo(w * .53, H); q.fill(); q.fillStyle = '#e8eaec'; q.textBaseline = 'middle'; q.font = `700 ${H * .56}px Arial`; q.fillText('SMEC', w * .05, H * .54); q.font = `700 ${H * .42}px Arial`; q.fillText('SL 2500M', w * .57, H * .54); }, 856, 1262, 55.6, 1605, 1667, { q: 3 });
+  d.tube(m.black, [[1690, 62, 1400], [1690, 20, 1400], [1690, 4, 1380], [1690, 0, 1340]], 15, 24).tube(m.black, [[1690, 62, 960], [1690, 20, 960], [1690, 4, 980], [1690, 0, 1020]], 15, 24).cyl(m.white, 'z', [1690, 0, 1020], 15, 320);
+  for (let i = 0; i < 7; i++) caution(d, 930, 60.6, 1490 - i * 72, 120, 64, i > 4 ? 'WARNING' : i > 2 ? 'DANGER' : 'UYARI!', { pic: i < 5 }); for (let i = 0; i < 6; i++) caution(d, 820, 60.6, 1010 - i * 66, 100, 60, i > 3 ? 'WARNING' : 'UYARI!', { pic: i < 4 }); caution(d, 930, 60.6, 985, 120, 66, 'TEHLİKE!', { pic: 1 });
   // Kumanda
   const p = R.part('Fanuc kumanda', { cover: 1 });
-  p.box(m.black, 1900, 2680, 62, 100, 960, 1730, 14);
-  p.box(m.dark, 1928, 2292, 58, 70, 1392, 1722, 4).box(m.yellow, 1945, 2275, 57, 60, 1700, 1716, 1).text('FANUC', 1950, 56.6, 1701, 11, { c: '#c4161c', w: 900 }).text('Series 0i-TF Plus', 2180, 56.6, 1701.5, 9, { c: '#111', w: 700, style: 'italic' }); p.live(scrFanuc, 1945, 2275, 57.4, 1446, 1697, { q: 3.6, glow: 1, screen: 1 }); p.live(softFanuc, 1945, 2275, 57.4, 1404, 1436, { q: 4 });
-
-  p.box(m.dark, 2306, 2566, 58, 70, 1392, 1722, 4).live(mdiFanuc, 2312, 2560, 57.4, 1400, 1714, { q: 3.4 });
-  p.box(m.dark, 2030, 2566, 58, 70, 1214, 1374, 4).live(opFanuc, 2034, 2562, 57.4, 1218, 1370, { q: 3.4 }); p.box(m.dark, 1928, 2020, 58, 70, 1214, 1374, 4);
-  stopBtn(p, 1974, 58, 1300, 27); p.text('EMERGENCY STOP', 1936, 57.4, 1236, 8, { c: '#eee', w: 700 }); p.box(m.dark, 1928, 2430, 58, 70, 1020, 1200, 4).live(dialFanuc, 1934, 2424, 57.4, 1026, 1194, { q: 3.2 }); p.cyl(m.dsteel, 'y', [2505, 40, 1105], 52, 22).cyl(m.black, 'y', [2505, 34, 1105], 34, 8).cyl(m.black, 'y', [2532, 22, 1124], 9, 18); p.box(m.dark, 2588, 2662, 58, 70, 1030, 1722, 4); push(p, 'power:on', 2625, 54, 1680, 34, 26, m.green, 'ON'); push(p, 'power:off', 2625, 54, 1636, 34, 26, m.red, 'OFF'); push(p, 'light', 2625, 54, 1570, 30, 22, m.white, 'LIGHT', '#222'); push(p, 'door', 2625, 54, 1534, 30, 22, m.white, 'DOOR', '#222'); p.cyl(m.steel, 'y', [2625, 48, 1460], 15, 12).box(m.dsteel, 2622, 2628, 34, 50, 1444, 1476, 1).cyl(m.steel, 'y', [2625, 48, 1390], 15, 12).box(m.steel, 2622, 2628, 30, 50, 1378, 1402, 1); for (let i = 0; i < 2; i++) p.box(m.black, 2600, 2650, 50, 62, 1230 - i * 90, 1290 - i * 90, 5); for (const z of [1040, 1710]) for (const x of [1912, 2670]) p.bolts('y', [[x, 60, z]], 6, m.dsteel);
-  p.box(m.castL, 1960, 2010, 82, 92, 760, 850, 6).tube(m.steel, [[1985, 80, 830], [1985, 50, 850], [2050, 45, 845], [2110, 50, 800]], 12, 20);
-  plate(c, 2480, 97, 395, 330, 78, 'SMEC CO., LTD.'); plate(c, 60, 103, 1690, 120, 50, '');
+  p.g.position.y = -70;
+  // Sac kutu, LCD, MDI, alt pano, sağ plaka: fotoğraftaki yerleşim
+  p.box(N, 1795, 2690, 62, 220, 985, 1730, 6).box(m.black, 1905, 2307, 56, 64, 1381, 1690, 3).box(m.dark, 2309, 2592, 56, 64, 1384, 1688, 3);
+  p.box(m.yellow, 1967, 2268, 54.6, 57, 1672, 1685, .5).text('FANUC', 1978, 54.2, 1672.5, 10, { c: '#c4161c', w: 900 }).text('Series 0i-TF Plus', 2170, 54.2, 1673.5, 8, { c: '#111', w: 700, style: 'italic' }); p.live(scrFanuc, 1971, 2269, 54.4, 1422, 1646, { q: 3.8, glow: 1, screen: 1 }); p.live(softFanuc, 1969, 2271, 54.4, 1392, 1414, { q: 4 }); for (let i = 0; i < 8; i++) p.box(m.oxide, 2278, 2294, 53, 57, 1430 + i * 26, 1446 + i * 26, 2);
+  p.box(m.dark, 1909, 1950, 53, 57, 1508, 1636, 2).box(m.black, 1911, 1962, 46, 57, 1450, 1500, 4).cyl(m.red, 'y', [1926, 38, 1476], 6, 12, 16); for (const [x, z] of [[1911, 1686], [2300, 1686], [1911, 1386], [2300, 1386], [2315, 1682], [2586, 1682], [2315, 1390], [2586, 1390]]) p.bolts('y', [[x, 56, z]], 4, m.oxide, 3);
+  p.live(mdiFanuc, 2312, 2589, 55.4, 1387, 1685, { q: 4 });
+  p.box(m.dark, 1905, 2443, 57, 64, 1033, 1380, 3).live(opFanuc, 1908, 2440, 56.4, 1036, 1377, { q: 4 }); stopBtn(p, 1974, 56, 1308, 29);
+  // El çarkı
+  p.cyl(m.dsteel, 'y', [1979, 50, 1149], 45, 6, 56).face((q, w, H) => { q.translate(w / 2, H / 2); q.fillStyle = '#1b1c1e'; q.beginPath(); q.arc(0, 0, w / 2, 0, 7); q.fill(); q.strokeStyle = '#dfe1e3'; for (let i = 0; i < 100; i++) { const a = i * Math.PI / 50, r = w * (i % 10 ? .455 : .43); q.lineWidth = .4; q.beginPath(); q.moveTo(Math.cos(a) * r, Math.sin(a) * r); q.lineTo(Math.cos(a) * w * .485, Math.sin(a) * w * .485); q.stroke(); } }, 1934, 2024, 49.4, 1104, 1194, { q: 6 }).cyl(m.black, 'y', [1979, 26, 1149], 34, 24, 48).text('SMEC', 1960, 25.4, 1143, 12, { c: '#f2f3f4', w: 700 }).cyl(m.black, 'y', [1983, 4, 1123], 6, 24, 20);
+  // Anahtarlı şalterler
+  for (const z of [1220, 1125]) p.cyl(m.steel, 'y', [2403, 50, z], 13, 7, 28).cyl(m.dsteel, 'y', [2403, 47, z], 8, 4, 20).box(m.black, 2402, 2404, 46.4, 48, z - 5, z + 5, .3); p.box(m.steel, 2401.5, 2404.5, 26, 48, 1208, 1232, 1).tube(m.steel, Array.from({ length: 13 }, (_, i) => [2403 + 9 * Math.sin(i * Math.PI / 6), 34, 1200 - 9 * Math.cos(i * Math.PI / 6)]), 1, 30);
+  // Sağ plaka: SMEC yazısı (servis etiketi istenmedi)
+  p.box(m.sgrey, 2446, 2584, 57, 64, 1072, 1380, 3).box(m.dark, 2456, 2574, 55.6, 58, 1084, 1370, 2); p.face((q, w, H) => { q.fillStyle = '#b9bec4'; q.fillRect(0, 0, w, H); q.fillStyle = '#1d4fa8'; q.textBaseline = 'middle'; q.font = `700 ${H * .56}px Arial`; q.fillText('SMEC', w * .03, H * .38); q.font = `400 ${H * .2}px Arial`; q.textAlign = 'right'; q.fillText('Smart One, Global One', w * .98, H * .84); }, 2469, 2561, 55, 1321, 1351, { q: 6 }).text('SMEC Machine Tools', 2478, 55, 1101, 6.5, { c: '#e6e8ea', w: 700 });
+  p.tube(m.steel, [[2240, 100, 985], [2240, 100, 930]], 10, 4);
   // Üst: elektrik dolabı, ışıklı kule, yağ
   const e = R.part('Elektrik dolabı', { cover: 1 });
-  e.box(m.black, 2180, 2860, 700, 1440, 1790, 2290, 10).louvY(m.sgrey, 2230, 2500, 699, 1880, 2230, 16); e.louvY(m.sgrey, 2540, 2810, 699, 1880, 2230, 16); e.louvX(m.sgrey, 2861, 760, 1380, 1880, 2230, 16);
-  e.cyl(m.steel, 'z', [1830, 500, 1790], 11, 130); const tw = [0x2fd45a, 0xffc21a, 0xff2a1a].map((c, i) => { const q = m.green.clone(); q.color.set(c); q.emissive.set(c); q.emissiveIntensity = 0; e.cyl(q, 'z', [1830, 500, 1920 + i * 62], 30, 60); return q; });
+  e.box(W, 2280, 2960, 1080, 1480, 1800, 1937, 10);
+  e.cyl(m.steel, 'z', [1830, 500, 1790], 11, 130); const tw = [0x2fd45a, 0xffc21a, 0xff2a1a].map((c, i) => { const q = m.green.clone(); q.color.set(c); q.emissive.set(c); q.emissiveIntensity = 0; e.cyl(q, 'z', [1830, 500, 1920 + i * 62], 19, 60); return q; });
+  e.cyl(m.glass, 'z', [1830, 500, 1916], 24, 250, 32).cyl(m.steel, 'z', [1830, 500, 2164], 24, 8, 32);
   // Talaş konveyörü
   const k = R.part('Talaş konveyörü');
   k.ext(m.char, 'y', poly([[2900, 90], [3420, 90], [3760, 700], [3830, 740], [3850, 560], [3900, 520], [4120, 520], [4230, 700], [4230, 1060], [3700, 1060], [3620, 1000], [3300, 330], [2900, 330]]), 250, 700, 8).box(m.char, 3830, 4205, 205, 252, 850, 960, 6).box(m.char, 3780, 4100, 700, 830, 760, 930, 8).cyl(m.dsteel, 'y', [3930, 700, 850], 60, 170).box(m.dsteel, 3700, 3840, 236, 246, 905, 925, 3);
   k.face((q, w, H) => { q.fillStyle = '#f4f4f0'; q.fillRect(0, 0, w, H); q.fillStyle = '#444'; for (let i = 0; i < 3; i++) q.fillRect(w * .06, H * (.2 + i * .25), w * (.85 - i * .1), H * .08); }, 3710, 3900, 247.4, 990, 1035, { q: 3 }); k.ext(m.char, 'y', poly([[3860, 500], [4115, 500], [4060, 400], [3920, 400]]), 270, 680, 4); for (const [x, z] of [[3860, 720], [4110, 720], [3860, 1030], [4200, 1030]]) k.bolts('y', [[x, 249, z]], 7, m.dsteel);
-  k.box(m.black, 3680, 4080, 330, 470, 1090, 1310, 8).box(m.dark, 3820, 3940, 380, 420, 1056, 1094, 3); [m.white, m.green, m.white, m.white].forEach((q, i) => k.cyl(q, 'y', [3750 + i * 55, 322, 1255], 14, 12)); estop(k, 3995, 330, 1165, 20); warn(k, 3820, 328, 1130, 80, 60); k.box(m.black, 3560, 3610, 420, 470, 60, 420, 4).box(m.black, 3480, 3690, 320, 570, 40, 70, 4); for (const x of [3500, 3670]) k.cyl(m.red, 'y', [x, 430, 30], 28, 30);
+  k.box(m.black, 3680, 4080, 330, 470, 1090, 1310, 8).box(m.dark, 3820, 3940, 380, 420, 1056, 1094, 3); [m.white, m.black, m.black, m.black].forEach((q, i) => k.cyl(m.steel, 'y', [3770 + i * 62, 322, 1250], 15, 8, 24).cyl(q, 'y', [3770 + i * 62, 308, 1250], 12, 16, 20)); k.cyl(m.orange, 'y', [3990, 322, 1160], 34, 8, 40); estop(k, 3990, 322, 1160, 17); sign(k, 'uyari', 3850, 328, 1124, 66, { bolt: 1 }); for (const z of [1130, 1262]) k.box(m.steel, 4064, 4084, 322, 332, z, z + 34, 2);
+  k.ext(m.char, 'y', poly([[3740, 130], [4200, 130], [4330, 470], [4316, 470], [4190, 144], [3752, 144], [3694, 470], [3680, 470]]), 200, 740, 1).ext(m.char, 'y', poly([[3740, 130], [4200, 130], [4330, 470], [3680, 470]]), 196, 204, 1).ext(m.char, 'y', poly([[3740, 130], [4200, 130], [4330, 470], [3680, 470]]), 736, 744, 1).tube(m.dsteel, [[4318, 240, 440], [4480, 240, 520], [4480, 700, 520], [4318, 700, 440]], 12, 40); for (const x of [3790, 4150]) for (const y of [250, 690]) k.cyl(m.black, 'y', [x, y - 15, 65], 62, 30, 32); k.box(m.black, 3560, 3610, 420, 470, 60, 420, 4).box(m.black, 3480, 3690, 320, 570, 40, 70, 4); for (const x of [3500, 3670]) k.cyl(m.red, 'y', [x, 430, 30], 28, 30);
   // Ayak pedalları
   for (let i = 0; i < 4; i++) k.ext(m.yellow, 'x', poly([[-190, 5], [-10, 5], [-10, 120], [-90, 120], [-190, 60]]), 90 + i * 135, 205 + i * 135, 6).box(m.black, 105 + i * 135, 190 + i * 135, -180, -40, 20, 40, 2);
   R.done();

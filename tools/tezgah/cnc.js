@@ -110,7 +110,8 @@ export class Cnc {
     if (!this.on) return;
     if (k === 'reset') { if (this.est) return; this.alarm = ''; this.buf = ''; if (this.mdi !== null && this.mdi !== undefined) this.load(this.text); else this.rewind(); this.msg = ''; this.spin = 0; this.cool = false; if (this.page === 'alarm') this.page = 'pos'; return; }
     if (k === 'page') { this.page = v; if (!this.run && (this.mode === 'EDIT' || (this.mode === 'MDI' && !this.mdi)) && v !== 'prog') { this.mode = 'AUTO'; this.buf = ''; } return; }
-    if (k === 'none') { this.msg = v.trim() ? v + ': burada görevi yok' : ''; return; } if (k === 'fill') { this.fill = v === '1'; return; }
+    if (k === 'none') { this.msg = v.trim() ? v + ': burada görevi yok' : ''; return; } if (k === 'fill') { this.fill = v === '1'; return; } if (k === 'mfr') { this.mfr = +v; return; }
+    if (k === 'ack') { if (!this.est) { this.alarm = this.msg = ''; if (this.page === 'alarm') this.page = 'pos'; } return; }
     if (this.alarm) { this.msg = 'Önce RESET'; return; }
     if (k === 'start') return this.start(); if (k === 'hold') { if (this.run) { this.hold = true; this.run = false; } return; }
     if (k === 'mode') { if (this.run) { this.msg = 'Program çalışıyor'; return; } this.mode = v; this.buf = ''; this.msg = ''; if (v === 'EDIT' || v === 'MDI') this.page = 'prog'; if (v === 'JOG' || v === 'REF') this.page = 'pos'; return; }
@@ -138,7 +139,7 @@ export class Cnc {
   lim(o) { const l = this.cfg.limit; for (const a in l) if (o[a] < l[a][0] - 1e-6 || o[a] > l[a][1] + 1e-6) return a + (o[a] < l[a][0] ? '-' : '+'); return ''; }
   tick(dt, scale) { // dt s
     this.t = (this.t || 0) + dt; if (!this.on) return false; let act = this.spin !== 0;
-    if (this.jogging && !this.alarm) { const [a, s] = this.jogging, v = (this.cfg.jog || 1500) / 60 * (a === 'A' ? .5 : a === 'U' || a === 'V' ? .1 : 1) * Math.max(.05, this.ovr / 100), o = { ...this.ax }; o[a] += (s === '+' ? 1 : -1) * v * dt; const e = this.lim(o); if (e) { this.jogging = ''; this.msg = e + ' strok sonu'; } else { this.cut?.(this.ax, o, this); this.ax = o; } this.ver++; return true; }
+    if (this.jogging && !this.alarm) { const [a, s] = this.jogging, v = (this.cfg.jog || 1500) / 60 * (a === 'A' ? .5 : a === 'U' || a === 'V' ? .1 : 1) * Math.max(.05, this.ovr / 100) * [1, .3, .1, .02][this.mfr || 0], o = { ...this.ax }; o[a] += (s === '+' ? 1 : -1) * v * dt; const e = this.lim(o); if (e) { this.jogging = ''; this.msg = e + ' strok sonu'; } else { this.cut?.(this.ax, o, this); this.ax = o; } this.ver++; return true; }
     if (!this.run) { this.cutting = false; return act; } this.cyc += this.wait ? dt : dt * scale; let left = dt * scale, guard = 0;
     while (left > 0 && this.run && guard++ < 4000) {
       const s = this.prog.seg[this.i]; if (!s) { this.run = false; break; } if (s.t !== 'end' || !s.quiet) this.cur = s.line;

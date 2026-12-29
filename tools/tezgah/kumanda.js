@@ -2,8 +2,8 @@
 // Paketleme (sonuç resources/tezgah/kumanda.js):
 //   npx esbuild kumanda.js --bundle --format=iife --target=es2016 --charset=utf8 --outfile=../../resources/tezgah/kumanda.js
 import { Cnc, compile } from './cnc.js';
-import { scrM80, scrFanuc, softFanuc, mdiFanuc, opFanuc, dialFanuc, keyM80, opM80, scrLn2w, keyLn2w, padSodick, remSodick, scrFx, fnFx, keyFx, handFx } from './panels.js';
-const Panel = { scrM80, scrFanuc, softFanuc, mdiFanuc, opFanuc, dialFanuc, keyM80, opM80, scrLn2w, keyLn2w, padSodick, remSodick, scrFx, fnFx, keyFx, handFx };
+import { scrM80, scrFanuc, softFanuc, mdiFanuc, opFanuc, keyM80, opM80, scrLn2w, keyLn2w, padSodick, remSodick, scrFx, fnFx, keyFx, handFx } from './panels.js';
+const Panel = { scrM80, scrFanuc, softFanuc, mdiFanuc, opFanuc, keyM80, opM80, scrLn2w, keyLn2w, padSodick, remSodick, scrFx, fnFx, keyFx, handFx };
 
 // Program motorunda (QJSEngine) olmayanlar
 if (!Array.prototype.at) Array.prototype.at = function (i) { return this[i < 0 ? this.length + i : i]; };
@@ -41,7 +41,7 @@ class Host extends Cnc {
   }
   tick(dt) { if (!this.on || !(this.jogging || this.save)) return false; const m = super.tick(dt, 1); if (this.alarm) this.stopTemp(); return m; }
   draw(fn, c, W, H) { if (this.page === 'graph' && !this.save) this.trail = this.path.slice(0, this.at); const r = []; Panel[fn](c, W, H, this, (x, y, w, h, a) => { if (a) r.push(x, y, w, h, a); }); return r; }
-  sig() { return [this.flash, this.mode, this.page, this.run, this.hold, this.single, this.opt, this.light, this.cool, this.spin, this.wire, this.jogging, this.alarm, this.on, this.ovr, this.T].join(); }
+  sig() { return [this.flash, this.mode, this.page, this.run, this.hold, this.single, this.opt, this.light, this.cool, this.spin, this.wire, this.jogging, this.alarm, this.on, this.ovr, this.T, this.fill, this.mfr, this.cutting].join(); }
 }
 
 // Tuval: çizim çağrılarını programın QPainter'ına geçirir
