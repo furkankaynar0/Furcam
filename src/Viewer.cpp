@@ -193,6 +193,27 @@ in vec3 vColor;
 out vec4 fragColor;
 void main() { fragColor = vec4(vColor, 1.0); })";
 
+// Resimli yüz: köşeler vertex numarasından gelir (iki üçgen)
+const char *kFaceVs = R"(#version 330 core
+uniform mat4 uMvp;
+uniform vec2 uSize;
+out vec2 vUv;
+void main() {
+    vec2 c = vec2[6](vec2(0, 0), vec2(1, 0), vec2(1, 1), vec2(0, 0), vec2(1, 1), vec2(0, 1))[gl_VertexID];
+    vUv = vec2(c.x, 1.0 - c.y);
+    gl_Position = uMvp * vec4((c - 0.5) * uSize, 0.0, 1.0);
+})";
+const char *kFaceFs = R"(#version 330 core
+in vec2 vUv;
+uniform sampler2D uImage;
+uniform float uLight;
+out vec4 fragColor;
+void main() {
+    vec4 c = texture(uImage, vUv);
+    if (c.a < 0.01) discard;
+    fragColor = vec4(c.rgb * uLight, c.a);
+})";
+
 }  // namespace
 
 namespace {
@@ -325,6 +346,9 @@ Viewer::~Viewer() {
     for (GLuint *t : {&m_aoTex, &m_zTex, &m_mapC, &m_mapN, &m_envTex})
         if (*t) glDeleteTextures(1, t);
     if (m_rawSampler) context()->extraFunctions()->glDeleteSamplers(1, &m_rawSampler);
+    for (FaceTex &f : m_faces)
+        if (f.tex) glDeleteTextures(1, &f.tex);
+    if (!m_deadTex.empty()) glDeleteTextures(GLsizei(m_deadTex.size()), m_deadTex.data());
     m_quadVao.destroy();
     doneCurrent();
 }
@@ -377,6 +401,8 @@ void Viewer::setParts(std::vector<Mesh> parts) {
     makeCurrent();
     m_parts.clear();
     doneCurrent();
+    setFaces({});
+    m_anchored = false;
     for (Mesh &m : parts) {
         auto p = std::make_unique<Part>();
         p->mesh = std::move(m);
@@ -384,6 +410,108 @@ void Viewer::setParts(std::vector<Mesh> parts) {
     }
     m_linesDirty = true;
     update();
+}
+
+void Viewer::setFaces(std::vector<Face> faces) {
+    for (FaceTex &f : m_faces)
+        if (f.tex) m_deadTex.push_back(f.tex);
+    m_faces.clear();
+    for (Face &f : faces) {
+        FaceTex t;
+        t.face = std::move(f);
+        m_faces.push_back(std::move(t));
+    }
+    update();
+}
+
+void Viewer::setFaceImage(int i, const QImage &image) {
+    if (i < 0 || i >= int(m_faces.size())) return;
+    m_faces[size_t(i)].face.image = image;
+    m_faces[size_t(i)].dirty = true;
+    update();
+}
+
+void Viewer::setFacePlace(int i, const QMatrix4x4 &xf, bool visible) {
+    if (i < 0 || i >= int(m_faces.size())) return;
+    m_faces[size_t(i)].face.xf = xf;
+    m_faces[size_t(i)].face.visible = visible;
+    update();
+}
+
+void Viewer::setAnchor(const QVector3D &p) {
+    if (m_anchored) m_target += p - m_anchor;
+    m_anchor = p;
+    m_anchored = true;
+    update();
+}
+
+void Viewer::setCamera(const QVector3D &target, const QVector3D &dir, float scale) {
+    const QVector3D d = dir.normalized();
+    m_rot = lookFrom(qRadiansToDegrees(std::atan2(-d.x(), -d.y())), qRadiansToDegrees(std::asin(std::clamp(d.z(), -1.0f, 1.0f))));
+    lookAt(target, scale);
+}
+
+// Ekran noktasından geçen ışın: başlangıç ve birim yön
+std::pair<QVector3D, QVector3D> Viewer::rayAt(const QPointF &p) const {
+    const QMatrix4x4 inv = (projMatrix() * viewMatrix()).inverted();
+    const float nx = 2.0f * float(p.x()) / float(std::max(1, width())) - 1.0f, ny = 1.0f - 2.0f * float(p.y()) / float(std::max(1, height()));
+    const QVector3D o = inv.map(QVector3D(nx, ny, -1.0f));
+    return {o, (inv.map(QVector3D(nx, ny, 1.0f)) - o).normalized()};
+}
+
+void Viewer::paintFaces(const QMatrix4x4 &mvp, const QMatrix4x4 &view) {
+    if (!m_deadTex.empty()) glDeleteTextures(GLsizei(m_deadTex.size()), m_deadTex.data());
+    m_deadTex.clear();
+    if (m_faces.empty()) return;
+    if (!m_faceProg) {
+        m_faceProg = std::make_unique<QOpenGLShaderProgram>();
+        m_faceProg->addShaderFromSourceCode(QOpenGLShader::Vertex, kFaceVs);
+        m_faceProg->addShaderFromSourceCode(QOpenGLShader::Fragment, kFaceFs);
+        m_faceProg->link();
+    }
+    glActiveTexture(GL_TEXTURE0);
+    m_faceProg->bind();
+    m_faceProg->setUniformValue("uImage", 0);
+    glEnable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(-1.0f, -2.0f);
+    glDepthMask(GL_FALSE);
+    m_quadVao.bind();
+    for (FaceTex &f : m_faces) {
+        if (!f.face.visible || f.face.image.isNull()) continue;
+        const QMatrix4x4 m = view * f.face.xf;
+        const QVector3D n = m.mapVector(QVector3D(0, 0, 1)).normalized();
+        if (QVector3D::dotProduct(n, m.map(QVector3D())) >= 0) continue;  // arkasından bakılıyor
+        if (!f.tex) glGenTextures(1, &f.tex);
+        glBindTexture(GL_TEXTURE_2D, f.tex);
+        if (f.dirty) {
+            const QImage &im = f.face.image;
+            if (im.size() == f.size) glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, im.width(), im.height(), GL_RGBA, GL_UNSIGNED_BYTE, im.constBits());
+            else {
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, im.width(), im.height(), 0, GL_RGBA, GL_UNSIGNED_BYTE, im.constBits());
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+                if (context()->hasExtension("GL_EXT_texture_filter_anisotropic") || context()->hasExtension("GL_ARB_texture_filter_anisotropic")) glTexParameterf(GL_TEXTURE_2D, 0x84FE, 8.0f);
+                f.size = im.size();
+            }
+            context()->extraFunctions()->glGenerateMipmap(GL_TEXTURE_2D);
+            f.dirty = false;
+        }
+        m_faceProg->setUniformValue("uMvp", mvp * f.face.xf);
+        m_faceProg->setUniformValue("uSize", QVector2D(f.face.w, f.face.h));
+        m_faceProg->setUniformValue("uLight", f.face.glow ? 1.0f : 0.70f + 0.24f * std::max(0.0f, n.z() * 0.7f + n.y() * 0.3f));
+        glDrawArrays(GL_TRIANGLES, 0, 6);
+    }
+    m_quadVao.release();
+    m_faceProg->release();
+    glDepthMask(GL_TRUE);
+    glDisable(GL_POLYGON_OFFSET_FILL);
+    glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);
 }
 
 void Viewer::setPartMesh(int i, const Mesh &mesh) {
@@ -1114,7 +1242,7 @@ bool Viewer::paintShadow() {
     if (!b.valid || m_meshVertexCount <= 0 || (!m_meshVisible && !machine)) return false;
     const QVector3D c = b.center();
     // Tezgahta gölge çalışma alanını kaplar; bakış yaklaştıkça harita küçülür, gölge keskinleşir
-    const float r = machine ? std::clamp(m_scale * 1.7f, b.size().length() * 0.7f + 60.0f, 1500.0f) : std::max(b.size().length() * 0.62f, 5.0f);
+    const float r = machine ? std::clamp(m_scale * 1.7f, b.size().length() * 0.7f + 60.0f, m_scale > 1200.0f ? 3200.0f : 1500.0f) : std::max(b.size().length() * 0.62f, 5.0f);
     m_lightDir = (machine ? (m_lathe ? QVector3D(0.30f, -0.80f, 0.85f) : QVector3D(-0.45f, -0.80f, 0.95f)) : m_lathe ? QVector3D(-0.30f, -0.62f, 0.95f) : QVector3D(-0.42f, -0.30f, 1.0f)).normalized();
     QMatrix4x4 lv, lp;
     const float back = machine ? 4500.0f : r * 3.0f;
@@ -1561,6 +1689,8 @@ void Viewer::paintScene() {
         m_lineProg->release();
     }
 
+    paintFaces(mvp, view);
+
     // Saydamlar en son: önce kesilen duvarlar, sonra parçanın gövdesi
     const bool glassMesh = m_glass > 0 && m_meshVertexCount > 0 && m_meshVisible;
     if (glassMesh || std::any_of(m_parts.begin(), m_parts.end(), [](const auto &p) { return p->glass > 0 && p->visible && p->count > 0; })) {
@@ -1642,6 +1772,11 @@ void Viewer::paintScene() {
 void Viewer::mousePressEvent(QMouseEvent *e) {
     m_lastPos = m_pressPos = e->position().toPoint();
     m_dragged = false;
+    m_hooked = false;
+    if (m_pressHook && !m_measure && e->button() == Qt::LeftButton) {
+        const auto [o, d] = rayAt(e->position());
+        m_hooked = m_pressHook(Press::Down, o, d);
+    }
 }
 
 // ---- Ölçme ----
@@ -1791,6 +1926,13 @@ void Viewer::resizeEvent(QResizeEvent *e) {
 }
 
 void Viewer::mouseReleaseEvent(QMouseEvent *e) {
+    if (m_hooked) {
+        if (e->button() != Qt::LeftButton) return;
+        m_hooked = false;
+        const auto [o, d] = rayAt(e->position());
+        if (m_pressHook) m_pressHook(Press::Up, o, d);
+        return;
+    }
     if (m_measure && !m_dragged) {
         if (e->button() == Qt::RightButton) m_picks.clear(), update();
         if (e->button() != Qt::LeftButton || width() <= 0 || height() <= 0) return;
@@ -1873,8 +2015,19 @@ void Viewer::mouseMoveEvent(QMouseEvent *e) {
     if ((p - m_pressPos).manhattanLength() > 3) m_dragged = true;
     if (!(e->buttons() & (Qt::LeftButton | Qt::MiddleButton | Qt::RightButton))) {
         updateHover(p);
+        bool hand = false;
+        if (m_pressHook && !m_measure) {
+            const auto [o, dir] = rayAt(e->position());
+            hand = m_pressHook(Press::Hover, o, dir);
+        }
+        if (hand != m_hand) {
+            m_hand = hand;
+            if (hand) setCursor(Qt::PointingHandCursor);
+            else unsetCursor();
+        }
         return;
     }
+    if (m_hooked) return;
     m_hoverValid = false;
     if (e->buttons() & Qt::LeftButton) {
         orbit(float(d.x()), float(d.y()));

@@ -11,10 +11,12 @@
 #include <QOpenGLFunctions>
 #include <QOpenGLShaderProgram>
 #include <QOpenGLVertexArrayObject>
+#include <QImage>
 #include <QOpenGLWidget>
 #include <QPoint>
 #include <QElapsedTimer>
 #include <QTimer>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -80,6 +82,29 @@ public:
     void setMeshGlass(float glass);         // model cam gibi: içindeki çizgi ve parçalar görünür
     void setPartShadow(int i, bool on);  // kapalı: gölge düşürmez (kabin duvarları)
     int partCount() const { return int(m_parts.size()); }
+    const Mesh &partMesh(int i) const { return m_parts[size_t(i)]->mesh; }
+    const QMatrix4x4 &partTransform(int i) const { return m_parts[size_t(i)]->xf; }
+    bool partShown(int i) const { return m_parts[size_t(i)]->visible; }
+    // Resimli yüzler (tezgah etiketi, kumanda ekranı, tuş takımı): ortası orijinde, +Z'ye bakar. setParts hepsini siler
+    struct Face {
+        QMatrix4x4 xf;
+        float w = 0, h = 0;
+        QImage image;       // RGBA8888_Premultiplied
+        bool glow = false;  // ışıktan etkilenmez
+        bool visible = true;
+    };
+    void setFaces(std::vector<Face> faces);
+    void setFaceImage(int i, const QImage &image);
+    void setFacePlace(int i, const QMatrix4x4 &xf, bool visible);
+    // Tezgahın sabit duran yeri: değişince kamera da kayar, tezgah ekranda durur, tabla yürür
+    void setAnchor(const QVector3D &p);
+    void clearAnchor() { m_anchored = false; }
+    // Kamerayı yerleştirir. dir: bakılan yerden göze doğru yön, scale: görünen yarı yükseklik (mm)
+    void setCamera(const QVector3D &target, const QVector3D &dir, float scale);
+    // Fare ışını önce buna sorulur; true dönerse döndürme ve seçme yapılmaz
+    enum class Press { Down, Up, Hover };
+    using PressHook = std::function<bool(Press, const QVector3D &origin, const QVector3D &dir)>;
+    void setPressHook(PressHook h) { m_pressHook = std::move(h); }
     // Ağı değiştirir ama kamera sınırlarını korur (oynatma sırasında)
     void replaceMesh(const Mesh &mesh);
     static constexpr QVector3D kMeshColor{0.75f, 0.775f, 0.80f};
@@ -200,6 +225,20 @@ protected:  // modelleme görünümü (ModelView) kamerayı ve seçimi kullanır
         ~Part() { vbo.destroy(); vao.destroy(); }
     };
     std::vector<std::unique_ptr<Part>> m_parts;
+    struct FaceTex {
+        Face face;
+        GLuint tex = 0;
+        QSize size;
+        bool dirty = true;
+    };
+    std::vector<FaceTex> m_faces;
+    std::vector<GLuint> m_deadTex;
+    std::unique_ptr<QOpenGLShaderProgram> m_faceProg;
+    void paintFaces(const QMatrix4x4 &mvp, const QMatrix4x4 &view);
+    PressHook m_pressHook;
+    bool m_hooked = false, m_hand = false, m_anchored = false;
+    QVector3D m_anchor;
+    std::pair<QVector3D, QVector3D> rayAt(const QPointF &screen) const;
     bool m_toolDirty = false;
     int m_toolVertexCount = 0;
     QOpenGLVertexArrayObject m_toolVao;

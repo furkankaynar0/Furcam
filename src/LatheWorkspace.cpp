@@ -10,7 +10,8 @@
 #include "DxfNotice.h"
 #include "LatheDialogs.h"
 #include "Lathe3D.h"
-#include "MachineModel.h"
+#include "LatheSim.h"
+#include "MachineStage.h"
 #include "Viewer.h"
 #include "RibbonIcons.h"
 #include "Art.h"
@@ -77,9 +78,6 @@
 
 using namespace lathe;
 
-struct LatheMachineHolder {
-    machine::LatheMachine m;
-};
 namespace {
 QLabel *infoBox() {
     auto *l = new QLabel;
@@ -584,7 +582,13 @@ LatheWorkspace::LatheWorkspace(QWidget *parent) : QWidget(parent) {
         m_simTimer = new QTimer(this);
         m_simTimer->setInterval(40);
         connect(m_simTimer, &QTimer::timeout, this, [this] {
-            const int step = std::array<int, 4>{1, 2, 6, 20}[std::clamp(m_simSpeed->currentIndex(), 0, 3)];
+            double pace = std::array<int, 4>{1, 2, 6, 20}[std::clamp(m_simSpeed->currentIndex(), 0, 3)];
+            const bool single = machineView() && m_stage && m_stage->attached() && m_stage->single();
+            if (machineView() && m_stage && m_stage->attached()) pace *= m_stage->feedFactor();  // kumandadaki ilerleme düğmesi
+            m_stepRest += single ? std::min(1.0, pace) : pace;
+            const int step = int(m_stepRest);
+            m_stepRest -= step;
+            if (step < 1) return;
             m_chuckSpin = std::fmod(m_chuckSpin + 37.0, 360.0);  // görsel ayna / tahrikli takım dönüşü
             m_liveSpin = std::fmod(m_liveSpin + 53.0, 360.0);
             const int v = m_simSlider->value() + step;
@@ -601,15 +605,21 @@ LatheWorkspace::LatheWorkspace(QWidget *parent) : QWidget(parent) {
                 setPlayIcon(m_playBtn, false);
             } else
                 m_simSlider->setValue(v);
+            if (single && m_simTimer->isActive() && stageLine() != m_stageLine) {  // tek blok: satır bitti
+                m_simTimer->stop();
+                setPlayIcon(m_playBtn, false);
+            }
+            if (!m_simTimer->isActive()) stagePlaying(false);
         });
         connect(m_simSlider, &QSlider::valueChanged, this, [this](int v) { m_pullStep = 0; simSeek(v); });
         connect(m_playBtn, &QToolButton::clicked, this, [this] {
             if (!m_simOn) startSimulation();
-            if (m_simTimer->isActive()) { m_simTimer->stop(); setPlayIcon(m_playBtn, false); }
+            if (m_simTimer->isActive()) { m_simTimer->stop(); setPlayIcon(m_playBtn, false); stagePlaying(false); }
             else {
                 if (m_simSlider->value() >= m_simSlider->maximum()) m_simSlider->setValue(0);
                 m_simTimer->start();
                 setPlayIcon(m_playBtn, true);
+                stagePlaying(true);
             }
         });
         connect(startBtn, &QToolButton::clicked, this, [this] { if (!m_simOn) startSimulation(); m_simSlider->setValue(0); });
@@ -2373,6 +2383,10 @@ void LatheWorkspace::demo(double frac) {
         startSimulation();
         if (m_pullAt > 0) showBarPull(qEnvironmentVariableIntValue("FURCAM_LATHE_PULL"));
         else m_simSlider->setValue(int(frac * m_simSlider->maximum()));
+        // Ekran görüntüsü: FURCAM_STAGE=0-2 tezgah görünümü, FURCAM_PRESS=tuş,tuş kumandaya basar
+        if (m_stage && qEnvironmentVariableIsSet("FURCAM_STAGE")) setStageView(qEnvironmentVariableIntValue("FURCAM_STAGE"));
+        if (m_stage)
+            for (const QString &c : qEnvironmentVariable("FURCAM_PRESS").split(QLatin1Char(','), Qt::SkipEmptyParts)) m_stage->control().press(c);
     }
 }
 
@@ -2429,6 +2443,8 @@ void LatheWorkspace::updateMachine3D() {
     if (!machineView()) {
         m_machineHits.clear();
         if (m_machineShown) {
+            if (m_stage) m_stage->detach();
+            m_stageModes->hide();
             m_view3d->setParts({});
             m_machineShown = false;
             m_machine3d.reset();
@@ -2442,7 +2458,9 @@ void LatheWorkspace::updateMachine3D() {
     if (!m_machineShown) {
         m_machine3d = std::make_shared<LatheMachineHolder>();
         m_machine3d->m = machine::buildLathe(m_job.stock, m_job.tools, st);
-        m_view3d->setParts(m_machine3d->m.parts);
+        buildStage();
+        if (m_stage->ok()) m_stage->attach(m_machine3d->m.parts);
+        else m_view3d->setParts(m_machine3d->m.parts);
         {
             const float x0 = float(m_job.stock.faceAllow - m_job.stock.length - 169);
             Viewer::Real R;
@@ -2450,10 +2468,6 @@ void LatheWorkspace::updateMachine3D() {
             R.envMin = QVector3D(x0, -640, -520), R.envMax = QVector3D(x0 + 1700, 728, 760);
             m_view3d->setReal(R);
         }
-        m_view3d->setPartShadow(machine::LatheMachine::Cabin, false);
-        m_view3d->setPartHide(machine::LatheMachine::Bed, true, true);
-        m_view3d->setPartHide(machine::LatheMachine::Carriage, true, true);
-        m_view3d->setPartHide(machine::LatheMachine::TurretBody, true, true);
         m_view3d->setPartLiquid(machine::LatheMachine::Coolant, true);
         if (m_simTool) m_view3d->setPartMesh(machine::LatheMachine::Coolant, machine::latheCoolant(*m_simTool));
         m_view3d->setFitBox(m_machine3d->m.fit);
@@ -2466,19 +2480,21 @@ void LatheWorkspace::updateMachine3D() {
         m_view3d->fitAll();
         m_machineShown = true;
         m_machineStation = st;
+        if (m_stage->attached()) {
+            m_stageModes->show();
+            setStageView(m_stageView);
+        }
     } else if (st != m_machineStation) {
-        Mesh tu, lc, body;
-        machine::latheTurretMeshes(m_job.tools, st, tu, lc, body);
-        m_view3d->setPartMesh(machine::LatheMachine::TurretBody, body);
+        Mesh tu, lc;
+        machine::latheTurretMeshes(m_job.tools, st, tu, lc);
         m_view3d->setPartMesh(machine::LatheMachine::Turret, tu);
         m_view3d->setPartMesh(machine::LatheMachine::LiveCutter, lc);
         m_view3d->setPartMesh(machine::LatheMachine::Coolant, m_simTool ? machine::latheCoolant(*m_simTool) : Mesh());
         m_machineStation = st;
     }
-    const auto xf = machine::latheTransforms(m_machine3d->m, m_simZ, m_simR, chuckDeg(), m_liveSpin, m_simTool);
-    for (int i = 0; i < int(xf.size()); ++i) m_view3d->setPartTransform(i, xf[size_t(i)]);
+    placeStage(m_simZ, m_simR);
+    syncStage(false);
     m_view3d->setPartVisible(machine::LatheMachine::Turret, m_simTool != nullptr);
-    m_view3d->setPartVisible(machine::LatheMachine::TurretBody, m_simTool != nullptr);
     m_view3d->setPartVisible(machine::LatheMachine::LiveCutter, m_simTool && m_simTool->isLive());
     {  // soğutma: işlemde açıksa ve takım keserken akar
         bool flow = false;

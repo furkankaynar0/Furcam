@@ -343,6 +343,24 @@ private:
     std::shared_ptr<struct LatheMachineHolder> m_machine3d;
     int m_machineStation = -2;
     bool m_machineShown = false;
+    // SMEC gövdesi ve Fanuc kumanda (LatheStage.cpp)
+    class MachineStage *m_stage = nullptr;
+    class ModeBar *m_stageModes = nullptr;
+    QToolButton *m_stageBtn[3] = {};
+    class QCheckBox *m_stageDoor = nullptr;
+    int m_stageView = 0;         // 0 çalışma alanı, 1 tüm tezgah, 2 kumanda
+    int m_stageLine = -1;        // tek blok: başlanan satır
+    double m_stepRest = 0;       // ilerleme düğmesinden kalan kesirli adım
+    qint64 m_stageSynced = -1000;
+    void buildStage();
+    void setStageView(int v);
+    void placeStage(double z, double r);
+    void readStageProgram();
+    int stageLine() const;       // o anki NC satırı; bilinmiyorsa -1
+    double stageFraction() const;
+    QVector3D stagePoint() const;
+    void syncStage(bool force);
+    void stagePlaying(bool on);
     double m_chuckSpin = 0, m_liveSpin = 0;
     bool machineView() const;
     double chuckDeg() const;

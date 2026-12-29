@@ -6,7 +6,8 @@
 #include "RotarySim.h"
 // Simülasyon oynatma: takım + tutucu yol boyunca hareket eder, ham parça kademeli işlenir.
 #include "MainWindow.h"
-#include "MillMachine.h"
+#include "MachineStage.h"
+#include "MillSim.h"
 #include "Checks.h"
 #include "Simulation.h"
 #include "SimUi.h"
@@ -37,10 +38,6 @@
 namespace {
 constexpr int kSliderMax = 10000;
 }
-
-struct MillMachineHolder {
-    machine::MillMachine m;
-};
 
 // Simülasyonda güncel işlemin hareketleri (G54'e göre): sıra, tip, X Y Z, ilerleme yüzdesi
 class SimMovesModel : public QAbstractTableModel {
@@ -131,11 +128,13 @@ void MainWindow::buildSimBar() {
 
     // 3B ekranın üstünde görünüm seçimi
     m_simModes = new ModeBar(m_viewer);
-    m_simMachineBtn = m_simModes->add(QStringLiteral("Tezgah"), QStringLiteral("Tezgah görünümü: Wellon VMC 1160 tabla, kızak, kolon, kafa, mengene ve Akko BT40 tutucu.\n"
+    m_simMachineBtn = m_simModes->add(QStringLiteral("Tezgah"), QStringLiteral("Tezgah görünümü: Wellon VMC 1160 tabla, kolon, kafa, takım magazini, mengene ve Akko BT40 tutucu.\n"
                                                                                "Tutucu / iş mili / kafa ile mengene ve tabla çarpışması, strok sınırları kontrol edilir."));
-    m_simMachineBtn->setChecked(QSettings().value(QStringLiteral("sim/machine"), true).toBool());
-    QToolButton *toolBtn = m_simModes->add(QStringLiteral("Takım"), QStringLiteral("Tezgah gizlenir, yalnız parça ve takım görünür"));
-    toolBtn->setChecked(!m_simMachineBtn->isChecked());
+    m_simWholeBtn = m_simModes->add(QStringLiteral("Tüm tezgah"), QStringLiteral("Wellon VMC 1160'ın tamamı: kabin, kapılar ve M80 kumanda. Kabin durur, tabla ve kafa yürür."));
+    m_simPanelBtn = m_simModes->add(QStringLiteral("Kumanda"), QStringLiteral("M80 kumandaya yaklaşır: ekranda program satırı ve koordinatlar yürür, tuşlara basılabilir.\n"
+                                                                              "Elle hareket ve MDI yalnız tezgahı yürütür, malzeme kesmez."));
+    m_simToolBtn = m_simModes->add(QStringLiteral("Takım"), QStringLiteral("Tezgah gizlenir, yalnız parça ve takım görünür"));
+    m_simViewMode = !QSettings().value(QStringLiteral("sim/machine"), true).toBool() ? 3 : std::clamp(QSettings().value(QStringLiteral("sim/view"), 0).toInt(), 0, 2);
     m_simSectionBtn = m_simModes->add(QStringLiteral("Kesit"), QStringLiteral("Kesit görünümü: parça bir düzlemle kesilir, kesilen yüz renkli görünür"));
     m_simResultBtn = m_simModes->add(QStringLiteral("Kalan talaş"), QStringLiteral("Sona gider ve sonucu renkli gösterir: oyma kırmızı, kalan malzeme mavi"));
     m_simFineBtn = m_simModes->add(QStringLiteral("Hassas bölge"), QStringLiteral("Parçada bir yere tıklayın: yalnız o bölge yüzde birlik ızgarayla yeniden kesilir.\n"
@@ -191,11 +190,17 @@ void MainWindow::buildSimBar() {
     vl->addWidget(m_simVise);
     m_simModes->addPanel(viseBox);
     connect(m_simVise, &QCheckBox::toggled, this, &MainWindow::setFixtureShown);
-    connect(m_simMachineBtn, &QToolButton::toggled, viseBox, [this, viseBox](bool on) {
-        viseBox->setVisible(on);
-        m_simModes->place();
-    });
-    viseBox->setVisible(m_simMachineBtn->isChecked());
+    m_simDoor = new QCheckBox(QStringLiteral("Kapı açık"));
+    makeSwitch(m_simDoor);
+    m_simDoor->setFocusPolicy(Qt::NoFocus);
+    m_simDoor->setChecked(true);
+    m_simDoor->setToolTip(QStringLiteral("Tezgahın kapılarını açar, kapatır"));
+    auto *doorBox = new QWidget;
+    auto *dl = new QHBoxLayout(doorBox);
+    dl->setContentsMargins(10, 0, 8, 0);
+    dl->addWidget(m_simDoor);
+    m_simModes->addPanel(doorBox);
+    connect(m_simDoor, &QCheckBox::toggled, this, [this](bool on) { if (m_stage) m_stage->setDoor(on); });
     m_simPath = new QCheckBox(QStringLiteral("Takım yolu"));
     makeSwitch(m_simPath);
     m_simPath->setFocusPolicy(Qt::NoFocus);
@@ -212,12 +217,9 @@ void MainWindow::buildSimBar() {
     });
     m_simModes->addPanel(secPanel);
     secPanel->hide();
-    connect(toolBtn, &QToolButton::clicked, this, [this, toolBtn] {
-        toolBtn->setChecked(true);
-        m_simMachineBtn->setChecked(false);
-    });
-    connect(m_simMachineBtn, &QToolButton::clicked, this, [this] { m_simMachineBtn->setChecked(true); });
-    connect(m_simMachineBtn, &QToolButton::toggled, toolBtn, [toolBtn](bool on) { toolBtn->setChecked(!on); });
+    int mode = 0;
+    for (QToolButton *b : {m_simMachineBtn, m_simWholeBtn, m_simPanelBtn, m_simToolBtn}) connect(b, &QToolButton::clicked, this, [this, k = mode++] { simSetView(k); });
+    simSetView(m_simViewMode);
     connect(m_simSectionBtn, &QToolButton::clicked, this, [this](bool on) { m_secAxis->setCurrentIndex(on ? 2 : 0); });
     connect(m_secAxis, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, secPanel](int i) {
         m_simSectionBtn->setChecked(i > 0);
@@ -262,11 +264,6 @@ void MainWindow::buildSimBar() {
     m_movesDock->setWidget(m_movesView);
     addDockWidget(Qt::BottomDockWidgetArea, m_movesDock);
     m_movesDock->hide();
-    connect(m_simMachineBtn, &QToolButton::toggled, this, [this](bool on) {
-        QSettings().setValue(QStringLiteral("sim/machine"), on);
-        simApplyMachine(on);
-        if (m_player) simSeek(m_player->position(), false);
-    });
     m_simBar->hide();
 
     m_simClock = new QElapsedTimer;
@@ -443,7 +440,7 @@ void MainWindow::onSimulate(bool uptoSelected) {
     m_simBar->show();
     m_simModes->show();
     simBuildMachine();
-    if (m_simMachineBtn->isChecked()) simApplyMachine(true);
+    if (simMachineOn()) simApplyMachine(true);
     simSeek(0, true);
     if (m_player->totalLength() <= 0) {
         statusBar()->showMessage(QStringLiteral("Simüle edilecek takım yolu yok."), 5000);
@@ -455,6 +452,12 @@ void MainWindow::onSimulate(bool uptoSelected) {
 void MainWindow::simSetPlaying(bool on) {
     m_simPlaying = on && m_player;
     if (m_simPlayBtn) setPlayIcon(m_simPlayBtn, m_simPlaying);
+    if (m_simMachine) m_simMachine->stopAt = m_simPlaying ? simBlockEnd() : -1;
+    if (m_stage && m_stage->attached()) {
+        if (m_simPlaying && m_stage->control().manual()) simSeek(m_player->position(), false);  // elle hareketten programın yerine
+        m_stage->setRunning(m_simPlaying);
+        simSyncStage(true);
+    }
     if (m_simPlaying) {
         if (!m_simClock->isValid()) m_simClock->start();
         m_simLastTick = m_simClock->elapsed();
@@ -476,7 +479,14 @@ void MainWindow::simTick() {
     m_simSpin = std::fmod(m_simSpin + dt * (m_player->currentRapid() ? 0.0 : 1440.0), 360.0);  // görsel iş mili dönüşü (derece)
     double speed = m_simSpeed->currentData().toDouble();
     if (m_player->currentRapid()) speed *= 4;  // hızlı hareketler (G00) daha çabuk geçer
+    else if (m_stage && m_stage->attached()) speed *= m_stage->feedFactor();  // kumandadaki ilerleme düğmesi
     double s = m_player->position() + speed * dt;
+    if (m_simMachine && m_simMachine->stopAt >= 0 && s >= m_simMachine->stopAt && m_simMachine->stopAt < m_player->totalLength() - 1e-6) {
+        const double e = m_simMachine->stopAt;  // tek blok: satırın sonunda durur
+        simSetPlaying(false);
+        simSeek(e, true);
+        return;
+    }
     if (m_simStopOp && m_simStopOp->isChecked()) {
         const double e = m_player->opEnd(m_player->currentOpIndex());
         if (e >= 0 && m_player->position() < e - 1e-6 && s >= e - 1e-6 && e < m_player->totalLength() - 1e-6) {
@@ -511,13 +521,9 @@ void MainWindow::simSeek(double s, bool forceMesh) {
         m_viewer->setToolTransform(spin);
     }
     if (m_simMachine && m_viewer->partCount() > 0 && t) {
-        const auto xf = machine::millTransforms(m_simMachine->m, m_player->toolPosition(), toolGaugeLength(*t));
-        for (int i = 0; i < int(xf.size()); ++i) m_viewer->setPartTransform(i, xf[size_t(i)]);
+        simPlaceMachine(m_player->toolPosition());
+        simSyncStage(forceMesh);
         // soğutma: işlemde açıksa ve takım keserken akar
-        if (const double g = toolGaugeLength(*t); std::abs(g - m_simGauge) > 0.01) {
-            m_viewer->setPartMesh(machine::MillMachine::Coolant, machine::millCoolant(g));
-            m_simGauge = g;
-        }
         const int oi = m_player->currentOpIndex();
         const int op = oi >= 0 && oi < int(m_simOpMap.size()) ? m_simOpMap[size_t(oi)] : -1;
         m_viewer->setPartVisible(machine::MillMachine::Coolant, op >= 0 && op < int(m_ops.size()) && m_ops[size_t(op)].p.coolant && !m_player->currentRapid());
@@ -560,7 +566,7 @@ void MainWindow::simUpdateUi() {
     }
     SimCard::State state = SimCard::Plain;
     QString title = QStringLiteral("Simülasyon");
-    if (m_simMachine && t && m_simMachineBtn->isChecked()) {
+    if (m_simMachine && t && simMachineOn()) {
         const QStringList hits = machine::millHits(m_simMachine->m, p, *t);
         rows.push_back({QStringLiteral("Tutucu"), QString::fromLatin1(akkoHolderFor(*t).code)});
         if (m_setups[size_t(m_setup)].fixture.hidden) rows.push_back({QStringLiteral("Mengene"), QStringLiteral("Kapalı, kontrol edilmiyor")});
@@ -607,14 +613,15 @@ void MainWindow::setFixtureShown(bool on) {
     if (on && f.kind == machine::Fixture::None) f.kind = machine::Fixture::Auto;
     if (!m_player || !m_simMachine) return;
     simBuildMachine();
-    if (m_simMachineBtn->isChecked()) simApplyMachine(true, true);
+    if (simMachineOn()) simApplyMachine(true, true);
     simSeek(m_player->position(), false);
 }
 
 void MainWindow::simApplyMachine(bool on, bool keepView) {
     if (on && m_simMachine) {
-        std::vector<Mesh> parts = m_simMachine->m.parts;
-        m_viewer->setParts(std::move(parts));
+        simBuildStage();
+        if (m_stage->ok()) m_stage->attach(m_simMachine->m.parts);
+        else m_viewer->setParts(m_simMachine->m.parts);
         {
             Viewer::Real R;
             const Bounds sb = context().stock;
@@ -623,14 +630,20 @@ void MainWindow::simApplyMachine(bool on, bool keepView) {
             R.envMin = c + QVector3D(-1290, -800, -330), R.envMax = c + QVector3D(1290, 640, 1180);
             m_viewer->setReal(R);
         }
-        m_viewer->setPartShadow(machine::MillMachine::Cabin, false);
-        m_viewer->setPartHide(machine::MillMachine::Column, true, false);
-        m_viewer->setPartHide(machine::MillMachine::Frame, false, true);
-        m_viewer->setPartHide(machine::MillMachine::Saddle, false, true);
         m_viewer->setPartLiquid(machine::MillMachine::Coolant, true);
         m_simGauge = -1;
         m_viewer->setFitBox(m_simMachine->m.fit);
+        if (m_stage->attached() && m_player) {
+            simPlaceMachine(m_player->toolPosition());
+            if (!keepView) {
+                simShowStage();
+                return;
+            }
+            m_stage->setView(MachineStage::View(m_simViewMode), false);
+            if (m_simViewMode != 0) simReadProgram();
+        }
     } else {
+        if (m_stage) m_stage->detach();
         m_viewer->setParts({});
         m_viewer->setFitBox(Bounds());
     }
@@ -727,6 +740,7 @@ void MainWindow::simFineAt(const QVector3D &p) {
     m_simFineShown = true;
     m_simFinePoint = p;
     m_simResultBtn->setChecked(false);
+    if (m_stage) m_stage->detach();
     m_viewer->setParts({});
     m_viewer->setToolMesh(Mesh());
     m_viewer->setOverlay({});  // yol çizgileri ince izleri örter
@@ -754,7 +768,7 @@ void MainWindow::simFineReset() {
     if (m_simFineBtn && !m_simRunning) m_simFineBtn->setChecked(false);
     if (!m_simFineShown) return;
     m_simFineShown = false;
-    if (m_simMachineBtn->isChecked()) simApplyMachine(true, true);
+    if (simMachineOn()) simApplyMachine(true, true);
     else m_viewer->setFitBox(Bounds());
     m_simShownTool = nullptr;  // takım yeniden çizilir
     m_viewer->replaceMesh(m_player->stockMesh());
@@ -787,6 +801,7 @@ void MainWindow::simClose() {
     }
     m_viewer->setToolMesh(Mesh());
     m_viewer->setToolTransform(QMatrix4x4());
+    if (m_stage) m_stage->detach();
     if (m_viewer->partCount() > 0) {
         m_viewer->setParts({});
         m_viewer->setFitBox(Bounds());
@@ -807,6 +822,10 @@ void MainWindow::simulateDemo(double fraction) {
     if (!m_player) return;
     simSetPlaying(false);
     simSeek(m_player->totalLength() * std::clamp(fraction, 0.0, 1.0), true);
+    // Ekran görüntüsü: FURCAM_STAGE=0-3 tezgah görünümü, FURCAM_PRESS=tuş,tuş kumandaya basar
+    if (qEnvironmentVariableIsSet("FURCAM_STAGE")) simSetView(qEnvironmentVariableIntValue("FURCAM_STAGE"));
+    if (m_stage)
+        for (const QString &c : qEnvironmentVariable("FURCAM_PRESS").split(QLatin1Char(','), Qt::SkipEmptyParts)) m_stage->control().press(c);
     // Ekran görüntüsü: FURCAM_SIMSEC=<eksen 1-3> kesit, FURCAM_SIMMOVES=1 hareket listesi
     if (const int ax = qEnvironmentVariableIntValue("FURCAM_SIMSEC"); ax > 0 && m_secAxis) m_secAxis->setCurrentIndex(std::min(ax, 3));
     if (qEnvironmentVariableIsSet("FURCAM_SIMMOVES") && m_movesDock) {

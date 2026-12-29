@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets Network)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets Network Qml)
 
 # Clipper2: 2D poligon ofset ve kesişim (cep, kontur, kaba işleme)
 include(FetchContent)
@@ -55,6 +55,8 @@ add_library(furcamcore STATIC
   src/JobArchive.cpp
   src/ZipFile.cpp
   src/NcReader.cpp
+  src/NcTrack.cpp
+  src/NcTrack.h
   src/PathFit.cpp
   src/Simulation.cpp
   src/RotarySim.cpp
@@ -64,6 +66,8 @@ add_library(furcamcore STATIC
   src/MachineParts.cpp
   src/MachineModel.cpp
   src/MachineModel.h
+  src/MachineBody.cpp
+  src/MachineBody.h
   src/MillMachine.h
   src/ProjectIO.cpp
   src/CadImport.cpp
@@ -222,6 +226,8 @@ add_library(furcamui STATIC
   src/MainWindowSetup.cpp
   src/MainWindowRibbon.cpp
   src/MainWindowSim.cpp
+  src/MainWindowStage.cpp
+  src/MillSim.h
   src/MainWindowProject.cpp
   src/MainWindowModel.cpp
   src/MainWindowRevise.cpp
@@ -255,6 +261,10 @@ add_library(furcamui STATIC
   src/DialogUndo.cpp
   src/DialogUndo.h
   src/DialogCheck.h
+  src/MachineControl.cpp
+  src/MachineControl.h
+  src/MachineStage.cpp
+  src/MachineStage.h
   src/SimUi.cpp
   src/SimUi.h
   src/NcPanel.cpp
@@ -298,6 +308,8 @@ add_library(furcamui STATIC
   src/OpPictures.cpp
   src/OpPictures.h
   src/LatheWorkspace.cpp
+  src/LatheStage.cpp
+  src/LatheSim.h
   src/LatheWorkspace.h
   src/LatheDialogs.cpp
   src/LatheDialogs.h
@@ -317,13 +329,13 @@ add_library(furcamui STATIC
   src/ToolLibraryDialog.h
   src/OperationDialog.h
 )
-target_link_libraries(furcamui PUBLIC furcamcore Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Network)
+target_link_libraries(furcamui PUBLIC furcamcore Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Network Qt6::Qml)
 target_compile_definitions(furcamui PUBLIC FURCAM_VERSION="${PROJECT_VERSION}")
 
 # Programlar: tek kurulum hepsini kurar (installer/FurCAM.iss)
-add_executable(FurCamFreze WIN32 src/main.cpp resources/furcam.qrc resources/kaplama.qrc)
-add_executable(FurCamTorna WIN32 src/TornaMain.cpp resources/furcam.qrc resources/kaplama.qrc)
-add_executable(FurCamTel WIN32 src/TelMain.cpp resources/furcam.qrc resources/kaplama.qrc)
+add_executable(FurCamFreze WIN32 src/main.cpp resources/furcam.qrc resources/kaplama.qrc resources/tezgah-freze.qrc)
+add_executable(FurCamTorna WIN32 src/TornaMain.cpp resources/furcam.qrc resources/kaplama.qrc resources/tezgah-torna.qrc)
+add_executable(FurCamTel WIN32 src/TelMain.cpp resources/furcam.qrc resources/kaplama.qrc resources/tezgah-tel.qrc)
 # Gömülü koşul tablosu: dosya varsa programa girer. Depo ve sürümler herkese açıkken dosya depoya KONMAZ (.gitignore).
 if(EXISTS ${CMAKE_SOURCE_DIR}/resources/ozel/tel-kosul-sodick.csv)
   qt_add_resources(FurCamTel ozel PREFIX /ozel BASE resources/ozel FILES resources/ozel/tel-kosul-sodick.csv)
@@ -377,6 +389,10 @@ add_executable(furcam_model_tests tests/test_model.cpp)
 target_link_libraries(furcam_model_tests PRIVATE furcamcore)
 target_compile_definitions(furcam_model_tests PRIVATE FURCAM_TEST_FONT="${CMAKE_CURRENT_SOURCE_DIR}/resources/yazi/FurCamSans-Regular.ttf")
 add_test(NAME furcam_model_tests COMMAND furcam_model_tests)
+# Tezgah gövdeleri ve kumandalar
+add_executable(furcam_machine_tests tests/test_machine.cpp resources/tezgah-freze.qrc resources/tezgah-torna.qrc resources/tezgah-tel.qrc)
+target_link_libraries(furcam_machine_tests PRIVATE furcamui)
+add_test(NAME furcam_machine_tests COMMAND furcam_machine_tests)
 
 install(TARGETS FurCam FurCamFreze FurCamTorna FurCamTel RUNTIME DESTINATION .)
 

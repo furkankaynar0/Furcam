@@ -1,0 +1,7 @@
+<!DOCTYPE RCC>
+<RCC version="1.0">
+  <qresource prefix="/">
+    <file>tezgah/kumanda.js</file>
+    <file>tezgah/smec.tzg</file>
+  </qresource>
+</RCC>

@@ -7595,9 +7595,12 @@ static void testMachineSim() {
     Tool ts = t;
     ts.stickout = 12; ts.fluteLength = 8;
     CHECK(!machine::millHits(mm, {0, 70, -35}, ts).filter(QStringLiteral("Tutucu – Mengene")).isEmpty());
-    const auto xf = machine::millTransforms(mm, {10, 20, 30}, 110);
-    CHECK(near(xf[machine::MillMachine::Head].map(QVector3D()).z(), 140, 1e-4));
-    CHECK(near(xf[machine::MillMachine::Saddle].map(QVector3D()).y(), mm.tableCenter.y(), 1e-4));
+    const auto xf = machine::millGroups(mm, {10, 20, 30}, 110);
+    CHECK(near(xf["head"].map(QVector3D(0, 0, 1160)).z(), 140, 1e-3));  // burun = uç + mastar boyu
+    CHECK(near(xf["head"].map(QVector3D()).x(), 10, 1e-4));
+    CHECK(near(xf["saddle"].map(QVector3D()).y(), mm.tableCenter.y(), 1e-4) && near(xf["saddle"].map(QVector3D()).x(), 10, 1e-4));
+    CHECK(near(xf["table"].map(QVector3D(0, 0, 900)).z(), mm.tableTop, 1e-3));
+    CHECK(near(machine::millTransforms(mm, {10, 20, 30}, 110)[machine::MillMachine::Coolant].map(QVector3D()).z(), 140, 1e-4));
 
     // torna
     lathe::Job job;
@@ -7611,11 +7614,17 @@ static void testMachineSim() {
     for (size_t i = 0; i < job.ops.size(); ++i) CHECK(lathe::compute(job.ops[i], job, int(i)));
     const machine::LatheMachine lm = machine::buildLathe(job.stock, job.tools, job.ops[3].p.station);
     for (const Mesh &p : lm.parts) CHECK(p.vnormals.size() == p.triangles.size() * 3);
-    CHECK(!lm.parts[machine::LatheMachine::Body].triangles.empty() && !lm.parts[machine::LatheMachine::Turret].triangles.empty());
+    CHECK(!lm.parts[machine::LatheMachine::Chuck].triangles.empty() && !lm.parts[machine::LatheMachine::Turret].triangles.empty());
     const lathe::Tool *od = job.tool(job.ops[3].p.station);
     CHECK(od != nullptr);
     if (od) {
         CHECK(machine::latheHits(lm, *od, 0, 30).isEmpty());
+        // Gövde: ayna yüzü yerinde, taret kızağı uçla aynı yöne aynı kadar yürür
+        const auto g0 = machine::latheGroups(lm, 0, 30, od), g1 = machine::latheGroups(lm, -10, 50, od);
+        CHECK(near(g0["base"].map(QVector3D(1064, 640, 1021)).x(), lm.chuckFace, 1e-3) && near(g0["base"].map(QVector3D(1064, 640, 1021)).z(), 0, 1e-3));
+        const QVector3D step = g1["cx"].map(QVector3D()) - g0["cx"].map(QVector3D());
+        CHECK(near(step.x(), -10, 1e-3) && near(std::hypot(step.y(), step.z()), 20, 1e-3) && near(step.y(), step.z(), 1e-3));
+        CHECK(near((g1["cz"].map(QVector3D()) - g0["cz"].map(QVector3D())).length(), 10, 1e-3));
         CHECK(machine::latheHits(lm, *od, -40, 28).isEmpty());
         CHECK(!machine::latheHits(lm, *od, job.stock.chuckZ() - 4, 30).isEmpty());
         const Mesh ts3 = machine::latheToolSolid(*od);
