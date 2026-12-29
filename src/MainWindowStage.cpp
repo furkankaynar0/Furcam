@@ -81,6 +81,9 @@ void MainWindow::simShowStage() {
     if (!m_stage || !m_stage->attached()) return;
     if (m_simViewMode != 0) simReadProgram();
     simPlaceMachine(m_player->toolPosition());
+    // Divizör tablanın sağında durur; bağlanan parça ya da mengene oraya uzanıyorsa sökülmüş sayılır
+    const float right = std::max(context().stock.max.x(), m_simMachine->m.parts[machine::MillMachine::Clamping].bounds().max.x());
+    m_stage->setShown(QStringLiteral("divizor"), !m_stock.rotary && right < m_simMachine->m.tableCenter.x() + 325);
     m_viewer->clearAnchor();
     Bounds fit = m_simMachine->m.fit;
     if (m_simViewMode != 0) {

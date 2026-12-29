@@ -25,6 +25,7 @@ public:
     void move(const QString &group, const QMatrix4x4 &m);
     QVector3D groupOrigin(const QString &group) const { return m_groups.value(group).map(QVector3D()); }
     void hide(const QString &group, bool fromBack, bool fromBelow, bool fromLeft = false);  // yalnız çalışma alanı görünümünde
+    void setShown(const QString &group, bool on);  // tezgahtan sökülebilen parça
     void setView(View v, bool fly = true);
     View view() const { return m_mode; }
     void setDoor(bool open);
@@ -62,6 +63,7 @@ private:
     QHash<QString, QMatrix4x4> m_groups;
     struct Hide { bool back = false, below = false, left = false; };
     QHash<QString, Hide> m_hide;
+    QStringList m_off;
     std::vector<std::vector<MachineControl::Region>> m_regions;  // yüz sırası
     QString m_id, m_sig, m_lampKey, m_pressed;
     int m_seen = -1, m_flash = 0;

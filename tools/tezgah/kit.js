@@ -5,7 +5,7 @@ import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeom
 
 const std = (c, r, m = 0, o = {}) => new T.MeshStandardMaterial({ color: c, roughness: r, metalness: m, ...o });
 export const mat = {
-  white: std(0xd3d7d5, .42), cream: std(0xd3cfc0, .48), char: std(0x25272b, .42), sgrey: std(0x33363c, .45), olive: std(0x6b6749, .5), grey: std(0x98a1a8, .42), lgrey: std(0xb9bec1, .48),
+  white: std(0xd3d7d5, .42), cream: std(0xd3cfc0, .48), char: std(0x25272b, .42), sgrey: std(0x33363c, .45), taupe: std(0x5a544a, .42, .2), ivory: std(0xb9b5a4, .5), olive: std(0x6b6749, .5), grey: std(0x98a1a8, .42), lgrey: std(0xb9bec1, .48),
   dark: std(0x2b2f35, .5), navy: std(0x23272f, .42), black: std(0x121315, .55), silver: std(0x5d6469, .42, .15), bronze: std(0x5a482a, .4, .85), rust: std(0x46311f, .6, .4), brown: std(0x3d2b24, .55, .3), slate: std(0x43474a, .5), ochre: std(0x5f4820, .45, .25), rubber: std(0x0c0c0d, .85),
   cast: std(0x4b5258, .6), castL: std(0x7d858b, .55), blue: std(0x55658c, .42), red: std(0xc01f2a, .4),
   steel: std(0xc3c7ca, .3, .95), ground: std(0xa9adb0, .42, .9), inox: std(0xb5b8b9, .36, .85), dsteel: std(0x5b6064, .4, .9),
@@ -65,6 +65,11 @@ export class Part {
   }
   cyl(m, ax, c, r, len, seg = 36, ch = Math.min(2, r * .15, len * .2)) { return this.rev(m, ax, c, [[0, 0], [r - ch, 0], [r, ch], [r, len - ch], [r - ch, len], [0, len]], seg); }
   tube(m, pts, r, seg = 60) { return this.add(m, new T.TubeGeometry(new T.CatmullRomCurve3(pts.map(p => new T.Vector3(...p)), false, 'centripetal'), seg, r, 10)); }
+  // Kabuk: aynı sayıda noktalı halkaların arası dolar
+  loft(m, R) {
+    const P = []; for (let j = 0; j + 1 < R.length; j++) for (let k = 0; k + 1 < R[j].length; k++) { const a = R[j][k], b = R[j][k + 1], c = R[j + 1][k + 1], d = R[j + 1][k]; P.push(...a, ...b, ...c, ...a, ...c, ...d); }
+    const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(P, 3)); g.setAttribute('uv', new T.Float32BufferAttribute(new Float32Array(P.length / 3 * 2), 2)); g.computeVertexNormals(); return this.add(m, toCreasedNormals(g, .5));
+  }
   coil(m, a, b, R, r, n) {
     const A = new T.Vector3(...a), B = new T.Vector3(...b), d = B.clone().sub(A), L = d.length(); d.normalize();
     const u = new T.Vector3(0, 1, 0).cross(d).normalize(), v = d.clone().cross(u), P = [];

@@ -208,6 +208,38 @@ std::vector<QVector3D> hits(const Set &a, const QVector3D &d, const Set &s) {
 struct Axis { float lo, hi; };
 }  // namespace clash
 
+// Freze: kızak Y'de, tabla ve divizör X Y'de, kafa Z'de yürür. Kafanın divizöre çarpması tezgahta da olur, aranmaz
+static void testMillClash() {
+    const auto b = machine::body("wellon");
+    int bad = 0;
+    for (float door : {0.0f, 1.0f}) {
+        const auto g = [&](const char *n) { return clash::gather(*b, n, door); };
+        const clash::Set base = g("base"), column = g("column"), saddle = g("saddle"), table = g("table"), div = g("divizor"), head = g("head");
+        const auto look = [&](const char *what, const clash::Set &a, const QVector3D &d, const clash::Set &s) {
+            Bounds box;
+            int n = 0;
+            for (const QVector3D &p : clash::hits(a, d, s)) box.expand(p), ++n;
+            if (!n) return;
+            ++bad;
+            std::printf("wellon iç içe: %s kapı %.0f kayma %.0f %.0f %.0f: %d yer, x %.0f..%.0f y %.0f..%.0f z %.0f..%.0f\n", what, double(door), double(d.x()), double(d.y()), double(d.z()), n, double(box.min.x()), double(box.max.x()), double(box.min.y()), double(box.max.y()), double(box.min.z()), double(box.max.z()));
+        };
+        for (float y : {-300.0f, 0.0f, 300.0f}) {
+            look("kızak - gövde", saddle, {0, y, 0}, base);
+            look("kızak - kolon", saddle, {0, y, 0}, column);
+            for (float x : {-550.0f, 0.0f, 550.0f}) {
+                const QVector3D d(x, y, 0);
+                look("tabla - gövde", table, d, base), look("tabla - kolon", table, d, column);
+                look("divizör - gövde", div, d, base), look("divizör - kolon", div, d, column);
+                if (y == 0) look("tabla - kızak", table, d, saddle);
+                for (float z : {-140.0f, 0.0f, 460.0f}) look("kafa - tabla", head, QVector3D(0, 0, z) - d, table);
+            }
+            for (float z : {-140.0f, 0.0f, 460.0f}) look("kafa - kızak", head, {0, -y, z}, saddle);
+        }
+        for (float z : {-140.0f, 0.0f, 150.0f, 300.0f, 460.0f}) look("kafa - gövde", head, {0, 0, z}, base), look("kafa - kolon", head, {0, 0, z}, column);
+    }
+    CHECK(bad == 0);
+}
+
 // allow: bilerek içinden geçilen yerler (alt kolun tank arkasındaki sızdırmazlığı), gövde ölçüsünde
 static void testClash(const char *id, bool table, clash::Axis X, clash::Axis Y, clash::Axis Z, float uv, const std::vector<Bounds> &allow) {
     const auto b = machine::body(id);
@@ -253,10 +285,11 @@ static void testClash(const char *id, bool table, clash::Axis X, clash::Axis Y, 
 int main(int argc, char **argv) {
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", "offscreen");
     QGuiApplication app(argc, argv);
-    testBody("wellon", {"base", "column", "saddle", "table", "head"}, MachineControl::Mill);
+    testBody("wellon", {"base", "column", "saddle", "table", "divizor", "head"}, MachineControl::Mill);
     testBody("smec", {"base", "bolme", "cz", "cx", "tail"}, MachineControl::Lathe);
     testBody("sodick", {"base", "tabla", "low", "up"}, MachineControl::Wire);
     testBody("fx30", {"base", "head", "low", "up"}, MachineControl::Wire);
+    testMillClash();
     // Alt kol tankın arkasından sızdırmazlığın içinden geçer
     const auto seal = [](float x, float dx, float y0, float y1) {
         Bounds w;

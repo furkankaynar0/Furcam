@@ -12,7 +12,7 @@
 namespace machine {
 
 struct BodyBase {
-    QString group;        // birlikte yürüyen parçalar: base, table, saddle, column, head / cz, cx, tail / tabla, head, low, up
+    QString group;        // birlikte yürüyen parçalar: base, table, divizor, saddle, column, head / cz, cx, tail / tabla, head, low, up
     QString act;          // basılabilen düğme: kumanda komutu
     bool cover = false;   // dış sac, kapı
     bool panel = false;   // kumanda

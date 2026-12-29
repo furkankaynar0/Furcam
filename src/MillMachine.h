@@ -62,7 +62,7 @@ MillMachine buildMill(const Bounds &stock, const Fixture &fixture = {});
 Mesh millCoolant(double gauge);
 // Takım ucu ve mastar boyuna göre parça dönüşümleri (Part sırasıyla)
 std::vector<QMatrix4x4> millTransforms(const MillMachine &m, const QVector3D &tip, double gauge);
-// Wellon gövdesinin birlikte yürüyen bölümleri: table, saddle, base, column, head
+// Wellon gövdesinin birlikte yürüyen bölümleri: table, divizor (4. eksen, tablada), saddle, base, column, head
 QHash<QString, QMatrix4x4> millGroups(const MillMachine &m, const QVector3D &tip, double gauge);
 // Tutucu / iş mili / kafa / kesici ile mengene ve tabla çarpışmaları, strok aşımları. Boş = sorun yok
 QStringList millHits(const MillMachine &m, const QVector3D &tip, const Tool &t);
