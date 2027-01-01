@@ -246,6 +246,7 @@ QString pictureName(Pic k) {
     case Pic::Undercut: return QStringLiteral("tersaci");
     case Pic::RotIndex: return QStringLiteral("cokyuz");
     case Pic::RotWrap: return QStringLiteral("sar");
+    case Pic::RotPocket: return QStringLiteral("dcep");
     case Pic::Trochoidal: return QStringLiteral("troko");
     default: return {};
     }
@@ -427,6 +428,7 @@ QIcon strategyIcon(Pic kind, int size) {
     case Pic::RotRough:
     case Pic::RotFinish:
     case Pic::RotIndex:
+    case Pic::RotPocket:
     case Pic::RotWrap: {
         // Yatay silindir (A ekseni X boyunca) + sağda dönüş oku
         auto ell = [&](double x, double y, double rx, double ry, bool acc = false) {
@@ -447,6 +449,9 @@ QIcon strategyIcon(Pic kind, int size) {
         } else if (kind == Pic::RotIndex) {
             rect(12, 10, 8, 6, true);
             line(16, 2, 16, 9, true);
+        } else if (kind == Pic::RotPocket) {
+            ell(17, 16, 6, 5);
+            ell(17, 16, 3.2, 2.4, true);
         } else {
             pline({{9, 18}, {12, 13}, {15, 18}, {18, 13}, {21, 18}, {24, 13}});
         }

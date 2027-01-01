@@ -1246,6 +1246,11 @@ void MainWindow::rotaryDemo(int style) {
             r.p.plungeFeed = cd.plungeFeed;
         }
         r.name = ty == OpType::RotaryRough ? QStringLiteral("Döner kaba") : QStringLiteral("Döner bitirme");
+        if (ty == OpType::RotaryRough && qEnvironmentVariableIsSet("FURCAM_ROTPOCKET")) {  // forma göre: 0 hepsi, 1 içler, 2 dış
+            r.p.rotRough = 1;
+            r.p.rotRegion = qEnvironmentVariableIntValue("FURCAM_ROTPOCKET");
+            r.name = QStringLiteral("Döner cep");
+        }
         // Tanıtım ayarları: FURCAM_ROTSTOCK=çap, FURCAM_ROTX="x0,x1" (model), FURCAM_ROTA="a0,a1"
         r.p.rotStockDia = qEnvironmentVariable("FURCAM_ROTSTOCK").toDouble();
         if (const QStringList xs = qEnvironmentVariable("FURCAM_ROTX").split(QLatin1Char(',')); xs.size() == 2) {

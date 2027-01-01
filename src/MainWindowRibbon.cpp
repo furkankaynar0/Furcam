@@ -623,6 +623,9 @@ void MainWindow::buildMenus() {
             };
             g->addCard(rotAct(strategyIcon(Pic::RotRough), QStringLiteral("Döner kaba"), QStringLiteral("Kütükten forma, A ekseni döndürülerek yarıçap katmanlarıyla kaba"),
                               [this] { onAddOperation(OpType::RotaryRough); }));
+            g->addCard(rotAct(strategyIcon(Pic::RotPocket), QStringLiteral("Döner cep"),
+                              QStringLiteral("Silindirdeki göz, cep ve kanallar (kesme topu, merdane) bölge bölge, kenara paralel: hepsi, yalnız içler ya da yalnız dış"),
+                              [this] { onAddOperation(OpType::RotaryRough, 1); }));
             g->addCard(rotAct(strategyIcon(Pic::RotFinish), QStringLiteral("Döner bitirme"), QStringLiteral("Sürekli A ile helis (ya da zikzak) bitirme"),
                               [this] { onAddOperation(OpType::RotaryFinish); }));
             g->addCard(rotAct(strategyIcon(Pic::RotIndex), QStringLiteral("Çok yüzlü 3+1"), QStringLiteral("Bir işlemi seçilen A açılarında (ör. 0/90/180/270) tekrarla"),

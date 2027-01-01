@@ -7958,6 +7958,238 @@ static void testAxis4() {
     }
 }
 
+// Açı x X ızgarasından silindirik parça: pt(x, açı) yüzey noktası, iki uç kapalı
+static Mesh rollerMeshP(double x0, double x1, int nX, int nA, const std::function<QVector3D(double, double)> &pt) {
+    constexpr double kTau = 6.28318530717958648;
+    Mesh m;
+    std::vector<QVector3D> v(size_t(nX + 1) * size_t(nA));
+    for (int k = 0; k < nA; ++k)
+        for (int i = 0; i <= nX; ++i) {
+            v[size_t(k) * size_t(nX + 1) + size_t(i)] = pt(x0 + (x1 - x0) * i / nX, kTau * k / nA);
+        }
+    auto at = [&](int k, int i) { return v[size_t(k % nA) * size_t(nX + 1) + size_t(i)]; };
+    auto tri = [&](const QVector3D &a, const QVector3D &b, const QVector3D &c) {
+        Triangle t;
+        t.v[0] = a;
+        t.v[1] = b;
+        t.v[2] = c;
+        m.triangles.push_back(t);
+    };
+    for (int k = 0; k < nA; ++k) {
+        for (int i = 0; i < nX; ++i) {
+            tri(at(k, i), at(k, i + 1), at(k + 1, i + 1));
+            tri(at(k, i), at(k + 1, i + 1), at(k + 1, i));
+        }
+        tri(QVector3D(float(x0), 0, 0), at(k, 0), at(k + 1, 0));
+        tri(QVector3D(float(x1), 0, 0), at(k + 1, nX), at(k, nX));
+    }
+    m.recomputeNormals();
+    return m;
+}
+
+// r(x, açı): yarıçap
+static Mesh rollerMesh(double x0, double x1, int nX, int nA, const std::function<double(double, double)> &r) {
+    return rollerMeshP(x0, x1, nX, nA, [&](double x, double t) {
+        const double rr = r(x, t);
+        return QVector3D(float(x), float(rr * std::sin(t)), float(rr * std::cos(t)));
+    });
+}
+
+// Döner kaba "forma göre": kesme topu (silindirde ince duvarlı oval gözler). İçler ve dış ayrı ayrı, kenara paralel.
+static void testRotaryPocket() {
+    constexpr double kTau = 6.28318530717958648;
+    const double Rtop = 20, Rin = 17, Rout = 17.5, ea = 6, eb = 5, wall = 1.5;
+    // Oval merkezine göre uzaklık oranı: < 1 göz içi, 1..1+duvar duvar. 2 sütun x 5 göz, sütunlar yarım adım kaydırılmış
+    auto oval = [&](double x, double t, double grow) {
+        double best = 1e9;
+        for (int c = 0; c < 2; ++c)
+            for (int n = 0; n < 5; ++n) {
+                double d = t - kTau * (n + 0.5 * c) / 5;
+                d -= kTau * std::round(d / kTau);
+                best = std::min(best, std::hypot((x - (14 + 22 * c)) / (ea + grow), d * Rtop / (eb + grow)));
+            }
+        return best;
+    };
+    const Mesh roller = rollerMesh(0, 50, 250, 630, [&](double x, double t) { return oval(x, t, 0) < 1 ? Rin : oval(x, t, wall) < 1 ? Rtop : Rout; });
+    ToolLibrary lib = ToolLibrary::defaults();
+    Tool t3;
+    t3.number = 77;
+    t3.type = ToolType::FlatEndMill;
+    t3.diameter = 3;
+    t3.fluteLength = 12;
+    lib.tools.push_back(t3);
+    MachiningContext c = makeCtx(&roller, nullptr, &lib, roller.bounds(), 0);
+    c.aAxis = true;
+    c.aY = 0;
+    c.aZ = 0;
+    Operation base;
+    base.type = OpType::RotaryRough;
+    base.p = defaultParams(OpType::RotaryRough, c);
+    CHECK(base.p.rotRough == 0);  // eski projeler: X boyunca zikzak
+    base.p.toolNumber = 77;
+    base.p.rotRough = 1;
+    base.p.rotStockDia = 2 * Rtop;
+    base.p.allowance = 0.2;
+    base.p.stepDown = 1;
+    base.p.stepOverPct = 45;
+    base.p.maxPlunge = 0.2;  // her katmana rampayla
+    Operation op[3];  // hepsi, içler, dış
+    SimResult sim[3];
+    for (int reg = 0; reg < 3; ++reg) {
+        op[reg] = base;
+        op[reg].p.rotRegion = reg;
+        QElapsedTimer tm;
+        tm.start();
+        const bool ok = computeOperation(op[reg], c);
+        const auto ms = tm.elapsed();
+        for (const QString &w : op[reg].warnings) std::fprintf(stderr, "    uyarı: %s\n", w.toUtf8().constData());
+        CHECK(ok);
+        if (!ok) return;
+        sim[reg] = simulateRotary({&op[reg]}, c);
+        int in = 0, out = 0, deepPlunge = 0;
+        std::set<int> levels;  // düz kesilen katmanlar (1/100 mm)
+        for (size_t k = 1; k < op[reg].path.moves.size(); ++k) {
+            const Move &a = op[reg].path.moves[k - 1], &b = op[reg].path.moves[k];
+            if (b.type == Move::Feed && near(a.p.z(), b.p.z())) levels.insert(int(std::lround(b.p.z() * 100)));
+        }
+        double aLo = 1e9, aHi = -1e9, rLow = 1e9, daMax = 0;
+        bool onAxis = true;
+        const auto &mv = op[reg].path.moves;
+        for (size_t k = 1; k < mv.size(); ++k) {
+            onAxis = onAxis && near(mv[k].p.y(), 0);
+            daMax = std::max(daMax, double(std::abs(mv[k].a - mv[k - 1].a)));
+            aLo = std::min<double>(aLo, mv[k].a);
+            aHi = std::max<double>(aHi, mv[k].a);
+            if (mv[k].type == Move::Plunge && levels.count(int(std::lround(mv[k].p.z() * 100)))) ++deepPlunge;
+            if (mv[k].type != Move::Feed) continue;
+            rLow = std::min<double>(rLow, mv[k].p.z());
+            const double o = oval(mv[k].p.x(), mv[k].a * kTau / 360, 0), lim = oval(mv[k].p.x(), mv[k].a * kTau / 360, wall);
+            if (o < 1) ++in;
+            else if (lim > 1) ++out;
+            else CHECK(false);  // takım merkezi duvarın üstünde
+        }
+        std::fprintf(stderr, "  forma göre %d: %lld ms, %zu hareket, iç %d dış %d, A %.0f..%.0f, en alt R%.3f, oyma %.3f kalan %.2f G0 %d, %.2f cm3\n", reg, (long long)ms,
+                     mv.size(), in, out, aLo, aHi, rLow, sim[reg].maxGouge, sim[reg].maxRemaining, sim[reg].rapidCollisions, sim[reg].removedVolume);
+        for (const QString &mm : sim[reg].messages) std::fprintf(stderr, "    %s\n", mm.toUtf8().constData());
+        CHECK(onAxis);
+        CHECK(reg == 2 ? in == 0 : in > 200);
+        CHECK(reg == 1 ? out == 0 : out > 200);
+        CHECK(near(rLow, (reg == 2 ? Rout : Rin) + 0.2 + 0.005, 0.02));  // tabana pay kadar kalana dek
+        CHECK(daMax <= 180.01);     // boşta tam tur atılmaz
+        CHECK(deepPlunge == 0);     // dolu malzemeye dik dalış yok: halka boyunca rampa
+        CHECK(sim[reg].maxGouge < 0.03);
+        CHECK(sim[reg].rapidCollisions == 0);
+        CHECK(op[reg].path.notes.join(QLatin1Char(' ')).contains(QStringLiteral("10 kapali bolge")));
+    }
+    // Kütük parçadan büyük: yuvarlak (Ø44) ve köşeli (kutu). Üst katmanlar da oyma ve çarpma olmadan iner
+    for (double dia : {44.0, 0.0})
+        for (int reg = 0; reg < 2; ++reg) {
+            Operation big = base;
+            big.p.rotStockDia = dia;
+            big.p.rotRegion = reg;
+            const bool ok = computeOperation(big, c);
+            CHECK(ok);
+            const SimResult s = simulateRotary({&big}, c);
+            double rLow = 1e9;
+            int out = 0;
+            for (const Move &m : big.path.moves)
+                if (m.type == Move::Feed) {
+                    rLow = std::min<double>(rLow, m.p.z());
+                    out += oval(m.p.x(), m.a * kTau / 360, 0) > 1;
+                }
+            std::fprintf(stderr, "  kütük Ø%.0f bölge %d: %zu hareket, en alt R%.3f, oyma %.3f G0 %d, %.2f cm3\n", dia, reg, big.path.moves.size(), rLow, s.maxGouge, s.rapidCollisions, s.removedVolume);
+            for (const QString &mm : s.messages) std::fprintf(stderr, "    %s\n", mm.toUtf8().constData());
+            CHECK(s.maxGouge < 0.03 && s.rapidCollisions == 0);
+            CHECK(near(rLow, Rin + 0.205, 0.02));
+            CHECK(reg == 0 || out == 0);
+        }
+    // İçler + dış = hepsi
+    const SimResult both = simulateRotary({&op[1], &op[2]}, c);
+    std::fprintf(stderr, "  iç + dış %.3f cm3, hepsi %.3f cm3\n", both.removedVolume, sim[0].removedVolume);
+    CHECK(near(both.removedVolume, sim[1].removedVolume + sim[2].removedVolume, 0.01));
+    CHECK(near(both.removedVolume, sim[0].removedVolume, 0.02 * both.removedVolume));
+    // Göz içinde pay dışında ada kalmaz: kaldırılan hacim takımın ulaşabildiği alana yakın (göz - pay, 2.8 mm derin)
+    const double ideal = 10 * kTau / 2 * (ea - 0.2) * (eb - 0.2) * 2.8 / 1000 * (18.6 / Rtop);
+    std::fprintf(stderr, "  göz hacmi %.3f / %.3f cm3\n", sim[1].removedVolume, ideal);
+    CHECK(sim[1].removedVolume > 0.92 * ideal && sim[1].removedVolume < 1.03 * ideal);
+    // Aynı yönlü / zıt yönlü: göz içinde halkaların dönüş yönü değişir
+    Operation conv = op[1];
+    conv.p.climb = false;
+    CHECK(computeOperation(conv, c));
+    auto area = [](const Operation &o) {
+        double s = 0;
+        for (size_t k = 1; k < o.path.moves.size(); ++k) {
+            const Move &a = o.path.moves[k - 1], &b = o.path.moves[k];
+            if (b.type == Move::Feed && a.type == Move::Feed) s += 0.5 * (a.p.x() + b.p.x() - 50.0) * (b.a - a.a);
+        }
+        return s;
+    };
+    CHECK(area(op[1]) > 0 && area(conv) < 0);
+    // X aralığı ve A aralığı sınırı
+    Operation lim = op[0];
+    lim.p.rotX0 = 5;
+    lim.p.rotX1 = 25;
+    lim.p.rotA0 = -40;
+    lim.p.rotA1 = 40;
+    CHECK(computeOperation(lim, c));
+    for (const Move &m : lim.path.moves) {
+        if (m.type != Move::Feed) continue;
+        const double a = m.a - 360 * std::round(m.a / 360);
+        CHECK(m.p.x() > 5 - 1e-2 && m.p.x() < 25 + 1e-2 && a > -40.05 && a < 40.05);
+    }
+    // Çepeçevre kanal: bölge çevreyi dolanır, dış sayılır. Yalnız içler istenirse yol yok, uyarı var
+    const Mesh groove = rollerMesh(0, 50, 250, 360, [&](double x, double) { return x > 20 && x < 32 ? 16.0 : 20.0; });
+    MachiningContext gc = makeCtx(&groove, nullptr, &lib, groove.bounds(), 0);
+    gc.aAxis = true;
+    gc.aY = gc.aZ = 0;
+    Operation g = base;
+    CHECK(computeOperation(g, gc));
+    const SimResult gs = simulateRotary({&g}, gc);
+    const double gv = kTau / 2 * (400 - 16.205 * 16.205) * 11.6 / 1000;
+    std::fprintf(stderr, "  çepeçevre kanal: %zu hareket, oyma %.3f, %.2f / %.2f cm3\n", g.path.moves.size(), gs.maxGouge, gs.removedVolume, gv);
+    CHECK(gs.maxGouge < 0.03 && gs.rapidCollisions == 0);
+    CHECK(near(gs.removedVolume, gv, 0.03 * gv));
+    g.p.rotRegion = 1;
+    CHECK(!computeOperation(g, gc));
+    CHECK(!g.warnings.isEmpty());
+    // Düz duvarlı cep (A0'da Z'den dalınmış gibi: |y| < 8.13, taban z 14). Duvar eksene göre içeri yatıktır: takım altta
+    // ilerlerken duvarın üst kenarına da değmemeli
+    const double tw = kTau * 24 / 360, half = Rtop * std::sin(tw);  // kenar ızgara çizgisinde: duvar tam dik
+    const Mesh slot = rollerMeshP(0, 50, 250, 720, [&](double x, double t) {
+        const double tt = t > kTau / 2 ? t - kTau : t;
+        if (x > 12 && x < 38 && std::abs(tt) < tw - 1e-6) return QVector3D(float(x), float(std::clamp(half * tt / tw * 1.03, -half, half)), 14.f);
+        return QVector3D(float(x), float(Rtop * std::sin(t)), float(Rtop * std::cos(t)));
+    });
+    MachiningContext sc = makeCtx(&slot, nullptr, &lib, slot.bounds(), 0);
+    sc.aAxis = true;
+    sc.aY = sc.aZ = 0;
+    Operation so = base;
+    so.p.rotRegion = 1;
+    CHECK(computeOperation(so, sc));
+    double gap = 1e9, aSide = 0;
+    for (const Move &m : so.path.moves) {
+        if (m.type == Move::Rapid) continue;
+        aSide = std::max<double>(aSide, std::abs(m.a - 360 * std::round(m.a / 360)));
+        for (double side : {-half, half})
+            for (double z = 14; z <= Rtop * std::cos(tw); z += 0.02) {
+                // duvar noktası parça A kadar dönünce takımın önünde nerede: yana uzaklık takım yarıçapından küçük olamaz
+                const QVector3D q = rotaryMatrix(m.a, 0, 0).map(QVector3D(0, float(side), float(z)));
+                if (q.z() > m.p.z() - 1e-3) gap = std::min<double>(gap, std::abs(q.y()));
+            }
+    }
+    std::fprintf(stderr, "  düz duvarlı cep: %zu hareket, A ±%.1f, takım merkezi - duvar en az %.3f (yarıçap 1.5 + pay 0.2)\n", so.path.moves.size(), aSide, gap);
+    CHECK(gap > 1.67 && gap < 1.8);
+    CHECK(aSide > 15);
+    // Post: çok turlu A kesintisiz yazılır
+    Operation turns = op[2];
+    for (Move &m : turns.path.moves) m.a += 3600;
+    PostOptions po;
+    po.aAxis = true;
+    QStringList warn;
+    const QString nc = postMitsubishiM80({&turns}, lib, po, &warn);
+    CHECK(nc.contains(QStringLiteral("A36")) && !nc.contains(QStringLiteral("A999.99")));
+}
+
 
 
 // Alt / üst çokgenden kapalı prizma (yan yüzler + kapaklar)
@@ -9628,7 +9860,7 @@ int main() {
     if (!tmp.isValid()) return 2;
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V087")) { testSafety(tmp.path()); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_MEM")) { testOpMemory(tmp.path()); return g_fail ? 1 : 0; }
-    if (qEnvironmentVariableIsSet("FURCAM_TEST_A4")) { testAxis4(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_A4")) { testAxis4(); testRotaryPocket(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_NC")) { testNcReader(); testPocketContourDrill(); testLathe(); testLatheCMill(); testWireEdm(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LTAP")) { testLatheTap(); testLatheAuto(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_MEASURE")) { testMeasure(); testUpdateInfo(); testShopTools(); return g_fail ? 1 : 0; }
@@ -9671,6 +9903,7 @@ int main() {
     testStock();
     testPathTransform();
     testAxis4();
+    testRotaryPocket();
     testWireEdm();
     testWireV059();
     testWireV099();

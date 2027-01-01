@@ -11,6 +11,7 @@
 #include "PathTransform.h"
 #include "PathOptions.h"
 #include "Facing.h"
+#include "RotaryPocket.h"
 #include "RoughExtras.h"
 #include "Simulation.h"
 #include "SurfaceSelect.h"
@@ -2501,6 +2502,16 @@ static bool computeRotaryRough(Operation &op, const MachiningContext &ctx) {
     const Tool *tool = nullptr;
     double x0 = 0, x1 = 0;
     if (!rotaryCommon(op, ctx, tool, x0, x1)) return false;
+    if (op.p.rotRough == 1) {  // forma göre: bölge bölge, kenara paralel halkalar
+        rotpocket::Input in;
+        in.x0 = x0;
+        in.x1 = x1;
+        rotaryRange(op.p, in.aBeg, in.aSpan, in.limited);
+        in.stockR = [&](double a) { return stockRadiusAt(ctx, op.p.rotStockDia, a); };
+        const bool ok = rotpocket::compute(op, ctx, *tool, in);
+        if (ok && ctx.progress) ctx.progress(1.0);
+        return ok;
+    }
     const double res = std::clamp(op.p.resolution, 0.1, 2.0);
     RotGrid g;
     if (!buildRotGrid(g, *ctx.mesh, *tool, op.p.allowance, ctx.aY, ctx.aZ, x0, x1, res, op.p.rotStepA, ctx.progress)) {

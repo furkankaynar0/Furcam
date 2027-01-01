@@ -33,14 +33,25 @@ QDoubleSpinBox *dspin(double lo, double hi, double v, int dec, const QString &su
     s->setSuffix(suffix);
     return s;
 }
+
+// Döner kabanın kendiliğinden verilen adları: yol / bölge değişince ad da değişir, elle verilen ada dokunulmaz
+QString roughName(int rough, int region) {
+    if (rough != 1) return QStringLiteral("Döner kaba");
+    return region == 1 ? QStringLiteral("Döner cep (içler)") : region == 2 ? QStringLiteral("Döner cep (dış)") : QStringLiteral("Döner cep");
+}
+bool isAutoRoughName(const QString &n) {
+    return n.isEmpty() || n == roughName(0, 0) || n == roughName(1, 0) || n == roughName(1, 1) || n == roughName(1, 2);
+}
 }  // namespace
 
 RotaryDialog::RotaryDialog(const Operation &op, const MachiningContext &ctx, MaterialGroup material, int maxRpm, QWidget *parent)
     : OpDialogBase(parent), m_op(op), m_ctx(ctx), m_material(material), m_maxRpm(maxRpm) {
     const bool rough = op.type == OpType::RotaryRough;
-    setWindowTitle(rough ? QStringLiteral("4 Eksen Döner Kaba") : QStringLiteral("4 Eksen Döner Bitirme"));
-    setWindowIcon(strategyIcon(rough ? Pic::RotRough : Pic::RotFinish, 32));
-    if (m_op.name.isEmpty()) m_op.name = rough ? QStringLiteral("Döner kaba") : QStringLiteral("Döner bitirme");
+    const bool pocketStart = rough && op.p.rotRough == 1;
+    const QIcon picture = strategyIcon(pocketStart ? Pic::RotPocket : rough ? Pic::RotRough : Pic::RotFinish, 64);
+    setWindowTitle(pocketStart ? QStringLiteral("4 Eksen Döner Cep") : rough ? QStringLiteral("4 Eksen Döner Kaba") : QStringLiteral("4 Eksen Döner Bitirme"));
+    setWindowIcon(picture);
+    if (m_op.name.isEmpty()) m_op.name = rough ? roughName(op.p.rotRough, op.p.rotRegion) : QStringLiteral("Döner bitirme");
     auto *lay = new QVBoxLayout(this);
     lay->setContentsMargins(0, 0, 0, 0);
     auto *tabs = new QTabWidget;
@@ -50,8 +61,11 @@ RotaryDialog::RotaryDialog(const Operation &op, const MachiningContext &ctx, Mat
         for (QWidget *part : parts) v->addWidget(part);
         tabs->addTab(OpForm::page(OpForm::take(w), tabs->count() == 0), name);
     };
-    auto *txt = new QLabel(rough ? QStringLiteral("<b>Döner kaba</b><br>Parça A ekseninde döner, takım üstten yarıçap katmanlarıyla kütüğü forma indirir.<br>"
-                                                  "Yalnız malzeme olan yerler kesilir, pasolar arası kalkmadan döner.")
+    const QString zigText = QStringLiteral("<b>Döner kaba</b><br>Parça A ekseninde döner, takım üstten yarıçap katmanlarıyla kütüğü forma indirir.<br>"
+                                           "Yalnız malzeme olan yerler kesilir, pasolar arası kalkmadan döner.");
+    const QString pocketText = QStringLiteral("<b>Döner cep</b><br>Silindirdeki gözler, cepler ve kanallar modelden bulunur; her biri duvara paralel halkalarla, içten dışa boşaltılır.<br>"
+                                              "X ve A birlikte yürür, katmana halka boyunca rampayla inilir. Düz uçlu ya da köşe radyuslu parmak freze.");
+    auto *txt = new QLabel(rough ? (op.p.rotRough == 1 ? pocketText : zigText)
                                  : QStringLiteral("<b>Döner bitirme</b><br>Parça A ekseninde sürekli döner, takım yüzeyi helis ya da X boyunca zikzakla izler.<br>"
                                                   "Küre uçlu takım önerilir."));
     txt->setWordWrap(true);
@@ -82,9 +96,32 @@ RotaryDialog::RotaryDialog(const Operation &op, const MachiningContext &ctx, Mat
     auto *gCut = new QGroupBox(QStringLiteral("Kesim"));
     auto *fc = new QFormLayout(gCut);
     if (rough) {
+        m_rough = new QComboBox;
+        m_rough->addItems({QStringLiteral("X boyunca zikzak"), QStringLiteral("Forma göre")});
+        m_rough->setCurrentIndex(std::clamp(op.p.rotRough, 0, 1));
+        m_rough->setToolTip(QStringLiteral("X boyunca zikzak: kütüğü genel forma indirir (kare, çokgen, serbest form).\n"
+                                           "Forma göre: silindirdeki desen (kesme topu gözleri, merdane, kam kanalı) bölge bölge, kenara paralel."));
+        fc->addRow(QStringLiteral("Yol"), m_rough);
+        m_region = new QComboBox;
+        m_region->addItems({QStringLiteral("Hepsi"), QStringLiteral("Yalnız içler"), QStringLiteral("Yalnız dış")});
+        m_region->setCurrentIndex(std::clamp(op.p.rotRegion, 0, 2));
+        m_region->setToolTip(QStringLiteral("İç: dört yanı duvarla çevrili göz ya da cep. Her göz dibine kadar bitirilip sıradakine geçilir.\n"
+                                            "Dış: gözlerin arası, uçlara açılan ve çevreyi dolanan yerler. İkisi ayrı işlem yapılabilir."));
+        fc->addRow(QStringLiteral("Bölge"), m_region);
         m_stepDown = dspin(0.1, 50, op.p.stepDown, 2, QStringLiteral(" mm"));
         m_stepDown->setToolTip(QStringLiteral("Her katmanda yarıçaptan alınan derinlik."));
         fc->addRow(QStringLiteral("Paso derinliği"), m_stepDown);
+        m_ramp = dspin(0.2, 45, op.p.rampAngle, 1, QStringLiteral("°"));
+        m_ramp->setToolTip(QStringLiteral("Katmana halka boyunca bu açıyla inilir. Küçük açı takımı yormaz, süre biraz uzar."));
+        fc->addRow(QStringLiteral("Rampa açısı"), m_ramp);
+        auto sync = [this, txt, zigText, pocketText] {
+            const bool pocket = m_rough->currentIndex() == 1;
+            m_region->setVisible(pocket);
+            m_ramp->setVisible(pocket);
+            txt->setText(pocket ? pocketText : zigText);
+        };
+        connect(m_rough, &QComboBox::currentIndexChanged, this, sync);
+        sync();
     } else {
         m_style = new QComboBox;
         m_style->addItems({QStringLiteral("Helis (önerilen)"), QStringLiteral("X boyunca zikzak")});
@@ -165,10 +202,10 @@ RotaryDialog::RotaryDialog(const Operation &op, const MachiningContext &ctx, Mat
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
     fh->addWidget(ok);
     fh->addWidget(cancel);
-    auto *shell = new OpShell(opTypePicture(int(op.type)), windowTitle(), opToolTitle(ctx, op.p.toolNumber), tabs, nullptr, foot, this);
+    auto *shell = new OpShell(picture, windowTitle(), opToolTitle(ctx, op.p.toolNumber), tabs, nullptr, foot, this);
     shell->build({});
     lay->addWidget(shell);
-    resize(760, 540);
+    resize(760, rough ? 590 : 540);
     // Yeni işlemde kesme değerleri takıma göre
     if (op.p.rpm == OpParams{}.rpm && std::abs(op.p.feed - OpParams{}.feed) < 1e-9) applyCutting();
 }
@@ -195,6 +232,12 @@ Operation RotaryDialog::result() const {
     o.p.plungeFeed = m_plunge->value();
     if (m_stepDown) o.p.stepDown = m_stepDown->value();
     if (m_style) o.p.rotStyle = m_style->currentIndex();
+    if (m_rough) {
+        o.p.rotRough = m_rough->currentIndex();
+        o.p.rotRegion = m_region->currentIndex();
+        o.p.rampAngle = m_ramp->value();
+        if (isAutoRoughName(o.name)) o.name = roughName(o.p.rotRough, o.p.rotRegion);
+    }
     o.p.stepOverPct = m_stepOver->value();
     o.p.allowance = m_allow->value();
     const int q = m_quality->currentIndex();

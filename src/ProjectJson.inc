@@ -1,4 +1,4 @@
-// ---- OpParams (326 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
+// ---- OpParams (328 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
 QJsonObject paramsToJson(const OpParams &v) {
     QJsonObject o;
     o["toolNumber"] = v.toolNumber;
@@ -315,6 +315,8 @@ QJsonObject paramsToJson(const OpParams &v) {
     o["rotStockDia"] = v.rotStockDia;
     o["rotA0"] = v.rotA0;
     o["rotA1"] = v.rotA1;
+    o["rotRough"] = v.rotRough;
+    o["rotRegion"] = v.rotRegion;
     o["featAtA"] = v.featAtA;
     o["xfMode"] = v.xfMode;
     o["xfDx"] = v.xfDx;
@@ -644,6 +646,8 @@ void paramsFromJson(const QJsonObject &o, OpParams &v) {
     if (o.contains("rotStockDia")) v.rotStockDia = o["rotStockDia"].toDouble();
     if (o.contains("rotA0")) v.rotA0 = o["rotA0"].toDouble();
     if (o.contains("rotA1")) v.rotA1 = o["rotA1"].toDouble();
+    if (o.contains("rotRough")) v.rotRough = o["rotRough"].toInt();
+    if (o.contains("rotRegion")) v.rotRegion = o["rotRegion"].toInt();
     if (o.contains("featAtA")) v.featAtA = o["featAtA"].toBool();
     if (o.contains("xfMode")) v.xfMode = o["xfMode"].toInt();
     if (o.contains("xfDx")) v.xfDx = o["xfDx"].toDouble();
@@ -657,7 +661,7 @@ void paramsFromJson(const QJsonObject &o, OpParams &v) {
     if (o.contains("xfKeepOrig")) v.xfKeepOrig = o["xfKeepOrig"].toBool();
     if (o.contains("pathEdits")) v.pathEdits = o["pathEdits"].toString();
 }
-constexpr int kparamsFieldCount = 326;
+constexpr int kparamsFieldCount = 328;
 
 // ---- FeatureSearchOptions (17 alan) — tools/gen_json.py ile üretildi, elle değiştirmeyin
 QJsonObject featOptsToJson(const FeatureSearchOptions &v) {

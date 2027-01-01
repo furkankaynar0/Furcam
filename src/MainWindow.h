@@ -130,7 +130,7 @@ private slots:
     void onPhotoRelief();
     void onStockChanged();
     void onToolLibrary();
-    void onAddOperation(OpType type);
+    void onAddOperation(OpType type, int rotRough = 0);  // rotRough: döner kabada yol (1 = forma göre)
     void onEditOperation(int index);
     void onRecomputeAll();
     void onSaveGcode();
