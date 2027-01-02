@@ -23,6 +23,11 @@
 #include <TopoDS_Vertex.hxx>
 #include <gp_Circ.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
+#include <BRepBuilderAPI_Copy.hxx>
+#include <BRep_Builder.hxx>
+#include <TopoDS_Compound.hxx>
+#include <TopoDS_Iterator.hxx>
+#include <mutex>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <IFSelect_ReturnStatus.hxx>
@@ -96,6 +101,9 @@ public:
         bool rev = false;  // yüz ters yönlü: normal çevrilir
     };
     std::vector<Face> faces;
+    // Sık üçgen ağı (Mesh::fineSurface): ilk istendiğinde kurulur, model konumunda
+    mutable std::once_flag fineOnce;
+    mutable std::vector<std::vector<Triangle>> fine;  // yüz başına
     // Kırpma sınırı sınıflandırıcıları: yüz başına bir kez kurulur (her değme noktasında BRepClass_FaceClassifier
     // kurmak yüzün sınırlarını her seferinde yeniden hesaplıyordu; Z-sabit / yüzey formunda sürenin çoğu buydu).
     // BRepTopAdaptor_FClass2d aynı anda birden çok iş parçacığından sorgulanamaz: her iş parçacığının kendi kopyası var.
@@ -269,6 +277,87 @@ bool Mesh::surfaceContact(const Triangle &t, double x, double y, double rc, doub
         v += sv;
     }
     return false;
+}
+
+// B-rep yüzünün üçgenleri (yüzün kendi yönünde, model konumunda)
+static void faceTriangles(const TopoDS_Face &face, int faceId, std::vector<Triangle> &out) {
+    TopLoc_Location loc;
+    const Handle(Poly_Triangulation) tri = BRep_Tool::Triangulation(face, loc);
+    if (tri.IsNull()) return;
+    const gp_Trsf tr = loc.Transformation();
+    const bool rev = face.Orientation() == TopAbs_REVERSED, uv = tri->HasUVNodes();
+    for (int i = 1; i <= tri->NbTriangles(); ++i) {
+        int a, b, c;
+        tri->Triangle(i).Get(a, b, c);
+        if (rev) std::swap(b, c);
+        Triangle t;
+        const int idx[3] = {a, b, c};
+        for (int k = 0; k < 3; ++k) {
+            gp_Pnt p = tri->Node(idx[k]);
+            p.Transform(tr);
+            t.v[k] = QVector3D(float(p.X()), float(p.Y()), float(p.Z()));
+            if (faceId >= 0 && uv) {
+                const gp_Pnt2d q = tri->UVNode(idx[k]);
+                t.uv[2 * k] = float(q.X());
+                t.uv[2 * k + 1] = float(q.Y());
+            }
+        }
+        t.face = uv ? faceId : -1;
+        const QVector3D n = QVector3D::crossProduct(t.v[1] - t.v[0], t.v[2] - t.v[0]);
+        if (n.lengthSquared() <= 0) continue;  // dejenere
+        t.normal = n.normalized();
+        out.push_back(t);
+    }
+}
+
+std::shared_ptr<const Mesh> Mesh::fineSurface() const {
+    if (!surface) return nullptr;
+    const SurfaceModel &sm = *surface;
+    std::call_once(sm.fineOnce, [&] {
+        try {
+            // Kopya üzerinde: ekrandaki ağ ve öbür işlemler değişmez. Yüzler ortak kenarlarıyla birlikte bölünür (çatlak olmaz)
+            TopoDS_Compound all;
+            BRep_Builder bb;
+            bb.MakeCompound(all);
+            for (const SurfaceModel::Face &f : sm.faces) bb.Add(all, f.face);
+            const TopoDS_Shape copy = BRepBuilderAPI_Copy(all, Standard_True, Standard_False).Shape();
+            BRepMesh_IncrementalMesh mesher(copy, 0.001, Standard_False, 0.15, Standard_True);
+            std::vector<std::vector<Triangle>> fine;
+            for (TopoDS_Iterator it(copy); it.More(); it.Next()) {
+                fine.emplace_back();
+                faceTriangles(TopoDS::Face(it.Value()), int(fine.size()) - 1, fine.back());
+            }
+            if (fine.size() == sm.faces.size()) sm.fine = std::move(fine);
+        } catch (const Standard_Failure &) {
+        }
+    });
+    if (sm.fine.empty()) return nullptr;
+    // Yalnız bu ağda bulunan yüzler (seçili yüzey alt kümesi olabilir); alanı tutmayan yüz eski üçgenleriyle kalır
+    auto area = [](const Triangle &t) { return double(QVector3D::crossProduct(t.v[1] - t.v[0], t.v[2] - t.v[0]).length()) / 2; };
+    std::vector<double> have(sm.faces.size(), 0.0);
+    for (const Triangle &t : triangles)
+        if (t.face >= 0 && size_t(t.face) < have.size()) have[size_t(t.face)] += area(t);
+    std::vector<char> use(have.size(), 0);
+    auto out = std::make_shared<Mesh>();
+    out->name = name;
+    out->surface = surface;
+    out->surfaceXf = surfaceXf;
+    out->exactContact = exactContact;
+    for (size_t f = 0; f < have.size(); ++f) {
+        if (have[f] <= 0) continue;
+        double a = 0;
+        for (const Triangle &t : sm.fine[f]) a += area(t);
+        if (std::abs(a - have[f]) > 0.02 * have[f] + 0.01) continue;
+        use[f] = 1;
+        for (Triangle t : sm.fine[f]) {
+            for (QVector3D &v : t.v) v = surfaceXf.map(v);
+            t.normal = surfaceXf.mapVector(t.normal).normalized();
+            out->triangles.push_back(t);
+        }
+    }
+    for (const Triangle &t : triangles)
+        if (t.face < 0 || size_t(t.face) >= use.size() || !use[size_t(t.face)]) out->triangles.push_back(t);
+    return out;
 }
 
 void refineFeaturesFromSurface(const Mesh &mesh, std::vector<Feature> &features) {
@@ -537,7 +626,6 @@ bool load(const QString &path, Mesh &out, double tolerance, QString *error, std:
             ++missing;
             continue;
         }
-        const gp_Trsf tr = loc.Transformation();
         const bool rev = face.Orientation() == TopAbs_REVERSED;
         // Yüzün gerçek yüzeyi (kendi konumuyla); üçgen (u,v) değerleri bu yüzeyin parametreleridir
         int faceId = -1;
@@ -549,28 +637,7 @@ bool load(const QString &path, Mesh &out, double tolerance, QString *error, std:
                 model->faces.push_back({gs, sl.Transformation(), face, rev});
             }
         }
-        for (int i = 1; i <= tri->NbTriangles(); ++i) {
-            int a, b, c;
-            tri->Triangle(i).Get(a, b, c);
-            if (rev) std::swap(b, c);
-            Triangle t;
-            const int idx[3] = {a, b, c};
-            for (int k = 0; k < 3; ++k) {
-                gp_Pnt p = tri->Node(idx[k]);
-                p.Transform(tr);
-                t.v[k] = QVector3D(float(p.X()), float(p.Y()), float(p.Z()));
-                if (faceId >= 0) {
-                    const gp_Pnt2d q = tri->UVNode(idx[k]);
-                    t.uv[2 * k] = float(q.X());
-                    t.uv[2 * k + 1] = float(q.Y());
-                }
-            }
-            t.face = faceId;
-            const QVector3D n = QVector3D::crossProduct(t.v[1] - t.v[0], t.v[2] - t.v[0]);
-            if (n.lengthSquared() <= 0) continue;  // dejenere
-            t.normal = n.normalized();
-            m.triangles.push_back(t);
-        }
+        faceTriangles(face, faceId, m.triangles);
     }
     if (m.triangles.empty())
         return fail(missing ? QStringLiteral("Yüzeyler üçgenlere çevrilemedi.") : QStringLiteral("Dosyada katı veya yüzey bulunamadı."));
@@ -683,6 +750,7 @@ bool load(const QString &path, Mesh &, double, QString *error, std::vector<CadPo
 #ifndef FURCAM_HAVE_OCCT
 bool Mesh::surfaceZ(const Triangle &, double, double, double &) const { return false; }
 bool Mesh::surfaceContact(const Triangle &, double, double, double, double, double &, double) const { return false; }
+std::shared_ptr<const Mesh> Mesh::fineSurface() const { return nullptr; }
 void refineFeaturesFromSurface(const Mesh &, std::vector<Feature> &) {}
 std::vector<Feature> verticalBores(const Mesh &) { return {}; }
 std::vector<double> radialHoleAngles(const Mesh &) { return {90, 180, 270}; }

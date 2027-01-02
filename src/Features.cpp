@@ -510,6 +510,24 @@ std::vector<Feature> recognizeFeatures(const Mesh &mesh, double res) {
             all.push_back(std::move(p));
         }
         if (!all.empty()) {
+            // Çok üçgenli modelde tek seferde birleşim dakikalar sürer: yakın üçgenler önce küçük gruplarda birleşir
+            if (all.size() > 20000) {
+                auto key = [](const PathD &q) { return std::make_pair(std::floor(q[0].x / 4.0), q[0].y); };
+                std::stable_sort(all.begin(), all.end(), [&](const PathD &p, const PathD &q) { return key(p) < key(q); });
+                while (all.size() > 256) {
+                    constexpr size_t kPart = 128;
+                    const size_t before = all.size(), n = (before + kPart - 1) / kPart;
+                    std::vector<PathsD> parts(n);
+                    parallelFor(static_cast<int>(n), [&](int c) {
+                        const size_t b0 = size_t(c) * kPart, b1 = std::min(before, b0 + kPart);
+                        parts[size_t(c)] = Union(PathsD(all.begin() + std::ptrdiff_t(b0), all.begin() + std::ptrdiff_t(b1)), FillRule::NonZero, 4);
+                    });
+                    PathsD next;
+                    for (PathsD &q : parts) next.insert(next.end(), std::make_move_iterator(q.begin()), std::make_move_iterator(q.end()));
+                    all = std::move(next);
+                    if (all.size() * 2 > before) break;  // artık küçülmüyor
+                }
+            }
             PathsD u = Union(all, FillRule::NonZero, 4);
             u = SimplifyPaths(u, 0.01);
             PolyTreeD tree;

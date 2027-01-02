@@ -387,7 +387,7 @@ private:
         s.from = p;
         s.to = q;
         s.a0 = float(a0);
-        s.a = float(a1);
+        s.a = a1;
         s.tool = tool;
         s.live = live;
         s.loop = loopNo();

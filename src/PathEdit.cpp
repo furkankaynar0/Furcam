@@ -26,7 +26,7 @@ Move at(const Move &m, const QVector3D &p, Move::Type t) {
 Move mix(const Move &a, const Move &b, double t) {
     Move m = b;
     m.p = a.p + (b.p - a.p) * float(t);
-    m.a = a.a + (b.a - a.a) * float(t);
+    m.a = a.a + (b.a - a.a) * double(t);
     return m;
 }
 

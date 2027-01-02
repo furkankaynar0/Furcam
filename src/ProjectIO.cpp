@@ -78,7 +78,7 @@ void writeToolpath(QDataStream &s, const Toolpath &t) {
     for (const auto &c : t.codes) s << quint64(c.first) << c.second;
     // Biçim 2: 4. eksen A açıları (hepsi 0 ise yazılmaz)
     bool anyA = false;
-    for (const Move &m : t.moves) anyA = anyA || m.a != 0.f;
+    for (const Move &m : t.moves) anyA = anyA || m.a != 0;
     s << quint32(anyA ? t.moves.size() : 0);
     if (anyA)
         for (const Move &m : t.moves) s << m.a;
@@ -131,7 +131,7 @@ void readToolpath(QDataStream &s, Toolpath &t, qint32 ver) {
     if (ver >= 2) {
         s >> n;
         for (quint32 i = 0; i < n; ++i) {
-            float a = 0;
+            double a = 0;
             s >> a;
             if (i < t.moves.size()) t.moves[i].a = a;
         }

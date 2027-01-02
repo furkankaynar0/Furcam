@@ -174,7 +174,7 @@ QByteArray pathsKey(const std::vector<Operation> &ops, size_t count) {
         const qint32 head[2] = {op.p.toolNumber, qint32(op.path.moves.size())};
         h.addData(QByteArray::fromRawData(reinterpret_cast<const char *>(head), sizeof head));
         for (const Move &m : op.path.moves) {
-            const float v[4] = {m.p.x(), m.p.y(), m.p.z(), m.a};
+            const float v[4] = {m.p.x(), m.p.y(), m.p.z(), float(m.a)};
             h.addData(QByteArray::fromRawData(reinterpret_cast<const char *>(v), sizeof v));
         }
     }

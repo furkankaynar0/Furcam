@@ -1,4 +1,5 @@
 #include "HeightMap.h"
+#include "RotaryContact.h"
 #include "Parallel.h"
 
 #include <cstring>
@@ -50,6 +51,7 @@ HeightMap HeightMap::fromMesh(const Mesh &mesh, double res, double margin, doubl
         h.src = std::make_shared<const Mesh>(mesh);
         h.cellTri.assign(h.z.size(), -1);
     }
+    if (mesh.exactContact) h.exact = std::make_shared<const PlaneContact>(useSurface ? h.src : std::make_shared<const Mesh>(mesh));
     // Satır bantları birbirinden bağımsız: her bant kendine değen üçgenleri dosya sırasıyla işler, sonuç tek
     // iş parçacığındakiyle aynıdır.
     const int threads = static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 1u, 64u));
@@ -501,6 +503,7 @@ double clAtPoint(const HeightMap &h, const Tool &tool, double allowance, double 
     // STEP/IGES: ızgara örnekleri yüzeyin gerçek noktalarıdır, ama takımın değdiği nokta iki örnek arasında
     // olabilir. Değen üçgenin gerçek yüzeyinde tam değme noktası çözülür. Her geçerli yüzey noktası CL için
     // alt sınırdır, bu yüzden en büyüğü alınır (oyma olmaz).
+    if (h.exact && RotaryContact::supports(tool, allowance)) return h.exact->at(tool, allowance, x, y, best);
     if (!vt.on && rc > 1e-6 && h.src && !h.cellTri.empty() && h.inside(bi, bj)) {
         const size_t c0 = static_cast<size_t>(bj) * h.nx + bi;
         std::vector<int> tris;

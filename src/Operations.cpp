@@ -12,6 +12,7 @@
 #include "PathOptions.h"
 #include "Facing.h"
 #include "RotaryPocket.h"
+#include "RotaryContact.h"
 #include "RoughExtras.h"
 #include "Simulation.h"
 #include "SurfaceSelect.h"
@@ -747,19 +748,29 @@ bool computeParallelFinish(Operation &op, const MachiningContext &ctx, const Too
         const double L = hyp(a, c);
         const int n = std::max(1, static_cast<int>(std::ceil(L / res)));
         std::vector<QVector3D> pts;
-        for (int k = 0; k <= n; ++k) {
+        // Kesin değmede aralar da izlenir: doğru parçası yüzeyden 0,001 mm'den fazla ayrılmaz
+        if (hm.exact)
+            for (const RotaryKnot &q : followRotary({{a.x(), a.y(), 0}, {c.x(), c.y(), 0}}, [&](double y, double x) { return clAt(x, y); }, 180.0 / kPi, res, 0.001, {}))
+                pts.emplace_back(float(q.x), float(q.a), float(q.r));
+        for (int k = hm.exact ? n + 1 : 0; k <= n; ++k) {
             const QPointF q = a + (c - a) * (double(k) / n);
             pts.emplace_back(float(q.x()), float(q.y()), float(clAt(q.x(), q.y())));
         }
         // Basitleştirme: ara nokta, komşularını birleştiren doğruya 0.002 mm'den yakınsa atılır
         std::vector<QVector3D> out;
         out.push_back(pts.front());
+        size_t last = 0;
         for (size_t k = 1; k + 1 < pts.size(); ++k) {
             const QVector3D &p0 = out.back(), &p1 = pts[k], &p2 = pts[k + 1];
             const QVector3D d = p2 - p0;
             const float len = d.length();
-            const float dev = len > 1e-9f ? QVector3D::crossProduct(p1 - p0, d).length() / len : (p1 - p0).length();
-            if (dev > 0.002f) out.push_back(p1);
+            float dev = len > 1e-9f ? QVector3D::crossProduct(p1 - p0, d).length() / len : (p1 - p0).length();
+            // Kesin değmede atlanan bütün noktalar denetlenir: küçük sapmalar yumuşak eğride birikmesin
+            for (size_t j = last + 1; hm.exact && j < k && dev <= 0.002f && len > 1e-9f; ++j) dev = std::max(dev, QVector3D::crossProduct(pts[j] - p0, d).length() / len);
+            if (dev > 0.002f) {
+                out.push_back(p1);
+                last = k;
+            }
         }
         out.push_back(pts.back());
         return out;
@@ -2069,7 +2080,7 @@ static bool computeOperation3(Operation &op, const MachiningContext &ctx) {
 QMatrix4x4 rotaryMatrix(double aDeg, double y, double z) {
     QMatrix4x4 m;
     m.translate(0, float(y), float(z));
-    m.rotate(float(aDeg), 1, 0, 0);
+    m.rotate(float(std::remainder(aDeg, 360.0)), 1, 0, 0);
     m.translate(0, float(-y), float(-z));
     return m;
 }
@@ -2315,11 +2326,11 @@ void simplifyRotary(std::vector<Move> &mv, double aY, double aZ, double tol) {
         bool okLine = true;
         for (size_t j = anchor + 1; j <= i && okLine; ++j) {
             const auto P = key(mv[j]);
-            const double dx = B[0] - A[0], da = B[2] - A[2];
-            double t = 0.5;
-            const double L2 = dx * dx + (da * R * kPi / 180) * (da * R * kPi / 180);
-            if (L2 > 1e-12) t = std::clamp(((P[0] - A[0]) * dx + (P[2] - A[2]) * da * (R * kPi / 180) * (R * kPi / 180)) / L2, 0.0, 1.0);
-            const double ex = A[0] + dx * t - P[0], er = A[1] + (B[1] - A[1]) * t - P[1], ea = (A[2] + da * t - P[2]) * kPi / 180 * R;
+            // (x, yay, yarıçap) uzayında doğruya dik uzaklık: dik duvarda da gerçek sapmayı verir
+            const double k = R * kPi / 180, dx = B[0] - A[0], ds = (B[2] - A[2]) * k, dr = B[1] - A[1];
+            const double L2 = dx * dx + ds * ds + dr * dr;
+            const double t = L2 > 1e-12 ? std::clamp(((P[0] - A[0]) * dx + (P[2] - A[2]) * k * ds + (P[1] - A[1]) * dr) / L2, 0.0, 1.0) : 0.5;
+            const double ex = A[0] + dx * t - P[0], er = A[1] + dr * t - P[1], ea = A[2] * k + ds * t - P[2] * k;
             okLine = std::sqrt(ex * ex + er * er + ea * ea) <= tol;
         }
         // açı adımı çok büyümesin (kontrol düz çizgi sanır, yay değil): en fazla 5°
@@ -2365,7 +2376,7 @@ Move rotMove(const MachiningContext &ctx, double x, double r, double a, Move::Ty
     Move m;
     m.type = t;
     m.p = QVector3D(float(x), float(ctx.aY), float(ctx.aZ + r));
-    m.a = float(a);
+    m.a = a;
     return m;
 }
 
@@ -2418,75 +2429,74 @@ static bool computeRotaryFinish(Operation &op, const MachiningContext &ctx) {
     if (tool->type != ToolType::BallEndMill && tool->type != ToolType::BullNose)
         op.warnings << QStringLiteral("Döner bitirmede küre uçlu ya da köşe radyuslu takım önerilir.");
     const double res = std::clamp(op.p.resolution, 0.05, 1.0);
+    // Değme ızgarasız, her noktada kesin çözülür; yalnız desteklenmeyen takımlarda (konik, V uç...) ızgara kullanılır
+    std::unique_ptr<RotaryContact> exact;
     RotGrid g;
-    if (!buildRotGrid(g, *ctx.mesh, *tool, op.p.allowance, ctx.aY, ctx.aZ, x0, x1, res, op.p.rotStepA, ctx.progress)) {
+    if (RotaryContact::supports(*tool, op.p.allowance)) {
+        exact = std::make_unique<RotaryContact>(*ctx.mesh, *tool, op.p.allowance, ctx.aY, ctx.aZ, x0, x1);
+    } else if (!buildRotGrid(g, *ctx.mesh, *tool, op.p.allowance, ctx.aY, ctx.aZ, x0, x1, res, op.p.rotStepA, ctx.progress)) {
         op.warnings << QStringLiteral("İptal edildi.");
         op.dirty = true;
         return false;
     }
-    const double rMax = g.rMax();
-    const double dA = 360.0 / g.nA;
-    const double stepX = std::max(res, tool->diameter * std::clamp(op.p.stepOverPct, 1.0, 100.0) / 100.0);
+    const auto surf = [&](double a, double x) { return exact ? exact->at(a, x) : g.sample(a, x); };
+    const double rMax = exact ? exact->rMax() : g.rMax();
+    const double stepX = std::max(0.01, tool->diameter * std::clamp(op.p.stepOverPct, 1.0, 100.0) / 100.0);
     double stockR = 0;
     for (int k = 0; k < 36; ++k) stockR = std::max(stockR, stockRadiusAt(ctx, op.p.rotStockDia, k * 10.0));
     const double safeR = std::max(rMax, stockR) + std::max(2.0, op.p.safeZ);
     double aBeg = 0, aSpan = 360;
     bool limited = false;
     rotaryRange(op.p, aBeg, aSpan, limited);
-    if (limited) {  // aralık ızgara açılarına oturur
-        const double aEnd = dA * std::lround((aBeg + aSpan) / dA);
-        aBeg = dA * std::lround(aBeg / dA);
-        aSpan = std::max(dA, aEnd - aBeg);
+    // Yolun köşeleri (X, A); araları yüzey boyunca izlenir
+    std::vector<RotaryKnot> way{{x0, aBeg, 0}};
+    const double stepDeg = std::clamp(stepX / std::max(1.0, rMax) * 180.0 / kPi, 0.005, 90.0);
+    if (limited || op.p.rotStyle != 0) {
+        // Zikzak: her A adımında X boyunca bir paso; A adımı en dış yarıçapta yan paso kadar yay. Pasolar arası A,
+        // yüzeyde kalarak döner (kalkmadan). A aralığında iki uç dahil
+        const int n = std::max(1, int(std::ceil(aSpan / stepDeg - 1e-9)));
+        for (int k = 0; k < (limited ? n + 1 : n); ++k) {
+            const double a = aBeg + aSpan * k / n;
+            if (k > 0) way.push_back({way.back().x, a, 0});
+            way.push_back({k % 2 == 0 ? x1 : x0, a, 0});
+        }
+    } else {
+        // Helis. Kontrol A'yı 99999,999'a kadar yazar: 250 turdan uzun helis bantlara bölünür, her bantta A ters döner
+        const double turns = (x1 - x0) / stepX;
+        const int bands = std::max(1, int(std::ceil(turns / 250.0)));
+        double a = 0;
+        int dir = 1;
+        for (int b = 0; b < bands; ++b) {
+            a += dir * turns / bands * 360.0;
+            way.push_back({x0 + (x1 - x0) * (b + 1) / bands, a, 0});
+            if (b + 1 < bands) dir = -dir;
+        }
+        way.push_back({x1, a + dir * 360.0, 0});  // son kenarda tam bir tur
+        if (bands > 1) op.warnings << QStringLiteral("Helis %1 tur: A değeri kontrolün sınırını (99999) geçmesin diye yol %2 banda bölündü, her bantta A ters yöne döner.").arg(turns, 0, 'f', 0).arg(bands);
+    }
+    // Yüzeyden sapma (izleme + sadeleştirme): ince 0,001 + 0,001, normal 0,001 + 0,002, hızlı 0,003 + 0,004 mm
+    const double tol = op.p.resolution <= 0.21 ? 0.001 : 0.003, tolMerge = op.p.resolution <= 0.11 ? 0.001 : op.p.resolution <= 0.21 ? 0.002 : 0.004;
+    const double step0 = exact ? std::clamp(tool->diameter / 8.0, 0.05, 0.25) : res;
+    const std::vector<RotaryKnot> line = followRotary(way, surf, std::max(1.0, rMax), step0, tol, [&](double f) { return !ctx.progress || ctx.progress((exact ? 0.0 : 0.85) + (exact ? 0.95 : 0.1) * f); });
+    if (line.empty()) {
+        op.warnings << QStringLiteral("İptal edildi.");
+        op.dirty = true;
+        return false;
     }
     std::vector<Move> &mv = op.path.moves;
+    mv.reserve(line.size() + 8);
     mv.push_back(rotMove(ctx, x0, safeR, aBeg, Move::Rapid));
     // Önceki kaba bilinmez: hızlı iniş kütük üstünde durur, gerisi dalma ilerlemesiyle
-    const double r0 = g.sample(aBeg, x0);
+    const double r0 = line.front().r;
     mv.push_back(rotMove(ctx, x0, std::min(safeR, std::max(r0 + 2.0, stockRadiusAt(ctx, op.p.rotStockDia, aBeg) + 1.0)), aBeg, Move::Rapid));
     mv.push_back(rotMove(ctx, x0, r0, aBeg, Move::Plunge));
-    // Zikzak pasoları ızgara açılarına oturur (ara açıda ara değer yok, kesin değme)
-    const double stepDegRaw = std::clamp(stepX / std::max(1.0, rMax) * 180.0 / kPi, 0.2, 90.0);
-    const int colStep = std::max(1, int(std::floor(stepDegRaw / dA + 1e-9)));
-    if (limited) {
-        // A aralığı: X boyunca zikzak pasolar, aralığın iki ucu dahil
-        const int kBeg = int(std::lround(aBeg / dA)), kEnd = int(std::lround((aBeg + aSpan) / dA));
-        const int nPass = std::max(1, int(std::ceil(double(kEnd - kBeg) / colStep)));
-        for (int pIdx = 0; pIdx <= nPass; ++pIdx) {
-            const double a = dA * (pIdx == nPass ? kEnd : kBeg + pIdx * colStep);
-            const bool fwd = pIdx % 2 == 0;
-            for (int s = 0; s < g.nX; ++s) {
-                const double x = g.xAt(fwd ? s : g.nX - 1 - s);
-                mv.push_back(rotMove(ctx, x, g.sample(a, x), a, Move::Feed));
-            }
-        }
-    } else if (op.p.rotStyle == 0) {
-        const double turns = (x1 - x0) / stepX;
-        const int n = std::max(2, int(std::ceil(turns * 360.0 / dA)));
-        for (int s = 1; s <= n; ++s) {
-            const double t = double(s) / n, a = turns * 360.0 * t, x = x0 + (x1 - x0) * t;
-            mv.push_back(rotMove(ctx, x, g.sample(a, x), a, Move::Feed));
-        }
-        const double aEnd = turns * 360.0;  // son kenarda tam bir tur
-        for (int s = 1; s <= g.nA; ++s) mv.push_back(rotMove(ctx, x1, g.sample(aEnd + 360.0 * s / g.nA, x1), aEnd + 360.0 * s / g.nA, Move::Feed));
-    } else {
-        // Zikzak: her A adımında X boyunca bir paso; A adımı en dış yarıçapta yan paso kadar yay. Pasolar arası A,
-        // yüzeyde kalarak döner (kalkmadan).
-        const int nPass = std::max(1, (g.nA + colStep - 1) / colStep);
-        for (int pIdx = 0; pIdx < nPass; ++pIdx) {
-            const double a = dA * pIdx * colStep;
-            const bool fwd = pIdx % 2 == 0;
-            for (int s = 0; s < g.nX; ++s) {
-                const double x = g.xAt(fwd ? s : g.nX - 1 - s);
-                mv.push_back(rotMove(ctx, x, g.sample(a, x), a, Move::Feed));
-            }
-        }
-    }
+    for (size_t k = 1; k < line.size(); ++k) mv.push_back(rotMove(ctx, line[k].x, line[k].r, line[k].a, Move::Feed));
     // Kalkış: X sınırında işlenmemiş kütük olabilir, kütükten çıkana kadar ilerlemeyle
     const Move last = mv.back();
     const double rLast = std::hypot(last.p.y() - ctx.aY, last.p.z() - ctx.aZ);
     if (stockR + 1.0 > rLast && stockR + 1.0 < safeR) mv.push_back(rotMove(ctx, last.p.x(), stockR + 1.0, last.a, Move::Feed));
     mv.push_back(rotMove(ctx, last.p.x(), safeR, last.a, Move::Rapid));
-    simplifyRotary(mv, ctx.aY, ctx.aZ, std::max(0.002, std::min(0.01, res * 0.05)));
+    simplifyRotary(mv, ctx.aY, ctx.aZ, tolMerge);
     op.path.aY = float(ctx.aY);
     op.path.aZ = float(ctx.aZ);
     op.path.notes.prepend(limited ? QStringLiteral("4. eksen doner bitirme A%1-A%2 (zikzak)").arg(aBeg, 0, 'f', 1).arg(aBeg + aSpan, 0, 'f', 1)
@@ -2513,8 +2523,27 @@ static bool computeRotaryRough(Operation &op, const MachiningContext &ctx) {
         return ok;
     }
     const double res = std::clamp(op.p.resolution, 0.1, 2.0);
+    // Kalan malzeme ızgarada izlenir; takımın gideceği yol ise kesin değmeden okunur (ızgara basamağı yola geçmez)
+    std::unique_ptr<RotaryContact> exact;
+    if (RotaryContact::supports(*tool, op.p.allowance)) exact = std::make_unique<RotaryContact>(*ctx.mesh, *tool, op.p.allowance, ctx.aY, ctx.aZ, x0, x1);
     RotGrid g;
-    if (!buildRotGrid(g, *ctx.mesh, *tool, op.p.allowance, ctx.aY, ctx.aZ, x0, x1, res, op.p.rotStepA, ctx.progress)) {
+    bool gridOk = true;
+    if (exact) {
+        g.x0 = x0, g.x1 = x1;
+        g.nX = std::max(2, int(std::ceil((x1 - x0) / res)) + 1);
+        g.nA = std::max(8, int(std::ceil(360.0 / std::clamp(op.p.rotStepA, 0.2, 30.0))));
+        g.r.assign(size_t(g.nA) * size_t(g.nX), 0.f);
+        const int chunk = 8;
+        for (int k = 0; gridOk && k < g.nA; k += chunk * 4) {
+            parallelFor(std::min(chunk * 4, g.nA - k), [&](int d) {
+                for (int i = 0; i < g.nX; ++i) g.at(k + d, i) = float(exact->at(g.aAt(k + d), g.xAt(i)));
+            });
+            gridOk = !ctx.progress || ctx.progress(0.85 * k / g.nA);
+        }
+    } else {
+        gridOk = buildRotGrid(g, *ctx.mesh, *tool, op.p.allowance, ctx.aY, ctx.aZ, x0, x1, res, op.p.rotStepA, ctx.progress);
+    }
+    if (!gridOk) {
         op.warnings << QStringLiteral("İptal edildi.");
         op.dirty = true;
         return false;
@@ -2534,6 +2563,7 @@ static bool computeRotaryRough(Operation &op, const MachiningContext &ctx) {
         op.dirty = false;
         return true;
     }
+    const double lineTol = res <= 0.51 ? 0.003 : 0.006;  // yolun yüzeyden sapması (mm)
     const double stepDown = std::max(0.1, op.p.stepDown);
     const double stepX = std::max(0.2, tool->diameter * std::clamp(op.p.stepOverPct, 5.0, 95.0) / 100.0);
     const double clear = std::max(1.0, op.p.approachDist);
@@ -2622,9 +2652,15 @@ static bool computeRotaryRough(Operation &op, const MachiningContext &ctx) {
             }
             mv.push_back(rotMove(ctx, xS, std::min(std::max(linkR, std::max(tgt[size_t(iS)], clearAt(a, xS, xS)) + clear), safeR), a, Move::Rapid));
             mv.push_back(rotMove(ctx, xS, tgt[size_t(iS)], a, Move::Plunge));
-            for (int i = iS;; i += di) {
-                mv.push_back(rotMove(ctx, g.xAt(i), tgt[size_t(i)], a, Move::Feed));
-                if (i == iE) break;
+            if (exact) {
+                const auto line = followRotary({{xS, a, 0}, {g.xAt(iE), a, 0}}, [&](double aa, double x) { return std::max(rL, exact->at(aa, x)); }, std::max(1.0, rL),
+                                               std::min(res, 0.25), lineTol, {});
+                for (const RotaryKnot &q : line) mv.push_back(rotMove(ctx, q.x, q.r, a, Move::Feed));
+            } else {
+                for (int i = iS;; i += di) {
+                    mv.push_back(rotMove(ctx, g.xAt(i), tgt[size_t(i)], a, Move::Feed));
+                    if (i == iE) break;
+                }
             }
             // Kalan malzemeyi güncelle: takımın kapladığı açılar
             for (int d = -kw; d <= kw; ++d) {
@@ -2652,7 +2688,7 @@ static bool computeRotaryRough(Operation &op, const MachiningContext &ctx) {
     }
     const Move last = mv.back();
     mv.push_back(rotMove(ctx, last.p.x(), safeR, last.a, Move::Rapid));
-    simplifyRotary(mv, ctx.aY, ctx.aZ, std::max(0.005, std::min(0.02, res * 0.05)));
+    simplifyRotary(mv, ctx.aY, ctx.aZ, exact ? lineTol : std::max(0.005, std::min(0.02, res * 0.05)));
     op.path.aY = float(ctx.aY);
     op.path.aZ = float(ctx.aZ);
     op.path.notes.prepend(QStringLiteral("4. eksen doner kaba: %1 katman, paso %2").arg(nLayers).arg(stepDown, 0, 'f', 2));
@@ -2693,6 +2729,7 @@ static bool computePath(Operation &op, const MachiningContext &ctx) {
         if (ctx.mesh && !ctx.mesh->empty()) {
             rotated = *ctx.mesh;
             rotated.transform(R);
+            rotated.exactContact = true;  // ızgara basamağı (tırtır) olmasın
             c.mesh = &rotated;
             c.model = rotated.bounds();
         } else {
@@ -2724,7 +2761,7 @@ static bool computePath(Operation &op, const MachiningContext &ctx) {
         op.path = std::move(work.path);
         op.warnings = work.warnings;
         op.dirty = work.dirty;
-        for (Move &m : op.path.moves) m.a = float(A);
+        for (Move &m : op.path.moves) m.a = A;
         if (!op.path.cycles.empty() || !op.path.moves.empty()) op.path.notes.prepend(QStringLiteral("4. eksen endeksli A%1").arg(A, 0, 'f', 3));
         if (!op.p.features.empty() && !op.p.featAtA) op.warnings << QStringLiteral("Endeksli işlemde A0 unsurları kullanılmaz (tüm yüzey). Çok Yüzlü > unsur bul ile o yüzün unsurlarını seçin.");
         return ok;
@@ -2752,7 +2789,7 @@ static bool computePath(Operation &op, const MachiningContext &ctx) {
         const double depth = topZ - q.z();   // yüzeyden derinlik (negatif = yüzeyin üstü)
         const double r = R - depth;
         proto.p = QVector3D(q.x(), float(ctx.aY), float(ctx.aZ + r));
-        proto.a = float((q.y() - op.p.wrapY0) / R * 180.0 / 3.14159265358979323846);
+        proto.a = (q.y() - op.p.wrapY0) / R * 180.0 / 3.14159265358979323846;
         return proto;
     };
     QVector3D prev;

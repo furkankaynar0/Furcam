@@ -6,6 +6,7 @@
 #include <cmath>
 #include <limits>
 #include <numeric>
+#include <unordered_map>
 
 namespace rotpocket {
 namespace {
@@ -342,11 +343,73 @@ void simplifyLoop(Loop &l, double rad, double tol) {
         if (keep[size_t(k)]) l.pts.push_back(p[size_t(k)]);
 }
 
+// Duvar halkasını kesitin gerçek uzaklık eğrisine oturtur: yürüyen kareler noktayı hücre içinde doğrusal ara değerle
+// bulur, duvarda hücre boyunda hafif dalga bırakırdı. Her nokta (ve araya eklenen orta nokta) en yakın kesit parçasından
+// tam target kadar uzağa çekilir. Sınırı kesit olmayan nokta (X / A sınırı, bölge ayrımı) yerinde kalır.
+class WallSnap {
+public:
+    WallSnap(const std::vector<Seg> &segs, double rad, double target, double cell) : m_segs(segs), m_rad(rad), m_target(target), m_cell(cell) {
+        m_w = std::max(target + cell, 0.5);
+        m_na = std::max(1, int(2 * kPi * rad / m_w));
+        for (size_t i = 0; i < segs.size(); ++i) {
+            const Seg &q = segs[i];
+            const int i0 = ix(std::min(q.x0, q.x1)), i1 = ix(std::max(q.x0, q.x1)), k0 = ik(std::min(q.t0, q.t1)), k1 = ik(std::max(q.t0, q.t1));
+            for (int a = i0; a <= i1; ++a)
+                for (int k = k0; k <= k1; ++k) m_bins[key(a, k)].push_back(int(i));
+        }
+    }
+    void apply(Loop &l) const {
+        std::vector<P2> out;
+        out.reserve(l.pts.size() * 2);
+        for (size_t q = 0; q < l.pts.size(); ++q) {
+            const P2 a = l.pts[q], b = q + 1 < l.pts.size() ? l.pts[q + 1] : P2{l.pts[0].x, l.pts[0].a + 360.0 * l.wind};
+            out.push_back(snap(a));
+            if (dist(a, b, m_rad) > 0.3 * m_cell) out.push_back(snap({(a.x + b.x) / 2, (a.a + b.a) / 2}));
+        }
+        l.pts = std::move(out);
+    }
+
+private:
+    int ix(double x) const { return int(std::floor(x / m_w)); }
+    int ik(double th) const { return int(std::floor(th / (2 * kPi) * m_na)); }
+    qint64 key(int i, int k) const { return qint64(i) * 1000003 + ((k % m_na) + m_na) % m_na; }
+    P2 snap(const P2 &p0) const {
+        P2 p = p0;
+        for (int it = 0; it < 8; ++it) {
+            const double th = p.a / kDeg;
+            double best = 1e30, gx = 0, gy = 0;
+            const int i = ix(p.x), k = ik(th);
+            for (int di = -1; di <= 1; ++di)
+                for (int dk = -1; dk <= 1; ++dk) {
+                    const auto f = m_bins.find(key(i + di, k + dk));
+                    if (f == m_bins.end()) continue;
+                    for (int id : f->second) {
+                        const Seg &s = m_segs[size_t(id)];
+                        const double ax = s.x0 - p.x, ay = m_rad * wrapPi(s.t0 - th), dx = s.x1 - s.x0, dy = m_rad * (s.t1 - s.t0), L2 = dx * dx + dy * dy;
+                        const double t = L2 > 1e-18 ? std::clamp(-(ax * dx + ay * dy) / L2, 0.0, 1.0) : 0.0, vx = ax + dx * t, vy = ay + dy * t;
+                        const double d = std::hypot(vx, vy) - s.pad;
+                        if (d < best) best = d, gx = vx, gy = vy;
+                    }
+                }
+            const double L = std::hypot(gx, gy), e = m_target - best;
+            if (best > 1e29 || L < 1e-6 || std::abs(e) > 0.6 * m_cell) return p0;
+            if (std::abs(e) < 1e-4) break;
+            p.x -= gx / L * e;
+            p.a -= gy / L * e / m_rad * kDeg;
+        }
+        return dist(p, p0, m_rad) <= 0.75 * m_cell ? p : p0;
+    }
+    const std::vector<Seg> &m_segs;
+    double m_rad, m_target, m_cell, m_w = 1;
+    int m_na = 1;
+    std::unordered_map<qint64, std::vector<int>> m_bins;
+};
+
 // f > 0 bölgesinin sınırları (yürüyen kareler). Bölge gidiş yönünün solunda kalır.
 // nodes: f > 0 olabilen noktalar (sıralı). next, touched: çağrılar arası yeniden kullanılan bellek
 template <typename F>
 std::vector<Loop> contours(const Grid &g, const std::vector<int> &nodes, F &&f, const std::vector<int> &label, double rad, double tol,
-                           std::vector<int> &next, std::vector<int> &touched) {
+                           std::vector<int> &next, std::vector<int> &touched, const WallSnap *wall = nullptr) {
     const int nE = int(g.size());
     next.resize(size_t(nE) * 2, -1);
     touched.clear();
@@ -415,6 +478,7 @@ std::vector<Loop> contours(const Grid &g, const std::vector<int> &nodes, F &&f, 
         if (l.pts.size() < 3 || e != e0) continue;
         const double back = a + wrapDeg(l.pts.front().a - a);
         l.wind = int(std::lround((back - l.pts.front().a) / 360.0));
+        if (wall) wall->apply(l);
         simplifyLoop(l, rad, tol);
         for (size_t q = 0; q < l.pts.size(); ++q) {
             const P2 b = q + 1 < l.pts.size() ? l.pts[q + 1] : P2{l.pts[0].x, l.pts[0].a + 360.0 * l.wind};
@@ -488,7 +552,8 @@ bool compute(Operation &op, const MachiningContext &ctx, const Tool &tool, const
     const double quality = std::clamp(op.p.resolution / 0.5, 0.5, 2.0);  // hassasiyet: 0,25 / 0,5 / 1,0
     double cell = std::clamp(tool.diameter / 8.0 * quality, 0.06, 1.0);
     const double xLo = in.x0, xHi = in.x1;
-    const std::vector<Tri> tris = collect(*ctx.mesh, ctx.aY, ctx.aZ, xLo - grow - 2, xHi + grow + 2);
+    const std::shared_ptr<const Mesh> fine = ctx.mesh->fineSurface();  // STEP: göz kenarı köşeli kalmasın
+    const std::vector<Tri> tris = collect(fine ? *fine : *ctx.mesh, ctx.aY, ctx.aZ, xLo - grow - 2, xHi + grow + 2);
     double reach = 0;
     for (const Tri &t : tris) reach = std::max(reach, t.rMax);
     reach = std::max(reach, 0.5);
@@ -694,7 +759,7 @@ bool compute(Operation &op, const MachiningContext &ctx, const Tool &tool, const
         Move m;
         m.type = t;
         m.p = QVector3D(float(p.x), float(ctx.aY), float(ctx.aZ + r));
-        m.a = float(p.a);
+        m.a = p.a;
         m.feedPct = pct;
         mv.push_back(m);
         cur = p;
@@ -787,6 +852,7 @@ bool compute(Operation &op, const MachiningContext &ctx, const Tool &tool, const
                 dMax = std::max(dMax, L.d[s]);
             }
         std::vector<int> label(g.size(), -1), prevLabel(g.size(), -1);
+        const WallSnap wall(segs, r, grow, cell);
         int base = 0, prevBase = 0;
         for (int j = 0; j * step < dMax; ++j) {
             const double iso = j * step;
@@ -810,7 +876,7 @@ bool compute(Operation &op, const MachiningContext &ctx, const Tool &tool, const
                     L.zones[size_t(z.parent)].kids.push_back(base + c);
                 }
             }
-            for (Loop &l : contours(g, active, [&](size_t s) { return double(L.d[s]) - iso; }, label, r, 0.01 * quality, next, touched))
+            for (Loop &l : contours(g, active, [&](size_t s) { return double(L.d[s]) - iso; }, label, r, (j == 0 ? 0.002 : 0.005) * quality, next, touched, j == 0 ? &wall : nullptr))
                 if (l.label >= 0 && !L.zones[size_t(base + l.label)].covered)
                     L.zones[size_t(base + l.label)].loops.push_back(std::move(l));
             // Nokta kadar göbek: ayrıca dalınmaz, dıştaki halka yanından geçerken uğrar

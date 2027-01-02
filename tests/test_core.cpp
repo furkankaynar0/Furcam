@@ -7812,7 +7812,7 @@ static void testAxis4() {
         // Küre uç köşede kesin değme (STL'de üçgen değmesi): 21,213 köşe yarıçapı
         double atCorner = 0;
         for (const Move &mv : fin.path.moves)
-            if (mv.type == Move::Feed && std::abs(std::fmod(mv.a, 360.0) - 45) < 1e-3) atCorner = std::max<double>(atCorner, mv.p.z());
+            if (mv.type == Move::Feed && std::abs(std::fmod(mv.a, 360.0) - 45) < 1.5) atCorner = std::max<double>(atCorner, mv.p.z());
         CHECK(std::abs(atCorner - 15 * std::sqrt(2.0)) < 0.002);
         int flatNo = 0;
         for (const Tool &t : lib.tools) if (t.type == ToolType::FlatEndMill) { flatNo = t.number; break; }
@@ -9846,6 +9846,116 @@ void testSafety(const QString &dir) {
     }
 }
 
+// v0.120: döner işlemlerde yol ızgaradan okunmaz, yüzeyi 0,005 mm içinde izler (duvarda tırtır yok).
+// Ø50 mil, üstünde Ø12, tabanı R22'de düz göz: küre ucun değmesi analitik bilinir.
+static void testRotarySmooth(const QString &dir) {
+#ifdef FURCAM_HAVE_OCCT
+    const double Rc = 25, rh = 6, zf = 22, tr = 1.5, kPi = 3.14159265358979323846;
+    const TopoDS_Shape bar = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(-15, 0, 0), gp_Dir(1, 0, 0)), Rc, 30).Shape();
+    const TopoDS_Shape hole = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, zf), gp_Dir(0, 0, 1)), rh, 20).Shape();
+    const QString path = dir + QStringLiteral("/goz.step");
+    STEPControl_Writer w;
+    w.Transfer(BRepAlgoAPI_Cut(bar, hole).Shape(), STEPControl_AsIs);
+    CHECK(w.Write(path.toLocal8Bit().constData()) == IFSelect_RetDone);
+    Mesh step;
+    CHECK(cadimport::load(path, step));
+    // Takım merkezinin eksenden yüksekliği: silindir, gözün üst kenarı, göz duvarı (kenar üstünden) ve düz taban
+    auto truth = [&](double aDeg, double x) {
+        const double a = aDeg * kPi / 180, c = std::cos(a), sn = std::sin(a);
+        double best = -1e30;
+        // silindire değme noktası (takım ekseninin altı) gözün dışında mı
+        if (x * x + Rc * Rc * sn * sn >= rh * rh || c < 0) best = Rc + tr;
+        for (int k = 0; k < 14400; ++k) {
+            const double t = 2 * kPi * k / 14400, ex = rh * std::cos(t), ey = rh * std::sin(t);
+            for (double ez : {std::sqrt(Rc * Rc - ey * ey), zf}) {
+                const double y = c * ey - sn * ez, z = sn * ey + c * ez, d2 = (ex - x) * (ex - x) + y * y;
+                if (d2 <= tr * tr) best = std::max(best, z + std::sqrt(tr * tr - d2));
+            }
+        }
+        // düz taban: değme noktası = merkez - tr * normal
+        const double ny = -sn, nz = c, yc = -tr * ny;  // döndürülmüş normal (0, -sin, cos)
+        const double v = (yc + sn * zf) / c, z = sn * v + c * zf;
+        if (c > 0.1 && x * x + v * v <= rh * rh) best = std::max(best, z + tr * nz);
+        return best - tr;
+    };
+    MachiningContext cx;
+    Mesh stl = step;
+    stl.surface.reset();
+    for (Triangle &q : stl.triangles) q.face = -1;
+    for (const Mesh *m : {&step, &stl}) {
+        cx.mesh = m;
+        cx.model = cx.stock = m->bounds();
+        cx.aAxis = true;
+        ToolLibrary lib;
+        Tool ball;
+        ball.number = 1;
+        ball.type = ToolType::BallEndMill;
+        ball.diameter = 2 * tr;
+        lib.tools = {ball};
+        cx.tools = &lib;
+        for (int style : {0, 1}) {
+            Operation op;
+            op.type = OpType::RotaryFinish;
+            op.p = defaultParams(op.type, cx);
+            op.p.toolNumber = 1;
+            op.p.rotStyle = style;
+            op.p.rotX0 = -8;
+            op.p.rotX1 = 8;
+            op.p.stepOverPct = 20;
+            CHECK(computeOperation(op, cx));
+            double low = 0, high = 0;
+            const auto &mv = op.path.moves;
+            int n = 0;
+            for (size_t i = 1; i < mv.size(); ++i) {
+                if (mv[i].type != Move::Feed || mv[i - 1].type != Move::Feed) continue;
+                const double am = std::remainder((mv[i].a + mv[i - 1].a) / 2, 360.0), da = (mv[i].a - mv[i - 1].a) * kPi / 180 * Rc;
+                if (std::abs(am) > 17 || ++n % 6) continue;
+                const double dx = mv[i].p.x() - mv[i - 1].p.x(), dr = mv[i].p.z() - mv[i - 1].p.z(), h = std::hypot(dx, da);
+                if (h < 1e-6) continue;
+                const double e = ((mv[i].p.z() + mv[i - 1].p.z()) / 2 - truth(am, (mv[i].p.x() + mv[i - 1].p.x()) / 2)) * h / std::hypot(h, dr);
+                low = std::min(low, e);
+                high = std::max(high, e);
+            }
+            std::fprintf(stderr, "  döner pürüzsüzlük %s stil %d: %zu hareket, sapma %.4f .. %.4f\n", m == &step ? "STEP" : "STL", style, mv.size(), low, high);
+            const double lim = m == &step ? 0.005 : 0.008;  // STL: üçgen kirişi kadar fazla
+            CHECK(n > 300 && low > -lim && high < lim);
+        }
+        // Çok yüzlü 3+1: aynı gözde paralel bitirme, A 20
+        Operation ix;
+        ix.type = OpType::ParallelFinish;
+        ix.p = defaultParams(ix.type, cx);
+        ix.p.toolNumber = 1;
+        ix.p.axis4Mode = 1;
+        ix.p.indexA = 0;
+        ix.p.stepOverPct = 10;
+        CHECK(computeOperation(ix, cx));
+        double off = 0;
+        int n = 0;
+        for (size_t i = 1; i < ix.path.moves.size(); ++i) {
+            const Move &p = ix.path.moves[i - 1], &q = ix.path.moves[i];
+            if (q.type != Move::Feed || p.type != Move::Feed || std::abs(p.p.y() - q.p.y()) > 1e-5) continue;
+            const double x = (p.p.x() + q.p.x()) / 2, y = q.p.y(), h = std::abs(q.p.x() - p.p.x()), dr = q.p.z() - p.p.z();
+            if (h < 1e-6 || std::abs(y) > 8 || std::abs(x) > 9) continue;
+            // dikey takım: silindir, kenar, taban
+            double best = -1e30;
+            const double yc = y * Rc / (Rc + tr);
+            if (x * x + yc * yc >= rh * rh) best = std::sqrt((Rc + tr) * (Rc + tr) - y * y);
+            if (x * x + y * y <= rh * rh) best = std::max(best, zf + tr);
+            for (int k = 0; k < 14400; ++k) {
+                const double t = 2 * kPi * k / 14400, ex = rh * std::cos(t), ey = rh * std::sin(t), d2 = (ex - x) * (ex - x) + (ey - y) * (ey - y);
+                if (d2 <= tr * tr) best = std::max(best, std::sqrt(Rc * Rc - ey * ey) + std::sqrt(tr * tr - d2));
+            }
+            ++n;
+            off = std::max(off, std::abs((p.p.z() + q.p.z()) / 2 - (best - tr)) * h / std::hypot(h, dr));
+        }
+        std::fprintf(stderr, "  3+1 paralel: %d parça, en büyük sapma %.4f\n", n, off);
+        CHECK(n > 300 && off < (m == &step ? 0.005 : 0.01));
+    }
+#else
+    (void)dir;
+#endif
+}
+
 int main() {
     testFastClMapExact();
 #ifndef _WIN32
@@ -9860,7 +9970,8 @@ int main() {
     if (!tmp.isValid()) return 2;
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V087")) { testSafety(tmp.path()); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_MEM")) { testOpMemory(tmp.path()); return g_fail ? 1 : 0; }
-    if (qEnvironmentVariableIsSet("FURCAM_TEST_A4")) { testAxis4(); testRotaryPocket(); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_A4S")) { testRotarySmooth(tmp.path()); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_A4")) { testAxis4(); testRotaryPocket(); testRotarySmooth(tmp.path()); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_NC")) { testNcReader(); testPocketContourDrill(); testLathe(); testLatheCMill(); testWireEdm(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LTAP")) { testLatheTap(); testLatheAuto(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_MEASURE")) { testMeasure(); testUpdateInfo(); testShopTools(); return g_fail ? 1 : 0; }
@@ -9904,6 +10015,7 @@ int main() {
     testPathTransform();
     testAxis4();
     testRotaryPocket();
+    testRotarySmooth(tmp.path());
     testWireEdm();
     testWireV059();
     testWireV099();

@@ -47,6 +47,10 @@ public:
     // düz taban yarıçapı f; küre uçta f = 0). Değme noktası yüzün kırpılmış alanında değilse false.
     bool surfaceContact(const Triangle &t, double x, double y, double rc, double f, double &tipZ, double floor = -1e30) const;
 
+    // STEP/IGES: aynı yüzlerin 0,001 mm kirişli sık üçgen ağı (keskin kenarda köşeli parça izi kalmasın). Yüzey yoksa boş
+    std::shared_ptr<const Mesh> fineSurface() const;
+    bool exactContact = false;  // Takım değmesi ızgaradan değil üçgenlerden / yüzeyden çözülsün (bkz. HeightMap::exact)
+
     bool empty() const { return triangles.empty(); }
     Bounds bounds() const;
     void recomputeNormals();
