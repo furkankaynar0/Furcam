@@ -1,4 +1,6 @@
 #include "Simulation.h"
+#include "SimSurface.h"
+#include <numeric>
 #include "Parallel.h"
 #include "StockBody.h"
 
@@ -290,29 +292,30 @@ struct Cutter {
 
 // Ham parça ağı (üst yüzey + yan duvarlar). colOf: blok rengi (sapma verilmişse en kötü sapma)
 Mesh stockMesh(const HeightMap &st, const std::vector<float> *dev, const std::function<QVector3D(float)> &colOf, double maxCells, const Voids *voids = nullptr) {
-    const int step = std::max(1, static_cast<int>(std::ceil(std::sqrt(double(st.nx) * st.ny / maxCells))));
-    std::vector<int> gi, gj;
-    for (int i = 0; i < st.nx - 1; i += step) gi.push_back(i);
-    gi.push_back(st.nx - 1);
-    for (int j = 0; j < st.ny - 1; j += step) gj.push_back(j);
-    gj.push_back(st.ny - 1);
-    Mesh m;
-    m.name = QStringLiteral("simulasyon");
-    const size_t cells = (gi.size() - 1) * (gj.size() - 1);
-    m.triangles.reserve(cells * 2 + 4 * (gi.size() + gj.size()));
-    m.colors.reserve(m.triangles.capacity());
-    auto blockDev = [&](int i0, int i1, int j0, int j1) {
-        float lo = std::numeric_limits<float>::max(), hi = -std::numeric_limits<float>::max();
-        for (int j = j0; j < std::max(j1, j0 + 1); ++j)
-            for (int i = i0; i < std::max(i1, i0 + 1); ++i) {
-                const float d = (*dev)[static_cast<size_t>(j) * st.nx + i];
-                lo = std::min(lo, d);
-                hi = std::max(hi, d);
-            }
-        return lo < -0.03f ? lo : hi;
-    };
+    std::vector<int> gi(size_t(st.nx)), gj(size_t(st.ny));
+    std::iota(gi.begin(), gi.end(), 0);
+    std::iota(gj.begin(), gj.end(), 0);
     auto P = [&](int i, int j) { return QVector3D(float(st.xAt(i)), float(st.yAt(j)), st.at(i, j)); };
     const float fz = static_cast<float>(st.floorZ) + 1e-4f;
+    SimSurface sf;
+    sf.nx = st.nx, sf.ny = st.ny;
+    sf.z = st.z.data();
+    sf.hx = sf.hy = st.res;
+    sf.x0 = st.xAt(0), sf.y0 = st.yAt(0);
+    sf.floor = fz;
+    sf.maxTriangles = size_t(maxCells * 4);
+    sf.color = [&](size_t k) { return colOf(dev ? (*dev)[k] : 0.0f); };
+    if (voids && !voids->empty()) {  // alttan kesilen yerler aşağıda ayrıca çizilir
+        sf.skip.assign(st.z.size(), 0);
+        for (int j = 0; j + 1 < st.ny; ++j)
+            for (int i = 0; i + 1 < st.nx; ++i) {
+                const size_t k = size_t(j) * size_t(st.nx) + size_t(i);
+                sf.skip[k] = !(*voids)[k].empty() || !(*voids)[k + 1].empty() || !(*voids)[k + size_t(st.nx)].empty() || !(*voids)[k + size_t(st.nx) + 1].empty();
+            }
+    }
+    Mesh m = sf.build();
+    m.name = QStringLiteral("simulasyon");
+    const size_t smooth = m.triangles.size();
     // Alttan kesilen yerler: çıkıntının altı, boşluğun tabanı ve ağzı ayrı yüzeyler olarak çizilir
     const bool hollow = voids && !voids->empty();
     const QVector3D cutCol(0.80f, 0.86f, 0.93f);
@@ -388,21 +391,10 @@ Mesh stockMesh(const HeightMap &st, const std::vector<float> *dev, const std::fu
         }
         return true;
     };
-    for (size_t b = 0; b + 1 < gj.size(); ++b)
-        for (size_t a = 0; a + 1 < gi.size(); ++a) {
-            const int i = gi[a], i2 = gi[a + 1], j = gj[b], j2 = gj[b + 1];
-            const QVector3D c = colOf(dev ? blockDev(i, i2, j, j2) : 0.0f);
-            if (hollow && hollowBlock({{{i, j}, {i2, j}, {i2, j2}, {i, j2}}}, c)) continue;
-            auto atFloor = [&](const QVector3D &a, const QVector3D &b, const QVector3D &d) { return a.z() <= fz && b.z() <= fz && d.z() <= fz; };
-            if (!atFloor(P(i, j), P(i2, j), P(i2, j2))) {
-                m.triangles.push_back({{P(i, j), P(i2, j), P(i2, j2)}, {}});
-                m.colors.push_back(c);
-            }
-            if (!atFloor(P(i, j), P(i2, j2), P(i, j2))) {
-                m.triangles.push_back({{P(i, j), P(i2, j2), P(i, j2)}, {}});
-                m.colors.push_back(c);
-            }
-        }
+    if (hollow)
+        for (int j = 0; j + 1 < st.ny; ++j)
+            for (int i = 0; i + 1 < st.nx; ++i)
+                if (const size_t k = size_t(j) * size_t(st.nx) + size_t(i); sf.skip[k]) hollowBlock({{{i, j}, {i + 1, j}, {i + 1, j + 1}, {i, j + 1}}}, colOf(dev ? (*dev)[k] : 0.0f));
     const float zb = static_cast<float>(st.floorZ);
     const QVector3D side(0.55f, 0.57f, 0.6f);
     auto quad = [&](QVector3D a, QVector3D b, QVector3D c, QVector3D d) {
@@ -438,7 +430,12 @@ Mesh stockMesh(const HeightMap &st, const std::vector<float> *dev, const std::fu
         edge(0, j2, 0, j);
         edge(il, j, il, j2);
     }
-    m.recomputeNormals();
+    m.vnormals.resize(m.triangles.size() * 3);
+    for (size_t k = smooth; k < m.triangles.size(); ++k) {
+        Triangle &t = m.triangles[k];
+        t.normal = QVector3D::crossProduct(t.v[1] - t.v[0], t.v[2] - t.v[0]).normalized();
+        for (size_t c = 0; c < 3; ++c) m.vnormals[k * 3 + c] = t.normal;
+    }
     return m;
 }
 
@@ -1021,31 +1018,5 @@ Mesh SimPlayback::stockMesh(double maxCells) const {
         if (cutDepth < 0.01f) return QVector3D(0.50f, 0.515f, 0.54f);  // dokunulmamış: mat ham çelik
         return QVector3D(0.80f, 0.86f, 0.93f);                      // işlenmiş yüzey: parlak metal
     };
-    Mesh m = ::stockMesh(st, &dev, colOf, maxCells, &d->voids);
-    // Dik duvarlar: yön, çevredeki yükseklik eğiminden alınır; ızgara basamakları duvarda pürüz gibi görünmez
-    const double hx = st.nx > 1 ? st.xAt(1) - st.xAt(0) : 1, hy = st.ny > 1 ? st.yAt(1) - st.yAt(0) : 1;
-    m.vnormals.resize(m.triangles.size() * 3);
-    constexpr int W = 4;
-    for (size_t k = 0; k < m.triangles.size(); ++k) {
-        const auto &t = m.triangles[k];
-        const QVector3D fn = QVector3D::crossProduct(t.v[1] - t.v[0], t.v[2] - t.v[0]).normalized();
-        for (int c = 0; c < 3; ++c) {
-            QVector3D n = fn;
-            if (std::abs(fn.z()) < 0.6f) {
-                const int i = int(std::lround((t.v[c].x() - st.xAt(0)) / hx)), j = int(std::lround((t.v[c].y() - st.yAt(0)) / hy));
-                if (i > W && j > W && i < st.nx - 1 - W && j < st.ny - 1 - W) {
-                    double gx = 0, gy = 0;
-                    for (int b = -W; b <= W; ++b)
-                        for (int a = -W; a <= W; ++a) {
-                            const double z = st.at(i + a, j + b);
-                            gx += a * z, gy += b * z;
-                        }
-                    const QVector3D g(float(-gx), float(-gy), 0);
-                    if (g.length() > 1e-3f && QVector3D::dotProduct(g.normalized(), fn) > 0.2f) n = g.normalized();
-                }
-            }
-            m.vnormals[k * 3 + size_t(c)] = n;
-        }
-    }
-    return m;
+    return ::stockMesh(st, &dev, colOf, maxCells, &d->voids);
 }

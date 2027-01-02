@@ -26,6 +26,9 @@ class QAction;
 class QMenu;
 class QPainter;
 
+// Yüzey yönlerini (vnormals) hesaplar: arası 30 dereceden az dönen yüzler yumuşak birleşir, silindir köşeli görünmez
+void smoothNormals(Mesh &m);
+
 class Viewer : public QOpenGLWidget, protected QOpenGLFunctions {
     Q_OBJECT
 public:

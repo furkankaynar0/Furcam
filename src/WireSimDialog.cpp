@@ -369,6 +369,7 @@ void WireSimDialog::rebuild(double height) {
     for (int i = 0; i < m_sim->pieces(); ++i) {
         Mesh m = m_sim->piece(i);
         const bool punch = m_s.kind == wire::CutKind::Punch;
+        smoothNormals(m);
         m.colors.assign(m.triangles.size(), punch ? kPiece : kSlug);
         parts.push_back(std::move(m));
     }
