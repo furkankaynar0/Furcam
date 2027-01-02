@@ -44,6 +44,7 @@
 #include <QGuiApplication>
 #include "Simulation.h"
 #include "RotarySim.h"
+#include "SimSurface.h"
 #include "ToolMesh.h"
 #include "TopDepth.h"
 #include "ProjectIO.h"
@@ -75,6 +76,7 @@
 #include <QFile>
 #include <QTemporaryDir>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 #include <set>
@@ -926,7 +928,14 @@ static void testFaz3() {
             for (int v = 0; v < 3; ++v) {
                 const QVector3D p = b.triangles[k].v[v];
                 const int i = int(std::lround((p.x() - hs.x0) / hs.res)), j = int(std::lround((p.y() - hs.y0) / hs.res));
-                if (hs.inside(i, j) && p.z() > hs.floorZ + 1e-3) maxS = std::max(maxS, double(std::abs(p.z() - hs.at(i, j))));
+                if (!hs.inside(i, j) || p.z() <= hs.floorZ + 1e-3) continue;
+                // Duvar noktaları görüntüde gerçek kenara kaydırılır (en çok 1,5 hücre), yüksekliği değişmez; ötekiler yerindedir
+                const bool moved = std::hypot(p.x() - hs.xAt(i), p.y() - hs.yAt(j)) > 1e-3;
+                double near = std::abs(p.z() - hs.at(i, j));
+                for (int b2 = -2; moved && b2 <= 2; ++b2)
+                    for (int a2 = -2; a2 <= 2; ++a2)
+                        if (hs.inside(i + a2, j + b2)) near = std::min(near, double(std::abs(p.z() - hs.at(i + a2, j + b2))));
+                maxS = std::max(maxS, near);
             }
         CHECK(maxS < 1e-4);
         pb.seek(pb.totalLength() * 0.25);  // geri
@@ -7995,6 +8004,52 @@ static Mesh rollerMesh(double x0, double x1, int nX, int nA, const std::function
     });
 }
 
+// Simülasyon yüzeyi: eğik dik duvar ızgara basamağı göstermez, ağ kapalıdır, düz yer az üçgenle çizilir
+static void testSimSurface() {
+    constexpr int n = 200;
+    constexpr double h = 0.4;
+    for (const double ang : {0.0, 0.3, 0.7853, 1.2}) {
+        std::vector<float> z(size_t(n) * n);
+        auto side = [&](double x, double y) { return (x - 40.13) * std::cos(ang) + (y - 40) * std::sin(ang); };
+        for (int j = 0; j < n; ++j)
+            for (int i = 0; i < n; ++i) z[size_t(j) * n + size_t(i)] = side(i * h, j * h) > 0 ? 0.f : 20.f;
+        SimSurface s;
+        s.nx = s.ny = n;
+        s.z = z.data();
+        s.hx = s.hy = h;
+        s.color = [](size_t) { return QVector3D(1, 1, 1); };
+        const Mesh m = s.build();
+        CHECK(!m.empty() && m.colors.size() == m.triangles.size() && m.vnormals.size() == 3 * m.triangles.size());
+        CHECK(m.triangles.size() < size_t(n) * n);  // düz bloklar birleşti
+        double off = 0, turn = 1;
+        std::map<std::pair<std::array<int, 3>, std::array<int, 3>>, int> edge;
+        auto key = [](const QVector3D &v) { return std::array<int, 3>{int(std::lround(v.x() * 1e3)), int(std::lround(v.y() * 1e3)), int(std::lround(v.z() * 1e3))}; };
+        for (size_t t = 0; t < m.triangles.size(); ++t) {
+            const Triangle &q = m.triangles[t];
+            for (int k = 0; k < 3; ++k) {
+                const auto a = key(q.v[k]), b = key(q.v[(k + 1) % 3]);
+                if (a != b) ++edge[a < b ? std::make_pair(a, b) : std::make_pair(b, a)];
+            }
+            const float lo = std::min({q.v[0].z(), q.v[1].z(), q.v[2].z()}), hi = std::max({q.v[0].z(), q.v[1].z(), q.v[2].z()});
+            if (hi - lo < 10) continue;
+            for (int k = 0; k < 3; ++k) {
+                if (q.v[k].x() < 4 || q.v[k].y() < 4 || q.v[k].x() > 75 || q.v[k].y() > 75) continue;
+                off = std::max(off, std::abs(side(q.v[k].x(), q.v[k].y())));
+                turn = std::min(turn, double(m.vnormals[3 * t + size_t(k)].x()) * std::cos(ang) + double(m.vnormals[3 * t + size_t(k)].y()) * std::sin(ang));
+            }
+        }
+        int open = 0;
+        for (const auto &[e, c] : edge) {
+            const bool rim = (e.first[0] == e.second[0] && (e.first[0] < 1 || e.first[0] > 79599)) || (e.first[1] == e.second[1] && (e.first[1] < 1 || e.first[1] > 79599));
+            open += c != 2 && !rim;
+        }
+        std::printf("  sim yüzeyi %.2f rad: duvar sapması %.3f mm, yön %.3f, açık kenar %d, %zu üçgen\n", ang, off, turn, open, m.triangles.size());
+        CHECK(off < 0.5 * h);
+        CHECK(turn > 0.97);
+        CHECK(open == 0);
+    }
+}
+
 // Döner kaba "forma göre": kesme topu (silindirde ince duvarlı oval gözler). İçler ve dış ayrı ayrı, kenara paralel.
 static void testRotaryPocket() {
     constexpr double kTau = 6.28318530717958648;
@@ -9971,6 +10026,7 @@ int main() {
     if (qEnvironmentVariableIsSet("FURCAM_TEST_V087")) { testSafety(tmp.path()); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_MEM")) { testOpMemory(tmp.path()); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_A4S")) { testRotarySmooth(tmp.path()); return g_fail ? 1 : 0; }
+    if (qEnvironmentVariableIsSet("FURCAM_TEST_SIM")) { testSimSurface(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_A4")) { testAxis4(); testRotaryPocket(); testRotarySmooth(tmp.path()); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_NC")) { testNcReader(); testPocketContourDrill(); testLathe(); testLatheCMill(); testWireEdm(); return g_fail ? 1 : 0; }
     if (qEnvironmentVariableIsSet("FURCAM_TEST_LTAP")) { testLatheTap(); testLatheAuto(); return g_fail ? 1 : 0; }
@@ -10014,6 +10070,7 @@ int main() {
     testStock();
     testPathTransform();
     testAxis4();
+    testSimSurface();
     testRotaryPocket();
     testRotarySmooth(tmp.path());
     testWireEdm();

@@ -317,6 +317,8 @@ std::vector<QVector3D> refineMesh(Mesh &m, bool colorEdges) {
 }
 }  // namespace
 
+void smoothNormals(Mesh &m) { refineMesh(m, false); }
+
 Viewer::Viewer(QWidget *parent) : QOpenGLWidget(parent) {
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
@@ -368,7 +370,9 @@ void Viewer::replaceMesh(const Mesh &mesh) {
     m_mesh = mesh;
     m_finder.setMesh(&m_mesh);
     m_picks.clear();
-    m_edges.clear();
+    // Yüzey yönleri verilmemişse (tel: kesilen plaka) silindirler köşeli görünmesin diye burada hesaplanır
+    if (m_mesh.vnormals.size() != m_mesh.triangles.size() * 3 && m_mesh.triangles.size() < 300000) m_edges = refineMesh(m_mesh, false);
+    else m_edges.clear();
     m_edgesDirty = true;
     m_meshDirty = true;
     update();
@@ -855,6 +859,11 @@ void Viewer::fitAll() {
     m_target = b.center();
     const float radius = b.size().length() * 0.5f;
     m_scale = std::max(radius * 1.15f, 10.0f);
+    // Ekran görüntüsü: FURCAM_ZOOM=kat,sağ,yukarı (kaymalar yarım pencere boyunda)
+    if (const QStringList z = qEnvironmentVariable("FURCAM_ZOOM").split(QLatin1Char(',')); z.size() == 3) {
+        m_target += m_rot.conjugated().rotatedVector(QVector3D(z[1].toFloat(), z[2].toFloat(), 0) * m_scale);
+        m_scale /= std::max(0.01f, z[0].toFloat());
+    }
     update();
 }
 

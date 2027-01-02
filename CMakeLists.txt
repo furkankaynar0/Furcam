@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FurCAM VERSION 0.120.0 LANGUAGES CXX)
+project(FurCAM VERSION 0.121.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -60,6 +60,7 @@ add_library(furcamcore STATIC
   src/PathFit.cpp
   src/Simulation.cpp
   src/RotarySim.cpp
+  src/SimSurface.cpp
   src/RotaryPocket.cpp
   src/RotaryContact.cpp
   src/ToolMesh.cpp

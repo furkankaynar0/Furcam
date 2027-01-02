@@ -195,7 +195,7 @@ Sim::Sim(const Drawing2D &draw, const std::vector<wire::Cut> &cuts, const Settin
         if (c.open || !contains(outline, c.start)) continue;
         double r = std::max(0.1, s.holeDia / 2);
         for (const QPointF &p : tessellate(c, 0.05)) r = std::min(r, 0.7 * std::hypot(p.x() - c.start.x(), p.y() - c.start.y()));
-        if (r > 0.1) drills.push_back(Manifold::Cylinder(height + 2, r, r, 24).Translate({c.start.x(), c.start.y(), -1}));
+        if (r > 0.1) drills.push_back(Manifold::Cylinder(height + 2, r, r, 96).Translate({c.start.x(), c.start.y(), -1}));
     }
     const Manifold drill = Manifold::BatchBoolean(drills, manifold::OpType::Add);
     d->stock -= drill;

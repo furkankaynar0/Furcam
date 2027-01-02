@@ -418,7 +418,7 @@ bool MainWindow::maybeRotarySim(bool uptoSelected, double fraction) {
     }
     if (r.rapidCollisions == 0) msg += QStringLiteral("<span style='color:#2a9a40'>Hızlı hareketlerde malzemeye çarpma yok.</span>");
     else msg += QStringLiteral("<span style='color:#d03030'><b>Uyarı:</b> ") + r.messages.join(QStringLiteral("<br>")) + QStringLiteral("</span>");
-    msg += QStringLiteral("<br><br><i>Not: Radyal ızgara (0,5° x %1 mm). Makinede yine de havada deneyin.</i>").arg(0.5, 0, 'f', 1);
+    msg += QStringLiteral("<br><br><i>Not: Hesap aralığı %1° x %2 mm. Makinede yine de havada deneyin.</i>").arg(r.gridA, 0, 'f', 2).arg(r.gridX, 0, 'f', 2);
     if (m_quiet) {
         for (const QString &m : r.messages) { logInfo(QStringLiteral("4 eksen sim: ") + m); if (qEnvironmentVariableIsSet("FURCAM_SIMLOG")) fprintf(stderr, "%s\n", qPrintable(m)); }
         return true;

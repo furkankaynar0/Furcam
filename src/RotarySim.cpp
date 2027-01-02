@@ -1,8 +1,10 @@
 #include "RotarySim.h"
+#include "SimSurface.h"
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <thread>
 
 namespace {
@@ -100,12 +102,34 @@ SimResult simulateRotary(const std::vector<const Operation *> &ops, const Machin
     Radial g;
     g.x0 = sb.min.x();
     const double len = std::max(1.0, double(sb.max.x() - sb.min.x()));
-    g.dx = std::clamp(len / 500.0, 0.2, 1.0);
-    g.nX = int(std::ceil(len / g.dx)) + 1;
-    g.nT = 720;
-    g.r.assign(size_t(g.nT) * g.nX, 0.f);
     double stockDia = 0;
     for (const Operation *op : ops) stockDia = std::max(stockDia, op->p.rotStockDia);
+    double rOut = stockDia / 2;
+    for (int t = 0; stockDia <= 0 && t < 720; ++t) rOut = std::max(rOut, boxRadius(sb, aY, aZ, 2 * kPi * t / 720));
+    // Izgara: duvar ve kenarlar köşeli görünmesin diye olabildiğince sık (en çok ~2,4 milyon nokta; ekran kartı belleği). Büyük takımlı uzun
+    // yolda hesap uzamasın diye kaba tutulur: iş = örnek sayısı x takımın altındaki nokta
+    auto stepOf = [](double R, double dx) { return std::clamp(std::sqrt(8 * R * 0.004), 0.5 * dx, 2 * dx); };  // örnekler arası iz <= 0,004 mm
+    double dx = std::clamp(std::sqrt(len * 2 * kPi * rOut / 2.4e6), 0.12, 1.0);
+    for (;; dx *= 1.25) {
+        double work = 0;
+        for (const Operation *op : ops) {
+            const Tool *tl = toolOf(ctx, op->p.toolNumber);
+            const double R = tl ? tl->diameter / 2 : 5.0, st = stepOf(R, dx), foot = (2 * R / dx + 2) * (2 * R / dx + 2);
+            double n = double(op->path.moves.size());
+            for (size_t k = 1; k < op->path.moves.size(); ++k) {
+                const Move &p = op->path.moves[k - 1], &q = op->path.moves[k];
+                if (q.type != Move::Rapid) n += std::max(double((q.p - p.p).length()), std::abs(q.a - p.a) * kPi / 180 * rOut) / st;
+            }
+            work += n * foot;
+        }
+        if (work < 6.0e9 || dx >= 0.8) break;
+    }
+    g.nX = int(std::ceil(len / dx)) + 1;
+    g.dx = dx;
+    g.nT = 720 * std::clamp(int(std::ceil(2 * kPi * rOut / dx / 720)), 1, 10);
+    res.gridA = 360.0 / g.nT;
+    res.gridX = g.dx;
+    g.r.assign(size_t(g.nT) * g.nX, 0.f);
     for (int t = 0; t < g.nT; ++t) {
         const double r0 = stockDia > 0 ? stockDia / 2 : boxRadius(sb, aY, aZ, g.theta(t));
         for (int i = 0; i < g.nX; ++i) g.at(t, i) = float(r0);
@@ -167,7 +191,7 @@ SimResult simulateRotary(const std::vector<const Operation *> &ops, const Machin
         const Step &q = steps[k - 1];
         const double dl = (s.p - q.p).length();
         const double da = std::abs(s.a - q.a) * kPi / 180.0 * rStock;
-        const int n = std::max(1, int(std::ceil(std::max(dl, da) / g.dx)));
+        const int n = std::max(1, int(std::ceil(std::max(dl, da) / stepOf(R, g.dx))));
         for (int j = 1; j <= n; ++j) {
             const double u = double(j) / n;
             const QVector3D p = q.p + (s.p - q.p) * float(u);
@@ -207,7 +231,8 @@ SimResult simulateRotary(const std::vector<const Operation *> &ops, const Machin
                     const double tin = rayEnter(ts, sp_, cp_, g.x0 + i * g.dx - sp.x, sp.yt, sp.zt);
                     float &r = g.at(t, i);
                     if (tin < r) {
-                        if (sp.rapid && r - tin > 0.05 && rapidHits++ == 0)
+                        // Kesilmiş duvara teğet inişte sıyırma (<= 0,05 mm) çarpma değildir: daraltılmış takım da girmeli
+                        if (sp.rapid && r - tin > 0.05 && r - rayEnter({sp.R - 0.05, sp.ball}, sp_, cp_, g.x0 + i * g.dx - sp.x, sp.yt, sp.zt) > 0.05 && rapidHits++ == 0)
                             rapidAt = QStringLiteral(" İlki: X%1 Y%2 Z%3 A%4").arg(sp.x, 0, 'f', 2).arg(sp.yt, 0, 'f', 2).arg(sp.zt, 0, 'f', 2).arg(sp.a, 0, 'f', 1);
                         r = float(std::max(0.0, tin));
                     }
@@ -289,7 +314,8 @@ SimResult simulateRotary(const std::vector<const Operation *> &ops, const Machin
         if (!res.hasModel) return QVector3D(0.72f, 0.74f, 0.78f);
         const float m = model[size_t(t) * g.nX + i];
         const float r = g.at(t, i);
-        if (std::abs(r - initial[size_t(t) * g.nX + i]) < 1e-4f) return QVector3D(0.74f, 0.76f, 0.8f);  // dokunulmamış
+        // dokunulmamış kütük; model zaten kütük yüzeyindeyse (gözler arası sırt) kesilecek bir şey yoktur, orası tamamdır
+        if (std::abs(r - initial[size_t(t) * g.nX + i]) < 1e-4f && (m < 0 || r - m > tolG)) return QVector3D(0.74f, 0.76f, 0.8f);
         if (m < 0) return QVector3D(0.5f, 0.66f, 0.86f);
         const float d = r - m;
         if (d < -tolG) return QVector3D(0.92f, 0.22f, 0.22f);
@@ -323,41 +349,32 @@ SimResult simulateRotary(const std::vector<const Operation *> &ops, const Machin
         const double th = g.theta(t % g.nT);
         return QVector3D(float(g.x0 + i * g.dx), float(aY + r * std::sin(th)), float(aZ + r * std::cos(th)));
     };
-    // Görüntü için seyreltme: en fazla ~400 bin üçgen
-    const int st = std::max(1, int(std::ceil(std::sqrt(double(g.nT) * g.nX / 2.0e5))));
-    for (int t = 0; t < g.nT; t += st) {
-        const int t2 = (t + st) % g.nT;
-        for (int i = 0; i < g.nX - 1; i += st) {
-            const int i2 = std::min(g.nX - 1, i + st);
-            Triangle a, b;
-            a.v[0] = P(t, i, g.at(t, i));
-            a.v[1] = P(t, i2, g.at(t, i2));
-            a.v[2] = P(t2, i2, g.at(t2, i2));
-            b.v[0] = a.v[0];
-            b.v[1] = a.v[2];
-            b.v[2] = P(t2, i, g.at(t2, i));
-            const QVector3D c = colorAt(t, i);
-            mesh.triangles.push_back(a);
-            mesh.colors.push_back(c);
-            mesh.triangles.push_back(b);
-            mesh.colors.push_back(c);
-        }
-    }
+    SimSurface sf;
+    sf.nx = g.nX, sf.ny = g.nT;
+    sf.z = g.r.data();
+    sf.hx = g.dx, sf.hy = 2 * kPi * rOut / g.nT;
+    sf.x0 = g.x0, sf.y0 = aY, sf.z0 = aZ;
+    sf.cylinder = true;
+    sf.color = [&](size_t k) { return colorAt(int(k / size_t(g.nX)), int(k % size_t(g.nX))); };
+    mesh = sf.build();
     for (int side = 0; side < 2; ++side) {
         const int i = side ? g.nX - 1 : 0;
         const QVector3D ctr(float(g.x0 + i * g.dx), float(aY), float(aZ));
-        for (int t = 0; t < g.nT; t += st) {
-            const int t2 = (t + st) % g.nT;
+        for (int t = 0; t < g.nT; ++t) {
+            const int t2 = (t + 1) % g.nT;
             Triangle a;
             a.v[0] = ctr;
             a.v[1] = side ? P(t, i, g.at(t, i)) : P(t2, i, g.at(t2, i));
             a.v[2] = side ? P(t2, i, g.at(t2, i)) : P(t, i, g.at(t, i));
+            a.normal = QVector3D(side ? 1.f : -1.f, 0, 0);
             mesh.triangles.push_back(a);
             mesh.colors.push_back(QVector3D(0.6f, 0.62f, 0.66f));
+            for (int k = 0; k < 3; ++k) mesh.vnormals.push_back(QVector3D(side ? 1.f : -1.f, 0, 0));
         }
     }
-    mesh.recomputeNormals();
     mesh.name = QStringLiteral("4 eksen simülasyon");
+    if (qEnvironmentVariableIsSet("FURCAM_SIMLOG"))
+        std::fprintf(stderr, "4 eksen sim: ızgara %d x %d (%.3f mm), %zu örnek, %zu üçgen, oyma %.3f kalan %.3f\n", g.nT, g.nX, g.dx, samples.size(), mesh.triangles.size(), res.maxGouge, res.maxRemaining);
     if (progress) progress(1.0);
     return res;
 }

@@ -11,9 +11,18 @@
 #include <QApplication>
 #include <QIcon>
 #include <QMessageBox>
+#include <QSurfaceFormat>
 #include <QTimer>
 
 int main(int argc, char *argv[]) {
+    // Freze ve Torna ile aynı görüntü: kenar yumuşatma olmadan simülasyonda bütün kenarlar basamaklı çıkıyordu
+    QSurfaceFormat fmt;
+    fmt.setVersion(3, 3);
+    fmt.setProfile(QSurfaceFormat::CoreProfile);
+    fmt.setDepthBufferSize(24);
+    fmt.setSamples(4);
+    QSurfaceFormat::setDefaultFormat(fmt);
+
     QApplication app(argc, argv);
     dialogundo::install();
     // Ayarlar (tema, tel koşulları) FurCam Freze ile ortak

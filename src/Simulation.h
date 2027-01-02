@@ -24,6 +24,7 @@ struct SimResult {
     int holderCollisions = 0;   // Tutucu malzemeye çarpıyor
     int loosePieces = 0;        // Kesilip kütükten ayrılan (kopan) parça sayısı
     double looseArea = 0;       // Kopan parçaların toplam taban alanı (mm²)
+    double gridA = 0, gridX = 0;  // 4. eksen: hesap aralığı (derece, mm)
     bool cancelled = false;     // Kullanıcı iptal etti (sonuç eksik)
     QStringList messages;       // Kullanıcıya gösterilecek ayrıntılar (ilk birkaç olay)
 };
