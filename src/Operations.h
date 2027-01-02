@@ -22,7 +22,7 @@ struct Move {
     QVector3D p;
     float feedPct = 100.f;  // İlerleme yüzdesi (giriş / çıkış / bağlantı hareketleri için); G-kodda F buna göre ölçeklenir
     float rpmPct = 100.f;   // Devir yüzdesi (yaklaşma hareketleri); G-kodda S buna göre değişir
-    float a = 0.f;          // 4. eksen A açısı (derece). p makine (döndürülmüş) koordinatında; parçadaki yeri = A ekseni etrafında -a döndürülmüş p
+    double a = 0;           // 4. eksen A açısı (derece); çok turlu yolda on binleri bulur, float yetmez. p makine (döndürülmüş) koordinatında; parçadaki yeri = A ekseni etrafında -a döndürülmüş p
 };
 
 struct DrillCycle {

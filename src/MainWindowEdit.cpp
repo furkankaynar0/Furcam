@@ -1295,6 +1295,26 @@ void MainWindow::rotaryDemo(int style) {
         computeOp(r);
         m_ops.push_back(r);
     }
+    // FURCAM_ROTFIN="çap,yan paso %,devir,ilerleme": ardından küre uçla döner bitirme (helis)
+    if (const QStringList fin = qEnvironmentVariable("FURCAM_ROTFIN").split(QLatin1Char(',')); fin.size() == 4) {
+        Tool t;
+        t.type = ToolType::BallEndMill;
+        t.diameter = fin[0].toDouble();
+        t.fluteLength = 6;
+        for (const Tool &o : m_tools.tools) t.number = std::max(t.number, o.number + 1);
+        m_tools.tools.push_back(t);
+        Operation r;
+        r.type = OpType::RotaryFinish;
+        r.p = defaultParams(r.type, ctx);
+        r.p.toolNumber = t.number;
+        r.p.stepOverPct = fin[1].toDouble();
+        r.p.rpm = fin[2].toDouble();
+        r.p.feed = fin[3].toDouble();
+        r.p.rotStockDia = qEnvironmentVariable("FURCAM_ROTSTOCK").toDouble();
+        r.name = QStringLiteral("Döner bitirme");
+        computeOp(r);
+        m_ops.push_back(r);
+    }
     m_selectedOp = static_cast<int>(m_ops.size()) - 1;
     if (qEnvironmentVariableIsSet("FURCAM_A4SHOT")) axis4SelectedOp();
     if (qEnvironmentVariableIsSet("FURCAM_MFSHOT")) axis4MultiFace();
