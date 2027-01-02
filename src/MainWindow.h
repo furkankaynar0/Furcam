@@ -379,11 +379,13 @@ private:
     class MachineStage *m_stage = nullptr;
     class QToolButton *m_simWholeBtn = nullptr, *m_simPanelBtn = nullptr, *m_simToolBtn = nullptr;
     class QCheckBox *m_simDoor = nullptr;
+    class QCheckBox *m_simDivider = nullptr;  // tabladaki 4. eksen divizörü
     int m_simViewMode = 0;  // 0 çalışma alanı, 1 tüm tezgah, 2 kumanda, 3 yalnız takım
     bool simMachineOn() const;
     void simBuildStage();
     void simSetView(int mode);
     void simShowStage();
+    void simShowDivider();
     void simReadProgram();
     void simPlaceMachine(const QVector3D &tip);
     void simSyncStage(bool force);

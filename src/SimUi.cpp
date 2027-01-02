@@ -223,10 +223,15 @@ void SimCard::setInfo(State state, const QString &title, const QList<QPair<QStri
 
 // ---- Görünüm seçimi ----
 ModeBar::ModeBar(QWidget *view) : CornerFrame(view, Qt::TopLeftCorner) {
-    m_row = new QHBoxLayout(this);
-    m_row->setContentsMargins(4, 4, 4, 4);
-    m_row->setSpacing(2);
-    m_row->setSizeConstraint(QLayout::SetFixedSize);
+    auto *v = new QVBoxLayout(this);
+    v->setContentsMargins(4, 4, 4, 4);
+    v->setSpacing(0);
+    v->setSizeConstraint(QLayout::SetFixedSize);
+    for (QHBoxLayout **r : {&m_row, &m_row2}) {
+        *r = new QHBoxLayout;
+        (*r)->setSpacing(2);
+        v->addLayout(*r);
+    }
     setStyleSheet(styleSheet() + QStringLiteral("QToolButton[mode=\"true\"] { border: 1px solid transparent; border-radius: 7px; padding: 4px 12px; font-family: '%1'; font-weight: 600; font-size: 15px;"
                                                 " color: palette(dark); background: transparent; }"
                                                 "QToolButton[mode=\"true\"]:hover { background: palette(alternate-base); }"
@@ -245,7 +250,26 @@ QToolButton *ModeBar::add(const QString &text, const QString &tip, bool checkabl
     return b;
 }
 
-void ModeBar::addPanel(QWidget *w) { m_row->addWidget(w); }
+void ModeBar::addPanel(QWidget *w) {
+    m_panels << w;
+    (m_split ? m_row2 : m_row)->addWidget(w);
+}
+
+void ModeBar::place() {
+    int w = 24;
+    for (QHBoxLayout *r : {m_row, m_row2})
+        for (int i = 0; i < r->count(); ++i)
+            if (const QWidget *p = r->itemAt(i)->widget(); p && !p->isHidden()) w += p->sizeHint().width() + m_row->spacing();
+    if (const bool split = parentWidget() && w > parentWidget()->width(); split != m_split) {
+        m_split = split;
+        for (QHBoxLayout *r : {m_row, m_row2})
+            while (r->count() && (!r->itemAt(r->count() - 1)->widget() || m_panels.contains(r->itemAt(r->count() - 1)->widget()))) delete r->takeAt(r->count() - 1);
+        for (QWidget *p : m_panels) (split ? m_row2 : m_row)->addWidget(p);
+        if (split) m_row2->addStretch(1);
+        layout()->activate();
+    }
+    CornerFrame::place();
+}
 
 // ---- Düğmeler ----
 QToolButton *simButton(const QString &icon, const QString &tip) {

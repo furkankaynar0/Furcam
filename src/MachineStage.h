@@ -26,6 +26,7 @@ public:
     QVector3D groupOrigin(const QString &group) const { return m_groups.value(group).map(QVector3D()); }
     void hide(const QString &group, bool fromBack, bool fromBelow, bool fromLeft = false);  // yalnız çalışma alanı görünümünde
     void setShown(const QString &group, bool on);  // tezgahtan sökülebilen parça
+    bool isShown(const QString &group) const { return !m_off.contains(group); }
     void setView(View v, bool fly = true);
     View view() const { return m_mode; }
     void setDoor(bool open);
