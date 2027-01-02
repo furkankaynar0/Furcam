@@ -201,6 +201,19 @@ void MainWindow::buildSimBar() {
     dl->addWidget(m_simDoor);
     m_simModes->addPanel(doorBox);
     connect(m_simDoor, &QCheckBox::toggled, this, [this](bool on) { if (m_stage) m_stage->setDoor(on); });
+    m_simDivider = new QCheckBox(QStringLiteral("Döner eksen"));
+    makeSwitch(m_simDivider);
+    m_simDivider->setFocusPolicy(Qt::NoFocus);
+    m_simDivider->setChecked(QSettings().value(QStringLiteral("sim/divider"), true).toBool());
+    auto *divBox = new QWidget;
+    auto *dv = new QHBoxLayout(divBox);
+    dv->setContentsMargins(10, 0, 8, 0);
+    dv->addWidget(m_simDivider);
+    m_simModes->addPanel(divBox);
+    connect(m_simDivider, &QCheckBox::toggled, this, [this](bool on) {
+        QSettings().setValue(QStringLiteral("sim/divider"), on);
+        simShowDivider();
+    });
     m_simPath = new QCheckBox(QStringLiteral("Takım yolu"));
     makeSwitch(m_simPath);
     m_simPath->setFocusPolicy(Qt::NoFocus);
@@ -639,6 +652,7 @@ void MainWindow::simApplyMachine(bool on, bool keepView) {
                 simShowStage();
                 return;
             }
+            simShowDivider();  // mengene takıldı, söküldü: divizörün yeri değişmiş olabilir
             m_stage->setView(MachineStage::View(m_simViewMode), false);
             if (m_simViewMode != 0) simReadProgram();
         }

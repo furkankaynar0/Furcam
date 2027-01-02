@@ -66,6 +66,7 @@ void MainWindow::simSetView(int mode) {
     QToolButton *btn[] = {m_simMachineBtn, m_simWholeBtn, m_simPanelBtn, m_simToolBtn};
     for (int i = 0; i < 4; ++i) btn[i]->setChecked(i == m_simViewMode);
     m_simVise->parentWidget()->setVisible(simMachineOn());
+    m_simDivider->parentWidget()->setVisible(simMachineOn());
     m_simDoor->parentWidget()->setVisible(m_simViewMode == 1 || m_simViewMode == 2);
     m_simModes->place();
     QSettings().setValue(QStringLiteral("sim/machine"), simMachineOn());
@@ -77,13 +78,24 @@ void MainWindow::simSetView(int mode) {
     simSeek(m_player->position(), false);
 }
 
+// Tabladaki döner eksen (divizör): "Döner eksen" anahtarı takar, söker. Tablanın sağında durur; bağlanan parça ya da
+// mengene oraya uzanıyorsa anahtar ne olursa olsun sökülmüş sayılır
+void MainWindow::simShowDivider() {
+    if (!m_stage || !m_stage->attached() || !m_simMachine) return;
+    const float right = std::max(context().stock.max.x(), m_simMachine->m.parts[machine::MillMachine::Clamping].bounds().max.x());
+    const bool fits = !m_stock.rotary && right < m_simMachine->m.tableCenter.x() + 325;
+    m_simDivider->setEnabled(fits);
+    m_simDivider->setToolTip(fits ? QStringLiteral("Açık: tabladaki 4. eksen divizörü görünür.\nKapalı: divizör sökülmüş gibi gizlenir. Çarpışma kontrolüne iki durumda da girmez.")
+                             : m_stock.rotary ? QStringLiteral("Döner tabla işinde parça divizöre bağlıdır, tabladaki boş divizör çizilmez.")
+                                              : QStringLiteral("Parça ya da mengene divizörün yerine uzanıyor, divizör sökülmüş sayılır."));
+    m_stage->setShown(QStringLiteral("divizor"), fits && m_simDivider->isChecked());
+}
+
 void MainWindow::simShowStage() {
     if (!m_stage || !m_stage->attached()) return;
     if (m_simViewMode != 0) simReadProgram();
     simPlaceMachine(m_player->toolPosition());
-    // Divizör tablanın sağında durur; bağlanan parça ya da mengene oraya uzanıyorsa sökülmüş sayılır
-    const float right = std::max(context().stock.max.x(), m_simMachine->m.parts[machine::MillMachine::Clamping].bounds().max.x());
-    m_stage->setShown(QStringLiteral("divizor"), !m_stock.rotary && right < m_simMachine->m.tableCenter.x() + 325);
+    simShowDivider();
     m_viewer->clearAnchor();
     Bounds fit = m_simMachine->m.fit;
     if (m_simViewMode != 0) {
@@ -220,6 +232,14 @@ QStringList MainWindow::simStageTest() {
         simSetView(v);
         for (int k = 0; k < 4; ++k) QCoreApplication::processEvents();
         if (m_simViewMode != v || m_stage->attached() != (v != 3)) bad << QStringLiteral("tezgah görünümü %1").arg(v);
+    }
+    if (m_simDivider->isEnabled()) {  // döner eksen anahtarı: kapatınca gizlenir, açınca geri gelir
+        const bool was = m_simDivider->isChecked();
+        for (const bool on : {false, true}) {
+            m_simDivider->setChecked(on);
+            if (m_stage->isShown(QStringLiteral("divizor")) != on) bad << QStringLiteral("döner eksen anahtarı %1").arg(on);
+        }
+        m_simDivider->setChecked(was);
     }
     bad += m_stage->selfTest([this] { return m_simPlaying; }, [this] { return m_player->position(); });
     simSetView(before);

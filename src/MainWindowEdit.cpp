@@ -1230,7 +1230,19 @@ void MainWindow::rotaryDemo(int style) {
             }
         return best > 0 ? best : (m_tools.tools.empty() ? 1 : m_tools.tools.front().number);
     };
-    for (OpType ty : {OpType::RotaryRough, OpType::RotaryFinish}) {
+    // FURCAM_ROTCUT="çap,paso,yan paso %,pay,devir,ilerleme": bu değerlerle, kaba + bitirme yerine içler + dış döner cep
+    const QStringList cut = qEnvironmentVariable("FURCAM_ROTCUT").split(QLatin1Char(','));
+    const bool twoPockets = cut.size() == 6;
+    if (twoPockets) {
+        Tool t;
+        t.type = ToolType::FlatEndMill;
+        t.diameter = cut[0].toDouble();
+        t.fluteLength = 6;
+        for (const Tool &o : m_tools.tools) t.number = std::max(t.number, o.number + 1);
+        m_tools.tools.push_back(t);
+    }
+    int pocket = 0;
+    for (OpType ty : {OpType::RotaryRough, twoPockets ? OpType::RotaryRough : OpType::RotaryFinish}) {
         Operation r;
         r.type = ty;
         r.p = defaultParams(ty, ctx);
@@ -1246,6 +1258,22 @@ void MainWindow::rotaryDemo(int style) {
             r.p.plungeFeed = cd.plungeFeed;
         }
         r.name = ty == OpType::RotaryRough ? QStringLiteral("Döner kaba") : QStringLiteral("Döner bitirme");
+        if (ty == OpType::RotaryRough && qEnvironmentVariableIsSet("FURCAM_ROTPOCKET")) {  // forma göre: 0 hepsi, 1 içler, 2 dış
+            r.p.rotRough = 1;
+            r.p.rotRegion = qEnvironmentVariableIntValue("FURCAM_ROTPOCKET");
+            r.name = QStringLiteral("Döner cep");
+        }
+        if (twoPockets) {
+            r.p.toolNumber = m_tools.tools.back().number;
+            r.p.rotRough = 1;
+            r.p.rotRegion = ++pocket;
+            r.p.stepDown = cut[1].toDouble();
+            r.p.stepOverPct = cut[2].toDouble();
+            r.p.allowance = cut[3].toDouble();
+            r.p.rpm = cut[4].toDouble();
+            r.p.feed = cut[5].toDouble();
+            r.name = pocket == 1 ? QStringLiteral("Döner cep: içler") : QStringLiteral("Döner cep: dış");
+        }
         // Tanıtım ayarları: FURCAM_ROTSTOCK=çap, FURCAM_ROTX="x0,x1" (model), FURCAM_ROTA="a0,a1"
         r.p.rotStockDia = qEnvironmentVariable("FURCAM_ROTSTOCK").toDouble();
         if (const QStringList xs = qEnvironmentVariable("FURCAM_ROTX").split(QLatin1Char(',')); xs.size() == 2) {

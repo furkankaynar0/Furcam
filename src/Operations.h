@@ -442,6 +442,8 @@ struct OpParams {
     double rotX0 = 0, rotX1 = 0;  // X aralığı (ikisi 0 = model)
     double rotStockDia = 0;       // Döner işlemde yuvarlak kütük çapı (0 = Ayar panelindeki blok kütük)
     double rotA0 = 0, rotA1 = 0;  // Döner işlemde A aralığı (derece, ikisi eşit = tam tur)
+    int rotRough = 0;             // Döner kaba: 0 X boyunca zikzak, 1 forma göre (silindirdeki cepler bölge bölge, kenara paralel)
+    int rotRegion = 0;            // Forma göre: 0 hepsi, 1 yalnız duvarla çevrili bölgeler (içler), 2 yalnız dış
     bool featAtA = false;         // Endeksli: features, parça indexA'ya döndürülünce o yüzde bulunan unsurların sırası
     // ---- Takım yolunu dönüştür (Taşı / Döndür / Aynala, tekrar ile) ----
     int xfMode = 0;               // 0 yok, 1 taşı, 2 döndür, 3 aynala

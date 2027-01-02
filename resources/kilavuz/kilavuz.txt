@@ -154,6 +154,19 @@ Plakadan parça keserken dipte birkaç yer kesilmeden kalır, parça boşa çık
 3 Simülasyonda tablanın dönüşünü ve çarpışmaları kontrol et.
 ! Eksen merkezi tezgahtaki gerçek merkezle aynı olmalı. Önce havada, düşük hızlı ilerlemeyle dene.
 
+@ doner-cep | F | İşleme | Döner cep: kesme topu, merdane | - | oval göz içler dış kesme topu merdane silindir cep a ekseni 4 eksen desen
+Silindirin üstündeki gözleri, cepleri ve kanalları X ile A'yı birlikte yürüterek boşaltır. Bölgeler modelden bulunur, çizim gerekmez.
+1 **4 Eksen > Döner cep**'e bas, parmak frezeyi seç.
+2 **Bölge**'yi seç: **Hepsi**, **Yalnız içler** ya da **Yalnız dış**. İç ve dış ayrı işlem olsun istersen iki kez ekle.
+3 **Alan** sekmesinde yuvarlak kütüğün çapını yaz.
+4 Paso derinliği, yan paso ve payı gir, **TAMAM**'a bas, sonra simüle et.
+- **İç:** dört yanı duvarla çevrili yer. Her göz dibine kadar bitirilir, sonra sıradakine geçilir.
+- **Dış:** gözlerin arası, uçlara açılan ve çevreyi dolanan yerler.
+- Flanşlı parçada göz bulunmazsa X aralığını yalnız desenli yere daralt.
+- Yan paso en çok %50'dir. Fazlası halkalar arasında ada bırakır.
+- A hep en yakın yöne döner, geri tur atmaz. Değer 999'u geçebilir; A360 üstünü kabul etmeyen tezgahta kullanma.
+! Tezgahta henüz denenmedi. Önce havada, düşük hızlı ilerlemeyle dene.
+
 @ simulasyon | F | Simülasyon | Talaş ve çarpışma kontrolü | F4 | simüle çarpma tutucu mengene kesit kalan talaş
 [resim] f-sim.jpg | Tezgah görünümü. Sol altta konum, takım ve çarpışma durumu
 1 **Tümünü simüle et**'e bas. Sürmekte olan hesap varsa bitmesi beklenir.

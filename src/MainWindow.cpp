@@ -518,7 +518,7 @@ bool MainWindow::computeOp(Operation &op, int index) {
     return ok;
 }
 
-void MainWindow::onAddOperation(OpType type) {
+void MainWindow::onAddOperation(OpType type, int rotRough) {
     CrashGuard::breadcrumb(QStringLiteral("İşlem ekle penceresi: tür %1").arg(static_cast<int>(type)));
     const MachiningContext ctx = context();
     if (!ctx.model.valid) {
@@ -527,7 +527,7 @@ void MainWindow::onAddOperation(OpType type) {
     }
     if (isRotaryType(type) && m_rotary && !m_rotary->isChecked()) {
         ensureRotary();
-        onAddOperation(type);
+        onAddOperation(type, rotRough);
         return;
     }
     Operation op;
@@ -592,7 +592,14 @@ void MainWindow::onAddOperation(OpType type) {
             op.p.stepOverPct = ball ? 10 : 20;
         }
         break;
-    case OpType::RotaryRough: op.p.toolNumber = pick({ToolType::FlatEndMill, ToolType::BullNose}); break;
+    case OpType::RotaryRough:
+        op.p.toolNumber = pick({ToolType::FlatEndMill, ToolType::BullNose});
+        op.p.rotRough = rotRough;
+        if (rotRough == 1) {  // dolu malzemede halka: paso takım çapının üçte biri kadar
+            op.p.stepOverPct = 45;
+            if (const Tool *t = m_tools.find(m_activeTool > 0 ? m_activeTool : op.p.toolNumber)) op.p.stepDown = std::clamp(std::round(t->diameter * 3) / 10.0, 0.1, 2.0);
+        }
+        break;
     case OpType::Chamfer2D: op.p.toolNumber = pick({ToolType::Chamfer, ToolType::Countersink, ToolType::Engraver}); break;
     case OpType::RestRough: {
         // Önceki kaba işlemin takımını referans al, ondan küçük bir takım öner
@@ -2000,6 +2007,7 @@ void MainWindow::populateStrategyMenu(QMenu *menu, QToolBar *tb) {
     add(gp, OpType::ProjectCircular, Pic::ProjCircular);
     QMenu *g4 = menu->addMenu(strategyIcon(Pic::RotFinish), QStringLiteral("4 eksen (A)"));
     add(g4, OpType::RotaryRough, Pic::RotRough);
+    g4->addAction(strategyIcon(Pic::RotPocket), QStringLiteral("Döner cep (kesme topu, merdane)…"), this, [this] { onAddOperation(OpType::RotaryRough, 1); });
     add(g4, OpType::RotaryFinish, Pic::RotFinish);
     g4->addAction(strategyIcon(Pic::RotIndex), QStringLiteral("Çok yüzlü endeksli (3+1)…"), this, [this] { axis4MultiFace(); });
     g4->addAction(strategyIcon(Pic::RotWrap), QStringLiteral("Silindire sar (kanal)…"), this, [this] { axis4Wrap(OpType::Slot); });

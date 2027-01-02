@@ -22,9 +22,9 @@ private:
     MachiningContext m_ctx;
     MaterialGroup m_material;
     int m_maxRpm;
-    QComboBox *m_style = nullptr, *m_quality = nullptr;
+    QComboBox *m_style = nullptr, *m_quality = nullptr, *m_rough = nullptr, *m_region = nullptr;
     QSpinBox *m_rpm = nullptr;
-    QDoubleSpinBox *m_feed = nullptr, *m_plunge = nullptr, *m_stepDown = nullptr, *m_stepOver = nullptr, *m_allow = nullptr;
+    QDoubleSpinBox *m_feed = nullptr, *m_plunge = nullptr, *m_stepDown = nullptr, *m_stepOver = nullptr, *m_allow = nullptr, *m_ramp = nullptr;
     QDoubleSpinBox *m_stockDia = nullptr, *m_x0 = nullptr, *m_x1 = nullptr, *m_a0 = nullptr, *m_a1 = nullptr;
     QLabel *m_info = nullptr;
 };

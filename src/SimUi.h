@@ -54,7 +54,7 @@ class CornerFrame : public QFrame {
     Q_OBJECT
 public:
     CornerFrame(QWidget *view, Qt::Corner corner, int margin = 14);
-    void place();
+    virtual void place();
     void setDrop(int px) { m_drop = px; }  // köşedeki başka bir kartın altında / üstünde durmak için
 
 protected:
@@ -86,9 +86,12 @@ public:
     explicit ModeBar(QWidget *view);
     QToolButton *add(const QString &text, const QString &tip, bool checkable = true);
     void addPanel(QWidget *w);  // seçeneğin yanında açılan ayarlar
+    void place() override;      // dar ekranda anahtarlar ikinci satıra iner
 
 private:
-    QHBoxLayout *m_row;
+    QHBoxLayout *m_row, *m_row2;
+    QList<QWidget *> m_panels;
+    bool m_split = false;
 };
 
 QToolButton *simButton(const QString &icon, const QString &tip);  // oynatma çubuğu düğmesi
